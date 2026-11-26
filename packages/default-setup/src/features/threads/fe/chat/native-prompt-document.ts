@@ -145,8 +145,16 @@ export function findClaudePromptPosition(doc: ProseMirrorNode, offset: number, s
   return findSerializedPosition(doc, offset, serialize, bias)?.position
 }
 
+function samePromptStructure(left: ProseMirrorNode, right: ProseMirrorNode): boolean {
+  if (left.type !== right.type || left.childCount !== right.childCount) return false
+  for (let index = 0; index < left.childCount; index++) {
+    if (!samePromptStructure(left.child(index), right.child(index))) return false
+  }
+  return true
+}
+
 /** Keep original nodes/marks and reference attributes when the native rewrite is representable. */
-function rewriteClaudePromptText(snapshot: ClaudePromptDocument, frame: { text: string; cursor: number }, serialize: ClaudePromptSerializer): ClaudePromptRewrite | undefined {
+function rewriteClaudePromptText(snapshot: ClaudePromptDocument, frame: { text: string; cursor: number }, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode): ClaudePromptRewrite | undefined {
   if (!Number.isInteger(frame.cursor) || frame.cursor < 0 || frame.cursor > frame.text.length) return
   const original = snapshot.text
   let start = 0
@@ -167,6 +175,11 @@ function rewriteClaudePromptText(snapshot: ClaudePromptDocument, frame: { text: 
     const step = new ReplaceStep(from, to, slice)
     const changed = step.apply(doc).doc
     if (!changed || serialize(changed) !== frame.text) return
+    // A paragraph can serialize embedded newlines without escaping block syntax.
+    // Keep literal soft breaks when the Markdown still has the same structure.
+    if (parse && /[\r\n]/.test(replacement) && !resolvedFrom.parent.type.spec.code) {
+      try { if (!samePromptStructure(changed, parse(frame.text))) return } catch { return }
+    }
     // Keep the literal block's edit map so its reference offsets move with their tokens.
     if (resolvedFrom.parent === resolvedTo.parent && resolvedFrom.parent.type.name === 'claudePromptSource') sourceEdit = { before: doc, step }
     doc = changed
@@ -236,7 +249,7 @@ function listPaintBoundaries(source: string, canonical: string, offsets: readonl
 
 /** Apply native Markdown structure through the editor schema while retaining unchanged atom attributes. */
 export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, frame: { text: string; cursor: number }, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode, offsets: readonly number[] = []): ClaudePromptRewrite | undefined {
-  const textOnly = rewriteClaudePromptText(snapshot, frame, serialize)
+  const textOnly = rewriteClaudePromptText(snapshot, frame, serialize, parse)
   if (textOnly || !parse || !Number.isInteger(frame.cursor) || frame.cursor < 0 || frame.cursor > frame.text.length) return textOnly
   try {
     const originalAtoms = new Map<string, ProseMirrorNode[]>()

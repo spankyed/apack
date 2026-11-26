@@ -828,6 +828,38 @@ it('does not treat an editor mark boundary as a grapheme boundary for native pai
   expect(editor.state.doc.textContent).toBe('e\u0301B')
 })
 
+it.each([
+  { kind: 'Setext heading', text: 'Review\n======\n\nNext', canonical: '# Review\n\nNext',
+    selector: 'h1', start: 0, end: 10 },
+  { kind: 'indented code block', text: '    Review\n\nBody', canonical: '```\nReview\n```\n\nBody',
+    selector: 'pre', start: 1, end: 10 },
+])('preserves the rich structure and native paint through a multiline $kind rewrite', ({ text, canonical, selector, start, end }) => {
+  editor.commands.setContent('seed')
+  const send = vi.fn(), problem = vi.fn()
+  const bridge = bindClaudePromptEditor(editor, send, problem)
+  try {
+    const cursor = text.indexOf('Review') + 3
+    bridge.receive({ revision: bridge.revision, status: 'applied', frame: {
+      text, cursor, decorations: [{ start, end, color: 'red' }],
+    } })
+    expect(bridge.readDraft()).toEqual({ text: canonical, cursor: canonical.indexOf('Review') + 3 })
+    expect(editor.view.dom.querySelector(`${selector} .claude-prompt-decoration`)?.textContent).toBe('Review')
+    expect(send.mock.lastCall?.[0]).toMatchObject({ by: 'app', text: canonical })
+    expect(problem).toHaveBeenLastCalledWith(undefined)
+  } finally { bridge.dispose() }
+})
+
+it('keeps an exact soft newline when native Markdown stays a plain paragraph', () => {
+  editor.commands.setContent('seed')
+  const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
+  try {
+    const text = 'First line\nsecond line.'
+    bridge.receive({ revision: bridge.revision, status: 'applied', frame: { text, cursor: text.length } })
+    expect(bridge.readDraft()).toEqual({ text, cursor: text.length })
+    expect(editor.state.doc.firstChild?.type.name).toBe('paragraph')
+  } finally { bridge.dispose() }
+})
+
 it('maps decoration boundaries inside noncanonical code fences without changing code or caret', () => {
   editor.commands.setContent('safe')
   const send=vi.fn(),problem=vi.fn(),bridge=bindClaudePromptEditor(editor,send,problem)
