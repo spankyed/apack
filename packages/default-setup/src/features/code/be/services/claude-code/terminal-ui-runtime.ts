@@ -88,7 +88,7 @@ export function bindNativeHelperObservationReader(reader){
 }
 
 const clients=new Set(),seen=new Set();let native,initializing,activeSession=config.sessionId,sequenceSession=config.sessionId,sequenceEpoch=config.transportEpoch,sessionTransition,inFlight=0,highestSequence=0;
-const nativeRasterMirrors=createNativeRasterMirrors({current:scope=>{if(!native||!clients.has(scope.client_id)||!clientViewCurrent(native,scope.client_id)||scope.instance_revision!==undefined&&!instanceLifetimes.active(scope,scope.instance_revision))return false;const source=currentTerminalPlacementAction(native,scope);return source?.fingerprint===scope.source_revision;},invalidate:scope=>publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id:scope.client_id,instances:[{surface:'desktop',component:scope.component,instance_id:scope.instance_id}]})});
+const nativeRasterMirrors=createNativeRasterMirrors({current:scope=>{if(!native||!clients.has(scope.client_id)||!clientViewCurrent(native,scope.client_id)||scope.instance_revision!==undefined&&!instanceLifetimes.active(scope,scope.instance_revision))return false;const source=isToolRasterPlacement(scope.component)?nativeToolRasterSource(native,scope):currentTerminalPlacementAction(native,scope);return source?.fingerprint===scope.source_revision;},invalidate:scope=>publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id:scope.client_id,instances:[{surface:'desktop',component:scope.component,instance_id:scope.instance_id}]})});
 const actionKeys=createNativeActionKeyBridge({
  nativeActions:(n,client,p)=>[...nativeInlineModelActions(n,client,p),...nativeComposerTaskActions(n,client,p)],
  knownClients:()=>clients,
@@ -1929,6 +1929,7 @@ async function control(request,abort){
    const key=JSON.stringify([clientId,value.instance_id]);commandOutputFrames.delete(key);commandOutputFrames.set(key,{clientId,fingerprint:commandFacts.fingerprint});
    while(commandOutputFrames.size>256)commandOutputFrames.delete(commandOutputFrames.keys().next().value);
   }
+  const toolRaster=useFacts||toolFacts?nativeToolRasterSource(n,value):undefined;
   if(toolFacts){
    if(toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while rendering');
    const key=JSON.stringify([clientId,value.instance_id]);
@@ -1938,7 +1939,7 @@ async function control(request,abort){
     if(!clientViewCurrent(n,clientId)||toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while formatting');
     if(instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native UI instance expired while formatting');
    }
-   toolResultFrames.delete(key);toolResultFrames.set(key,{clientId,resultUuid:value.props.source_uuid,assistantUuid:value.props.assistant_uuid,fingerprint:toolFacts.fingerprint});
+   toolResultFrames.delete(key);toolResultFrames.set(key,{clientId,resultUuid:value.props.source_uuid,assistantUuid:value.props.assistant_uuid,fingerprint:toolFacts.fingerprint,rasterObserved:toolRaster?.fingerprint});
    while(toolResultFrames.size>256)toolResultFrames.delete(toolResultFrames.keys().next().value);
   }
   if(groupFacts){
@@ -1966,7 +1967,7 @@ async function control(request,abort){
     if(!clientViewCurrent(n,clientId)||toolUseFacts(n,value.instance_id,value.props.assistant_uuid,abort)?.fingerprint!==useFacts.fingerprint)throw Error('Native tool use changed while formatting');
     if(instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native UI instance expired while formatting');
    }
-   const key=JSON.stringify([clientId,value.instance_id]);toolUseFrames.delete(key);toolUseFrames.set(key,{clientId,assistantUuid:value.props.assistant_uuid,fingerprint:useFacts.fingerprint});
+   const key=JSON.stringify([clientId,value.instance_id]);toolUseFrames.delete(key);toolUseFrames.set(key,{clientId,assistantUuid:value.props.assistant_uuid,fingerprint:useFacts.fingerprint,rasterObserved:toolRaster?.fingerprint});
    while(toolUseFrames.size>256)toolUseFrames.delete(toolUseFrames.keys().next().value);
   }
   let questionFrame;
@@ -1985,10 +1986,19 @@ async function control(request,abort){
   }
   refreshNativeTheme(n);
   const drawingTree=groupFacts?toolGroupDrawing(value,result.tree,instanceRevision):progressFacts?toolBackgroundDrawing(value,result.tree,instanceRevision):result.tree;
-  const documentTree=await nativeDocumentTree(n,n.nativeClients.render(clientId,value.component,value.instance_id,drawingTree,instanceRevision),{signal:abort.signal,columns:value.viewport?.columns});
+  const desktopTree=n.nativeClients.render(clientId,value.component,value.instance_id,drawingTree,instanceRevision);
+  let combinedTree=desktopTree;
+  if(toolRaster){
+   // Keep desktop tool formatting and actions. Borrow only original, mounted Raster pixels.
+   const rasterScope={client_id:clientId,component:value.component,instance_id:value.instance_id,instance_revision:instanceRevision,source_revision:toolRaster.fingerprint,native_request_id:value.instance_id};
+   const raster=nativeRasterMirrors.draw(n,rasterScope,toolRaster.tree);
+   combinedTree={...raster,children:[desktopTree,...raster.children]};
+  }
+  const documentTree=await nativeDocumentTree(n,combinedTree,{signal:abort.signal,columns:value.viewport?.columns});
   if(!clients.has(clientId)||!clientViewCurrent(n,clientId)||instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native document lifetime expired while formatting');
   if(composerFacts&&nativeComposerFacts(n,clientId,value.component,value.instance_id)?.fingerprint!==composerFacts.fingerprint)throw Error('Native composer source changed while formatting document');
   if(commandFacts&&commandOutputFacts(n,value.instance_id)?.fingerprint!==commandFacts.fingerprint)throw Error('Native command changed while formatting document');
+  if(toolRaster&&nativeToolRasterSource(n,value)?.fingerprint!==toolRaster.fingerprint)throw Error('Native tool Raster changed while formatting document');
   if(toolFacts&&toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native result changed while formatting document');
   if(useFacts&&toolUseFacts(n,value.instance_id,value.props.assistant_uuid,abort)?.fingerprint!==useFacts.fingerprint)throw Error('Native tool changed while formatting document');
   if(progressFacts&&toolProgressFacts(n,value.instance_id,value.props.assistant_uuid,abort)?.fingerprint!==progressFacts.fingerprint)throw Error('Native progress changed while formatting document');
@@ -2120,7 +2130,7 @@ const ownerTimer=setInterval(async()=>{
   const transcriptKey=JSON.stringify([gate.sessionId,gate.transcriptPath]);
   if(transcriptKey!==reportedTranscript&&await ownerPost('/transcript',{sessionId:gate.sessionId,path:gate.transcriptPath}))reportedTranscript=transcriptKey;
   if(gate.privateHooksSuppressed||gate.policy.allowManagedHooksOnly||gate.policy.disableAllHooks||gate.hooksDisabled)ownerIndependent=true;
-  if(native){refreshNativeQuestionCountdown(native);refreshNativeTheme(native);refreshNativeToolProgress(native);refreshNativeToolGroups(native);refreshNativeComposer(native);refreshNativeIdeContext(native);refreshTerminalPlacements(native);nativeRasterMirrors.refresh();actionKeys.poll(native);}
+  if(native){refreshNativeQuestionCountdown(native);refreshNativeTheme(native);refreshNativeToolProgress(native);refreshNativeToolGroups(native);refreshNativeComposer(native);refreshNativeIdeContext(native);refreshTerminalPlacements(native);refreshToolRasterPlacements(native);nativeRasterMirrors.refresh();actionKeys.poll(native);}
   if(!ownerIndependent&&!bootstrapOwner)return;
   const snapshot=await control({subtype:'apack_owner_snapshot',follow_native_session:true},new AbortController());
   const body={...snapshot,agents:ownerAgents(snapshot.taskFacts),directOwner:true,...(!ownerIndependent?{bootstrapOwner:true,pid:process.pid}:{})};

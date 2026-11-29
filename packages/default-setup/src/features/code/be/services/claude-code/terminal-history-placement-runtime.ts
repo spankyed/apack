@@ -8,6 +8,66 @@ const terminalDefaultSignatures={
  TurnDuration:{name:'Eg',hash:'bae302522b9c14ab6c8c71b843f47f1c52e70b334e7a32d51b1f9e8c4132e451',slot:33},
  InfoNotice:{name:'yd',hash:'b9e8fced6d2763d7e2373765523e8c6219f677ea5cdd8473f5c292ed9639787f',slot:2}
 };
+const terminalToolRasterHashes=new Set([
+ // Original Raster renderer on the pinned Darwin and Linux ARM64 executables.
+ '9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44',
+ 'ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441'
+]);
+function isToolRasterPlacement(component){return component==='ToolUse'||component==='ToolResult';}
+function nativeToolRasterSources(n){
+ const registry=n.nativeHost.Le().mountedRasters,sources=new Map();
+ if(!registry.size)return sources;
+ const root=n.themeRoots.ai().get(process.stdout)?.container?.current,pending=root?[root]:[],seen=new Set(),rejected=new Set();
+ while(pending.length){
+  const fiber=pending.pop();if(seen.has(fiber))continue;if(seen.size>=8192)return new Map();seen.add(fiber);
+  if(fiber.sibling)pending.push(fiber.sibling);if(fiber.child)pending.push(fiber.child);
+  if(typeof fiber.type!=='function'||fiber.type.name!=='$o')continue;
+  let hash=composerFunctionHashes.get(fiber.type);
+  if(!hash){hash=createHash('sha256').update(Function.prototype.toString.call(fiber.type)).digest('hex');composerFunctionHashes.set(fiber.type,hash);}
+  if(!terminalToolRasterHashes.has(hash))continue;
+  let parent=fiber.return,placement,depth=0;
+  while(parent&&++depth<=128){
+   const value=parent.memoizedProps?.value;
+   if(value&&typeof value.component==='string'&&typeof value.requestId==='string'){placement=value;break;}
+   parent=parent.return;
+  }
+  if(!isToolRasterPlacement(placement?.component)||placement.requestId.length<1||placement.requestId.length>256)continue;
+  const {plugin,elementKey:key,columns,rows,cells}=fiber.memoizedProps??{};
+  if(typeof plugin!=='string'||typeof key!=='string'||typeof cells!=='string'||cells.length>65536
+   ||!Number.isInteger(columns)||columns<1||columns>512||!Number.isInteger(rows)||rows<1||rows>256||n.engine.FPe(plugin)===false)continue;
+  const group=registry.get(n.engine.htn(placement.requestId,key,plugin));
+  if(![...group?.rasters??[]].some(mount=>mount.plugin===plugin&&mount.requestId===placement.requestId&&mount.key===key&&mount.columns===columns&&mount.rows===rows))continue;
+  const site=JSON.stringify([placement.component,placement.requestId]);if(rejected.has(site))continue;
+  const source=sources.get(site)??{nodes:[],keys:new Set(),bytes:0};
+  const identity=JSON.stringify([plugin,key]);
+  source.bytes+=cells.length;
+  if(source.keys.has(identity)||source.nodes.length>=32||source.bytes>65536){sources.delete(site);rejected.add(site);continue;}
+  source.keys.add(identity);
+  source.nodes.push({type:'Raster',props:{key,columns,rows,cells},raster:{plugin}});
+  sources.set(site,source);
+ }
+ for(const [site,source] of sources){
+  const tree={type:'Box',props:{flexDirection:'column'},children:source.nodes};
+  sources.set(site,{tree,fingerprint:createHash('sha256').update(JSON.stringify(tree)).digest('hex')});
+ }
+ return sources;
+}
+function nativeToolRasterSource(n,scope){return nativeToolRasterSources(n).get(JSON.stringify([scope.component,scope.instance_id]));}
+function refreshToolRasterPlacements(n){
+ if(!toolUseFrames.size&&!toolResultFrames.size)return;
+ if(!n.nativeHost.Le().mountedRasters.size&&![...toolUseFrames.values(),...toolResultFrames.values()].some(frame=>frame.rasterObserved))return;
+ const sources=nativeToolRasterSources(n),updates=new Map();
+ for(const [component,frames] of [['ToolUse',toolUseFrames],['ToolResult',toolResultFrames]])for(const [key,frame] of frames){
+  const [client,id]=JSON.parse(key);
+  if(!clients.has(client)||!clientViewCurrent(n,client))continue;
+  const revision=sources.get(JSON.stringify([component,id]))?.fingerprint;
+  if(revision===frame.rasterObserved)continue;
+  frame.rasterObserved=revision;
+  const updatesForClient=updates.get(client)??[];
+  updatesForClient.push({surface:'desktop',component,instance_id:id});updates.set(client,updatesForClient);
+ }
+ for(const [client_id,instances] of updates)publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id,instances});
+}
 function isTerminalPlacement(component){return component==='TurnDuration'||component==='InfoNotice';}
 function terminalDefaultDrawing(source,props){
  const spec=terminalDefaultSignatures[source.component],pending=source.fiber.child?[source.fiber.child]:[],seen=new Set();

@@ -1,0 +1,138 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { test, expect } from '@apackdev/testing'
+
+const workspace = process.env.CLAUDE_RESEARCH_RASTER_WORKSPACE
+const launcher = process.env.CLAUDE_RESEARCH_RASTER_LAUNCHER
+const onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
+test.skip(!workspace || !launcher || !onboarding, 'Explicit disposable native Raster fixture required')
+
+test('mirrors an original Raster update on a Read request and result', async ({ app, appPage, electronApp }, testInfo) => {
+  test.setTimeout(125000)
+  expect(process.env.HOME).toBe(workspace)
+  const { recognizeOnboardingPrompt } = await import(pathToFileURL(onboarding!).href)
+  await app.waitForSurface('default-setup/threads')
+  await app.navigate('host/settings')
+  await appPage.evaluate(() => {
+    const settings = (window as any).applicationState.system.get('host/settings')
+    settings.send({ type: 'TAB.SELECT', tab: 'general' })
+    settings.send({ type: 'GENERAL_NAV.SELECT', item: 'secrets' })
+  })
+  const provider = appPage.getByText('Claude Code CLI', { exact: true }).locator('..').locator('..').locator('..')
+  await provider.getByPlaceholder('Path override (auto-detected if empty)').fill(launcher!)
+  await expect.poll(() => appPage.evaluate(() =>
+    (window as any).applicationState.system.get('default-setup/code').getSnapshot().context.settings?.cliPaths?.['claude-code'])).toBe(launcher)
+  await app.navigate('default-setup/threads')
+  await appPage.evaluate(project => {
+    const threads = (window as any).applicationState.system.get('default-setup/threads')
+    threads.send({ type: 'NEW_THREAD_IN_PROJECT', directory: project })
+    threads.send({ type: 'VIEW_DASHBOARD' })
+    threads.send({ type: 'SET_MODE', mode: 'Claude Code' })
+    threads.send({ type: 'SET_PHASE', phase: 'Edit' })
+  }, join(workspace!, 'project'))
+  const browserErrors: string[] = []
+  appPage.on('pageerror', error => browserErrors.push(error.message))
+  const card = appPage.locator('[data-onboarding-id="agent-chat-input"]')
+  const draft = card.locator('[contenteditable="true"]')
+  const send = card.getByRole('button', { name: 'Send', exact: true })
+  const section = appPage.getByRole('region', { name: 'Claude native interface', exact: true })
+  const open = section.getByRole('button', { name: 'Use native interface', exact: true })
+  const back = section.getByRole('button', { name: 'Back to conversation', exact: true })
+  const input = section.getByRole('textbox', { name: 'Terminal input' })
+  const output = section.locator('[data-terminal-text]')
+  const raster = appPage.locator('[data-native-raster]')
+  async function sendText(text: string) { await draft.fill(text); await send.click() }
+  const context = () => appPage.evaluate(() => {
+    const state = (window as any).applicationState.system.get('default-setup/threads').getSnapshot().context
+    const thread = state.currentThread
+    const view = Object.values(state.nativeTerminalViews).find((entry: any) => entry.threadId === thread?.id) as any
+    return { session: thread?.context?.claudeCode?.sessionId, turns: thread?.context?.claudeCode?.turns,
+      pid: view?.state?.nativePid, nativeStatus: view?.state?.status }
+  })
+  const receipt = async () => {
+    const path = join(workspace!, 'project', 'native-raster-pair-receipts.json')
+    const value = await readFile(path, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '[]'
+      throw error
+    })
+    try { return JSON.parse(value) } catch { return [] }
+  }
+  const capture = async (name: string, width: number, height: number) => {
+    const window = await electronApp.browserWindow(appPage)
+    const captured = await window.evaluate(async (window, size) => {
+      const image = await window.webContents.capturePage({ x: 0, y: 0, ...size })
+      return { size: image.getSize(), png: image.toPNG().toString('base64') }
+    }, { width, height })
+    expect(captured.size).toEqual({ width, height })
+    await writeFile(testInfo.outputPath(name), Buffer.from(captured.png, 'base64'))
+  }
+
+  await sendText('Start the release checklist review.')
+  await expect.poll(async () => (await context()).turns).toBe(1)
+  const { session } = await context()
+  expect(session).toBeTruthy()
+  await open.click()
+  let lastOnboarding = ''
+  const project = join(workspace!, 'project')
+  await expect.poll(async () => {
+    const current = await context()
+    if (current.nativeStatus === 'live') return true
+    const screen = recognizeOnboardingPrompt(await output.innerText({ timeout: 700 }).catch(() => ''), project)
+    if (screen && screen !== lastOnboarding) {
+      lastOnboarding = screen
+      if (screen === 'theme' || screen === 'security-notes' || screen === 'workspace-trust-selected') await input.press('Enter')
+      else if (screen === 'workspace-trust') await input.press('ArrowDown')
+    }
+    return false
+  }, { timeout: 25000 }).toBe(true)
+  const { pid } = await context()
+  expect(pid).toBeGreaterThan(1)
+  await back.click()
+  await sendText('Read the local release checklist.')
+  await expect.poll(async () => (await context()).turns).toBe(2)
+  await open.click()
+  await input.press('Control+o')
+  await expect(output).toContainText(/Showing detailed transcript/i, { timeout: 10000 })
+  await back.click()
+  await expect(raster).toHaveText(['RASTER-A', 'RASTER-B'])
+  const retained = 'Keep these release notes while the native preview changes.'
+  await draft.fill(retained)
+  const command = (value: string) => writeFile(join(project, 'raster-command.txt'), value)
+  await command('paint-pair')
+  await expect.poll(receipt).toEqual([{ phase: 'paint-pair', requestId: 'native_broker_approval_1', result: {} }])
+  await expect(raster).toHaveText(['PAINT-OK', 'PAINT-OK'])
+  const captures = []
+  for (const [width, height] of [[1100,900],[680,600]] as const) {
+    await appPage.setViewportSize({ width, height })
+    await expect(draft).toHaveText(retained)
+    await expect(send).toBeInViewport()
+    await raster.first().scrollIntoViewIfNeeded()
+    await expect(raster.first()).toBeInViewport()
+    await expect(raster.last()).toBeInViewport()
+    const file = 'native-tool-raster-' + width + '.png'
+    await capture(file, width, height)
+    captures.push(file)
+  }
+
+  await command('hide-request')
+  await expect(raster).toHaveText(['PAINT-OK'])
+  await command('paint-result')
+  await expect.poll(async () => (await receipt()).at(-1)).toEqual({
+    phase: 'paint-result', requestId: 'native_broker_approval_1', result: {},
+  })
+  await expect(raster).toHaveText(['REVIEWED'])
+  await expect(draft).toHaveText(retained)
+  expect(await context()).toMatchObject({ pid, session, turns: 2 })
+  await open.click()
+  await section.getByRole('button', { name: 'Stop session', exact: true }).click()
+  await expect.poll(async () => (await context()).nativeStatus).toBe('exited')
+  await back.click()
+  await expect(raster).toHaveCount(0)
+  await expect(draft).toHaveText(retained)
+  await send.click()
+  await expect.poll(async () => (await context()).turns).toBe(3)
+  expect((await context()).session).toBe(session)
+  expect(browserErrors).toEqual([])
+  await writeFile(join(workspace!, 'native-tool-raster-app-proof.json'), JSON.stringify({ session, pid, captures, retained, paints: await receipt() }))
+})
