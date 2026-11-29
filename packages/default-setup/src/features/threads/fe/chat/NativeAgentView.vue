@@ -367,7 +367,21 @@ onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cance
 @container claude-agent-pane (max-height: 18rem) {
   .native-agent-messages > [role="region"] { padding-block: .25rem; }
 }
+/* Use a compact heading so open warning details leave room for the status and Send. */
+.native-agent-view:has(> [data-native-managed-settings][open]) > header {
+  padding-block: 0 .25rem;
+  margin-bottom: 0;
+}
+.native-agent-view:has(> [data-native-managed-settings][open]) .native-agent-eyebrow { display: none; }
+.native-agent-view:has(> [data-native-managed-settings][open]) > header > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.native-agent-view:has(> [data-native-managed-settings][open]) > header > div:first-child > p { margin-top: 0; }
 /* Keep the transcript and composer inside the pane when warning details are open. */
+.native-agent-view > :deep([data-native-managed-settings][open]) { margin-block: .25rem 0; }
 .native-agent-view:has(> [data-native-managed-settings][open]) {
   overflow-y: auto;
   overscroll-behavior: contain;
