@@ -1,5 +1,5 @@
 import { diffChars } from 'diff'
-import { Selection } from '@tiptap/pm/state'
+import { Selection, TextSelection } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
 import { Fragment, Slice, type Mark, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 
@@ -143,6 +143,32 @@ function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize:
 
 export function findClaudePromptPosition(doc: ProseMirrorNode, offset: number, serialize: ClaudePromptSerializer, bias: -1 | 0 | 1 = 0): number | undefined {
   return findSerializedPosition(doc, offset, serialize, bias)?.position
+}
+
+/** Keep the editor's range only when the native head still addresses the same unchanged text. */
+export function retainClaudePromptSelectionAnchor(snapshot: ClaudePromptDocument, selection: Selection, rewrite: ClaudePromptRewrite, serialize: ClaudePromptSerializer): number | undefined {
+  if (!(selection instanceof TextSelection) || selection.empty) return
+  const anchor = captureClaudePromptDocument(snapshot.doc, selection.anchor, serialize)?.cursor
+  const head = captureClaudePromptDocument(rewrite.doc, rewrite.position, serialize, rewrite.storedMarks)
+  if (anchor === undefined || anchor === snapshot.cursor || !head) return
+  const start = Math.min(anchor, snapshot.cursor), end = Math.max(anchor, snapshot.cursor)
+  const changes = diffChars(snapshot.text, head.text, { timeout: 100 })
+  if (!changes) return
+  let before = 0, after = 0
+  for (const change of changes) {
+    const length = change.value.length
+    if (!change.added && !change.removed && before <= start && end <= before + length
+      && after + snapshot.cursor - before === head.cursor) {
+      const mapped = findClaudePromptPosition(rewrite.doc, after + anchor - before, serialize)
+      if (mapped === undefined || mapped === rewrite.position) return
+      const oldText = snapshot.doc.textBetween(selection.from, selection.to, '\n')
+      const newText = rewrite.doc.textBetween(Math.min(mapped, rewrite.position), Math.max(mapped, rewrite.position), '\n')
+      if (oldText === newText) return mapped
+      return
+    }
+    if (!change.added) before += length
+    if (!change.removed) after += length
+  }
 }
 
 function samePromptStructure(left: ProseMirrorNode, right: ProseMirrorNode): boolean {

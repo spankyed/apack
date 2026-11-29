@@ -1,3 +1,4 @@
+import { TextSelection } from '@tiptap/pm/state'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import { claudePromptThemeStyle, claudeUiColor } from '#features/threads/fe/chat/native-ui-paint.ts'
 import { Editor, Node } from '@tiptap/core'
@@ -483,6 +484,32 @@ it('preserves select-all replacement when native acknowledges unchanged text and
   expect(serialize(editor.state.doc)).toBe('/model haiku')
   bridge.dispose()
 })
+it.each([false, true])('retains an unchanged selected span through a native list rewrite (backward: %s)', backward => {
+  const original = 'Keep this text', selected = 'this', from = original.indexOf(selected)
+  editor.commands.setContent(original)
+  const send = vi.fn(), bridge = bindClaudePromptEditor(editor, send, vi.fn())
+  const start = from + 1, end = start + selected.length
+  try {
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, backward ? end : start, backward ? start : end)))
+    const request = send.mock.lastCall![0]
+    const prefix = '*   ', text = prefix + original
+    const offset = prefix.length + from
+    bridge.receive({ revision: request.revision, status: 'applied', frame: {
+      text, cursor: prefix.length + request.cursor,
+      decorations: [{ start: offset, end: offset + selected.length, underline: true }],
+    } })
+    expect(serialize(editor.state.doc)).toBe('- ' + original)
+    const range = editor.state.selection
+    expect(range.empty).toBe(false)
+    expect(range.anchor > range.head).toBe(backward)
+    expect(editor.state.doc.textBetween(range.from, range.to)).toBe(selected)
+    expect(editor.view.dom.querySelector('.claude-prompt-decoration')?.textContent).toBe(selected)
+    const adoption = send.mock.lastCall![0]
+    bridge.receive({ revision: adoption.revision, status: 'applied', frame: { text: adoption.text, cursor: adoption.cursor } })
+    expect(editor.state.selection.eq(range)).toBe(true)
+  } finally { bridge.dispose() }
+})
+
 it('honors an actual native cursor change while a range was selected', () => {
   editor.commands.setContent('draft')
   const send = vi.fn(), bridge = bindClaudePromptEditor(editor, send, vi.fn())

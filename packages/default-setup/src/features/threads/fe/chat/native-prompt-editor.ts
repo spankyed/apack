@@ -6,7 +6,7 @@ import { createClaudePromptDecorations, drawClaudePromptDecorations } from './na
 import type { ClaudePromptHostRequest } from '#generated/types.ts'
 import { TextSelection } from '@tiptap/pm/state'
 import type { ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow } from '#generated/types.ts'
-import { captureClaudePromptDocument, findClaudePromptPosition, rewriteClaudePromptDocument, type ClaudePromptDocument, type ClaudePromptRewrite } from './native-prompt-document.ts'
+import { captureClaudePromptDocument, findClaudePromptPosition, retainClaudePromptSelectionAnchor, rewriteClaudePromptDocument, type ClaudePromptDocument, type ClaudePromptRewrite } from './native-prompt-document.ts'
 
 /** A mounted view owns its revisions and listeners; it never owns the editor's lifetime. */
 export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }) {
@@ -315,7 +315,10 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
       try {
         const tr = rewriteTransaction(next)
         // A text/cursor acknowledgment carries no selection-range change.
-        if (next.doc !== snapshot.doc || reply.frame.cursor !== snapshot.cursor) tr.setSelection(TextSelection.create(tr.doc, next.position)).setStoredMarks(next.storedMarks ?? null)
+        if (next.doc !== snapshot.doc || reply.frame.cursor !== snapshot.cursor) {
+          const anchor = retainClaudePromptSelectionAnchor(snapshot, selection, next, serialize)
+          tr.setSelection(TextSelection.create(tr.doc, anchor ?? next.position, next.position)).setStoredMarks(anchor === undefined ? next.storedMarks ?? null : null)
+        }
         // Native app adoption returns only text/cursor. It acknowledges this fill, not a new edit.
         const drawn = reply.frame.decorations ? drawClaudePromptDecorations(tr.doc, reply.frame.decorations, serialize, next.sourcePositions, next.sourceOffsets) : fillPaint?.revision === reply.revision && fillPaint.text === reply.frame.text ? fillPaint.drawn : drawClaudePromptDecorations(tr.doc, [], serialize)
         const currentPaint = decorations.key.getState(editor.state)
