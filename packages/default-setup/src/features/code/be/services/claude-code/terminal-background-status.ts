@@ -14,6 +14,25 @@ export function createClaudeBackgroundStatus(options: {
   let closed = false, nextRegistration = 0, acceptedRegistration = 0
   let expiry: ReturnType<typeof setTimeout> | undefined
   let lease: { token: string; identity: ClaudeBackgroundStatusIdentity; sequence: number; info?: ClaudeBackgroundStatus } | undefined
+  function validate(value: Record<string, unknown>) {
+    const metadata = object(value.metadata), usage = object(value.usage), context = object(usage?.context), cost = object(usage?.cost)
+    if (!metadata || typeof metadata.model !== 'string' || !metadata.model || metadata.model.length > 256 || !count(metadata.turns) || !usage || !amount(usage.startedAt)
+      || usage.context !== undefined && (!context || !count(context.tokens) || !count(context.window) || !amount(context.percent))
+      || usage.cost !== undefined && (!cost || !amount(cost.usd))) throw new Error('Invalid original background status')
+    return { model: metadata.model, turns: metadata.turns, startedAt: usage.startedAt, context, cost }
+  }
+  function publish(current: NonNullable<typeof lease>, { model, turns, startedAt, context, cost }: ReturnType<typeof validate>) {
+    current.info = { jobId: current.identity.jobId, sessionId: current.identity.sessionId, pid: current.identity.pid, observedAt: now(), model, turns, startedAt,
+      ...(context ? { context: { tokens: context.tokens as number, window: context.window as number, percent: context.percent as number } } : {}), ...(cost ? { totalCostUsd: cost.usd as number } : {}) }
+    if (expiry) clearTimeout(expiry)
+    const info = current.info
+    expiry = setTimeout(() => {
+      expiry = undefined
+      if (!closed && lease && lease.info === info) { lease.info = undefined; options.changed() }
+    }, 5000)
+    expiry.unref?.()
+    options.changed()
+  }
   return {
     async register(sessionId: string, pid: number) {
       if (closed || !Number.isSafeInteger(pid) || pid <= 1) throw new Error('Background status owner unavailable')
@@ -29,23 +48,19 @@ export function createClaudeBackgroundStatus(options: {
     async accept(value: Record<string, unknown>) {
       const current = lease
       if (closed || !current || value.sessionId !== current.identity.activeSessionId || value.pid !== current.identity.pid || value.token !== current.token || !count(value.sequence) || value.sequence <= current.sequence) throw new Error('Background status lease expired')
-      const metadata = object(value.metadata), usage = object(value.usage), context = object(usage?.context), cost = object(usage?.cost)
-      if (!metadata || typeof metadata.model !== 'string' || !metadata.model || metadata.model.length > 256 || !count(metadata.turns) || !usage || !amount(usage.startedAt)
-        || usage.context !== undefined && (!context || !count(context.tokens) || !count(context.window) || !amount(context.percent))
-        || usage.cost !== undefined && (!cost || !amount(cost.usd))) throw new Error('Invalid original background status')
+      const observation = validate(value)
       const identity = await options.identify(current.identity.activeSessionId, current.identity.pid)
       if (closed || lease !== current || value.sequence <= current.sequence || JSON.stringify(identity) !== JSON.stringify(current.identity)) throw new Error('Background status worker replaced')
       current.sequence = value.sequence
-      current.info = { jobId: identity.jobId, sessionId: identity.sessionId, pid: identity.pid, observedAt: now(), model: metadata.model, turns: metadata.turns, startedAt: usage.startedAt,
-        ...(context ? { context: { tokens: context.tokens as number, window: context.window as number, percent: context.percent as number } } : {}), ...(cost ? { totalCostUsd: cost.usd as number } : {}) }
-      if (expiry) clearTimeout(expiry)
-      const info = current.info
-      expiry = setTimeout(() => {
-        expiry = undefined
-        if (!closed && lease && lease.info === info) { lease.info = undefined; options.changed() }
-      }, 5000)
-      expiry.unref?.()
-      options.changed()
+      publish(current, observation)
+    },
+    // The caller has already revalidated the authenticated worker that answered the native snapshot.
+    observe(value: Record<string, unknown>, registration: number, sequence: number) {
+      const current = lease
+      if (closed || !current || acceptedRegistration !== registration || current.sequence !== sequence
+        || value.sessionId !== current.identity.activeSessionId) return false
+      publish(current, validate(value))
+      return true
     },
     get identity() { return closed || !lease ? undefined : { ...lease.identity } },
     get registration() { return acceptedRegistration },

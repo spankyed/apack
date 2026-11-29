@@ -1339,6 +1339,22 @@ async function control(request,abort){
   const globals=await import('/$bunfs/root/chunk-hdxpvbx1.js');
   return nativeTurnControl(n,request,abort.signal,String(globals.q()));
  }
+ if(request.subtype==='apack_background_status_snapshot'){
+  const config=JSON.parse(readFileSync(configUrl,'utf8'));
+  if(typeof config.jobSessionId!=='string')throw Error('Native background worker is not owned');
+  const binding=originalContext??n.runtime.ey(),sessionId=String(n.questionOptions.q());
+  if(binding?.surface!=='terminal'||sessionId!==config.sessionId)throw Error('Native background worker changed');
+  const settings=await import('/$bunfs/root/chunk-1pjd7qsk.js'),restrictions=await import('/$bunfs/root/chunk-kmv3514c.js');
+  await prepareNativeHelperPolicy();
+  const helper=nativeHelperPolicySnapshot(settings.ut(),settings.me('policySettings')??{});
+  if(!restrictions.xr('plugins')&&!helper.policy.allowManagedHooksOnly&&!helper.policy.disableAllHooks&&!helper.hooksDisabled)return null;
+  const context=binding.toolContext(abort),usage=await n.runtime.Hco({},'apack native background owner');
+  if(sessionId!==String(n.questionOptions.q()))throw Error('Native background worker changed');
+  abort.signal.throwIfAborted();
+  const turns=binding.messages().filter(row=>row.type==='user'&&row.isMeta!==true&&row.isVirtual!==true&&!(Array.isArray(row.message?.content)&&row.message.content.some(block=>block.type==='tool_result'))).length;
+  const agents=Object.values(context.taskRegistry.all()).flatMap(task=>{const agent=n.runtime.flt(task);return agent?[{id:agent.id,type:agent.type,status:task.status}]:[]}).slice(0,256);
+  return {sessionId,metadata:{model:binding.model(),turns},usage,statusCommand:helper.statusCommand,helpers:{agents,command:helper.subagentCommand,policyKey:JSON.stringify([helper.policy.allowManagedHooksOnly,helper.policy.disableAllHooks,helper.hooksDisabled])}};
+ }
  if(request.subtype==='apack_owner_snapshot'){
   const binding=originalContext??n.runtime.ey();
   if(binding?.surface!=='terminal'||typeof binding.toolContext!=='function')throw Error('Native owner is not bound');

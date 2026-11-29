@@ -50,7 +50,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
   let parentSessionId = options.parentSessionId
   let authority = options.authority(parentSessionId), closed = false, released = false, checking = false, releaseTimer: ReturnType<typeof setTimeout> | undefined
   let monitor: ReturnType<typeof setInterval> | undefined, closing: Promise<void> | undefined
-  let statusUpdates = 0
+  let statusUpdates = 0, lastPluginReport = -Infinity
+  let nativeStatusTimer: ReturnType<typeof setInterval> | undefined
   const changed = (force = false): void => {
     const identity = JSON.stringify(status.identity)
     if (recovery && recovery.identity !== identity) recovery = undefined
@@ -177,6 +178,47 @@ export async function createClaudeBackgroundStatusObserver(options: {
     }
     if (held.main.restoreCached(observed.cachedMainStatus, cost)) changed(true)
   }
+  async function configureHelperScope(held: NonNullable<typeof childUi>, identity: Record<string, unknown>,
+    snapshot: Record<string, unknown>, current: () => boolean): Promise<boolean | null> {
+    if ((snapshot.command !== null && (typeof snapshot.command !== 'string' || snapshot.command.length > 32768))
+      || typeof snapshot.policyKey !== 'string' || !/^\[(true|false),(true|false),(true|false)\]$/.test(snapshot.policyKey)
+      || !Array.isArray(snapshot.agents) || snapshot.agents.length > 256) return null
+    const key = JSON.stringify([identity.sessionId, identity.pid, snapshot.command, snapshot.policyKey])
+    if (held.helperKey !== undefined && held.helperKey !== key) {
+      const raw = await readFile(held.helperConfigPath, 'utf8')
+      // Revalidate before persisting a generation; a newer status may have won during I/O.
+      if (!current()) return false
+      const config = JSON.parse(raw)
+      const generation = randomBytes(32).toString('hex')
+      const temporary = held.helperConfigPath + '.' + randomBytes(8).toString('hex')
+      writeFileSync(temporary, JSON.stringify({...config, generations: {...config.generations, subagent: generation}}), {mode: 0o600, flag: 'wx'})
+      renameSync(temporary, held.helperConfigPath)
+      held.helperGeneration = generation
+    }
+    if (!current()) return false
+    held.helperKey = key
+    return held.helper.configure({sessionId: identity.sessionId as string, pid: identity.pid as number, generation: held.helperGeneration,
+      command: snapshot.command as string | null, policyKey: snapshot.policyKey, agents: snapshot.agents})
+  }
+  async function observeReleasedNativeStatus() {
+    const held = childUi, registration = status.registration, sequence = status.sequence
+    if (!held || !released || statusUpdates || Date.now() - lastPluginReport < 2000) return
+    const current = () => !closed && released && childUi === held && registration === status.registration && sequence === status.sequence
+    statusUpdates++
+    try {
+      const observed = await held.transport.request({subtype: 'apack_background_status_snapshot'}) as Record<string, unknown> | null
+      if (!observed || !current() || observed.sessionId !== held.owner.identity.activeSessionId) return
+      const helpers = observed.helpers
+      if (!helpers || typeof helpers !== 'object' || Array.isArray(helpers)) return
+      if (observed.statusCommand !== null && (typeof observed.statusCommand !== 'string' || observed.statusCommand.length > 32768)) return
+      if (!await configureHelperScope(held, {...observed, pid: held.owner.identity.pid}, helpers as Record<string, unknown>, current) || !current()) return
+      held.main.configure(observed.statusCommand, (helpers as {policyKey: string}).policyKey)
+      // Once the plugin is suppressed it cannot authorize its old shell-prefix formatter.
+      formatterRegistration = -1
+      if (status.observe(observed, registration, sequence)) await restoreMain(held, registration, sequence)
+    } catch { /* The existing freshness deadline still withdraws unavailable status. */ }
+    finally { statusUpdates--; changed() }
+  }
   const server = createServer(async (request, response) => {
     const reply = (code: number, value: unknown) => { if (!response.destroyed && !response.writableEnded) { response.writeHead(code, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)) } }
     try {
@@ -233,31 +275,16 @@ export async function createClaudeBackgroundStatusObserver(options: {
         statusUpdates++
         try {
           await status.accept(value)
+          lastPluginReport = Date.now()
           const registration = status.registration, sequence = status.sequence
           if (childUiPrepared && value.helpers !== undefined) {
             await desktopTransport()
             const held = await childUiCurrent(), helpers = value.helpers
             if (!held || !helpers || typeof helpers !== 'object' || Array.isArray(helpers)) return reply(409, {})
             const snapshot = helpers as Record<string, unknown>
-            if ((snapshot.command !== null && (typeof snapshot.command !== 'string' || snapshot.command.length > 32768))
-              || typeof snapshot.policyKey !== 'string' || !/^\[(true|false),(true|false),(true|false)\]$/.test(snapshot.policyKey)
-              || !Array.isArray(snapshot.agents) || snapshot.agents.length > 256) return reply(400, {})
-            const key = JSON.stringify([value.sessionId, value.pid, snapshot.command, snapshot.policyKey])
-            if (held.helperKey !== undefined && held.helperKey !== key) {
-              const raw = await readFile(held.helperConfigPath, 'utf8')
-              // Revalidate before persisting a generation; a newer status may have won during I/O.
-              if (closed || childUi !== held || registration !== status.registration || sequence !== status.sequence) return reply(409, {})
-              const config = JSON.parse(raw)
-              const generation = randomBytes(32).toString('hex')
-              const temporary = held.helperConfigPath + '.' + randomBytes(8).toString('hex')
-              writeFileSync(temporary, JSON.stringify({...config, generations: {...config.generations, subagent: generation}}), {mode: 0o600, flag: 'wx'})
-              renameSync(temporary, held.helperConfigPath)
-              held.helperGeneration = generation
-            }
-            if (closed || childUi !== held || registration !== status.registration || sequence !== status.sequence) return reply(409, {})
-            held.helperKey = key
-            if (!held.helper.configure({sessionId: value.sessionId as string, pid: value.pid as number, generation: held.helperGeneration,
-              command: snapshot.command as string | null, policyKey: snapshot.policyKey, agents: snapshot.agents})) return reply(400, {})
+            const current = () => !closed && childUi === held && registration === status.registration && sequence === status.sequence
+            const configured = await configureHelperScope(held, value, snapshot, current)
+            if (!configured) return reply(configured === null ? 400 : 409, {})
             const main = value.formatter as {command?: unknown} | undefined
             const mainCommand = main?.command ?? null
             if (mainCommand !== null && (typeof mainCommand !== 'string' || mainCommand.length > 32768)) return reply(400, {})
@@ -292,6 +319,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
   })
   const close = () => closing ??= (async () => {
     closed = true; if (releaseTimer) clearTimeout(releaseTimer); if (monitor) clearInterval(monitor)
+    if (nativeStatusTimer) clearInterval(nativeStatusTimer)
     recovery = undefined; retireChildUi(); status.close(); formatter?.reset(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
     await authority.close(); await checkpoint?.retire(); await rm(directory, { recursive: true, force: true }); changed(); listeners.clear()
   })()
@@ -353,6 +381,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       parentChanged = changed; released = false
       if (releaseTimer) clearTimeout(releaseTimer); releaseTimer = undefined
       if (monitor) clearInterval(monitor); monitor = undefined
+      if (nativeStatusTimer) clearInterval(nativeStatusTimer); nativeStatusTimer = undefined
     },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     async releaseParent() {
@@ -362,6 +391,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       // Keep startup files through the existing registration grace; admission still
       // requires that continuation and the original worker identity.
       monitor = setInterval(() => { void checkReleasedChild() }, 5000); monitor.unref()
+      if (childUiPrepared) { nativeStatusTimer = setInterval(() => { void observeReleasedNativeStatus() }, 2000); nativeStatusTimer.unref() }
       if (!status.identity) { releaseTimer = setTimeout(() => { if (!status.identity) void close() }, 30000); releaseTimer.unref() }
     },
     close,

@@ -193,9 +193,10 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
  let policyReady=false
  let cachedMainStatus: string | undefined
  let mainStatusObservation: unknown
+ let directBackgroundSnapshot: Record<string, unknown> | null = null
  const helperPolicy={allowManagedHooksOnly:false,disableAllHooks:false}
  const helperPolicyFields=new Function('effective','policy',claudeTerminalHelperPolicyRuntime+'\nreturn nativeHelperPolicySnapshot(effective,policy)')
- const native=createServer(async(req,res)=>{let text='';for await(const chunk of req)text+=chunk;const value=JSON.parse(text);if(value.request?.subtype==='apack_owner_snapshot'&&!policyReady){res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,error:'Native policy binding not ready'}));return}res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,result:value.request?.subtype==='apack_owner_snapshot'?{sessionId:value.sessionId,cachedMainStatus,mainStatusObservation,...helperPolicyFields({statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}},{...helperPolicy,statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}})}:{attached:true}}))})
+ const native=createServer(async(req,res)=>{let text='';for await(const chunk of req)text+=chunk;const value=JSON.parse(text);if(value.request?.subtype==='apack_owner_snapshot'&&!policyReady){res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,error:'Native policy binding not ready'}));return}res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,result:value.request?.subtype==='apack_background_status_snapshot'?directBackgroundSnapshot:value.request?.subtype==='apack_owner_snapshot'?{sessionId:value.sessionId,cachedMainStatus,mainStatusObservation,...helperPolicyFields({statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}},{...helperPolicy,statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}})}:{attached:true}}))})
  await new Promise<void>(resolve=>native.listen(socketPath,resolve))
  try {
   expect(JSON.parse(await readFile(join(observer.directory,'child-ui-launch.json'),'utf8')).configDir).toBe(join(profile,'claude-code-profile','config'))
@@ -271,6 +272,20 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect((await post('/native-status',{...startupMain,generation:restrictedMainGeneration,startedAt:'15',stdout:cachedMainStatus},token)).code).toBe(409)
   expect((await post('/background-status',helperSnapshot(6))).code).toBe(200)
   expect(observer.value?.statusLine).toBe(cachedMainStatus)
+  if (!missedCurrentHelper) {
+   helperPolicy.allowManagedHooksOnly=true
+   directBackgroundSnapshot={sessionId:child,metadata:{model:'sonnet',turns:3},usage:{startedAt:1,cost:{usd:0.00055}},
+    statusCommand:'main-caption',helpers:{command:'caption-helper',policyKey:'[true,false,false]',
+     agents:[{id:'reviewer',type:'general-purpose',status:'running'}]}}
+   await observer.releaseParent()
+   await vi.waitFor(()=>expect(observer.value?.totalCostUsd).toBe(0.00055),{timeout:4800})
+   const generation=JSON.parse(await readFile(join(worker,'observer.json'),'utf8')).generations.subagent
+   expect((await post('/native-status',{...helperOutput,generation,policyKey:'[true,false,false]',startedAt:'20'},token)).code).toBe(200)
+   expect(observer.value?.agents).toMatchObject([{id:'reviewer',statusText:'Release review caption'}])
+   expect(observer.desktopOwner?.transport).toBe(transport)
+   helperPolicy.allowManagedHooksOnly=false
+   directBackgroundSnapshot=null
+  }
   let draft='Owned child draft あ🙂'
   transport!.promptHosts.register('child-view',{read:async()=>({text:draft,cursor:draft.length}),fill:async input=>{draft=input.text;return true}})
   await expect(transport!.request({subtype:'ui_attach',client_id:'child-view',surface:'desktop'})).resolves.toEqual({attached:true})
