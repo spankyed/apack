@@ -86,7 +86,8 @@ for (const decision of ['allow', 'escape']) {
           && terminal.includes('Networkrequestoutsideofsandbox') && terminal.includes('Doyouwanttoallowthisconnection?')) {
           proof.terminalChoiceSeen = true
           proof.requestsBeforeDecision = peerRequests.length
-          sendLater(transport, decision === 'allow' ? '1' : '\x1b')
+          // The pinned UI can keep input guarded for up to 600 ms as the dialog takes focus.
+          sendLater(transport, decision === 'allow' ? '\r' : '\x1b', 800)
         } else if (exitKeys === 0 && terminal.includes('Fixturecompleted.')) {
           exitKeys++
           sendLater(transport, '\x04')
