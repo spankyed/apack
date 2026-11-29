@@ -237,6 +237,18 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   const reopened = 'native-tool-raster-after-view-gap.png'
   await capture(reopened, 1100, 900)
   captures.push(reopened)
+  for (const [paint, label, text] of [[noticeRaster, 'notice', 'NOTICE-B'], [durationRaster, 'duration', 'DURATN-B']] as const) {
+    await expect(async () => {
+      await paint.scrollIntoViewIfNeeded({ timeout: 1500 })
+      await expect(paint).toHaveText(text, { timeout: 1000 })
+      await expect(paint).toBeInViewport({ ratio: 1, timeout: 1000 })
+      await expect(draft).toHaveText(retained, { timeout: 1000 })
+      await expect(send).toBeInViewport({ timeout: 1000 })
+    }).toPass({ timeout: 8000 })
+    const file = 'native-tool-raster-restored-' + label + '.png'
+    await capture(file, 1100, 900)
+    captures.push(file)
+  }
 
   await command('hide-request')
   await expect(raster).toHaveText(['AFTERGAP'])
