@@ -97,7 +97,7 @@ it('keeps the text from a mixed paste and identifies the omitted image', async (
 })
 
 it.each([
-  { html: '<p><strong>Pasted</strong></p><img src="https://example.invalid/copied.png">', text: 'Pasted Agent draft', markdown: '**Pasted** Agent draft' },
+  { html: '<p><strong>Pasted</strong></p><p><img src="https://example.invalid/copied.png"></p>', text: 'Pasted Agent draft', markdown: '**Pasted** Agent draft' },
   { html: '<p><img src="https://example.invalid/copied.png"></p>', text: 'Unsent Agent draft', markdown: undefined },
 ])('keeps editable text and refuses the image in an HTML clipboard paste without plain text', async ({ html, text, markdown }) => {
   const sent = vi.fn(async () => {})
@@ -115,8 +115,10 @@ it.each([
   await nextTick()
   expect(editor.state.doc.textContent).toBe(text)
   expect(editor.view.dom.querySelector('img')).toBeNull()
-  if (markdown) expect(f.draft).toHaveBeenLastCalledWith(markdown)
-  else {
+  if (markdown) {
+    expect(f.draft).toHaveBeenLastCalledWith(markdown)
+    expect(editor.state.selection.toJSON()).toEqual({ type: 'text', anchor: 7, head: 7 })
+  } else {
     expect(f.draft).not.toHaveBeenCalled()
     expect(editor.state.selection.toJSON()).toEqual(selection)
   }

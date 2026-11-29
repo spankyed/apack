@@ -85,7 +85,11 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
         if (!mixedAgentPaste) return html
         const template = editor.view.dom.ownerDocument.createElement('template')
         template.innerHTML = html
-        for (const image of template.content.querySelectorAll('img')) image.remove()
+        for (const image of template.content.querySelectorAll('img')) {
+          const paragraph = image.parentElement
+          image.remove()
+          if (paragraph?.tagName === 'P' && !paragraph.childElementCount && !paragraph.textContent?.trim()) paragraph.remove()
+        }
         return template.innerHTML
       },
       handlePaste(_view, event, slice) {
