@@ -104,7 +104,7 @@ watch(() => authentication.value?.attemptId === browserAttempt.value ? browserAt
     if (!attemptId) return
     async function checkBrowserReturn() {
       const attempt = authentication.value
-      if (pending.value || checkingBrowser || attempt?.attemptId !== attemptId) return
+      if (!attempt || attempt.attemptId !== attemptId || pending.value || checkingBrowser) return
       checkingBrowser = true
       const revision = operationRevision
       try {
