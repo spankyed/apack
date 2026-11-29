@@ -8,7 +8,11 @@
   <section v-else-if="state?.status === 'command_output' && state.output && !dismissed" aria-label="Native command output" class="mx-4 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/10 bg-white/[0.025]">
     <header class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
       <span class="text-xs text-neutral-400">/{{ state.output.commandName }}</span>
-      <div class="flex gap-2"><button type="button" class="rounded-lg px-2 py-1 text-xs text-neutral-400 hover:bg-white/5 hover:text-neutral-200" @click="emit('expand', !expanded)">{{ expanded ? 'Show composer' : 'Expand output' }}</button><button type="button" class="rounded-lg px-2 py-1 text-xs text-neutral-400 hover:bg-white/5 hover:text-neutral-200" @click="emit('dismiss')">Back to messages</button></div>
+      <div class="flex flex-wrap gap-2">
+        <button v-if="hasNativeVoice" type="button" class="rounded-lg bg-blue-600 px-2 py-1 text-xs text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-blue-300 disabled:opacity-40" :disabled="inputBlocked" @click="emit('open-native-voice')">Open Claude voice</button>
+        <button type="button" class="rounded-lg px-2 py-1 text-xs text-neutral-400 hover:bg-white/5 hover:text-neutral-200" @click="emit('expand', !expanded)">{{ expanded ? 'Show composer' : 'Expand output' }}</button>
+        <button type="button" class="rounded-lg px-2 py-1 text-xs text-neutral-400 hover:bg-white/5 hover:text-neutral-200" @click="emit('dismiss')">Back to messages</button>
+      </div>
     </header>
     <div role="region" aria-label="Command result" tabindex="0" class="min-h-0 flex-1 overflow-auto overscroll-contain p-3">
       <NativeTranscriptMessage v-if="frame" :frame="frame" @press="(id, href) => emit('press', id, href)" @field="emit('field', $event)">
@@ -36,7 +40,7 @@ import NativeHelpPanel from './NativeHelpPanel.vue'
 import NativeIdePanel from './NativeIdePanel.vue'
 import NativePermissionsPanel from './NativePermissionsPanel.vue'
 const props = defineProps<{ state?: ClaudeUiMountState['agentInput']; frame?: ClaudeUiTranscriptFrame; ownerId: string; mcpInputRequired?: boolean; inputBlocked?: boolean; terminalSession?: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSession; dismissed: boolean; expanded: boolean }>()
-const emit = defineEmits<{ background: [request: { panelId: string; revision: string; decision: 'confirm' | 'cancel' }]; settings: [request: import('#features/code/common/native-settings.ts').ClaudeSettingsRequest]; press: [id: string, href?: string]; field: [event: ClaudeUiFieldEvent]; panel: [text?: string]; resize: [size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize]; decide: [decision: 'confirm' | 'cancel']; dismiss: []; expand: [value: boolean] }>()
+const emit = defineEmits<{ background: [request: { panelId: string; revision: string; decision: 'confirm' | 'cancel' }]; settings: [request: import('#features/code/common/native-settings.ts').ClaudeSettingsRequest]; press: [id: string, href?: string]; field: [event: ClaudeUiFieldEvent]; panel: [text?: string]; resize: [size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize]; decide: [decision: 'confirm' | 'cancel']; dismiss: []; expand: [value: boolean]; 'open-native-voice': [] }>()
 function settingsOperation(action: import('#features/code/common/native-settings.ts').ClaudeSettingsOperation) { emit('settings', { requestId: crypto.randomUUID(), action }) }
 const FeedbackIssueText = () => {
   const issue = feedbackIssue.value
@@ -56,6 +60,13 @@ const FeedbackIssueText = () => {
     issue.after,
   ]
 }
+const hasNativeVoice = computed(() => {
+  const output = props.state?.output
+  // The pinned native command reports refusal as ordinary text too. Only its
+  // successful enable result offers the terminal shortcut, with no recording on click.
+  return output?.commandName === 'voice' && !output.isErrored
+    && /^Voice mode enabled \((?:hold|tap)\)\./u.test(output.text)
+})
 const terminalPanel = ref<string>()
 const cancel = ref<HTMLButtonElement>()
 const feedbackIssueUrl = 'https://github.com/anthropics/claude-code/issues'
