@@ -827,6 +827,7 @@ type NativeEntry = {
   size?: ClaudeNativeTerminalSize
   sent?: string
   inputBlocked?: boolean
+  nativeClipboardImages?: boolean
   timer?: ReturnType<typeof setTimeout>
 }
 type NativeImageObserver = { connection: NativeImageConnection; reconnect(): void }
@@ -1039,12 +1040,13 @@ function ownedNativeInput(
 function createNativeDrawing(created: NativeEntry): TerminalView {
   const drawing = {}
   created.drawing = drawing
+  const source = ownedNativeInput(
+    created.connection.views.open(created.session.id),
+    created,
+    drawing
+  )
   const view = new TerminalView(
-    ownedNativeInput(
-      created.connection.views.open(created.session.id),
-      created,
-      drawing
-    ),
+    source,
     {
       font: { family: 'Menlo, Monaco, monospace', size: 13 },
       theme: nativeTheme,
@@ -1086,6 +1088,27 @@ function createNativeDrawing(created: NativeEntry): TerminalView {
     }
   )
   view.element.dataset.nativeTerminal = ''
+  view.element.addEventListener('paste', (event) => {
+    const clipboard = event.clipboardData
+    if (
+      !created.nativeClipboardImages ||
+      !event.isTrusted ||
+      event.defaultPrevented ||
+      !clipboard ||
+      clipboard.getData('text/plain') ||
+      !Array.from(clipboard.items).some(item => item.kind === 'file' && item.type.startsWith('image/'))
+    ) return
+
+    // Claude reads the system clipboard on Ctrl+V. Use the same guarded terminal input as the
+    // physical shortcut. Text and mixed clipboard entries keep the terminal's normal paste path.
+    event.preventDefault()
+    const key = {
+      code: 'KeyV', modifiers: Modifier.control, text: '',
+      unshifted: 'v'.charCodeAt(0), composed: false,
+    }
+    source.key({ ...key, action: 'press' })
+    source.key({ ...key, action: 'release' })
+  }, { capture: true })
   return view
 }
 /** A retained broker drawing, not an ANSI emulator. Mounting never replays bytes into a process. */
@@ -1094,7 +1117,8 @@ export function mountNativeTerminal(
   session: ClaudeNativeTerminalSession,
   container: HTMLElement,
   resize: (size: ClaudeNativeTerminalSize) => void,
-  inputBlocked = false
+  inputBlocked = false,
+  options: { nativeClipboardImages?: boolean } = {}
 ) {
   let entry = nativeEntries.get(ownerId)
   if (
@@ -1129,6 +1153,7 @@ export function mountNativeTerminal(
     lease = {}
   target.lease = lease
   target.inputBlocked = inputBlocked
+  target.nativeClipboardImages = options.nativeClipboardImages
   target.resize = resize
   target.container = container
   // The view measures its parent client box. Keep caller padding/borders outside

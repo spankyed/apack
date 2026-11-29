@@ -31,7 +31,9 @@ watch(displayedTerminal, async state => {
   if (!viewport.value || displayedTerminal.value?.id !== state.id) return
   if (attached !== state.id) {
     detach();attached=state.id
-    terminal=mountNativeTerminal(state.id,state.terminalSession,viewport.value,size=>{if(props.attachment.state?.id===state.id)emit('resize',state.id,size)},state.inputBlocked===true)
+    terminal = mountNativeTerminal(state.id, state.terminalSession, viewport.value, size => {
+      if (props.attachment.state?.id === state.id) emit('resize', state.id, size)
+    }, state.inputBlocked === true, {nativeClipboardImages: !!props.attachment.teammate})
     if (props.expanded) terminal.focus()
   }
   terminal?.setInputBlocked(state.inputBlocked===true)
