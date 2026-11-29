@@ -52,7 +52,7 @@ const cells = text => {
   }
   return bytes.toString('base64')
 }
-const paints = { ToolUse: cells('RASTER-A'), ToolResult: cells('RASTER-B'), 'paint-pair': cells('PAINT-OK'), 'paint-result': cells('REVIEWED') }
+const paints = { ToolUse: cells('RASTER-A'), ToolResult: cells('RASTER-B'), 'paint-pair': cells('PAINT-OK'), 'paint-gap': cells('AFTERGAP'), 'paint-result': cells('REVIEWED') }
 await writeFile(join(plugin, 'hooks/register.ts'), `
 export function register(on) {
  const paints = ${JSON.stringify(paints)};
@@ -73,7 +73,7 @@ export function register(on) {
  on('ui.message', async ($, event, next) => {
    if (!event.data?.rasterPairReady||event.requestId!==target) return next(event);
    const phase = (await $.fs.read('raster-command.txt').catch(()=> '')).trim();
-   if (done.has(phase)||!['paint-pair','hide-request','paint-result'].includes(phase)) return next(event);
+   if (done.has(phase)||!['paint-pair','paint-gap','hide-request','paint-result'].includes(phase)) return next(event);
    done.add(phase);
    if (phase==='hide-request') {
      hideRequest = true;

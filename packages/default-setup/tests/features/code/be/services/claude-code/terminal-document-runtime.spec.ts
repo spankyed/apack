@@ -71,6 +71,11 @@ it('uses original Raster decoding and palette rendering without forwarding sourc
  expect(decode).toHaveBeenCalledWith('original packed cells',1,1);expect(paint).toHaveBeenCalledWith(words,{columns:1,rows:1},palette)
  expect(result).toEqual({type:'NativeRaster',props:{columns:1,rows:1,ansi:'\x1b[38;2;255;136;0m█'},part:{plugin:'native-plugin'}})
  expect(tree.props.cells).toBe('original packed cells')
+ const mountedPaint = '\x1b[31mAnother admitted paint'
+ const rasterPaints = new WeakMap([[tree, mountedPaint]])
+ expect(await f.draw(f.n,tree,{rasterPaints})).toEqual({type:'NativeRaster',props:{columns:1,rows:1,ansi:mountedPaint},part:{plugin:'native-plugin'}})
+ expect(paint).toHaveBeenCalledOnce()
+ expect(await f.draw(f.n,{...tree},{rasterPaints})).toEqual(result)
  decode.mockReturnValue({problem:'invalid cell'} as any);await expect(f.draw(f.n,tree)).rejects.toThrow('invalid cell')
 })
 it('bounds native Raster output explicitly and refuses retired Raster eligibility',async()=>{

@@ -1994,7 +1994,7 @@ async function control(request,abort){
    const raster=nativeRasterMirrors.draw(n,rasterScope,toolRaster.tree);
    combinedTree={...raster,children:[desktopTree,...raster.children]};
   }
-  const documentTree=await nativeDocumentTree(n,combinedTree,{signal:abort.signal,columns:value.viewport?.columns});
+  const documentTree=await nativeDocumentTree(n,combinedTree,{signal:abort.signal,columns:value.viewport?.columns,rasterPaints:toolRaster?.paints});
   if(!clients.has(clientId)||!clientViewCurrent(n,clientId)||instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native document lifetime expired while formatting');
   if(composerFacts&&nativeComposerFacts(n,clientId,value.component,value.instance_id)?.fingerprint!==composerFacts.fingerprint)throw Error('Native composer source changed while formatting document');
   if(commandFacts&&commandOutputFacts(n,value.instance_id)?.fingerprint!==commandFacts.fingerprint)throw Error('Native command changed while formatting document');

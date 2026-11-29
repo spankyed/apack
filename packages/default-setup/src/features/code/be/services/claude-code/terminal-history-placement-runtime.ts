@@ -14,6 +14,16 @@ const terminalToolRasterHashes=new Set([
  'ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441'
 ]);
 function isToolRasterPlacement(component){return component==='ToolUse'||component==='ToolResult';}
+// The original Raster renderer's ref points to the host node updated by native paint.
+function nativeMountedToolRasterPaint(fiber,columns,rows){
+ let hook=fiber.memoizedState,remaining=16;
+ while(hook&&remaining--){
+  const node=hook.memoizedState?.current,attributes=node?.attributes;
+  if(node?.nodeName==='ink-raw-ansi'&&node.isHidden!==true&&attributes?.rawWidth===columns&&attributes?.rawHeight===rows)
+   return typeof attributes.rawText==='string'?attributes.rawText:undefined;
+  hook=hook.next;
+ }
+}
 function nativeToolRasterSources(n){
  const registry=n.nativeHost.Le().mountedRasters,sources=new Map();
  if(!registry.size)return sources;
@@ -38,17 +48,20 @@ function nativeToolRasterSources(n){
   const group=registry.get(n.engine.htn(placement.requestId,key,plugin));
   if(![...group?.rasters??[]].some(mount=>mount.plugin===plugin&&mount.requestId===placement.requestId&&mount.key===key&&mount.columns===columns&&mount.rows===rows))continue;
   const site=JSON.stringify([placement.component,placement.requestId]);if(rejected.has(site))continue;
-  const source=sources.get(site)??{nodes:[],keys:new Set(),bytes:0};
+  const source=sources.get(site)??{nodes:[],keys:new Set(),paints:new WeakMap(),bytes:0};
   const identity=JSON.stringify([plugin,key]);
   source.bytes+=cells.length;
   if(source.keys.has(identity)||source.nodes.length>=32||source.bytes>65536){sources.delete(site);rejected.add(site);continue;}
   source.keys.add(identity);
-  source.nodes.push({type:'Raster',props:{key,columns,rows,cells},raster:{plugin}});
+  const node={type:'Raster',props:{key,columns,rows,cells},raster:{plugin}};
+  const paint=nativeMountedToolRasterPaint(fiber,columns,rows);
+  if(paint!==undefined)source.paints.set(node,paint);
+  source.nodes.push(node);
   sources.set(site,source);
  }
  for(const [site,source] of sources){
   const tree={type:'Box',props:{flexDirection:'column'},children:source.nodes};
-  sources.set(site,{tree,fingerprint:createHash('sha256').update(JSON.stringify(tree)).digest('hex')});
+  sources.set(site,{tree,paints:source.paints,fingerprint:createHash('sha256').update(JSON.stringify(tree)).digest('hex')});
  }
  return sources;
 }

@@ -12,6 +12,8 @@ function fixture() {
   const parents = ['ToolUse', 'ToolResult'].map(component => ({ memoizedProps: { value: { component, requestId } } }))
   const raster = (index: number, cells: string, type = $o) => ({
     type, memoizedProps: { plugin, elementKey: key, columns: 8, rows: 1, cells }, return: parents[index], sibling: undefined as unknown,
+    memoizedState: { memoizedState: { current: { nodeName: 'ink-raw-ansi', isHidden: false,
+      attributes: { rawText: cells, rawWidth: 8, rawHeight: 1 } } } },
   })
   const request = raster(0, 'request cells')
   const result = raster(1, 'result cells')
@@ -59,6 +61,20 @@ it('finds separate original request and result pixels and invalidates the exact 
   }))
   f.revoke()
   expect(f.runtime.nativeToolRasterSources(f.native).size).toBe(0)
+})
+
+it('reads the current committed paint without rotating placement ownership', () => {
+  const f = fixture()
+  const site = JSON.stringify(['ToolUse', 'read-1'])
+  const initial = f.runtime.nativeToolRasterSources(f.native).get(site)
+  f.request.memoizedState.memoizedState.current.attributes.rawText = 'witnessed by the original terminal'
+  const updated = f.runtime.nativeToolRasterSources(f.native).get(site)
+  expect(updated.fingerprint).toEqual(initial.fingerprint)
+  expect(updated.paints.get(updated.tree.children[0])).toBe('witnessed by the original terminal')
+  expect(updated.paints.get(initial.tree.children[0])).toBeUndefined()
+  f.request.memoizedState.memoizedState.current.isHidden = true
+  const hidden = f.runtime.nativeToolRasterSources(f.native).get(site)
+  expect(hidden.paints.get(hidden.tree.children[0])).toBeUndefined()
 })
 
 it('refuses unrecognized renderer code, duplicate keys within one row, and absent mounts', () => {

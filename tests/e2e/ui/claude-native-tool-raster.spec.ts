@@ -49,6 +49,7 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     const view = Object.values(state.nativeTerminalViews).find((entry: any) => entry.threadId === thread?.id) as any
     return { threadId: thread?.id, session: thread?.context?.claudeCode?.sessionId, turns: thread?.context?.claudeCode?.turns,
       pid: view?.state?.nativePid, nativeStatus: view?.state?.status,
+      mounts: Object.entries(state.nativeUiViews).map(([id, item]) => ({ id, threadId: (item as any).threadId })),
       issue: view?.problem, blockedInput: view?.state?.inputBlocked, terminal: view?.output?.map((chunk: any) => chunk.text).join('').slice(-16000) }
   })
   const receipt = async () => {
@@ -190,8 +191,39 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     }
   }
 
+  const beforeGap = (await context()).mounts.filter(mount => mount.threadId === threadId).map(mount => mount.id)
+  expect(beforeGap.length).toBeGreaterThan(0)
+  await appPage.getByText('Getting Started', { exact: true }).first().click()
+  await expect.poll(async () => (await context()).threadId).not.toBe(threadId)
+  await expect(raster).toHaveCount(0)
+  await expect.poll(async () => (await context()).mounts.some(mount => beforeGap.includes(mount.id))).toBe(false)
+  const closedMounts = (await context()).mounts.map(mount => mount.id)
+  await command('paint-gap')
+  await expect.poll(async () => (await receipt()).at(-1)).toEqual({
+    phase: 'paint-gap', requestId: 'native_broker_approval_1', result: {},
+  })
+  await appPage.evaluate(id => (window as any).applicationState.system.get('default-setup/threads').send({ type: 'OPEN_THREAD_CHAT', threadId: id }), threadId)
+  await expect.poll(async () => (await context()).threadId).toBe(threadId)
+  await expect(disclosure).toBeVisible()
+  if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
+  await expect(raster).toHaveText(['AFTERGAP','AFTERGAP'])
+  await expect(draft).toHaveText(retained)
+  const returned = await context()
+  expect(returned).toMatchObject({ pid, session, turns: 2 })
+  const afterGap = returned.mounts.filter(mount => mount.threadId === threadId).map(mount => mount.id)
+  expect(afterGap.length).toBeGreaterThan(0)
+  expect(afterGap.some(mount => beforeGap.includes(mount))).toBe(false)
+  const viewGap = { retired: beforeGap, whileAway: closedMounts, opened: afterGap, pid, session, paints: await raster.allTextContents() }
+  await appPage.setViewportSize({ width: 1100, height: 900 })
+  await raster.last().scrollIntoViewIfNeeded()
+  await expect(raster.first()).toBeInViewport()
+  await expect(raster.last()).toBeInViewport()
+  const reopened = 'native-tool-raster-after-view-gap.png'
+  await capture(reopened, 1100, 900)
+  captures.push(reopened)
+
   await command('hide-request')
-  await expect(raster).toHaveText(['PAINT-OK'])
+  await expect(raster).toHaveText(['AFTERGAP'])
   await command('paint-result')
   await expect.poll(async () => (await receipt()).at(-1)).toEqual({
     phase: 'paint-result', requestId: 'native_broker_approval_1', result: {},
@@ -209,5 +241,5 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await expect.poll(async () => (await context()).turns).toBe(3)
   expect((await context()).session).toBe(session)
   expect(browserErrors).toEqual([])
-  await writeFile(join(workspace!, 'native-tool-raster-app-proof.json'), JSON.stringify({ session, pid, captures, retained, lateWindow, paints: await receipt() }))
+  await writeFile(join(workspace!, 'native-tool-raster-app-proof.json'), JSON.stringify({ session, pid, captures, retained, lateWindow, viewGap, paints: await receipt() }))
 })
