@@ -456,7 +456,10 @@ export function createClaudeTerminalViews(dependencies: {
       view.submission = { ...view.submission, status: 'rejected', problem: CLAUDE_STALE_DRAFT_MESSAGE }
       view.draftSessionId = undefined
     }
-    if (view.background?.desktop && !dependencies.desktopCurrent?.(view.threadId, view.background.desktop)) view.background.desktop = undefined
+    if (view.background?.desktop && !dependencies.desktopCurrent?.(view.threadId, view.background.desktop)) {
+      view.background.desktop = undefined
+      refreshRetiredWorker(key, view)
+    }
     if (view.background) {
       view.background.turn = view.background.desktop ? dependencies.backgroundTurn?.(view.threadId, view.background.desktop) : undefined
       const priorApproval = view.background.approval
@@ -505,6 +508,25 @@ export function createClaudeTerminalViews(dependencies: {
       if (!fresh.pid || !['working', 'blocked'].includes(fresh.state)) operation.desktop = undefined
       publish(key, view)
     }).catch(() => { /* Keep the last reported job; explicit Refresh remains available. */ })
+  }
+  function refreshRetiredWorker(key: string, view: View) {
+    const operation = view.background, session = operation?.session
+    const continuation = dependencies.continuation?.(view.threadId)
+    if (!operation || operation.status !== 'done' || !session?.pid || !dependencies.background || !continuation
+      || continuation.sessionId !== operation.sessionId || continuation.continuedInSessionId !== operation.continuedInSessionId) return
+    const info = dependencies.backgroundInfo?.(view.threadId)
+    if (info?.sessionId === session.sessionId && info.jobId === session.id && info.pid !== session.pid) return
+    // Losing the desktop transport alone cannot establish that the worker exited.
+    void dependencies.background(continuation, {operation: 'refresh'}, view.threadId).then(fresh => {
+      const current = dependencies.continuation?.(view.threadId)
+      if (views.get(key) !== view || view.background !== operation || operation.desktop
+        || current?.sessionId !== continuation.sessionId || current.continuedInSessionId !== continuation.continuedInSessionId) return
+      if (fresh && (fresh.id !== session.id || fresh.sessionId !== session.sessionId || fresh.cwd !== session.cwd
+        || fresh.pid === session.pid && ['working', 'blocked'].includes(fresh.state))) return
+      view.background = {...continuation, revision:operation.revision + 1, operation:'refresh', status:'done', session:fresh}
+      publish(key, view)
+      prepareDesktop(key, view)
+    }).catch(() => { /* Keep the last native listing when a refresh fails. */ })
   }
   function refreshRegisteredWorker(key: string, view: View) {
     const operation = view.background, session = operation?.session
@@ -769,7 +791,8 @@ export function createClaudeTerminalViews(dependencies: {
           || !Number.isSafeInteger(event.revision) || event.revision <= (target.background?.revision ?? 0) || target.background?.sessionId === continuation.sessionId && target.background.continuedInSessionId === continuation.continuedInSessionId && target.background.status === 'pending') return
         const previous = target.background?.continuedInSessionId === continuation.continuedInSessionId ? target.background.session : undefined
         if (event.operation === 'interrupt' && (!dependencies.interruptBackground || !target.background?.desktop || JSON.stringify(target.background.desktop) !== JSON.stringify(event.target) || target.background.turn?.id !== event.turnId || target.background.turn.cancelled)) return
-        if (event.operation === 'reply' && (previous?.id !== event.id || previous.pid !== event.pid || !['working','blocked'].includes(previous.state))) return
+        if ((event.operation === 'reply' || event.operation === 'stop')
+          && (previous?.id !== event.id || previous.pid !== event.pid || !['working','blocked'].includes(previous.state))) return
         const operation: ClaudeBackgroundSessionState = { ...continuation, revision: event.revision, operation: event.operation, status: 'pending', session: previous, desktop: target.background?.desktop }
         target.background = operation; publish(key, target)
         const current = () => views.get(key) === target && target.background === operation

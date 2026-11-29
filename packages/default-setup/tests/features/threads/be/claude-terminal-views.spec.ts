@@ -1475,6 +1475,35 @@ it('retires a confirmed ended checkpoint in every window but keeps a temporarily
   } finally { views.clear() }
 })
 
+it('reconciles a background job after its desktop worker retires', async () => {
+  const link = { sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now' }
+  const job = { id: '11111111', sessionId: 'child', cwd: '/owned', state: 'working' as const, pid: 119 }
+  const stopped = { id: job.id, sessionId: 'child', cwd: job.cwd, state: 'stopped' as const }
+  const owner = { ownerId: 'desktop', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start' }
+  let desktopCurrent = true
+  let notify!: () => void
+  const background = vi.fn().mockResolvedValueOnce(job).mockResolvedValue(stopped)
+  const send = vi.fn()
+  const views = createClaudeTerminalViews({
+    get: () => undefined, open: vi.fn(), continuation: () => link, background,
+    desktop: async () => owner,
+    desktopCurrent: () => desktopCurrent,
+    subscribeBackground: (_key, changed) => { notify = changed; return () => {} },
+  })
+  const state = () => send.mock.calls.at(-1)?.[0].background
+  try {
+    views.handle(mount, 'window', send)
+    views.handle({ ...mount, type: 'CLAUDE_TERMINAL_BACKGROUND', ...link, revision: 1, operation: 'refresh' }, 'window', send)
+    await vi.waitFor(() => expect(state()?.desktop).toEqual(owner))
+    desktopCurrent = false
+    notify(); notify()
+    await vi.waitFor(() => expect(state()).toMatchObject({ revision: 2, operation: 'refresh', status: 'done', session: stopped }))
+    expect(state().desktop).toBeUndefined()
+    expect(background).toHaveBeenCalledTimes(2)
+    expect(background).toHaveBeenLastCalledWith(link, { operation: 'refresh' }, mount.threadId)
+  } finally { views.clear() }
+})
+
 it('refreshes a registered replacement in a still-mounted background job', async () => {
   const link = { sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now' }
   const job = { id: '11111111', sessionId: 'child', cwd: '/owned', state: 'working' as const, pid: 119 }
@@ -1502,6 +1531,10 @@ it('refreshes a registered replacement in a still-mounted background job', async
     info = { jobId: job.id, sessionId: 'child', pid: replacement.pid, observedAt: 2, model: 'sonnet', turns: 1, startedAt: 2 }
     notify(); notify()
     await vi.waitFor(() => expect(state()).toMatchObject({ revision: 3, operation: 'refresh', status: 'done', session: replacement, desktop: nextOwner }))
+    const current = state()
+    views.handle({ ...address, revision: 4, operation: 'stop', id: job.id, pid: job.pid }, 'window', send)
+    await Promise.resolve()
+    expect(state()).toBe(current)
     expect(background).toHaveBeenCalledTimes(2)
   } finally { views.clear() }
 })
