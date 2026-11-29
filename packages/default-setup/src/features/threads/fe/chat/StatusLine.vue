@@ -39,7 +39,7 @@ import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'
 const hover = useClaudeHoverSurface()
 provide(claudeHoverSurface, hover)
 onBeforeUnmount(() => hover.dispose())
-const props = defineProps<{ statusLine?: string; nativeStatus?: string; nativePermissionMode?: PermissionMode; nativeGoalActive?: boolean; cwd?: string; nativeUi?: ClaudeUiMountState; attachmentScope?: string; nativeFocus?: ClaudeUiFocusReply; reconnect?: () => void }>()
+const props = defineProps<{ statusLine?: string; nativeStatus?: string; nativePermissionMode?: PermissionMode; nativeGoalActive?: boolean; cwd?: string; nativeUi?: ClaudeUiMountState; compactOpenHeader?: boolean; attachmentScope?: string; nativeFocus?: ClaudeUiFocusReply; reconnect?: () => void }>()
 watch(() => props.nativeUi, () => hover.invalidate(), { flush: 'post' })
 const permissionLabels: Record<PermissionMode, string> = { default: 'Default', acceptEdits: 'Accept edits', plan: 'Plan', bypassPermissions: 'Bypass', dontAsk: "Don’t ask", auto: 'Auto' }
 const ideContext = computed(() => props.nativeUi?.ide ? {...props.nativeUi.ide} : undefined)
@@ -206,7 +206,7 @@ function visible(node: ClaudeUiNode): boolean {
 }
 const hasContent = computed(() => props.nativeUi?.status === 'live' && visible(props.nativeUi.tree))
 const toolsExpanded = computed(() => toolsOpen.value && hasContent.value)
-const toolsBesideBilling = computed(() => hasContent.value && !toolsExpanded.value && !!props.nativeUi?.billing
+const toolsBesideBilling = computed(() => hasContent.value && (!toolsExpanded.value || props.compactOpenHeader) && !!props.nativeUi?.billing
   && !props.statusLine && !props.nativePermissionMode && !props.nativeGoalActive && !ideContext.value)
 watch(toolsExpanded, value => emit('tools-expanded', value), { immediate: true })
 watch([hasContent, toolsExpanded], ([available, expanded]) => {
@@ -237,6 +237,9 @@ watch([hasContent, toolsExpanded], ([available, expanded]) => {
   .native-strip--tools-and-billing .native-strip-toggle { grid-area: 1 / 2; }
   .native-strip--tools-and-billing .native-strip-billing { grid-area: 1 / 1; margin-top: 0; }
   .native-strip--tools-and-billing .native-strip-output { grid-column: 1 / -1; margin-top: .125rem; }
+  .native-strip--tools-and-billing.native-strip--open { grid-template-rows: auto auto minmax(0, 1fr); }
+  .native-strip--tools-and-billing.native-strip--open .native-strip-output { grid-row: 2; }
+  .native-strip--tools-and-billing .native-extension-surface { grid-area: 3 / 1 / 4 / -1; align-self: stretch; }
 }
 @media (prefers-reduced-motion: reduce) { .transition-transform { transition: none; } }
 </style>
