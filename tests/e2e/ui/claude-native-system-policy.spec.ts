@@ -13,11 +13,12 @@ test('honors OS-managed policy before user settings in the everyday composer', a
   const darwinPolicy = process.env.CLAUDE_RESEARCH_DARWIN_SYSTEM_POLICY === '1'
   expect(process.platform === 'darwin').toBe(darwinPolicy)
   const installedExecutable = process.env.APACK_HOST_EXECUTABLE
-  const heldDarwin = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_HELD === '1'
   const control = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_CONTROL
+  // The pinned runner forwards the owned transition directory across its environment allowlist.
+  const heldDarwin = control?.endsWith('/claude-research-darwin-system-policy-installed-held-app/managed-policy-control') ?? false
   if (heldDarwin) {
     expect(darwinPolicy && installedExecutable).toBeTruthy()
-    expect(control).toMatch(/\/claude-research-darwin-system-policy-installed-held-app\/managed-policy-control$/)
+    expect(process.env.CLAUDE_RESEARCH_DARWIN_POLICY_LIVE).toBe('1')
     await installHeldDarwinPolicyFixture(workspace!, control!)
   }
   const installedHost = installedExecutable ? await electronApp.evaluate(({ app }) => ({

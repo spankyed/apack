@@ -137,7 +137,6 @@ CASES = {
         'CLAUDE_RESEARCH_SYSTEM_POLICY': '1',
         'CLAUDE_RESEARCH_DARWIN_SYSTEM_POLICY': '1',
         'CLAUDE_RESEARCH_DARWIN_POLICY_LIVE': '1',
-        'CLAUDE_RESEARCH_DARWIN_POLICY_HELD': '1',
         'CLAUDE_RESEARCH_ISOLATE_TURN_COST': '1',
     },
     'darwin-system-policy-live-app': {
@@ -499,6 +498,10 @@ def run(case, linux_container=False):
             policy = nullcontext()
         with policy:
             subprocess.run(['node', '--input-type=module', '-e', script, str(checkout), str(binary), str(root)], cwd=research, env=env, check=True, timeout=270 if case == 'lsp-lifecycle-app' else 240 if case in ['file-image-lifetime-app', 'file-images-app', 'theme-preview-app', 'resume-upload-app', 'reset-upload-app', 'prompt-reconnect-app', 'system-policy-transition-app', 'lsp-app', 'completion-navigation-app', 'reset-task-app', 'system-policy-unreadable-app', 'system-policy-app', 'darwin-system-policy-app', 'darwin-system-policy-installed-app', 'darwin-system-policy-unreadable-app', 'darwin-system-policy-live-app', 'darwin-system-policy-installed-live-app', 'darwin-system-policy-installed-held-app', 'agent-ime-cancel-app', 'pdf-pages-app', 'native-mcp-legacy-browser-app', 'native-mcp-retry-browser-app', 'native-mcp-browser-return-app', 'native-mcp-modern-url-app', 'native-mcp-url-retry-app', 'native-mcp-url-app', 'native-mcp-form-app', 'mcp-elicitation-app', 'generic-permissions-app', 'tool-permissions-app', 'action-keys-app', 'action-contexts-app', 'action-dialog-app', 'action-panes-app'] else 210)
+            if case == 'darwin-system-policy-installed-held-app':
+                for name in ('helper-started.json', 'helper-release.json', 'helper-finished.json', 'retired-child-output.jsonl'):
+                    if not (control / name).is_file():
+                        raise ValueError('Held policy replay did not retain ' + name)
 
 
 if __name__ == '__main__':
