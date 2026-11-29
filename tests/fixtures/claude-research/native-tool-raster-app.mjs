@@ -105,6 +105,7 @@ try {
   const launcher = join(workspace, 'claude-launcher.cjs')
   const audit = join(workspace, 'native-children.jsonl')
   const exits = join(workspace, 'native-exits.jsonl')
+  const stderr = join(workspace, 'native-print-stderr.log')
   await writeFile(launcher, `#!${process.execPath}
 const {spawn}=require('node:child_process'), {appendFileSync}=require('node:fs');
 const args=process.argv.slice(2), print=args.includes('--print');
@@ -112,7 +113,14 @@ const env={...process.env,HOME:${JSON.stringify(workspace)},CLAUDE_CONFIG_DIR:${
   CLAUDE_CODE_TMPDIR:${JSON.stringify(temp)},ANTHROPIC_BASE_URL:print?${JSON.stringify(print.url)}:${JSON.stringify(native.url)},
   DISABLE_AUTOUPDATER:'1',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'};
 for(const name of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN']) delete env[name];
-const cli=spawn(${JSON.stringify(binary)},print?args:[...args,'--plugin-dir',${JSON.stringify(plugin)}],{env,stdio:'inherit'});
+const cli=spawn(${JSON.stringify(binary)},print?args:[...args,'--plugin-dir',${JSON.stringify(plugin)}],{env,stdio:print?['inherit','inherit','pipe']:'inherit'});
+let stderrBytes=0;
+cli.stderr?.on('data',bytes=>{
+  process.stderr.write(bytes);
+  if(stderrBytes>=65536)return;
+  appendFileSync(${JSON.stringify(stderr)},bytes.subarray(0,65536-stderrBytes));
+  stderrBytes+=bytes.length;
+});
 cli.on('spawn',()=>appendFileSync(${JSON.stringify(audit)},JSON.stringify({pid:cli.pid,print})+'\\n'));
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>cli.kill(signal));
 cli.on('close',(code,signal)=>{appendFileSync(${JSON.stringify(exits)},JSON.stringify({pid:cli.pid,code,signal})+'\\n');process.exitCode=code??1});

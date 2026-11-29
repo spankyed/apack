@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import plistlib
+import pwd
 import re
 import stat
 import shutil
@@ -288,7 +289,6 @@ def darwin_managed_preferences(run_root, control=None, *, unreadable=False, held
     """Stage only absent, root-owned default policy files in a disposable macOS runner."""
     if validate_host() != 'darwin-arm64' or os.geteuid() == 0:
         raise RuntimeError('Policy replay requires an unprivileged hosted desktop session')
-    import pwd
 
     username = pwd.getpwuid(os.geteuid()).pw_name
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', username):
@@ -440,10 +440,27 @@ def run(case, linux_container=False):
         env.update(CASES[case])
         if case == 'tool-raster-app':
             env['TMPDIR'] = str(root)
+            command = ['node', str(fixture / 'native-tool-raster-app.mjs'), str(checkout), str(research), str(binary)]
             if linux_container:
+                # Claude's print startup refuses bypass admission when launched as root.
+                # The desktop and its native children use the image's ordinary user.
+                user = pwd.getpwnam('node')
+                for path in (root, binary):
+                    os.chown(path, user.pw_uid, user.pw_gid)
+                configured_broker = env.get('APACK_TERMINAL_BINARY')
+                if configured_broker:
+                    source = Path(configured_broker).resolve(strict=True)
+                    broker = root / 'apack-terminal'
+                    shutil.copyfile(source, broker)
+                    if digest(broker) != digest(source):
+                        raise ValueError('Staged Raster broker integrity changed')
+                    os.chown(broker, user.pw_uid, user.pw_gid)
+                    broker.chmod(0o500)
+                    env['APACK_TERMINAL_BINARY'] = str(broker)
                 env['NODE_OPTIONS'] = (env.get('NODE_OPTIONS', '') + ' --import=' + str(fixture / 'linux-electron-launch.mjs')).strip()
+                command = ['runuser', '-u', 'node', '--', 'xvfb-run', '-a', '-s', '-screen 0 1280x1024x24', *command]
             subprocess.run(
-                ['node', str(fixture / 'native-tool-raster-app.mjs'), str(checkout), str(research), str(binary)],
+                command,
                 env=env,
                 check=True,
                 timeout=175,
