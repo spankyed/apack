@@ -259,7 +259,14 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   cachedMainStatus='Current main caption'
   helperPolicy.allowManagedHooksOnly=true
   expect((await post('/background-status',helperSnapshot(5))).code).toBe(200)
-  const restrictedMainGeneration=JSON.parse(await readFile(join(worker,'observer.json'),'utf8')).generations.main
+  const {generations: restrictedGenerations}=JSON.parse(await readFile(join(worker,'observer.json'),'utf8'))
+  const restrictedMainGeneration=restrictedGenerations.main
+  const managedOutput={...helperOutput,generation:restrictedGenerations.subagent,policyKey:'[true,false,false]',
+   startedAt:'16',stdout:JSON.stringify({id:'reviewer',content:'Current managed caption'})}
+  expect((await post('/native-status',managedOutput,token)).code).toBe(200)
+  expect((await post('/native-status',{...helperOutput,generation:restoredGeneration,startedAt:'15'},token)).code).toBe(409)
+  expect(observer.value?.agents).toMatchObject([{id:'reviewer',statusText:'Current managed caption'}])
+  expect((await post('/native-status',{...managedOutput,startedAt:'17'},token)).code).toBe(200)
   helperPolicy.allowManagedHooksOnly=false
   expect((await post('/native-status',{...startupMain,generation:restrictedMainGeneration,startedAt:'15',stdout:cachedMainStatus},token)).code).toBe(409)
   expect((await post('/background-status',helperSnapshot(6))).code).toBe(200)

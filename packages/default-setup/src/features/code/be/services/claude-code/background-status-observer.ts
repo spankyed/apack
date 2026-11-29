@@ -197,10 +197,10 @@ export async function createClaudeBackgroundStatusObserver(options: {
             try { const accepted = await acceptMain(held, value); changed(true); return reply(accepted ? 200 : 409, {}) }
             catch { return reply(409, {}) }
           }
-          if (value.kind !== 'subagent') return reply(409, {})
+          if (!held.helper.canAccept(value)) return reply(409, {})
           try {
             const observed = await held.transport.request({subtype: 'apack_owner_snapshot', policy_only: true, follow_native_session: true}) as {sessionId?: unknown; subagentCommand?: unknown; hooksDisabled?: unknown; policy?: {allowManagedHooksOnly?: unknown; disableAllHooks?: unknown}}
-            if (await childUiCurrent() !== held) return reply(409, {})
+            if (await childUiCurrent() !== held || !held.helper.canAccept(value)) return reply(409, {})
             if (observed.sessionId !== value.sessionId || observed.subagentCommand !== value.command
               || typeof observed.policy?.allowManagedHooksOnly !== 'boolean' || typeof observed.policy.disableAllHooks !== 'boolean' || typeof observed.hooksDisabled !== 'boolean'
               || JSON.stringify([observed.policy.allowManagedHooksOnly, observed.policy.disableAllHooks, observed.hooksDisabled]) !== value.policyKey) {
@@ -209,7 +209,9 @@ export async function createClaudeBackgroundStatusObserver(options: {
             if (!held.helper.accept(value)) return reply(409, {})
             changed(true); return reply(200, {})
           } catch {
-            held.helper.clear(); changed(true); return reply(409, {})
+            // A rejected snapshot cannot withdraw a newer caption that arrived while it was pending.
+            if (childUi === held && held.helper.canAccept(value)) { held.helper.clear(); changed(true) }
+            return reply(409, {})
           }
         }
         if (request.url === '/ui-event') {

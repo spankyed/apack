@@ -14,6 +14,14 @@ export function createClaudeBackgroundHelperProjection() {
   let scope: ClaudeBackgroundHelperScope | undefined
   let projection: ReturnType<typeof createClaudeTerminalStatus> | undefined
   let latestStartedAt: bigint | undefined
+  function canAccept(value: unknown): value is Record<string, unknown> & { startedAt: string } {
+    if (!scope?.command || !projection || !value || typeof value !== 'object' || Array.isArray(value)) return false
+    const event = value as Record<string, unknown>
+    return event.kind === 'subagent' && event.sessionId === scope.sessionId && event.parentPid === scope.pid
+      && event.generation === scope.generation && event.policyKey === scope.policyKey && event.command === scope.command
+      && typeof event.startedAt === 'string' && /^[0-9]{1,30}$/.test(event.startedAt)
+      && (latestStartedAt === undefined || BigInt(event.startedAt) > latestStartedAt)
+  }
   return {
     configure(next: ClaudeBackgroundHelperScope) {
       const changed = !scope || [next.sessionId, next.pid, next.generation, next.policyKey, next.command]
@@ -30,16 +38,10 @@ export function createClaudeBackgroundHelperProjection() {
       }
       return true
     },
+    canAccept,
     accept(value: unknown) {
-      if (!scope || !projection || !scope.command || !value || typeof value !== 'object' || Array.isArray(value)) return false
-      const event = value as Record<string, unknown>
-      if (event.kind !== 'subagent' || event.sessionId !== scope.sessionId || event.parentPid !== scope.pid
-        || event.generation !== scope.generation || event.policyKey !== scope.policyKey || event.command !== scope.command
-        || typeof event.startedAt !== 'string' || !/^[0-9]{1,30}$/.test(event.startedAt)) return false
-      const startedAt = BigInt(event.startedAt)
-      if (latestStartedAt !== undefined && startedAt <= latestStartedAt) return false
-      if (!projection.accept(event)) return false
-      latestStartedAt = startedAt
+      if (!projection || !canAccept(value) || !projection.accept(value)) return false
+      latestStartedAt = BigInt(value.startedAt)
       return true
     },
     get tasks() { return projection?.tasks ?? [] },
