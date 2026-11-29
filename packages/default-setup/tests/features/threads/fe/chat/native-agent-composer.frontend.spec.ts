@@ -11,12 +11,14 @@ let resetSelectionOnCreate = false, preserveEmptyMarker = false
 let app: App | undefined, editor: Editor
 vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', async () => {
   const { defineComponent, h, onBeforeUnmount, onMounted, ref } = await import('vue')
-  const { Editor, Extension } = await import('@tiptap/core')
+  const { Editor, Extension, Node } = await import('@tiptap/core')
   const { default: StarterKit } = await import('@tiptap/starter-kit')
   const { Markdown } = await import('tiptap-markdown')
   return { default: defineComponent({ emits: ['update:modelValue'], setup(_props, { expose, emit }) {
     const root = ref<HTMLElement>()
-    editor = new Editor({ onCreate: ({ editor }) => { if (resetSelectionOnCreate) editor.commands.setTextSelection(1) }, onUpdate: ({ editor }) => emit('update:modelValue', preserveEmptyMarker && editor.isEmpty ? '&nbsp;' : (editor.storage as unknown as { markdown: { getMarkdown(): string } }).markdown.getMarkdown()), content: 'Unsent Agent draft', extensions: [StarterKit, Markdown, Extension.create({ name: 'genericEscape', addKeyboardShortcuts: () => ({ Escape: () => true }) })] })
+    editor = new Editor({ onCreate: ({ editor }) => { if (resetSelectionOnCreate) editor.commands.setTextSelection(1) }, onUpdate: ({ editor }) => emit('update:modelValue', preserveEmptyMarker && editor.isEmpty ? '&nbsp;' : (editor.storage as unknown as { markdown: { getMarkdown(): string } }).markdown.getMarkdown()), content: 'Unsent Agent draft', extensions: [StarterKit, Markdown, Node.create({
+      name: 'image', group: 'block', atom: true, parseHTML: () => [{ tag: 'img' }], renderHTML: () => ['img'],
+    }), Extension.create({ name: 'genericEscape', addKeyboardShortcuts: () => ({ Escape: () => true }) })] })
     expose({ editor }); onMounted(() => root.value?.append(editor.view.dom)); onBeforeUnmount(() => editor.destroy())
     return () => h('div', { ref: root })
   } }) }
@@ -92,6 +94,34 @@ it('keeps the text from a mixed paste and identifies the omitted image', async (
   editor.commands.insertContent(' text')
   await nextTick()
   expect(f.root.textContent).not.toContain('Send images from the main conversation.')
+})
+
+it.each([
+  { html: '<p><strong>Pasted</strong></p><img src="https://example.invalid/copied.png">', text: 'Pasted Agent draft', markdown: '**Pasted** Agent draft' },
+  { html: '<p><img src="https://example.invalid/copied.png"></p>', text: 'Unsent Agent draft', markdown: undefined },
+])('keeps editable text and refuses the image in an HTML clipboard paste without plain text', async ({ html, text, markdown }) => {
+  const sent = vi.fn(async () => {})
+  const f = await mount(sent, true)
+  editor.view.setProps({ handleScrollToSelection: () => true })
+  editor.commands.setTextSelection({ from: 1, to: 7 })
+  const selection = editor.state.selection.toJSON()
+  const paste = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(paste, 'clipboardData', { value: {
+    items: [{ kind: 'file', type: 'image/png' }, { kind: 'string', type: 'text/html' }],
+    files: [],
+    getData: (type: string) => type === 'text/html' ? html : '',
+  } })
+  editor.view.dom.dispatchEvent(paste)
+  await nextTick()
+  expect(editor.state.doc.textContent).toBe(text)
+  expect(editor.view.dom.querySelector('img')).toBeNull()
+  if (markdown) expect(f.draft).toHaveBeenLastCalledWith(markdown)
+  else {
+    expect(f.draft).not.toHaveBeenCalled()
+    expect(editor.state.selection.toJSON()).toEqual(selection)
+  }
+  expect(f.root.querySelector('[role="status"]')?.textContent).toBe('Send images from the main conversation.')
+  expect(sent).not.toHaveBeenCalled()
 })
 
 it('owns Escape before the generic editor keymap and preserves the unsent draft', async () => {

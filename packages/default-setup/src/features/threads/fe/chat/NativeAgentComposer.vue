@@ -35,6 +35,7 @@ import { useClaudeUiSelection, replyClaudeUiSelection } from './native-ui-select
 import { copyClaudeUiText } from './native-ui-clipboard.ts'
 import { bindClaudePromptEditor } from './native-prompt-editor.ts'
 import type { Editor } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { captureClaudeAgentDraft, restoreClaudeAgentDraft, normalizeClaudeAgentDraftText, type ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import { setEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
@@ -65,7 +66,8 @@ watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLi
 
 const editorRef = ref<InstanceType<typeof TiptapEditor>>(), problem = ref<string>(), nativeProblem = ref<string>(), submitting = ref(false)
 const imageTransferRefused = ref(false)
-const mixedAgentPastes = new WeakSet<ClipboardEvent>()
+const agentPasteKey = new PluginKey('claudeAgentPaste')
+let mixedAgentPaste: ClipboardEvent | undefined
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
 const offers = ref<(ClaudePromptCompletionRow & { offerId: string })[]>([])
 const submissionBlocked = computed(() => props.disabled || props.operationPending || submitting.value)
@@ -77,6 +79,22 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
   bridge?.dispose(); bridge = undefined; offers.value = []; nativeProblem.value = undefined
   imageTransferRefused.value = false
   if (!editor) return
+  if (!props.audience) {
+    editor.registerPlugin(new Plugin({ key: agentPasteKey, props: {
+      transformPastedHTML(html) {
+        if (!mixedAgentPaste) return html
+        const template = editor.view.dom.ownerDocument.createElement('template')
+        template.innerHTML = html
+        for (const image of template.content.querySelectorAll('img')) image.remove()
+        return template.innerHTML
+      },
+      handlePaste(_view, event, slice) {
+        // Once images are removed, an empty paste must not replace selected draft text.
+        return mixedAgentPaste === event && !slice.content.textBetween(0, slice.content.size).trim()
+      },
+    } }))
+    cleanup(() => { if (!editor.isDestroyed) editor.unregisterPlugin(agentPasteKey) })
+  }
   nativePromptEditors.add(editor)
   const releaseCommands = holdEditorCommandSuggestions(editor)
   cleanup(() => { nativePromptEditors.delete(editor); releaseCommands() })
@@ -171,16 +189,18 @@ function refuseAgentImage(event: ClipboardEvent | DragEvent) {
   const image = Array.from(transfer.items).some(item => item.kind === 'file' && item.type.startsWith('image/'))
     || Array.from(transfer.files).some(file => file.type.startsWith('image/'))
   if (!image) return
-  if (clipboard && transfer.getData('text/plain')) {
-    // The bubbling handler runs after the editor's normal text paste and draft update.
-    mixedAgentPastes.add(event)
+  if (clipboard && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
+    mixedAgentPaste = event
+    setTimeout(() => { if (mixedAgentPaste === event) mixedAgentPaste = undefined }, 0)
     return
   }
   event.preventDefault()
   imageTransferRefused.value = true
 }
 function reportMixedAgentPaste(event: ClipboardEvent) {
-  if (alive && mixedAgentPastes.has(event)) imageTransferRefused.value = true
+  if (mixedAgentPaste !== event) return
+  mixedAgentPaste = undefined
+  if (alive) imageTransferRefused.value = true
 }
 function updateDraft(text: string) {
   const editor = editorRef.value?.editor
