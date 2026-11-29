@@ -241,7 +241,14 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     await appPage.setViewportSize({ width, height })
     for (const [paint, label, text] of [[noticeRaster, 'notice', 'NOTICE-B'], [durationRaster, 'duration', 'DURATN-B']] as const) {
       await expect(async () => {
-        await paint.scrollIntoViewIfNeeded({ timeout: 1500 })
+        const reading = await appPage.getByTestId('chat-transcript').locator('.overflow-y-auto').first().boundingBox()
+        const row = await paint.boundingBox()
+        expect(reading).toBeTruthy()
+        expect(row).toBeTruthy()
+        if (row!.y < reading!.y || row!.y + row!.height > reading!.y + reading!.height) {
+          await appPage.mouse.move(reading!.x + reading!.width / 2, reading!.y + reading!.height / 2)
+          await appPage.mouse.wheel(0, Math.trunc(row!.y - reading!.y - reading!.height / 2))
+        }
         await expect(paint).toHaveText(text, { timeout: 1000 })
         await expect(paint).toBeInViewport({ ratio: 1, timeout: 1000 })
         await expect(draft).toHaveText(retained, { timeout: 1000 })
