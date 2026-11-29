@@ -674,6 +674,51 @@ it('keeps native paint on the addressed rows of a long quoted ordered list', () 
   } finally { bridge.dispose() }
 })
 
+it.each([
+  { name: 'nested', item: (index: number) => `${index + 1}.   Identical\n      - child` },
+  { name: 'quoted, after a Setext heading', heading: 'Heading\n=======\n\n', item: (index: number) => `> ${index + 1}.   Identical` },
+  { name: 'with inline code', item: (index: number) => `${index + 1}.   Identical${index % 13 === 0 ? ' and ``code``' : ''}` },
+])('keeps native paint on the addressed rows of a long $name list', ({ heading = '', item }) => {
+  editor.commands.setContent('old draft')
+  const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
+  const text = heading + Array.from({ length: 1100 }, (_, index) => item(index)).join('\n') + '\n\nEnd marker'
+  const first = text.indexOf('Identical'), last = text.lastIndexOf('Identical')
+  try {
+    bridge.receive({ revision: bridge.revision, status: 'applied', frame: { text, cursor: text.length, decorations: [
+      { start: first - 1, end: first + 'Identical'.length, color: 'red' },
+      { start: last - 1, end: last + 'Identical'.length, underline: true },
+    ] } })
+    const list = editor.view.dom.querySelector('ol')!
+    const rows = list.querySelectorAll(':scope > li')
+    expect(rows).toHaveLength(1100)
+    expect(rows[0]?.querySelector<HTMLElement>('.claude-prompt-decoration')?.style.color).toBeTruthy()
+    expect(rows[1]?.querySelector('.claude-prompt-decoration')).toBeNull()
+    expect(rows[1098]?.querySelector('.claude-prompt-decoration')).toBeNull()
+    const lastPaint = rows[1099]?.querySelector<HTMLElement>('.claude-prompt-decoration')
+    expect(lastPaint?.style.textDecorationLine).toBe('underline')
+    expect(lastPaint?.textContent).toBe('Identical')
+    const draft = bridge.readDraft()!
+    expect(draft.text).toBe(serialize(editor.state.doc))
+    expect(draft.cursor).toBe(draft.text.length)
+  } finally { bridge.dispose() }
+})
+
+it('keeps literal numbered code paint beside long structural list paint', () => {
+  editor.commands.setContent('old draft')
+  const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
+  try {
+    const text = Array.from({ length: 1100 }, (_, index) => `> ${index + 1}.   Identical`).join('\n') +
+      '\n\n~~~\n1. Code line\n~~~\n\nTail'
+    const last = text.lastIndexOf('Identical'), code = text.indexOf('1. Code line')
+    bridge.receive({ revision: bridge.revision, status: 'applied', frame: { text, cursor: text.length, decorations: [
+      { start: last - 1, end: last + 'Identical'.length, underline: true },
+      { start: code + 1, end: code + 7, color: 'red' },
+    ] } })
+    expect(editor.view.dom.querySelector('blockquote li:last-child .claude-prompt-decoration')?.textContent).toBe('Identical')
+    expect(editor.view.dom.querySelector('pre .claude-prompt-decoration')?.textContent).toBe('. Code')
+  } finally { bridge.dispose() }
+})
+
 it('reports the actual host-fill text change, excluding no-ops and stale fills', () => {
   editor.commands.setContent('initial draft')
   const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())

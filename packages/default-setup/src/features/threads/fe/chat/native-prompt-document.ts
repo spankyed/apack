@@ -213,38 +213,32 @@ function normalizedClaudePromptOffsets(source: string, canonical: string, offset
   return { offsets: mapped.size === requested.length ? mapped : undefined, cursor: canonicalCursor }
 }
 
-/** Expose visible list boundaries while leaving other Markdown offsets for the verified parse. */
-function listPaintBoundaries(source: string, canonical: string, offsets: readonly number[]): Map<number, number> | undefined {
-  const rawLines = source.split('\n'), canonicalLines = canonical.split('\n')
-  if (rawLines.length !== canonicalLines.length) return
+/** Propose remapping hidden marker offsets to the first visible list character. */
+function listPaintBoundaries(source: string, offsets: readonly number[]): Map<number, number> | undefined {
   const requested = [...new Set(offsets)].sort((a, b) => a - b), boundaries = new Map<number, number>()
   let start = 0, index = 0, moved = false
-  for (const [lineIndex, raw] of rawLines.entries()) {
-    const normalized = canonicalLines[lineIndex]!
-    const end = start + raw.length
-    let visibleStart = start
-    if (raw !== normalized && index < requested.length && requested[index]! <= end) {
-      const marker = /^(?<quote>(?: {0,3}>[ \t]?)*)(?<indent> *)(?<list>[*+-]|[0-9]{1,9}[.)])[ \t]+(?=\S)/
-      const before = marker.exec(raw), after = marker.exec(normalized)
-      if (before?.groups && after?.groups && raw.slice(before[0].length) === normalized.slice(after[0].length)) {
-        const ordered = before.groups.list!.length > 1
-        const quoteDepth = (prefix: string) => prefix.replace(/[ \t]/g, '').length
-        // The serializer right-aligns ordered markers even within quotes. The marked parse still verifies nesting.
-        if (quoteDepth(before.groups.quote!) === quoteDepth(after.groups.quote!)
-          && ordered === (after.groups.list!.length > 1) && (ordered || before.groups.indent === after.groups.indent)) {
-          visibleStart += before[0].length
-        }
+  for (const line of source.split('\n')) {
+    const end = start + line.length
+    if (index < requested.length && requested[index]! <= end) {
+      const marker = /^(?: {0,3}>[ \t]?)* *(?:[*+-]|[0-9]{1,9}[.)])[ \t]+(?=\S)/.exec(line)
+      const visibleStart = start + (marker?.[0].length ?? 0)
+      while (index < requested.length && requested[index]! <= end) {
+        const offset = requested[index++]!, visible = Math.max(offset, visibleStart)
+        moved ||= visible !== offset
+        boundaries.set(offset, visible)
       }
     }
-    while (index < requested.length && requested[index]! <= end) {
-      const offset = requested[index++]!
-      const visible = Math.max(offset, visibleStart)
-      moved ||= visible !== offset
-      boundaries.set(offset, visible)
-    }
+    if (index === requested.length) break
     start = end + 1
   }
   if (moved && boundaries.size === requested.length) return boundaries
+}
+
+function isListContentStart(doc: ProseMirrorNode, position: number) {
+  const at = doc.resolve(position)
+  if (at.depth < 2 || at.parent.type.name !== 'paragraph' || at.parentOffset !== 0 || at.index(at.depth - 1) !== 0) return false
+  const item = at.node(at.depth - 1).type.name
+  return item === 'listItem' || item === 'taskItem'
 }
 
 /** Apply native Markdown structure through the editor schema while retaining unchanged atom attributes. */
@@ -315,15 +309,21 @@ export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, fram
     if (!located && !canonicalSource && offsets.length) {
       // A global diff is quadratic across many normalized list markers. Probe the visible
       // list boundaries directly, then verify the marked parse preserves the entire document.
-      const boundaries = listPaintBoundaries(frame.text, canonicalText, offsets)
+      const boundaries = listPaintBoundaries(frame.text, offsets)
       if (boundaries) {
-        located = locate([...new Set([frame.cursor, ...boundaries.values()])].sort((a, b) => a - b))
-        if (located) {
-          const sourcePositions = new Map([[frame.cursor, located.sourcePositions.get(frame.cursor)!]])
+        const locateListPaint = () => locate([...new Set([frame.cursor, ...boundaries.values()])].sort((a, b) => a - b))
+        const proposed = locateListPaint()
+        const literal = proposed ? [...boundaries].filter(([offset, visible]) => offset !== visible
+          && !isListContentStart(proposed.doc, proposed.sourcePositions.get(visible)!)) : []
+        // Numbered code and list-item continuation text can look like markers.
+        for (const [offset] of literal) boundaries.set(offset, offset)
+        const candidate = literal.length ? locateListPaint() : proposed
+        if (candidate) {
+          const sourcePositions = new Map([[frame.cursor, candidate.sourcePositions.get(frame.cursor)!]])
           for (const [offset, visible] of boundaries) {
-            if (offset !== frame.cursor) sourcePositions.set(offset, located.sourcePositions.get(visible)!)
+            if (offset !== frame.cursor) sourcePositions.set(offset, candidate.sourcePositions.get(visible)!)
           }
-          located = { ...located, sourcePositions }
+          located = { ...candidate, sourcePositions }
         }
       }
     }
