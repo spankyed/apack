@@ -61,24 +61,28 @@ async function readPortProbe(page: Page): Promise<PortProbeState> {
 
 test('brokers a direct MessagePort that closes on API crash, re-delivers on restart, and survives reload', async ({ appPage, electronApp }) => {
   await attachPortProbe(appPage);
-  await expect.poll(async () => (await readPortProbe(appPage)).generations).toEqual([1]);
+  // The worker app may have restarted its API in an earlier test.
+  await expect.poll(async () => (await readPortProbe(appPage)).generations).toHaveLength(1);
+  const firstGeneration = (await readPortProbe(appPage)).generations[0] ?? 0;
+  expect(firstGeneration).toBeGreaterThan(0);
+  const restartedGeneration = firstGeneration + 1;
 
   // Killing the API UtilityProcess notifies the window immediately and main re-brokers a fresh generation on restart
   const firstPid = await apiPid(electronApp);
   process.kill(firstPid, 'SIGKILL');
 
-  await expect.poll(async () => (await readPortProbe(appPage)).closedGenerations).toEqual([1]);
-  await expect.poll(async () => (await readPortProbe(appPage)).generations).toEqual([1, 2]);
+  await expect.poll(async () => (await readPortProbe(appPage)).closedGenerations).toEqual([firstGeneration]);
+  await expect.poll(async () => (await readPortProbe(appPage)).generations).toEqual([firstGeneration, restartedGeneration]);
   expect(await apiPid(electronApp)).not.toBe(firstPid);
 
   // Soft-reloading the document triggers pagehide cleanup and lets the new document acquire a fresh port
   await appPage.reload({ waitUntil: 'domcontentloaded' });
   await attachPortProbe(appPage);
-  await expect.poll(async () => (await readPortProbe(appPage)).generations).toEqual([2]);
+  await expect.poll(async () => (await readPortProbe(appPage)).generations).toEqual([restartedGeneration]);
 
   // Unsubscribing closes the active transport cleanly
   await appPage.evaluate(() => {
     (window as unknown as { __portBrokerProbe?: { unsubscribe?: () => void } }).__portBrokerProbe?.unsubscribe?.();
   });
-  await expect.poll(async () => (await readPortProbe(appPage)).closedGenerations).toEqual([2]);
+  await expect.poll(async () => (await readPortProbe(appPage)).closedGenerations).toEqual([restartedGeneration]);
 });
