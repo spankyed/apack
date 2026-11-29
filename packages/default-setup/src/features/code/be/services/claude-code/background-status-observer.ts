@@ -10,7 +10,7 @@ import {claimClaudeBackgroundCheckpoint, type ClaudeBackgroundCheckpoint} from '
 import {createClaudeBackgroundFormatter, installClaudeBackgroundFormatterLauncher} from './background-formatter.ts'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, rm, lstat, unlink, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, lstat, unlink, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { ClaudeBackgroundStatusIdentity } from './terminal-background-status.ts'
@@ -60,17 +60,18 @@ export async function createClaudeBackgroundStatusObserver(options: {
     parentChanged()
     for (const listener of listeners) { try { listener() } catch { /* Isolate windows. */ } }
   }
-  const status = createClaudeBackgroundStatus({
-    async identify(sessionId, pid) {
-      const currentTarget = target()
-      if (closed || !currentTarget || sessionId === parentSessionId) throw new Error('Background session is not linked to this parent')
-      const value = await authority.identify(currentTarget.sessionId, pid, currentTarget.cwd)
-      if (closed || target()?.sessionId !== currentTarget.sessionId || value.sessionId !== currentTarget.sessionId || value.activeSessionId !== sessionId || value.pid !== pid || value.cwd !== currentTarget.cwd
-        || target()?.cwd !== currentTarget.cwd || !/^[a-f0-9]{8}$/.test(value.jobId) || typeof value.start !== 'string' || !value.start || typeof value.hostStart !== 'string' || !value.hostStart || !Number.isSafeInteger(value.hostPid) || value.hostPid <= 1) throw new Error('Background status identity changed')
-      return value
-    },
-    changed,
-  })
+  async function identifyLinkedWorker(pid: number, activeSessionId?: string) {
+    const currentTarget = target(), currentAuthority = authority
+    if (closed || !currentTarget || activeSessionId === parentSessionId) throw new Error('Background session is not linked to this parent')
+    const value = await currentAuthority.identify(currentTarget.sessionId, pid, currentTarget.cwd)
+    if (closed || currentAuthority !== authority || target()?.sessionId !== currentTarget.sessionId || value.sessionId !== currentTarget.sessionId
+      || value.activeSessionId === parentSessionId || activeSessionId !== undefined && value.activeSessionId !== activeSessionId
+      || value.pid !== pid || value.cwd !== currentTarget.cwd || target()?.cwd !== currentTarget.cwd || !/^[a-f0-9]{8}$/.test(value.jobId)
+      || typeof value.start !== 'string' || !value.start || typeof value.hostStart !== 'string' || !value.hostStart
+      || !Number.isSafeInteger(value.hostPid) || value.hostPid <= 1) throw new Error('Background status identity changed')
+    return value
+  }
+  const status = createClaudeBackgroundStatus({ identify: (sessionId, pid) => identifyLinkedWorker(pid, sessionId), changed })
   let formatter: ReturnType<typeof createClaudeBackgroundFormatter> | undefined
   let launcher: Promise<string> | undefined
   let formatterRegistration = -1, formatterSequence = -1
@@ -200,12 +201,37 @@ export async function createClaudeBackgroundStatusObserver(options: {
     return held.helper.configure({sessionId: identity.sessionId as string, pid: identity.pid as number, generation: held.helperGeneration,
       command: snapshot.command as string | null, policyKey: snapshot.policyKey, agents: snapshot.agents})
   }
+  async function claimNativeStartup() {
+    const linked = target(), registration = status.registration
+    if (!linked || status.identity) return
+    const markers = (await readdir(directory)).filter(name => /^worker-[1-9][0-9]*\.json$/.test(name))
+    if (markers.length > 32) return
+    const candidates: ClaudeBackgroundStatusIdentity[] = []
+    for (const name of markers) {
+      const pid = Number(name.slice(7, -5)), path = join(directory, name)
+      if (!Number.isSafeInteger(pid) || pid <= 1) continue
+      try {
+        const info = await lstat(path)
+        if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 || info.size > 65536) continue
+        const proof = JSON.parse(await readFile(path, 'utf8'))
+        if (proof.pid !== pid || proof.sessionId !== linked.sessionId) continue
+        const identity = await identifyLinkedWorker(pid)
+        if (identity.sessionId === linked.sessionId && identity.cwd === linked.cwd && identity.start === proof.start) candidates.push(identity)
+      } catch { /* Retired markers can remain until native startup replaces them. */ }
+    }
+    if (!closed && released && candidates.length === 1 && target()?.sessionId === linked.sessionId && target()?.cwd === linked.cwd) {
+      status.claimNative(candidates[0], registration)
+    }
+  }
   async function observeReleasedNativeStatus() {
-    const held = childUi, registration = status.registration, sequence = status.sequence
-    if (!held || !released || statusUpdates || Date.now() - lastPluginReport < 2000) return
-    const current = () => !closed && released && childUi === held && registration === status.registration && sequence === status.sequence
+    if (closed || !released || statusUpdates || Date.now() - lastPluginReport < 2000) return
     statusUpdates++
     try {
+      if (!status.identity) await claimNativeStartup()
+      if (!childUi && released) await desktopTransport()
+      const held = childUi, registration = status.registration, sequence = status.sequence
+      if (!held || !released) return
+      const current = () => !closed && released && childUi === held && registration === status.registration && sequence === status.sequence
       const observed = await held.transport.request({subtype: 'apack_background_status_snapshot'}) as Record<string, unknown> | null
       if (!observed || !current() || observed.sessionId !== held.owner.identity.activeSessionId) return
       const helpers = observed.helpers

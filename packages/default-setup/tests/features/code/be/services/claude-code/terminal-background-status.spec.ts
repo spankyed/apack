@@ -17,6 +17,23 @@ it('keeps original child totals in a separately leased snapshot and expires sile
  f.advance(5001);expect(f.store.value).toBeUndefined()
  await f.store.accept({...f.message,sequence:2});expect(f.store.value?.observedAt).toBe(15001)
 })
+it('lets a verified cold worker report before a plugin registers and retires its pending observations on takeover', async () => {
+ const f=fixture(), first=f.store.registration
+ expect(f.store.claimNative(identity,first)).toBe(true)
+ const nativeRegistration=f.store.registration
+ expect(f.store.claimNative({...identity,start:'replacement'},nativeRegistration)).toBe(false)
+ expect(f.store.observe(f.message,nativeRegistration,0)).toBe(true)
+ expect(f.store.value?.turns).toBe(2)
+ const plugin=(await f.store.register(child,119)).token
+ expect(f.store.value?.turns).toBe(2)
+ expect(f.store.observe(f.message,nativeRegistration,0)).toBe(false)
+ await f.store.accept({...f.message,token:plugin,metadata:{model:'sonnet',turns:3}})
+ expect(f.store.value?.turns).toBe(3)
+ f.store.reset()
+ expect(f.store.claimNative(identity,nativeRegistration)).toBe(false)
+ f.store.close()
+})
+
 it('rejects a replaced worker even when its numeric PID is reused',async()=>{
  const f=fixture();f.message.token=(await f.store.register(child,119)).token;f.identify.mockResolvedValue({...identity,start:'replacement'})
  await expect(f.store.accept(f.message)).rejects.toThrow('replaced');expect(f.store.value).toBeUndefined()

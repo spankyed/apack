@@ -45,6 +45,14 @@ export function createClaudeBackgroundStatus(options: {
       lease = { token: randomUUID(), identity, sequence: 0, info }; acceptedRegistration = registration; options.changed()
       return { token: lease.token }
     },
+    // Only the local observer can claim an identity proven by the native background authority.
+    claimNative(identity: ClaudeBackgroundStatusIdentity, registration: number) {
+      if (closed || lease || acceptedRegistration !== registration) return false
+      lease = { token: randomUUID(), identity, sequence: 0 }
+      acceptedRegistration = ++nextRegistration
+      options.changed()
+      return true
+    },
     async accept(value: Record<string, unknown>) {
       const current = lease
       if (closed || !current || value.sessionId !== current.identity.activeSessionId || value.pid !== current.identity.pid || value.token !== current.token || !count(value.sequence) || value.sequence <= current.sequence) throw new Error('Background status lease expired')
