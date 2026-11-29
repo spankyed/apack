@@ -29,19 +29,24 @@ export function resetElectronStub(): void {
   notifications.supported = true;
   clipboard.current = '';
   ipcMain.handlers.clear();
+  ipcMain.listeners.clear();
   app.isPackaged = false;
   app.name = 'apack';
   app.paths.clear();
   app.setNameCalls.length = 0;
+  powerMonitor.listeners.clear();
 }
 
 /** The handlers a window registered, so a test invokes one as the renderer would */
 export const ipcMain = {
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+  listeners: new Map<string, ((event: unknown, ...args: unknown[]) => void)[]>(),
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void {
     ipcMain.handlers.set(channel, listener);
   },
-  on: () => {},
+  on(channel: string, listener: (event: unknown, ...args: unknown[]) => void): void {
+    ipcMain.listeners.set(channel, [...(ipcMain.listeners.get(channel) ?? []), listener]);
+  },
 };
 /** What this process put on the clipboard, in order, so a test reads the write rather than the call */
 export const clipboard = {
@@ -101,9 +106,26 @@ export const BrowserWindow = {
   },
   getAllWindows: () => [] as object[],
 };
+/** Electron's `powerMonitor`: records suspend/resume listeners so tests can drive OS sleep transitions. */
+export const powerMonitor = {
+  listeners: new Map<string, Set<() => void>>(),
+  on(event: string, listener: () => void): void {
+    let set = powerMonitor.listeners.get(event);
+    if (!set) powerMonitor.listeners.set(event, set = new Set());
+    set.add(listener);
+  },
+  emit(event: string): void {
+    for (const listener of powerMonitor.listeners.get(event) ?? []) listener();
+  },
+};
 /** Electron's `utilityProcess`: stubbed so main-process unit tests can import `ApiServer` without Electron. */
 export const utilityProcess = {
   fork: (): never => {
     throw new Error('utilityProcess.fork is not implemented in electron-stub');
   },
 };
+/** Electron's `MessageChannelMain`: stubbed so main-process unit tests can import `PortBroker` without Electron. */
+export class MessageChannelMain {
+  readonly port1 = { close: () => {} };
+  readonly port2 = { close: () => {} };
+}

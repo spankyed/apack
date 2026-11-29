@@ -39,7 +39,7 @@ const hasPendingInput = computed(() => !props.isDisabled && props.blocks.some(bl
   declarations.value.some(entry => entry.type === block.type && entry.declaration.kind === 'input')))
 
 const getBlockComponent = (type: string) => {
-  declarations.value
+  void declarations.value
   return getBlockBinding(type)?.binding.fe?.component
 }
 

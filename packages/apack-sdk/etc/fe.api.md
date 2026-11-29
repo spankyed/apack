@@ -43,6 +43,18 @@ export const ALL_COLORS: readonly ["blue", "orange", "purple", "green", "red", "
 // @public (undocumented)
 export type ArtifactFrontendBinding = ViewerFrontendBinding<ArtifactDeclaration, ArtifactDefinition>;
 
+// @internal
+export interface _BackendPortTransport {
+    // (undocumented)
+    close(): void;
+    // (undocumented)
+    onClose(listener: () => void): void;
+    // (undocumented)
+    onData(listener: (message: string | Uint8Array) => void): void;
+    // (undocumented)
+    send(message: string | Uint8Array): void;
+}
+
 // @public (undocumented)
 export type BlockFrontendBinding = ViewerFrontendBinding<BlockDeclaration, BlockDefinition>;
 
@@ -218,6 +230,13 @@ export type ExtractEvent<TEvent extends {
     type: TType;
 }>;
 
+// @public
+export interface FeClock {
+    after(ms: number, run: () => void): () => void;
+    monotonic(): number;
+    now(): number;
+}
+
 // @public (undocumented)
 export interface FeSettingsHandle<T> extends ReadonlyFeSettingsHandle<T> {
     // (undocumented)
@@ -327,6 +346,11 @@ export interface _HostBridge {
         }) => void) => () => void;
     };
     apiToken: string;
+    backendPort: {
+        connect: (onPort: (transport: _BackendPortTransport, info: {
+            generation: number;
+        }) => void) => () => void;
+    };
     // (undocumented)
     browser: {
         createTab: (url?: string, options?: {
@@ -454,6 +478,9 @@ export interface _HostBridge {
         notifyZoomChanged: (factor: number) => void;
     };
 }
+
+// @public
+export function hostClock(): FeClock | undefined;
 
 // @public
 export interface HostShell {
@@ -647,6 +674,9 @@ export interface OneMade<TLogic extends AnyActorLogic> {
     readonly kind: 'one';
     readonly logic: TLogic;
 }
+
+// @public
+export function onHostDispose(listener: () => void): () => void;
 
 // @public (undocumented)
 export function onMenuOpenChange(open: boolean): void;

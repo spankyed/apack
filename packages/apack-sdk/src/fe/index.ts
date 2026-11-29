@@ -4,7 +4,7 @@
 // The preload bridge: its declaration, and the `window.electronAPI` global that is a view of it. Naming
 // the types is also what keeps this module in the emitted declarations — without a re-export of some kind,
 // every pack importing `@apackdev/sdk/fe` loses the global with nothing to say so.
-export type { _HostBridge } from './electron-api.ts';
+export type { _BackendPortTransport, _HostBridge } from './electron-api.ts';
 // The event type that global's `speech.onEvent` hands back. Exported by name because two host packages need
 // it too — they reached it through a `types/speech.d.ts` at the repo root until 2026-10-02, which no
 // manifest could describe, so nothing could derive that they compile this file
@@ -37,6 +37,7 @@ export { targetIs, TRAIL_CLICK, type TrailClickEvent } from './route-trailer.ts'
 export { getDesignated, hasDesignation } from '../designations/index.ts'
 
 export { secretsClient, type SecretsClient, type SecretsSnapshot } from './secrets-client.ts'
+export { hostClock, onHostDispose, type FeClock } from './clock.ts'
 export { terminalViews, type TerminalViewStream } from './terminal-views.ts'
 export { useSettingsDraft } from './settings-draft.ts'
 export {

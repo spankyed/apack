@@ -1,5 +1,5 @@
 import type { EventEmitter } from 'node:events';
-import { BrowserWindow, app } from 'electron';
+import { BrowserWindow, app, type MessagePortMain } from 'electron';
 import { API_EVENTS } from './config.ts';
 import { logInfo, logError, logWarn } from './logger.ts';
 
@@ -11,7 +11,7 @@ export interface ManagedProcess extends EventEmitter {
   readonly pid?: number;
   readonly stdout: NodeJS.ReadableStream | null;
   readonly stderr: NodeJS.ReadableStream | null;
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: MessagePortMain[]): void;
   kill(): boolean;
 }
 
@@ -30,6 +30,7 @@ export class ProcessManager {
   private handlers: ProcessHandlers;
   private serverReady = false;
   private exited = false;
+  private powerState: 'active' | 'suspended' = 'active';
   private stopping?: Promise<void>;
   private lastStderr = '';
   private stderrBuffer = '';
@@ -47,6 +48,21 @@ export class ProcessManager {
     this.stderrBuffer = '';
     this.fatalErrors = [];
     this.attachHandlers();
+    if (this.powerState === 'suspended') {
+      try {
+        process.postMessage({ type: 'power', state: 'suspended' });
+      } catch { /* child exited before taking the message */ }
+    }
+  }
+
+  /** Tracks OS suspend/resume as level-triggered state and forwards changes to the running API process. */
+  setPowerState(state: 'active' | 'suspended'): void {
+    if (this.powerState === state) return;
+    this.powerState = state;
+    if (!this.process || !this.isRunning()) return;
+    try {
+      this.process.postMessage({ type: 'power', state });
+    } catch { /* child exited before taking the message */ }
   }
 
   private markReady(port: number): void {
@@ -283,6 +299,10 @@ export class ProcessManager {
 
   getPid(): number | undefined {
     return this.process?.pid;
+  }
+
+  getProcess(): ManagedProcess | undefined {
+    return this.isRunning() ? this.process : undefined;
   }
 
   getLastStderr(): string {

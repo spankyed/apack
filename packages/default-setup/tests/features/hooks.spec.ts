@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const cleanup = vi.hoisted(() => {
   vi.resetModules();
   return {
-    history: vi.fn(), sizing: vi.fn(), reads: vi.fn(), terminalViews: vi.fn(), views: vi.fn(), handles: vi.fn(), schedules: vi.fn(),
+    history: vi.fn(), sizing: vi.fn(), terminalViews: vi.fn(), views: vi.fn(), handles: vi.fn(), schedules: vi.fn(),
     listeners: vi.fn(), actors: vi.fn(), unavailable: undefined as Error | undefined,
   };
 });
@@ -18,9 +18,6 @@ vi.mock('#generated/services.ts', () => ({ services: {
 } }));
 vi.mock('#features/code/be/features/terminal.ts', async (original) => ({
   ...await original<typeof import('#features/code/be/features/terminal.ts')>(), startTerminalSizing: () => cleanup.sizing,
-}));
-vi.mock('#features/code/be/services/window-reads.ts', async (original) => ({
-  ...await original<typeof import('#features/code/be/services/window-reads.ts')>(), startStoppingWindowReads: () => cleanup.reads,
 }));
 vi.mock('#features/threads/be/system.ts', async (original) => ({
   ...await original<typeof import('#features/threads/be/system.ts')>(), startClaudeTerminalViews: () => cleanup.terminalViews,
@@ -76,11 +73,10 @@ it('releases its sizing subscription once even if that disposer throws', () => {
   expect(cleanup.sizing).toHaveBeenCalledOnce();
   expect(cleanup.handles).toHaveBeenCalledTimes(2);
 });
-it('releases the window-reads subscription it started, once', () => {
+it('releases the Claude terminal views subscription once', () => {
   onInit();
   onShutdown();
   onShutdown();
-  expect(cleanup.reads).toHaveBeenCalledOnce();
   expect(cleanup.terminalViews).toHaveBeenCalledOnce();
 });
 
