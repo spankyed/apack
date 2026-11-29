@@ -35,5 +35,21 @@ footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; ma
 button { max-width: 100%; min-height: 32px; padding: 5px 10px; border: 1px solid #ffffff16; border-radius: 7px; background: #ffffff05; color: inherit; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 button:focus-visible { outline: 2px solid #d3aa8e; outline-offset: 3px; }
 button:disabled { opacity: .4; }
+
+.sandbox-review__body p:last-child { margin-bottom: 0; }
+
+@media (max-height: 700px) {
+  .sandbox-review { margin-block: 4px; padding: 8px 10px; }
+  h3, p { margin-bottom: 4px; }
+  footer { gap: 4px; margin-top: 6px; }
+}
+
+@media (max-height: 700px) and (min-width: 640px) {
+  footer:has(> button:nth-child(3)) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr);
+    align-items: stretch;
+  }
+}
 .sandbox-review__problem { color: #fca5a5; }
 </style>

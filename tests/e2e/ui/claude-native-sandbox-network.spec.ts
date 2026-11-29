@@ -128,22 +128,32 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     expect(await peerCount()).toBe(peerBefore)
     await composer.fill(draft)
     await expect(composer).toHaveText(draft)
-    const body = panel.locator('.sandbox-review__body')
-    await expect(body).toContainText('Do you want to allow this connection?')
-    expect(await body.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
-    await expect.poll(() => composer.evaluate(element => {
-      const range = document.createRange()
-      range.selectNodeContents(element)
-      const rows = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0)
-      return rows.length > 0 && rows.every(rect =>
-        element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)))
-    })).toBe(true)
-
     const capture = 'native-sandbox-' + decision + '-' + width + '.png'
     const screenshot = await nativeWindow.evaluate(async (window, rect) => {
       return (await window.webContents.capturePage(rect)).toPNG().toString('base64')
     }, { x: 0, y: 0, width, height })
     await writeFile(testInfo.outputPath(capture), Buffer.from(screenshot, 'base64'))
+
+    const body = panel.locator('.sandbox-review__body')
+    await expect(body).toContainText('Do you want to allow this connection?')
+    expect(await body.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    await expect.poll(() => composer.evaluate(element => {
+      const range = document.createRange()
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      const draftRows: DOMRect[] = []
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        if (!node.textContent?.trim()) continue
+        range.selectNodeContents(node)
+        draftRows.push(...Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0))
+      }
+      const rows = draftRows.map(rect => {
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), insideDraft: element.contains(hit),
+          hit: hit?.tagName }
+      })
+      return { visible: rows.length > 0 && rows.every(row => row.insideDraft), rows }
+    }), { timeout: 3000 }).toMatchObject({ visible: true })
+    await expect(composer).toBeInViewport({ ratio: 1 })
 
     if (retired) {
       expect(state.notice.revision).not.toBe(retired.revision)
