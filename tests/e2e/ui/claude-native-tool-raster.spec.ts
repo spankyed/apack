@@ -41,7 +41,10 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   const back = section.getByRole('button', { name: 'Back to conversation', exact: true })
   const input = section.getByRole('textbox', { name: 'Terminal input' })
   const output = section.locator('[data-terminal-text]')
-  const raster = appPage.locator('[data-native-raster]')
+  const toolRasters = '[data-native-raster]:not([data-native-placement] [data-native-raster])'
+  const raster = appPage.locator(toolRasters)
+  const noticeRaster = appPage.locator('[data-native-placement="InfoNotice"] [data-native-raster]')
+  const durationRaster = appPage.locator('[data-native-placement="TurnDuration"] [data-native-raster]')
   async function sendText(text: string) { await draft.fill(text); await send.click() }
   async function showBothRasters(paints: typeof raster) {
     await expect(async () => {
@@ -141,7 +144,7 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     await popout.evaluate(id => (window as any).applicationState.system.get('default-setup/threads').send({ type: 'OPEN_THREAD_CHAT', threadId: id }), threadId)
     const peerCard = popout.locator('[data-onboarding-id="agent-chat-input"]')
     const peerDraft = peerCard.locator('[contenteditable="true"]')
-    const peerRaster = popout.locator('[data-native-raster]')
+    const peerRaster = popout.locator(toolRasters)
     const peerDisclosure = popout.locator('[data-native-tool-activity][data-native-tool-ids~="native_broker_approval_1"]').first().locator('button[aria-expanded]').first()
     await expect(peerDisclosure).toBeVisible()
     if (await peerDisclosure.getAttribute('aria-expanded') !== 'true') await peerDisclosure.click()
@@ -196,11 +199,13 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     }
   }
 
+  await expect(noticeRaster).toHaveText('NOTICE-A')
+  await expect(durationRaster).toHaveText('DURATN-A')
   const beforeGap = (await context()).mounts.filter(mount => mount.threadId === threadId).map(mount => mount.id)
   expect(beforeGap.length).toBeGreaterThan(0)
   await appPage.getByText('Getting Started', { exact: true }).first().click()
   await expect.poll(async () => (await context()).threadId).not.toBe(threadId)
-  await expect(raster).toHaveCount(0)
+  await expect(appPage.locator('[data-native-raster]')).toHaveCount(0)
   await expect.poll(async () => (await context()).mounts.some(mount => beforeGap.includes(mount.id))).toBe(false)
   const closedMounts = (await context()).mounts.map(mount => mount.id)
   await command('paint-gap')
@@ -212,13 +217,21 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await expect(disclosure).toBeVisible()
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
   await expect(raster).toHaveText(['AFTERGAP','AFTERGAP'])
+  await expect(noticeRaster).toHaveText('NOTICE-B')
+  await expect(durationRaster).toHaveText('DURATN-B')
+  const placements = JSON.parse(await readFile(join(project, 'native-raster-placement-receipts.json'), 'utf8'))
+  expect(placements).toEqual([
+    { component: 'InfoNotice', requestId: expect.stringContaining('notice:'), result: {} },
+    { component: 'TurnDuration', requestId: expect.any(String), result: {} },
+  ])
   await expect(draft).toHaveText(retained)
   const returned = await context()
   expect(returned).toMatchObject({ pid, session, turns: 2 })
   const afterGap = returned.mounts.filter(mount => mount.threadId === threadId).map(mount => mount.id)
   expect(afterGap.length).toBeGreaterThan(0)
   expect(afterGap.some(mount => beforeGap.includes(mount))).toBe(false)
-  const viewGap = { retired: beforeGap, whileAway: closedMounts, opened: afterGap, pid, session, paints: await raster.allTextContents() }
+  const viewGap = { retired: beforeGap, whileAway: closedMounts, opened: afterGap, pid, session, paints: await raster.allTextContents(),
+    placements, placementText: { InfoNotice: await noticeRaster.textContent(), TurnDuration: await durationRaster.textContent() } }
   await appPage.setViewportSize({ width: 1100, height: 900 })
   await showBothRasters(raster)
   const reopened = 'native-tool-raster-after-view-gap.png'

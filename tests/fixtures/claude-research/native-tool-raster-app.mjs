@@ -52,13 +52,24 @@ const cells = text => {
   }
   return bytes.toString('base64')
 }
-const paints = { ToolUse: cells('RASTER-A'), ToolResult: cells('RASTER-B'), 'paint-pair': cells('PAINT-OK'), 'paint-gap': cells('AFTERGAP'), 'paint-result': cells('REVIEWED') }
+const paints = { ToolUse: cells('RASTER-A'), ToolResult: cells('RASTER-B'), 'paint-pair': cells('PAINT-OK'), 'paint-gap': cells('AFTERGAP'), 'paint-result': cells('REVIEWED'), InfoNotice: cells('NOTICE-A'), TurnDuration: cells('DURATN-A'), nextNotice: cells('NOTICE-B'), nextDuration: cells('DURATN-B') }
 await writeFile(join(plugin, 'hooks/register.ts'), `
 export function register(on) {
  const paints = ${JSON.stringify(paints)};
  const target = 'native_broker_approval_1';
- const done = new Set(), receipt = [];
+ const done = new Set(), receipt = [], placements = new Map();
  let hideRequest = false;
+ for (const component of ['InfoNotice','TurnDuration']) {
+   on('ui.render', {component}, async ($, event, next) => {
+     const original = await next(event);
+     if (event.surface!=='terminal'||event.view?.agentId) return original;
+     if (component==='InfoNotice'&&!event.props.text?.startsWith('Debug mode enabled')) return original;
+     if (placements.has(component)&&placements.get(component)!==event.requestId) return original;
+     placements.set(component,event.requestId);
+     const { Box,Raster }=$.ui.resolve(event);
+     return Box({flexDirection:'column',children:[original,Raster({key:'placed-status',columns:8,rows:1,cells:paints[component]})]});
+   });
+ }
  for (const component of ['ToolUse','ToolResult']) {
    on('ui.render', {component}, async ($, event, next) => {
      const original = await next(event);
@@ -81,6 +92,14 @@ export function register(on) {
    } else {
      const result = await $.ui.blit({requestId:target,key:'release-status',columns:8,rows:1,cells:paints[phase]});
      receipt.push({phase,requestId:target,result});
+     if (phase==='paint-gap') {
+       const rows=[];
+       for (const [component,requestId] of placements) {
+         const result=await $.ui.blit({requestId,key:'placed-status',columns:8,rows:1,cells:paints[component==='InfoNotice'?'nextNotice':'nextDuration']});
+         rows.push({component,requestId,result});
+       }
+       await $.fs.write('native-raster-placement-receipts.json',JSON.stringify(rows));
+     }
      await $.fs.write('native-raster-pair-receipts.json',JSON.stringify(receipt));
    }
    return next(event);
@@ -113,7 +132,7 @@ const env={...process.env,HOME:${JSON.stringify(workspace)},CLAUDE_CONFIG_DIR:${
   CLAUDE_CODE_TMPDIR:${JSON.stringify(temp)},ANTHROPIC_BASE_URL:print?${JSON.stringify(print.url)}:${JSON.stringify(native.url)},
   DISABLE_AUTOUPDATER:'1',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'};
 for(const name of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN']) delete env[name];
-const cli=spawn(${JSON.stringify(binary)},print?args:[...args,'--plugin-dir',${JSON.stringify(plugin)}],{env,stdio:print?['inherit','inherit','pipe']:'inherit'});
+const cli=spawn(${JSON.stringify(binary)},print?args:[...args,'--debug-file',${JSON.stringify(join(workspace,'native-debug.log'))},'--plugin-dir',${JSON.stringify(plugin)}],{env,stdio:print?['inherit','inherit','pipe']:'inherit'});
 let stderrBytes=0;
 cli.stderr?.on('data',bytes=>{
   process.stderr.write(bytes);

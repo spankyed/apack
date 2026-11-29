@@ -8,14 +8,33 @@ const terminalDefaultSignatures={
  TurnDuration:{name:'Eg',hash:'bae302522b9c14ab6c8c71b843f47f1c52e70b334e7a32d51b1f9e8c4132e451',slot:33},
  InfoNotice:{name:'yd',hash:'b9e8fced6d2763d7e2373765523e8c6219f677ea5cdd8473f5c292ed9639787f',slot:2}
 };
-const terminalToolRasterHashes=new Set([
+const terminalRasterHashes=new Set([
  // Original Raster renderer on the pinned Darwin and Linux ARM64 executables.
  '9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44',
  'ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441'
 ]);
 function isToolRasterPlacement(component){return component==='ToolUse'||component==='ToolResult';}
+function isNativeRasterRenderer(fiber){
+ if(typeof fiber.type!=='function'||fiber.type.name!=='$o')return false;
+ let hash=composerFunctionHashes.get(fiber.type);
+ if(!hash){hash=createHash('sha256').update(Function.prototype.toString.call(fiber.type)).digest('hex');composerFunctionHashes.set(fiber.type,hash);}
+ return terminalRasterHashes.has(hash);
+}
+function rasterParentPlacement(fiber){
+ let parent=fiber.return,remaining=128;
+ while(parent&&remaining--){
+  const value=parent.memoizedProps?.value;
+  if(value&&typeof value.component==='string'&&typeof value.requestId==='string')return value;
+  parent=parent.return;
+ }
+}
+function isMountedNativeRaster(n,registry,requestId,plugin,key,columns,rows){
+ if(n.engine.FPe(plugin)===false)return false;
+ const records=registry.get(n.engine.htn(requestId,key,plugin))?.rasters;
+ return [...records??[]].some(mount=>mount.plugin===plugin&&mount.requestId===requestId&&mount.key===key&&mount.columns===columns&&mount.rows===rows);
+}
 // The original Raster renderer's ref points to the host node updated by native paint.
-function nativeMountedToolRasterPaint(fiber,columns,rows){
+function nativeMountedRasterPaint(fiber,columns,rows){
  let hook=fiber.memoizedState,remaining=16;
  while(hook&&remaining--){
   const node=hook.memoizedState?.current,attributes=node?.attributes;
@@ -31,22 +50,13 @@ function nativeToolRasterSources(n){
  while(pending.length){
   const fiber=pending.pop();if(seen.has(fiber))continue;if(seen.size>=8192)return new Map();seen.add(fiber);
   if(fiber.sibling)pending.push(fiber.sibling);if(fiber.child)pending.push(fiber.child);
-  if(typeof fiber.type!=='function'||fiber.type.name!=='$o')continue;
-  let hash=composerFunctionHashes.get(fiber.type);
-  if(!hash){hash=createHash('sha256').update(Function.prototype.toString.call(fiber.type)).digest('hex');composerFunctionHashes.set(fiber.type,hash);}
-  if(!terminalToolRasterHashes.has(hash))continue;
-  let parent=fiber.return,placement,depth=0;
-  while(parent&&++depth<=128){
-   const value=parent.memoizedProps?.value;
-   if(value&&typeof value.component==='string'&&typeof value.requestId==='string'){placement=value;break;}
-   parent=parent.return;
-  }
+  if(!isNativeRasterRenderer(fiber))continue;
+  const placement=rasterParentPlacement(fiber);
   if(!isToolRasterPlacement(placement?.component)||placement.requestId.length<1||placement.requestId.length>256)continue;
   const {plugin,elementKey:key,columns,rows,cells}=fiber.memoizedProps??{};
   if(typeof plugin!=='string'||typeof key!=='string'||typeof cells!=='string'||cells.length>65536
-   ||!Number.isInteger(columns)||columns<1||columns>512||!Number.isInteger(rows)||rows<1||rows>256||n.engine.FPe(plugin)===false)continue;
-  const group=registry.get(n.engine.htn(placement.requestId,key,plugin));
-  if(![...group?.rasters??[]].some(mount=>mount.plugin===plugin&&mount.requestId===placement.requestId&&mount.key===key&&mount.columns===columns&&mount.rows===rows))continue;
+   ||!Number.isInteger(columns)||columns<1||columns>512||!Number.isInteger(rows)||rows<1||rows>256)continue;
+  if(!isMountedNativeRaster(n,registry,placement.requestId,plugin,key,columns,rows))continue;
   const site=JSON.stringify([placement.component,placement.requestId]);if(rejected.has(site))continue;
   const source=sources.get(site)??{nodes:[],keys:new Set(),paints:new WeakMap(),bytes:0};
   const identity=JSON.stringify([plugin,key]);
@@ -54,7 +64,7 @@ function nativeToolRasterSources(n){
   if(source.keys.has(identity)||source.nodes.length>=32||source.bytes>65536){sources.delete(site);rejected.add(site);continue;}
   source.keys.add(identity);
   const node={type:'Raster',props:{key,columns,rows,cells},raster:{plugin}};
-  const paint=nativeMountedToolRasterPaint(fiber,columns,rows);
+  const paint=nativeMountedRasterPaint(fiber,columns,rows);
   if(paint!==undefined)source.paints.set(node,paint);
   source.nodes.push(node);
   sources.set(site,source);
@@ -82,6 +92,37 @@ function refreshToolRasterPlacements(n){
  for(const [client_id,instances] of updates)publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id,instances});
 }
 function isTerminalPlacement(component){return component==='TurnDuration'||component==='InfoNotice';}
+function terminalPlacementRasterPaints(n,source,tree){
+ const expected=new Map(),pending=[tree],paints=new WeakMap();let count=0;
+ while(pending.length){
+  if(++count>2048)return new WeakMap();
+  const node=pending.pop(),plugin=node?.raster?.plugin,key=node?.props?.key;
+  if(node?.type==='Raster'&&typeof plugin==='string'&&typeof key==='string'){
+   const identity=JSON.stringify([plugin,key]);if(expected.has(identity))return new WeakMap();
+   expected.set(identity,node);
+  }
+  if(Array.isArray(node?.children))pending.push(...node.children);
+ }
+ if(!expected.size)return paints;
+ const registry=n.nativeHost.Le().mountedRasters,requestId=source.input.requestId;
+ if(!registry.size)return paints;
+ const fibers=source.fiber.child?[source.fiber.child]:[],seen=new Set(),matched=new Set();
+ while(fibers.length){
+  const fiber=fibers.pop();if(seen.has(fiber))continue;if(seen.size>=4096)return new WeakMap();seen.add(fiber);
+  if(fiber.sibling)fibers.push(fiber.sibling);if(fiber.child)fibers.push(fiber.child);
+  if(!isNativeRasterRenderer(fiber))continue;
+  const {plugin,elementKey:key,columns,rows,cells}=fiber.memoizedProps??{};
+  const node=expected.get(JSON.stringify([plugin,key])),placement=rasterParentPlacement(fiber);
+  if(!node||placement?.component!==source.component||placement.requestId!==requestId||node.props.columns!==columns||node.props.rows!==rows||node.props.cells!==cells
+   ||!isMountedNativeRaster(n,registry,requestId,plugin,key,columns,rows))continue;
+  if(matched.has(node)){paints.delete(node);continue;}
+  matched.add(node);
+  const paint=nativeMountedRasterPaint(fiber,columns,rows);
+  if(paint!==undefined)paints.set(node,paint);
+ }
+ return paints;
+}
+
 function terminalDefaultDrawing(source,props){
  const spec=terminalDefaultSignatures[source.component],pending=source.fiber.child?[source.fiber.child]:[],seen=new Set();
  while(pending.length){
@@ -256,7 +297,10 @@ async function renderTerminalPlacement(n,value,clientId,instanceRevision,abort){
  }
  abort.signal.throwIfAborted();if(!clientViewCurrent(n,clientId)||instanceRevision!==undefined&&!instanceLifetimes.active({client_id:clientId,component:value.component,instance_id:value.instance_id},instanceRevision)||terminalPlacementFacts(n,value.component,value.instance_id)?.fingerprint!==facts.fingerprint)throw Error('Native terminal placement expired while rendering');
  terminalPlacementFrames.set(JSON.stringify([clientId,value.component,value.instance_id]),{fingerprint:facts.fingerprint});
- const documentTree=await nativeDocumentTree(n,nativeRasterMirrors.draw(n,{client_id:clientId,component:value.component,instance_id:value.instance_id,instance_revision:instanceRevision,source_revision:facts.fingerprint,native_request_id:facts.input.requestId},n.nativeClients.render(clientId,value.component,value.instance_id,facts.tree,instanceRevision)),{signal:abort.signal,columns:value.viewport?.columns,terminalScope:{component:value.component,requestId:facts.input.requestId}});
+ const rendered=n.nativeClients.render(clientId,value.component,value.instance_id,facts.tree,instanceRevision);
+ const rasterPaints=terminalPlacementRasterPaints(n,facts,rendered);
+ const drawingWithLivePaint=nativeRasterMirrors.draw(n,{client_id:clientId,component:value.component,instance_id:value.instance_id,instance_revision:instanceRevision,source_revision:facts.fingerprint,native_request_id:facts.input.requestId},rendered);
+ const documentTree=await nativeDocumentTree(n,drawingWithLivePaint,{signal:abort.signal,columns:value.viewport?.columns,terminalScope:{component:value.component,requestId:facts.input.requestId},rasterPaints});
  abort.signal.throwIfAborted();if(!clientViewCurrent(n,clientId)||instanceRevision!==undefined&&!instanceLifetimes.active({client_id:clientId,component:value.component,instance_id:value.instance_id},instanceRevision)||terminalPlacementFacts(n,value.component,value.instance_id)?.fingerprint!==facts.fingerprint)throw Error('Native terminal placement expired while formatting');
  return{tree:nativeThemeTree(n,documentTree),props:facts.props,rewritten:JSON.stringify(facts.props)!==JSON.stringify(facts.input.props),hooked:facts.hooked,...(engineOutput!==undefined?{engine_output:engineOutput}:{}),drawn_by:[]};
 }

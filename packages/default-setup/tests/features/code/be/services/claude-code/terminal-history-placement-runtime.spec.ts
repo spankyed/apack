@@ -12,8 +12,8 @@ function fixture(component='TurnDuration'){
  source.props=source.input.props
  const tree:any={type:'Box',children:[{type:'engine',ref:1},{type:'Button',props:{key:'inspect',label:'Inspect'},press:{plugin:'native',handle:2}}]},onScreen={first:0,last:1,of:2}
  const n={engine:{FPe:vi.fn(()=>true),r5:{hostedButtonsOf:vi.fn(()=>[{hosted:902,button:{handle:2,tag:'Button',surface:'terminal',component,requestId:source.input.requestId}}])},vfe:{askedOnScreen:vi.fn(()=>onScreen),settled:vi.fn((_input:unknown)=>tree)},aK:{hasRenderHooksFor:vi.fn(()=>true),heldRenderInput:()=>({component,props:{...source.props,onScreen,word:'Rewritten'}})}},runtime:{ey:()=>({messages:()=>[{type:'assistant',uuid:'assistant'},{type:'user',uuid:'tool-result'},{type:'system',subtype:'turn_duration',uuid:'duration'}]})},clientRuntime:{R3r:(id:string,key:string)=>id+'#'+key},nativeClients:{suspendInstance:vi.fn(),release:vi.fn(),render:vi.fn((_client:unknown,_component:unknown,_id:unknown,tree:unknown)=>tree)},jsx:{e:(type:unknown,props:unknown)=>({type,props})},staticRender:{v6e:vi.fn(async()=> 'Native computed layout')}}
- const api=vm.runInNewContext(claudeTerminalHistoryPlacementRuntime+`;({list:terminalPlacementList,facts:terminalPlacementFacts,current:currentTerminalPlacementAction,render:renderTerminalPlacement,frames:terminalPlacementFrames,refresh:refreshTerminalPlacements,borrow:borrowTerminalClient,leases:terminalClientLeases})`,{nativeImageFingerprint:()=>undefined,createHash:crypto,nativeComposerInputs:()=>new Map([['source',source]]),composerFunctionHashes:new WeakMap(),composerFactoryIds:new WeakMap(),composerFactorySequence:0,nativeDrawingUsesEngine:(tree:any)=>JSON.stringify(tree).includes('engine'),originalContext:undefined,nativeRasterMirrors:{draw:(_n:unknown,_scope:unknown,tree:unknown)=>tree},nativeThemeTree:(_n:unknown,tree:unknown)=>tree,nativeDocumentTree:async(_n:unknown,tree:unknown)=>{if(!api.frames.size)throw Error('Placement must be registered before normalization');return tree},nativeThemeProvider:()=>({type:'theme',value:{resolvedTheme:{text:'#fff'}}}),clients:new Set(['view']),clientViewCurrent:()=>true,publish:vi.fn(),instanceLifetimes:{active:()=>true}})
- return{api,n,source,tree,onScreen,cache,drawing}
+ const api=vm.runInNewContext(claudeTerminalHistoryPlacementRuntime+`;({list:terminalPlacementList,facts:terminalPlacementFacts,current:currentTerminalPlacementAction,render:renderTerminalPlacement,frames:terminalPlacementFrames,refresh:refreshTerminalPlacements,borrow:borrowTerminalClient,leases:terminalClientLeases,paints:terminalPlacementRasterPaints})`,{nativeImageFingerprint:()=>undefined,createHash:crypto,nativeComposerInputs:()=>new Map([['source',source]]),composerFunctionHashes:new WeakMap(),composerFactoryIds:new WeakMap(),composerFactorySequence:0,nativeDrawingUsesEngine:(tree:any)=>JSON.stringify(tree).includes('engine'),originalContext:undefined,nativeRasterMirrors:{draw:(_n:unknown,_scope:unknown,tree:unknown)=>tree},nativeThemeTree:(_n:unknown,tree:unknown)=>tree,nativeDocumentTree:async(_n:unknown,tree:unknown)=>{if(!api.frames.size)throw Error('Placement must be registered before normalization');return tree},nativeThemeProvider:()=>({type:'theme',value:{resolvedTheme:{text:'#fff'}}}),clients:new Set(['view']),clientViewCurrent:()=>true,publish:vi.fn(),instanceLifetimes:{active:()=>true}})
+ return{api,n,source,tree,onScreen,cache,drawing,trusted}
 }
 it('reuses the settled terminal drawing with original readonly viewport and canonical history anchors',()=>{
  const f=fixture(),[item]=f.api.list(f.n)
@@ -74,6 +74,36 @@ it('ignores revoked hook caches and waits for the original unmodified default to
 it('does not project cached parts from an ineligible plugin while another render hook remains eligible',()=>{
  const f=fixture();f.tree.part={plugin:'revoked'};f.n.engine.FPe.mockReturnValue(false)
  expect(f.api.list(f.n)).toEqual([])
+})
+
+it.each(['InfoNotice', 'TurnDuration'])('seeds only the exact original mounted Raster in %s', async component => {
+ const f=fixture(component)
+ function $o(){}
+ const node={type:'Raster',props:{key:'preview',columns:8,rows:1,cells:'initial'},raster:{plugin:'native'}}
+ f.tree.children.push(node)
+ const raw={nodeName:'ink-raw-ansi',attributes:{rawWidth:8,rawHeight:1,rawText:'current paint'}}
+ const placement={component,requestId:f.source.input.requestId}
+ const fiber={type:$o,return:{memoizedProps:{value:placement}},memoizedProps:{plugin:'native',elementKey:'preview',columns:8,rows:1,cells:'initial'},memoizedState:{memoizedState:{current:raw}}}
+ const mount={plugin:'native',requestId:f.source.input.requestId,key:'preview',columns:8,rows:1}
+ const registry=new Map([['mounted',{rasters:new Set([mount])}]])
+ Object.assign(f.n,{nativeHost:{Le:()=>({mountedRasters:registry})}})
+ Object.assign(f.n.engine,{htn:()=> 'mounted'})
+ f.trusted.set(Function.prototype.toString.call($o),'9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44')
+ const get=()=>f.api.paints(f.n,f.source,f.tree).get(node)
+ expect(get()).toBeUndefined()
+ f.source.fiber.child.sibling=fiber
+ expect(get()).toBe('current paint')
+ placement.requestId='foreign'
+ expect(get()).toBeUndefined()
+ placement.requestId=f.source.input.requestId
+ fiber.memoizedProps.cells='changed source'
+ expect(get()).toBeUndefined()
+ fiber.memoizedProps.cells='initial'
+ mount.requestId='foreign'
+ expect(get()).toBeUndefined()
+ mount.requestId=f.source.input.requestId
+ f.n.engine.FPe.mockReturnValue(false)
+ expect(get()).toBeUndefined()
 })
 
 function mountClient(f:ReturnType<typeof fixture>){
