@@ -367,6 +367,20 @@ onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cance
 @container claude-agent-pane (max-height: 18rem) {
   .native-agent-messages > [role="region"] { padding-block: .25rem; }
 }
+/* Keep the transcript and composer inside the pane when warning details are open. */
+.native-agent-view:has(> [data-native-managed-settings][open]) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.native-agent-view:has(> [data-native-managed-settings][open]) > .native-agent-messages {
+  min-height: 3rem;
+}
+.native-agent-view:has(> [data-native-managed-settings][open]) > .native-agent-messages > [role="region"] {
+  padding-block: .25rem;
+}
+.native-agent-view:has(> [data-native-managed-settings][open]) > :deep(.native-agent-composer) {
+  margin-bottom: 0;
+}
 /* Expanded tools reserve their draft and Send rows. Let the transcript use the space left in the pane. */
 .native-agent-view:has(.native-agent-composer--tools) {
   overflow-y: auto;
