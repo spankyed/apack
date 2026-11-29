@@ -1,3 +1,4 @@
+import { recordWorkflowResumeDenial } from './workflow-resume-denials.ts'
 import { CLAUDE_NATIVE_TERMINAL_COLORS } from '../../terminal-colors.ts'
 import {claudeCreditRequest} from '../../../common/native-credit.ts'
 import { createLogger } from '@apackdev/sdk/logger'
@@ -361,7 +362,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
     const readState = (): ClaudeNativeTerminalState => backgroundState
       ? { ...backgroundState, status: closed ? status : backgroundState.status, exitCode }
       : currentState()
-    return {
+    const owner: ClaudeNativeTerminalOwner = {
       get state() { return readState() },
       get backgroundObserver() { return bridge.backgroundObserver },
       get backgroundInfo() { return closed ? undefined : bridge.backgroundInfo },
@@ -555,8 +556,14 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       },
       async answerWorkflowDialog(response) {
         if (closed || response.sessionId !== bridge.projection.sessionId) throw new Error('Native workflow session expired')
-        const result = await bridge.uiTransport.request({ subtype: 'apack_answer_workflow_dialog', id: response.id, revision: response.revision, session_id: response.sessionId, decision: response.decision, choice: response.choice, choiceToken: response.choiceToken, feedback: response.feedback }) as { answered?: unknown }
+        const result = await bridge.uiTransport.request({ subtype: 'apack_answer_workflow_dialog', id: response.id, revision: response.revision, session_id: response.sessionId, decision: response.decision, choice: response.choice, choiceToken: response.choiceToken, feedback: response.feedback }) as { answered?: unknown; deniedResumeRunId?: unknown }
         if (result.answered !== true) throw new Error('Native workflow approval was not acknowledged')
+        const runId = result.deniedResumeRunId
+        if (!closed && response.sessionId === bridge.projection.sessionId && response.decision === 'deny'
+          && typeof runId === 'string' && runId.length > 0 && runId.length <= 256) {
+          recordWorkflowResumeDenial(owner, response.sessionId, runId)
+          changed()
+        }
       },
       async getGenericToolPermissionDialogs() {
         if (closed || !bridge.ready) return []
@@ -765,6 +772,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       kill,
       async close() { if (!closed) kill(); await done },
     }
+    return owner
   }
   return { start, async dispose() { if (started && terminal) { kill(); await done } else if (!closed) { closed = true; await bridge.close(); resolveDone() } } }
 }

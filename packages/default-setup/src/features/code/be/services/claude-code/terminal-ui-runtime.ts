@@ -1423,7 +1423,9 @@ async function control(request,abort){
   abort.signal.throwIfAborted();const d=nativeDialog(n,'permission_workflow');
   if(!d.item||request.id!==d.item.id||request.revision!==d.revision||request.session_id!==d.sessionId)throw Error('Native workflow approval changed or expired');
   if(!['allow','deny'].includes(request.decision)||request.feedback!==undefined&&(typeof request.feedback!=='string'||request.feedback.length>4000))throw Error('Invalid native workflow decision');
-  await answerNativeWorkflow(n,d,request);dialogRevisions.delete('permission_workflow');return {answered:true};
+  const runId=request.decision==='deny'?d.payload.input?.resumeFromRunId:undefined;
+  await answerNativeWorkflow(n,d,request);dialogRevisions.delete('permission_workflow');
+  return {answered:true,...(typeof runId==='string'&&runId.length>0&&runId.length<=256?{deniedResumeRunId:runId}:{})};
  }
  if(request.subtype==='apack_bash_dialogs'){
   const d=nativeDialog(n,'permission_bash');if(!d.item)return {dialogs:[]};

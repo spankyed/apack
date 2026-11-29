@@ -1,3 +1,4 @@
+import { recordWorkflowResumeDenial } from '#features/code/be/services/claude-code/workflow-resume-denials.ts'
 import { randomUUID } from 'node:crypto'
 import type { ClaudeBackgroundStatus } from '#features/code/common/native-background.ts'
 import { createClaudeTerminalViews, type ClaudeTerminalViewReply } from '#features/threads/be/claude-terminal-views.ts'
@@ -1503,4 +1504,39 @@ it('refreshes a registered replacement in a still-mounted background job', async
     await vi.waitFor(() => expect(state()).toMatchObject({ revision: 3, operation: 'refresh', status: 'done', session: replacement, desktop: nextOwner }))
     expect(background).toHaveBeenCalledTimes(2)
   } finally { views.clear() }
+})
+
+it('reopens Workflow Resume only after a fresh denial of the same native run', async () => {
+  const f = fixture()
+  const { ownerId, sessionId } = f.owner.state
+  const taskId = 'workflow-a', runId = 'run-a'
+  vi.mocked(f.owner.operateTask).mockResolvedValue({ resume: { taskId, runId, requested: true } })
+  Object.assign(f.owner.state, { tasks: [{ id: taskId, kind: 'workflow', status: 'paused', canResume: true }] })
+  const operation = { ...mount, type: 'CLAUDE_TERMINAL_TASK', operation: 'resume_workflow', ownerId, sessionId, taskId } as const
+  const latest = () => f.send.mock.calls.at(-1)?.[0].task
+  const deny = async (session: string, run: string) => {
+    recordWorkflowResumeDenial(f.owner, session, run)
+    for (const notify of f.listeners) notify()
+    await Promise.resolve()
+  }
+
+  try {
+    await deny(sessionId, runId)
+    f.views.handle(mount, 'one', f.send)
+    f.views.handle({ ...operation, revision: 1 }, 'one', f.send)
+    await vi.waitFor(() => expect(latest()?.resume?.requested).toBe(true))
+
+    await deny(sessionId, 'another-run')
+    expect(latest()?.resume?.requested).toBe(true)
+    f.views.handle({ ...operation, revision: 2 }, 'one', f.send)
+    expect(f.owner.operateTask).toHaveBeenCalledTimes(1)
+
+    await deny(sessionId, runId)
+    expect(latest()?.resume).toBeUndefined()
+    expect(latest()?.revision).toBe(1)
+    f.views.handle({ ...operation, revision: 1 }, 'one', f.send)
+    f.views.handle({ ...operation, revision: 2 }, 'one', f.send)
+    await vi.waitFor(() => expect(latest()).toMatchObject({ revision: 2, status: 'done', resume: { requested: true } }))
+    expect(f.owner.operateTask).toHaveBeenCalledTimes(2)
+  } finally { f.views.clear() }
 })

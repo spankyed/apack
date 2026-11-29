@@ -11,6 +11,7 @@ import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#featur
 import type { MessageReferences } from './types.ts'
 import type { ClaudeNativeImage } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeNativeTerminalOwner } from '#features/code/be/services/claude-code/terminal-owner.ts'
+import { workflowResumeDenialRevision } from '#features/code/be/services/claude-code/workflow-resume-denials.ts'
 import type { ClaudeNativeSubmissionReceipt } from '#features/code/be/services/claude-code/terminal-session.ts'
 import { CLAUDE_STALE_DRAFT_MESSAGE, matchesClaudeAgentView, type ClaudeNativeAgentViewSource, type ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 
@@ -184,6 +185,7 @@ interface View {
   policyRecheck?: ClaudeTerminalViewSnapshot['policyRecheck']
   noticeAnswer?: ClaudeTerminalViewSnapshot['noticeAnswer']
   task?: ClaudeTerminalTaskState
+  workflowResumeDenialFloor?: number
   stop?: ClaudeTerminalStopState
   submission?: ClaudeTerminalSubmissionState
   submissionRevision?: number
@@ -444,6 +446,12 @@ export function createClaudeTerminalViews(dependencies: {
       if (recovered.view === view) queueDraft = recovered.draft
     }
     if (view.task && view.task.sessionId !== state?.sessionId) view.task = undefined
+    const task = view.task
+    if (task?.resume && view.owner && state && view.workflowResumeDenialFloor !== undefined
+      && workflowResumeDenialRevision(view.owner, state.sessionId, task.resume.runId) > view.workflowResumeDenialFloor) {
+      // Keep the task revision fence while restoring its original Resume control.
+      view.task = { ...task, resume: undefined }
+    }
     if (view.submission?.status === 'pending' && view.draftSessionId && view.draftSessionId !== state?.sessionId) {
       view.submission = { ...view.submission, status: 'rejected', problem: CLAUDE_STALE_DRAFT_MESSAGE }
       view.draftSessionId = undefined
@@ -916,9 +924,12 @@ export function createClaudeTerminalViews(dependencies: {
         if (event.operation === 'foreground' && fromAgent !== undefined && (!fromAgent || !matchesClaudeAgentView(owner.state.view, fromAgent))) return
         const previous = target.task?.sessionId === event.sessionId ? target.task : undefined
         if (typeof event.taskId !== 'string' || !event.taskId || event.taskId.length > 256 || !['inspect', 'stop', 'send', 'input', 'foreground', 'background', 'skip_worker', 'retry_worker', 'pause_workflow', 'resume_workflow'].includes(event.operation) || !Number.isSafeInteger(event.revision) || event.revision <= (previous?.revision ?? 0) || previous?.status === 'pending' || event.operation !== 'background' && !fromAgent && !owner.state.tasks.some(task => task.id === event.taskId)) return
+        if (event.operation === 'resume_workflow' && previous?.resume?.requested && previous.taskId === event.taskId) return
         if ((event.operation === 'send' || event.operation === 'input') && (typeof event.text !== 'string' || !event.text.trim() || event.text.length > 16384)) return
         if ((event.operation === 'skip_worker' || event.operation === 'retry_worker') && (typeof event.worker?.agentId !== 'string' || !event.worker.agentId || event.worker.agentId.length > 256 || typeof event.worker.token !== 'string' || !/^[a-f0-9]{64}$/.test(event.worker.token))) return
         const task: ClaudeTerminalTaskState = { ownerId: event.ownerId, sessionId: event.sessionId, taskId: event.taskId, revision: event.revision, operation: event.operation, status: 'pending', ...(previous?.taskId === event.taskId ? { details: previous.details } : {}) }
+        target.workflowResumeDenialFloor = event.operation === 'resume_workflow'
+          ? workflowResumeDenialRevision(owner, event.sessionId) : undefined
         target.task = task; publish(key, target)
         const current = () => views.get(key) === target && target.owner === owner && dependencies.get(event.threadId) === owner
           && owner.state.sessionId === task.sessionId && target.task === task
