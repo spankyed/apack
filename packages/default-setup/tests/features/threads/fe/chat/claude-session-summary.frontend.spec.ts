@@ -3,7 +3,7 @@ import ClaudeSessionArtifact from '#extensions/artifacts/viewers/claude-session-
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import type { ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 
-const currentThread = ref<{ id: string; context: { claudeCode: { sessionId: string; chatState: string; nativeContinuation?: { sessionId: string } } } }>()
+const currentThread = ref<{ id: string; context: { claudeCode: { sessionId: string; chatState: string; turns?: number; nativeContinuation?: { sessionId: string } } } }>()
 const terminalViews = ref<Record<string, ClaudeTerminalViewSnapshot & { threadId: string; queueComposer?: boolean }>>({})
 vi.mock('#generated/fe.ts', () => ({
   useSurfaceState: (_surface: string, select: (state: Record<string, unknown>) => unknown) => computed(() => select({
@@ -60,5 +60,26 @@ it('shows a current authenticated terminal disconnect and clears it for a replac
   } finally {
     app.unmount()
     root.remove()
+  }
+})
+
+
+it('uses the singular label for one native session turn', async () => {
+  currentThread.value = { id: 'thread', context: { claudeCode: { sessionId: 'session', chatState: 'success' } } }
+  terminalViews.value = {}
+  const root = document.createElement('div')
+  const app = createApp({ render: () => h(ClaudeSessionArtifact, { artifact: {} as never }) })
+  const summary = () => root.querySelector('summary')?.textContent
+  app.mount(root)
+  try {
+    expect(summary()).toContain('0 turns')
+    currentThread.value.context.claudeCode.turns = 1
+    await nextTick()
+    expect(summary()).toMatch(/1 turn(?!s)/)
+    currentThread.value.context.claudeCode.turns = 2
+    await nextTick()
+    expect(summary()).toContain('2 turns')
+  } finally {
+    app.unmount()
   }
 })

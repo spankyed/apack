@@ -79,7 +79,7 @@
       <details class="group border-t border-white/[0.06] text-xs">
         <summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-neutral-400 transition-colors hover:bg-white/[0.025] focus-visible:outline focus-visible:outline-blue-400 [&::-webkit-details-marker]:hidden">
           <span class="min-w-0 flex-1 truncate font-medium text-neutral-300">{{ content.model || 'Model unavailable' }}</span>
-          <span class="tabular-nums">{{ content.turns ?? 0 }} turns</span>
+          <span class="tabular-nums">{{ content.turns ?? 0 }} {{ content.turns === 1 ? 'turn' : 'turns' }}</span>
           <span class="tabular-nums">${{ (content.totalCostUsd ?? 0).toFixed(3) }}</span>
           <span class="text-neutral-500 group-open:text-neutral-300">Details <span aria-hidden="true" class="inline-block transition-transform group-open:rotate-180">⌄</span></span>
         </summary>
