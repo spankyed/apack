@@ -30,6 +30,28 @@ it('shares observation without restoring another active client observer',()=>{
  f.mirror.draw(f.n,{...f.scope,client_id:'second'},f.tree);expect(f.mount.paint).toBe(wrapper)
  f.mirror.detach('client');expect(f.mount.paint).toBe(wrapper);f.mirror.detach('second');expect(f.mount.paint).toBe(f.original)
 })
+it('restores the paint already witnessed by another live view of the same original mount',()=>{
+ const f=fixture()
+ const second={...f.scope,client_id:'second'}
+ f.mirror.draw(f.n,f.scope,f.tree)
+ f.mount.paint(new Uint32Array([65,0,0]))
+ const shown=f.mirror.draw(f.n,second,f.tree)
+ expect(Buffer.from(shown.props.cells,'base64').readUInt32LE()).toBe(65)
+ expect(f.original).toHaveBeenCalledTimes(1)
+ f.mirror.detach(f.scope.client_id)
+ expect(f.mirror.draw(f.n,second,f.tree).props.cells).toBe(shown.props.cells)
+ f.mirror.detach(second.client_id)
+ expect(f.mirror.draw(f.n,{...second,client_id:'third'},f.tree)).toBe(f.tree)
+})
+it('does not borrow an earlier source drawing from another view',()=>{
+ const f=fixture()
+ f.mirror.draw(f.n,f.scope,f.tree)
+ f.mount.paint(new Uint32Array([65,0,0]))
+ const newTree={...f.tree,props:{...f.tree.props,cells:'changed source cells'}}
+ expect(f.mirror.draw(f.n,{...f.scope,client_id:'second'},newTree)).toBe(newTree)
+ expect(f.mirror.draw(f.n,{...f.scope,client_id:'third',source_revision:'different'},f.tree)).toBe(f.tree)
+ expect(f.mirror.draw(f.n,{...f.scope,client_id:'fourth',instance_id:'different'},f.tree)).toBe(f.tree)
+})
 it('mirrors one native blit across a tool request and result with separate drawing lifetimes',()=>{
  const f=fixture()
  const request={...f.scope,component:'ToolUse',instance_id:'request'}

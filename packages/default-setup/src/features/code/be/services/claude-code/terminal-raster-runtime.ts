@@ -30,7 +30,17 @@ export const claudeTerminalRasterRuntime = String.raw`function createNativeRaste
    };
    observer={original,paint,listeners};mount.paint=paint;observed.set(mount,observer);
   }
+  const previous=[...observer.listeners];
   observer.listeners.set(record,entry);record.mounts.add(mount);
+  // Another live desktop view may already have observed this mount's paint.
+  for(const [existing,owner]of previous){
+   if(owner.scope.component!==entry.scope.component||owner.scope.instance_id!==entry.scope.instance_id
+    ||owner.scope.source_revision!==entry.scope.source_revision||existing.source!==record.source
+    ||!existing.words||!existing.painted.has(mount)||!current(owner)||!existing.present(mount))continue;
+   record.words??=existing.words;
+   if(record.words.native===existing.words.native)record.painted.add(mount);
+   break;
+  }
  }
  function draw(n,scope,tree){
   const id=identity(scope);let entry=entries.get(id);

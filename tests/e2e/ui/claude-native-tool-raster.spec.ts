@@ -43,11 +43,11 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   const output = section.locator('[data-terminal-text]')
   const raster = appPage.locator('[data-native-raster]')
   async function sendText(text: string) { await draft.fill(text); await send.click() }
-  const context = () => appPage.evaluate(() => {
+  const context = (page = appPage) => page.evaluate(() => {
     const state = (window as any).applicationState.system.get('default-setup/threads').getSnapshot().context
     const thread = state.currentThread
     const view = Object.values(state.nativeTerminalViews).find((entry: any) => entry.threadId === thread?.id) as any
-    return { session: thread?.context?.claudeCode?.sessionId, turns: thread?.context?.claudeCode?.turns,
+    return { threadId: thread?.id, session: thread?.context?.claudeCode?.sessionId, turns: thread?.context?.claudeCode?.turns,
       pid: view?.state?.nativePid, nativeStatus: view?.state?.status,
       issue: view?.problem, blockedInput: view?.state?.inputBlocked, terminal: view?.output?.map((chunk: any) => chunk.text).join('').slice(-16000) }
   })
@@ -59,8 +59,8 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     })
     try { return JSON.parse(value) } catch { return [] }
   }
-  const capture = async (name: string, width: number, height: number) => {
-    const window = await electronApp.browserWindow(appPage)
+  const capture = async (name: string, width: number, height: number, page = appPage) => {
+    const window = await electronApp.browserWindow(page)
     const captured = await window.evaluate(async (window, size) => {
       const image = await window.webContents.capturePage({ x: 0, y: 0, ...size })
       return { size: image.getSize(), png: image.toPNG().toString('base64') }
@@ -119,6 +119,42 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await expect.poll(receipt).toEqual([{ phase: 'paint-pair', requestId: 'native_broker_approval_1', result: {} }])
   await expect(raster).toHaveText(['PAINT-OK', 'PAINT-OK'])
   const captures = []
+  const threadId = (await context()).threadId
+  expect(threadId).toBeTruthy()
+  let lateWindow
+  const opened = electronApp.waitForEvent('window')
+  await appPage.evaluate(() => (window as any).electronAPI.surfaces.popout('default-setup/threads', 'Threads'))
+  const popout = await opened
+  popout.on('pageerror', error => browserErrors.push(error.message))
+  await popout.waitForLoadState('domcontentloaded')
+  try {
+    await expect.poll(() => popout.evaluate(() => Boolean((window as any).applicationState?.system.get('default-setup/threads')))).toBe(true)
+    await popout.setViewportSize({ width: 1100, height: 900 })
+    await popout.evaluate(id => (window as any).applicationState.system.get('default-setup/threads').send({ type: 'OPEN_THREAD_CHAT', threadId: id }), threadId)
+    const peerCard = popout.locator('[data-onboarding-id="agent-chat-input"]')
+    const peerDraft = peerCard.locator('[contenteditable="true"]')
+    const peerRaster = popout.locator('[data-native-raster]')
+    const peerDisclosure = popout.locator('[data-native-tool-activity][data-native-tool-ids~="native_broker_approval_1"]').first().locator('button[aria-expanded]').first()
+    await expect(peerDisclosure).toBeVisible()
+    if (await peerDisclosure.getAttribute('aria-expanded') !== 'true') await peerDisclosure.click()
+    await expect(peerRaster).toHaveText(['PAINT-OK', 'PAINT-OK'])
+    await peerRaster.last().scrollIntoViewIfNeeded()
+    await expect(peerRaster.first()).toBeInViewport()
+    await expect(peerRaster.last()).toBeInViewport()
+    await peerDraft.fill('Keep the independent popout draft.')
+    await expect(peerDraft).toHaveText('Keep the independent popout draft.')
+    await expect(draft).toHaveText(retained)
+    expect(await receipt()).toEqual([{ phase: 'paint-pair', requestId: 'native_broker_approval_1', result: {} }])
+    const secondary = await context(popout)
+    expect(secondary).toMatchObject({ threadId, session, pid, turns: 2 })
+    lateWindow = { threadId, session, pid, turns: secondary.turns, paints: await peerRaster.allTextContents() }
+    const file = 'native-tool-raster-late-window.png'
+    await capture(file, 1100, 900, popout)
+    captures.push(file)
+  } finally {
+    await popout.close()
+  }
+  await expect(raster).toHaveText(['PAINT-OK', 'PAINT-OK'])
   for (const [width, height] of [[1100,900],[680,600]] as const) {
     await appPage.setViewportSize({ width, height })
     await expect(draft).toHaveText(retained)
@@ -173,5 +209,5 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await expect.poll(async () => (await context()).turns).toBe(3)
   expect((await context()).session).toBe(session)
   expect(browserErrors).toEqual([])
-  await writeFile(join(workspace!, 'native-tool-raster-app-proof.json'), JSON.stringify({ session, pid, captures, retained, paints: await receipt() }))
+  await writeFile(join(workspace!, 'native-tool-raster-app-proof.json'), JSON.stringify({ session, pid, captures, retained, lateWindow, paints: await receipt() }))
 })
