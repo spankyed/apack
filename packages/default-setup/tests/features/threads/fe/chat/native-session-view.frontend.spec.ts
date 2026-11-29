@@ -331,13 +331,21 @@ it('keeps sandbox decisions tied to the displayed host and withdraws unavailable
   const notice={id:'network',revision:'network-revision',sessionId:'session',kind:'sandbox_network_access' as const,title:'Network request outside of sandbox',paragraphs:['Host: <script>review.example</script>','Allow this connection?'],choices:[{value:'sandbox_allow' as const,label:'Yes'},{value:'sandbox_remember' as const,label:'Remember original rule'},{value:'sandbox_deny' as const,label:'No'}]}
   f.publish({...f.snapshot,state:{...f.snapshot.state!,notice}});await nextTick()
   const card=f.root.querySelector('[aria-label="Claude sandbox network request"]')!;expect(card.querySelector('script')).toBeNull();expect(card.textContent).toContain(notice.paragraphs[0])
-  const stale=card.querySelectorAll<HTMLButtonElement>('button')[0]!
-  f.publish({...f.snapshot,state:{...f.snapshot.state!,notice:{...notice,revision:'replacement',choices:[notice.choices[0]!,notice.choices[2]!]}}})
-  const count=actor.send.mock.calls.length;stale.click();expect(actor.send.mock.calls.length).toBe(count);await nextTick()
+  const [stale, remember]=card.querySelectorAll<HTMLButtonElement>('button')
+  const count=actor.send.mock.calls.length
+  const limited={...notice,choices:[notice.choices[0]!,notice.choices[2]!]}
+  f.publish({...f.snapshot,state:{...f.snapshot.state!,notice:limited}})
+  remember!.click();expect(actor.send.mock.calls.length).toBe(count);await nextTick()
+  f.publish({...f.snapshot,state:{...f.snapshot.state!,notice:{...limited,revision:'replacement'}}})
+  stale!.click();expect(actor.send.mock.calls.length).toBe(count);await nextTick()
   expect(card.querySelectorAll('button')).toHaveLength(2);card.querySelector<HTMLButtonElement>('button')!.click()
   expect(actor.send).toHaveBeenLastCalledWith(expect.objectContaining({type:'CLAUDE_TERMINAL_NOTICE',notice:{id:notice.id,revision:'replacement',sessionId:'session',decision:'sandbox_allow'}}))
   card.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));expect(actor.send.mock.calls.at(-1)![0].notice.decision).toBe('sandbox_cancel')
-  f.publish({...f.snapshot,state:{...f.snapshot.state!,notice:undefined}});await nextTick();expect(f.root.querySelector('[aria-label="Claude sandbox network request"]')).toBeNull()
+  const retiredButton=card.querySelector<HTMLButtonElement>('button')!
+  Array.from(f.root.querySelectorAll('button')).find(button => button.textContent?.includes('Use native interface'))!.click()
+  const afterOpen=actor.send.mock.calls.length
+  retiredButton.click();expect(actor.send.mock.calls.length).toBe(afterOpen)
+  await nextTick();expect(f.root.querySelector('[aria-label="Claude sandbox network request"]')).toBeNull()
 })
 
 

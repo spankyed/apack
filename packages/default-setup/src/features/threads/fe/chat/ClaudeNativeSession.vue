@@ -213,7 +213,7 @@ function answerManagedSecurity(response: ClaudeNativeNoticeResponse) {
 }
 function answerSandboxNetwork(response: ClaudeNativeNoticeResponse) {
   const state = view.value?.state, notice = state?.notice
-  if (!state || notice?.kind !== 'sandbox_network_access' || noticePending.value || notice.id !== response.id || notice.revision !== response.revision || notice.sessionId !== response.sessionId) return
+  if (!state || notice?.kind !== 'sandbox_network_access' || active.value || noticePending.value || notice.id !== response.id || notice.revision !== response.revision || notice.sessionId !== response.sessionId || !isClaudeNativeNoticeDecision(notice, response.decision)) return
   send({ type: 'CLAUDE_TERMINAL_NOTICE', ...identity(), ownerId: state.ownerId, notice: response })
 }
 const leftArrowPanel = computed(() => {

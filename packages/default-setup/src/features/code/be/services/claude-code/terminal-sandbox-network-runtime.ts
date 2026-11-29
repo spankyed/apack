@@ -6,7 +6,8 @@ function nativeSandboxNetwork(n){
  const sessionId=JSON.parse(readFileSync(configUrl,'utf8')).sessionId;
  if(String(n.questionOptions.q())!==sessionId)throw Error('Native sandbox request session changed');
  const store=binding.toolContext(new AbortController()).dialogStore,kind='sandbox_network_access',items=store.getState().open.filter(item=>item.kind===kind);
- if(items.length!==1){dialogRevisions.delete(kind);return {store,sessionId};}
+ const unavailable=()=>{dialogRevisions.delete(kind);return {store,sessionId};};
+ if(items.length!==1)return unavailable();
  const item=items[0],payload=item.payload;
  if(typeof payload?.host!=='string'||payload.host.length>16000)throw Error('Native sandbox host payload changed');
  const checked=(fn,hash)=>{let actual=composerFunctionHashes.get(fn);if(!actual){actual=createHash('sha256').update(Function.prototype.toString.call(fn)).digest('hex');composerFunctionHashes.set(fn,actual);}if(actual!==hash)throw Error('Native sandbox producer changed');};
@@ -15,7 +16,7 @@ function nativeSandboxNetwork(n){
   const fiber=pending.pop();if(!fiber||seen.has(fiber))continue;if(seen.size>=4096)throw Error('Native sandbox traversal exceeded bound');seen.add(fiber);
   if(typeof fiber.type==='function'&&fiber.type.name===nativeFunctionName('VCo')&&fiber.memoizedProps?.payload===payload){
    checked(fiber.type,'573ab81627b252950400c030451d1608cd68367c498beaca288b27c3da8d20c5');
-   if(typeof fiber.memoizedProps.wouldTakeAnswer==='function'&&fiber.memoizedProps.wouldTakeAnswer()!==true)return {store,sessionId};
+   if(typeof fiber.memoizedProps.wouldTakeAnswer==='function'&&fiber.memoizedProps.wouldTakeAnswer()!==true)return unavailable();
    const children=[fiber.child],visited=new Set();
    while(children.length){
     const child=children.pop();if(!child||visited.has(child))continue;if(visited.size>=2048)throw Error('Native sandbox controls exceeded bound');visited.add(child);
@@ -32,7 +33,7 @@ function nativeSandboxNetwork(n){
   }
   if(fiber.sibling)pending.push(fiber.sibling);if(fiber.child)pending.push(fiber.child);
  }
- if(matches.length!==1)return {store,sessionId};
+ if(matches.length!==1)return unavailable();
  const source=matches[0],fingerprint=JSON.stringify(payload);let revision=dialogRevisions.get(kind);
  if(revision?.item!==item||revision?.payload!==payload||revision?.fingerprint!==fingerprint||revision?.sessionId!==sessionId||revision?.control!==source.control)revision={item,payload,fingerprint,sessionId,control:source.control,revision:randomUUID()};
  dialogRevisions.set(kind,revision);return {store,...revision,source};

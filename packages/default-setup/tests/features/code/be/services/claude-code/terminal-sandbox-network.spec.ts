@@ -22,6 +22,20 @@ it.each([['sandbox_allow','yes'],['sandbox_remember','yes-dont-ask-again'],['san
 it('uses original Escape cancellation rather than fabricating a result',()=>{const f=fixture();f.runtime.answer(f.n,f.request('sandbox_cancel'));expect(f.control.onCancel).toHaveBeenCalledOnce();expect(f.control.onChange).not.toHaveBeenCalled()})
 it('does not expose or apply remembered permission when original policy omits it',()=>{const f=fixture();f.control.options.splice(1,1);expect(()=>f.runtime.answer(f.n,f.request('sandbox_remember'))).toThrow('unavailable');expect(f.control.onChange).not.toHaveBeenCalled()})
 it('preserves original disabled and current-answer admission',()=>{const f=fixture();f.control.isDisabled=true;expect(f.runtime.read(f.n).item).toBeUndefined();f.control.isDisabled=false;f.root.memoizedProps.wouldTakeAnswer=()=>false;expect(f.runtime.read(f.n).item).toBeUndefined()})
+it.each(['input guard', 'disabled control', 'unmounted control'] as const)('retires the displayed revision when the %s withdraws the original choices', reason => {
+ const f=fixture(), stale=f.request()
+ f.root.memoizedProps.wouldTakeAnswer=()=>reason!=='input guard'
+ f.control.isDisabled=reason==='disabled control'
+ if(reason==='unmounted control')delete (f.root as Partial<typeof f.root>).child
+ expect(f.runtime.read(f.n).item).toBeUndefined()
+ f.root.memoizedProps.wouldTakeAnswer=()=>true
+ f.control.isDisabled=false
+ f.root.child=f.child
+ expect(()=>f.runtime.answer(f.n,stale)).toThrow('expired')
+ expect(f.control.onChange).not.toHaveBeenCalled()
+ f.runtime.answer(f.n,f.request())
+ expect(f.control.onChange).toHaveBeenCalledExactlyOnceWith('yes')
+})
 it('rejects foreign, replaced and expired host consent',()=>{const f=fixture(),request=f.request();expect(()=>f.runtime.answer(f.n,{...request,session_id:randomUUID()})).toThrow('expired');f.item.payload.host='other.example';f.child.memoizedProps.hostPattern.host='other.example';expect(()=>f.runtime.answer(f.n,request)).toThrow('expired');expect(f.control.onChange).not.toHaveBeenCalled()})
 it('rechecks the original request after asynchronous text rendering',async()=>{const f=fixture(),d=f.runtime.read(f.n);f.setFormat(async(_n,s)=>{if(s==='Remember original rule')f.open.splice(0);return s});await expect(f.runtime.project(f.n,d)).rejects.toThrow('changed while formatting')})
 it('does not acknowledge a callback refused by the native input guard',()=>{const f=fixture();f.control.onChange=vi.fn();expect(()=>f.runtime.answer(f.n,f.request())).toThrow('did not accept');expect(f.control.onChange).toHaveBeenCalledOnce()})
