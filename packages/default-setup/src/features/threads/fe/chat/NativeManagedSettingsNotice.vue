@@ -1,21 +1,18 @@
 <template>
-  <details ref="notice" data-native-managed-settings class="mx-4 my-2 min-h-0 shrink-0 rounded-lg border border-amber-500/25 bg-amber-500/5 text-xs text-amber-100">
-    <summary ref="summary" class="cursor-pointer px-3 py-2">Claude Code reported settings warnings</summary>
+  <details ref="notice" data-native-managed-settings class="managed-settings-notice relative mx-4 my-2 min-h-0 shrink-0 rounded-lg border border-amber-500/25 bg-amber-500/5 text-xs text-amber-100">
+    <summary ref="summary" class="cursor-pointer px-3 py-2" :class="{ 'managed-settings-summary--recheck': canRecheck }">Claude Code reported settings warnings</summary>
     <div role="region" aria-label="Settings warning details" tabindex="0"
       class="managed-settings-details max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pb-2 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-2">
+      <p v-if="recheck?.status === 'error'" role="alert" class="break-words text-amber-200">{{ recheck.problem }}</p>
       <div v-for="(diagnostic, index) in diagnostics" :key="index" class="whitespace-pre-wrap break-words">
         <p class="font-mono text-amber-200">{{ diagnostic.file }}</p>
         <p>{{ diagnostic.message }}</p>
         <p v-if="diagnostic.path" class="mt-1 font-mono text-amber-200/70">{{ diagnostic.path }}</p>
       </div>
     </div>
-    <div v-if="canRecheck || recheck?.status === 'error'" class="flex min-w-0 items-start gap-x-2 border-t border-amber-500/15 px-3 py-1">
-      <button v-if="canRecheck" ref="recheckButton" type="button"
-        class="shrink-0 rounded px-1 py-0.5 underline hover:text-white focus-visible:outline focus-visible:outline-2 aria-disabled:opacity-50"
-        :aria-disabled="recheck?.status === 'pending'" @click="requestRecheck">{{ recheck?.status === 'pending' ? 'Rechecking…' : 'Recheck settings' }}</button>
-      <p v-if="recheck?.status === 'error'" role="alert" tabindex="0" class="managed-settings-problem min-w-0 break-words py-0.5"
-        :title="recheck.problem">{{ recheck.problem }}</p>
-    </div>
+    <button v-if="canRecheck" ref="recheckButton" type="button"
+      class="absolute end-3 top-1.5 rounded px-1 py-0.5 underline hover:text-white focus-visible:outline focus-visible:outline-2 aria-disabled:opacity-50"
+      :aria-disabled="recheck?.status === 'pending'" @click="requestRecheck">{{ recheck?.status === 'pending' ? 'Rechecking…' : 'Recheck settings' }}</button>
   </details>
 </template>
 <script setup lang="ts">
@@ -46,12 +43,15 @@ onBeforeUnmount(() => {
 
 
 <style scoped>
+.managed-settings-notice[open] > .managed-settings-summary--recheck {
+  padding-inline-end: 9rem;
+}
+
 @media (max-height: 700px) {
-  /* Show a wrapped diagnostic in a compact window while keeping room for the composer. */
+  /* Keep the warning and native error in one scroll area, above the draft. */
   .managed-settings-details {
-    max-height: clamp(2.5rem, calc(50dvh - 13rem), 6rem);
+    max-height: clamp(2.5rem, calc(50dvh - 16rem), 4.5rem);
     overflow-wrap: anywhere;
   }
-  .managed-settings-problem { max-height: 2rem; overflow-y: auto; }
 }
 </style>
