@@ -43,6 +43,13 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   const output = section.locator('[data-terminal-text]')
   const raster = appPage.locator('[data-native-raster]')
   async function sendText(text: string) { await draft.fill(text); await send.click() }
+  async function showBothRasters(paints: typeof raster) {
+    await expect(async () => {
+      await paints.last().scrollIntoViewIfNeeded({ timeout: 1500 })
+      await expect(paints.first()).toBeInViewport({ timeout: 1000 })
+      await expect(paints.last()).toBeInViewport({ timeout: 1000 })
+    }).toPass({ timeout: 8000 })
+  }
   const context = (page = appPage) => page.evaluate(() => {
     const state = (window as any).applicationState.system.get('default-setup/threads').getSnapshot().context
     const thread = state.currentThread
@@ -139,11 +146,7 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     await expect(peerDisclosure).toBeVisible()
     if (await peerDisclosure.getAttribute('aria-expanded') !== 'true') await peerDisclosure.click()
     await expect(peerRaster).toHaveText(['PAINT-OK', 'PAINT-OK'])
-    await expect(async () => {
-      await peerRaster.last().scrollIntoViewIfNeeded({ timeout: 1500 })
-      await expect(peerRaster.first()).toBeInViewport({ timeout: 1000 })
-      await expect(peerRaster.last()).toBeInViewport({ timeout: 1000 })
-    }).toPass({ timeout: 8000 })
+    await showBothRasters(peerRaster)
     await peerDraft.fill('Keep the independent popout draft.')
     await expect(peerDraft).toHaveText('Keep the independent popout draft.')
     await expect(draft).toHaveText(retained)
@@ -217,9 +220,7 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   expect(afterGap.some(mount => beforeGap.includes(mount))).toBe(false)
   const viewGap = { retired: beforeGap, whileAway: closedMounts, opened: afterGap, pid, session, paints: await raster.allTextContents() }
   await appPage.setViewportSize({ width: 1100, height: 900 })
-  await raster.last().scrollIntoViewIfNeeded()
-  await expect(raster.first()).toBeInViewport()
-  await expect(raster.last()).toBeInViewport()
+  await showBothRasters(raster)
   const reopened = 'native-tool-raster-after-view-gap.png'
   await capture(reopened, 1100, 900)
   captures.push(reopened)
