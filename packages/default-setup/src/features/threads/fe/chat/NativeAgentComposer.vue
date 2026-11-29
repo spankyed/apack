@@ -164,10 +164,20 @@ function refuseAgentImage(event: ClipboardEvent | DragEvent) {
   if (props.audience || !editor?.view.dom.contains(event.target as Node)) return
   const clipboard = 'clipboardData' in event
   const transfer = clipboard ? event.clipboardData : event.dataTransfer
-  if (!transfer || (clipboard && transfer.getData('text/plain'))) return
+  if (!transfer) return
   const image = Array.from(transfer.items).some(item => item.kind === 'file' && item.type.startsWith('image/'))
     || Array.from(transfer.files).some(file => file.type.startsWith('image/'))
   if (!image) return
+  if (clipboard && transfer.getData('text/plain')) {
+    // Let the editor paste the text first. Its synchronous draft update clears old guidance.
+    const attachment = props.attachmentId
+    queueMicrotask(() => {
+      if (alive && !editor.isDestroyed && editorRef.value?.editor === editor && props.attachmentId === attachment) {
+        imageTransferRefused.value = true
+      }
+    })
+    return
+  }
   event.preventDefault()
   imageTransferRefused.value = true
 }

@@ -72,6 +72,29 @@ it('keeps ordinary text paste available in the selected Agent', async () => {
   expect(f.root.textContent).not.toContain('Send images from the main conversation.')
 })
 
+it('keeps the text from a mixed paste and identifies the omitted image', async () => {
+  const sent = vi.fn(async () => {})
+  const f = await mount(sent, true)
+  editor.view.setProps({ handleScrollToSelection: () => true })
+  editor.commands.setTextSelection({ from: 1, to: 7 })
+  const paste = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(paste, 'clipboardData', { value: {
+    items: [{ kind: 'file', type: 'image/png' }, { kind: 'string', type: 'text/plain' }],
+    files: [], getData: (type: string) => type === 'text/plain' ? 'Pasted' : '',
+  } })
+  editor.view.dom.dispatchEvent(paste)
+  await Promise.resolve()
+  await nextTick()
+  expect(f.root.querySelector('[role="status"]')?.textContent).toBe('Send images from the main conversation.')
+  expect(editor.state.doc.textContent).toBe('Pasted Agent draft')
+  expect(f.draft).toHaveBeenLastCalledWith('Pasted Agent draft')
+  expect(sent).not.toHaveBeenCalled()
+
+  editor.commands.insertContent(' text')
+  await nextTick()
+  expect(f.root.textContent).not.toContain('Send images from the main conversation.')
+})
+
 it('owns Escape before the generic editor keymap and preserves the unsent draft', async () => {
   const f = await mount(), event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
   editor.view.dom.dispatchEvent(event)
