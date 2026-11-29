@@ -30,9 +30,44 @@ it('shares observation without restoring another active client observer',()=>{
  f.mirror.draw(f.n,{...f.scope,client_id:'second'},f.tree);expect(f.mount.paint).toBe(wrapper)
  f.mirror.detach('client');expect(f.mount.paint).toBe(wrapper);f.mirror.detach('second');expect(f.mount.paint).toBe(f.original)
 })
-it('does not observe missing, mismatched or ambiguous original mounts',()=>{
+it('mirrors one native blit across a tool request and result with separate drawing lifetimes',()=>{
+ const f=fixture()
+ const request={...f.scope,component:'ToolUse',instance_id:'request'}
+ const result={...f.scope,component:'ToolResult',instance_id:'result'}
+ const resultTree={...f.tree,props:{...f.tree.props,cells:'result cells'}}
+ const resultPaint=vi.fn((_words:Uint32Array)=>'result paint')
+ const resultMount={...f.mount,paint:resultPaint}
+ const otherSizePaint=vi.fn((_words:Uint32Array)=>'other size paint')
+ const otherSizeMount={...f.mount,columns:2,paint:otherSizePaint}
+ const mounts=f.registry.get('notice/grid/plugin')!.rasters
+ mounts.add(resultMount);mounts.add(otherSizeMount)
+ expect(f.mirror.draw(f.n,request,f.tree)).toBe(f.tree)
+ expect(f.mirror.draw(f.n,result,resultTree)).toBe(resultTree)
+ const paint=new Uint32Array([65,0,0])
+ expect(f.mount.paint(paint)).toBe('native paint result')
+ expect(f.mirror.draw(f.n,result,resultTree)).toBe(resultTree)
+ expect(resultMount.paint(paint)).toBe('result paint')
+ vi.advanceTimersByTime(16)
+ expect(f.invalidate.mock.calls.map(([scope])=>scope.component)).toEqual(['ToolUse','ToolResult'])
+ const cells=(scope:typeof request,tree:typeof f.tree)=>Buffer.from(f.mirror.draw(f.n,scope,tree).props.cells,'base64').readUInt32LE()
+ expect(cells(request,f.tree)).toBe(65)
+ expect(cells(result,resultTree)).toBe(65)
+ expect(otherSizeMount.paint).toBe(otherSizePaint)
+ f.mirror.release('client','ToolUse','request')
+ mounts.delete(f.mount);f.mirror.refresh()
+ expect(f.mount.paint).toBe(f.original)
+ expect(cells(result,resultTree)).toBe(65)
+ resultMount.paint(new Uint32Array([66,0,0]))
+ expect(cells(result,resultTree)).toBe(66)
+ f.revoke();f.mirror.refresh()
+ expect(resultMount.paint).toBe(resultPaint)
+ expect(f.mirror.draw(f.n,result,resultTree)).toBe(resultTree)
+})
+it('does not observe missing or mismatched original mounts',()=>{
  const f=fixture();f.registry.clear();f.mirror.draw(f.n,f.scope,f.tree);expect(f.mount.paint).toBe(f.original);expect(f.mirror.count()).toBe(0)
- f.registry.set('notice/grid/plugin',{rasters:new Set([f.mount,{...f.mount}])});f.mirror.draw(f.n,f.scope,f.tree);expect(f.mount.paint).toBe(f.original)
+ f.registry.set('notice/grid/plugin',{rasters:new Set([{...f.mount,columns:2},{...f.mount,plugin:'foreign'}])})
+ f.mirror.draw(f.n,f.scope,f.tree)
+ expect(f.mirror.count()).toBe(0)
 })
 it('withdraws observation after native unmount or policy revocation and refuses retired ownership',()=>{
  const f=fixture();f.mirror.draw(f.n,f.scope,f.tree);f.revoke();f.mount.paint(new Uint32Array([65,0,0]) as any);vi.advanceTimersByTime(32);expect(f.invalidate).not.toHaveBeenCalled()
