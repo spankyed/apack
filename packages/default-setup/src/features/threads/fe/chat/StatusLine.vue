@@ -187,7 +187,10 @@ function returnToComposer(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return
   event.preventDefault(); event.stopPropagation(); emit('return-focus')
 }
-defineExpose({ pressComposerHotkey: (event: KeyboardEvent) => toolsOpen.value && pressClaudeUiHotkey(event, nativeSite.value, true) })
+defineExpose({
+  naturalMinimumHeight,
+  pressComposerHotkey: (event: KeyboardEvent) => toolsOpen.value && pressClaudeUiHotkey(event, nativeSite.value, true),
+})
 function focusNativeUi(event: FocusEvent) {
   if (applyingFocus) return
   // Native autofocus chooses the first field when the person enters this site, never on redraw.

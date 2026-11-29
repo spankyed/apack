@@ -45,12 +45,14 @@ const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
 const statusLineRef = ref<InstanceType<typeof StatusLine>>(), actionsRef = ref<HTMLElement>(), minimumHeight = ref(112)
-// Leave room for the status, the first tool action and a complete draft line in a short split pane.
-watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => props.ui?.status, () => props.statusText], ([strip, actions, expanded], _previous, cleanup) => {
+// Budget a complete draft line and enough room for a short native tool stack. Taller trees keep their own scroll region.
+watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLineRef.value?.naturalMinimumHeight, () => props.ui?.status, () => props.statusText], ([strip, actions, expanded, naturalToolsHeight], _previous, cleanup) => {
   if (!(actions instanceof HTMLElement)) return
   const measure = () => {
     if (expanded) {
-      minimumHeight.value = props.audience === 'background' ? 112 : Math.max(216, actions.offsetHeight + 168)
+      const baseHeight = Math.max(216, actions.offsetHeight + 168)
+      const fittedHeight = (naturalToolsHeight ?? 0) + actions.offsetHeight + 44
+      minimumHeight.value = props.audience === 'background' ? 112 : Math.max(baseHeight, Math.min(fittedHeight, baseHeight + 32))
       return
     }
     minimumHeight.value = Math.max(112, (strip instanceof HTMLElement ? strip.offsetHeight : 0) + actions.offsetHeight + 42)
