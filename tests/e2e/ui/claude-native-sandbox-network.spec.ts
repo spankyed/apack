@@ -32,13 +32,14 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   await expect.poll(() => appPage.evaluate(() =>
     (window as any).applicationState.system.get('default-setup/code').getSnapshot().context.settings?.cliPaths?.['claude-code'])).toBe(launcher)
   await app.navigate('default-setup/threads')
-  await appPage.evaluate(cwd => {
+  const newConversation = () => appPage.evaluate(cwd => {
     const actor = (window as any).applicationState.system.get('default-setup/threads')
     actor.send({ type: 'NEW_THREAD_IN_PROJECT', directory: cwd })
     actor.send({ type: 'VIEW_DASHBOARD' })
     actor.send({ type: 'SET_MODE', mode: 'Claude Code' })
     actor.send({ type: 'SET_PHASE', phase: 'Edit' })
   }, workspace!)
+  await newConversation()
   const card = appPage.locator('[data-onboarding-id="agent-chat-input"]')
   const composer = card.locator('[contenteditable="true"]')
   const send = card.getByRole('button', { name: 'Send', exact: true })
@@ -199,6 +200,8 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   await expect.poll(async () => (await context()).sessionId).toBe(sessionId)
   await attach()
   expect((await context()).native.state.nativePid).not.toBe(initialPid)
+  const rememberedOwner = (await context()).native.state.nativePid
+  expect(rememberedOwner).toBeTruthy()
   await choose('remember', 1)
   const config = join(workspace!, '.claude')
   await expect.poll(async () => {
@@ -222,8 +225,82 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   expect(new Set(human.map(row => row.uuid)).size).toBe(sent.length)
   expect(journal).toContain('APACK_NATIVE_SANDBOX_PEER_RECEIPT')
   expect(journal).toContain('deny network-outbound 127.0.0.1:' + port + ' (user denied)')
+  const firstSent = [...sent]
+  async function readFreshNetworkResult(session: string, seed: string, prompt: string) {
+    const [journal] = (await readdir(directory, { recursive: true }))
+      .filter(name => name.endsWith('/' + session + '.jsonl'))
+    expect(journal).toBeTruthy()
+    const rows = (await readFile(join(directory, journal), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const userRows = rows.filter(row => row.type === 'user' && !row.isMeta && typeof row.message?.content === 'string')
+    expect(userRows.map(row => row.message.content)).toEqual([seed, prompt])
+    const results = rows.flatMap(row => Array.isArray(row.message?.content) ? row.message.content : [])
+      .filter(part => part.type === 'tool_result' && part.tool_use_id === 'toolu_research_fixture_1')
+    expect(results.length).toBeGreaterThan(0)
+    expect(results.every(part => part.content === results[0].content && part.is_error === results[0].is_error)).toBe(true)
+    return results[0]
+  }
+
+  async function runFreshNetworkReview(label: 'reuse' | 'strict', seed: string, prompt: string, previousPid: number, requests: number) {
+    const previousThread = (await context()).threadId
+    await newConversation()
+    await expect.poll(async () => (await context()).threadId).not.toBe(previousThread)
+    sent.length = 0
+    await sendPrompt(seed)
+    await waitForTurn()
+    const freshSessionId = (await context()).sessionId
+    expect(freshSessionId).toBeTruthy()
+    await attach()
+    const freshNativePid = (await context()).native.state.nativePid
+    expect(freshNativePid).toBeTruthy()
+    expect(freshNativePid).not.toBe(previousPid)
+    await appPage.evaluate(() => {
+      const selector = '[data-native-notice="sandbox_network_access"]'
+      let seen = !!document.querySelector(selector)
+      const observer = new MutationObserver(records => {
+        seen ||= records.some(record => [...record.addedNodes].some(node =>
+          node instanceof Element && (node.matches(selector) || !!node.querySelector(selector))))
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      ;(window as any).finishSandboxNoticeWatch = () => { observer.disconnect(); return seen }
+    })
+    await sendPrompt(prompt)
+    await waitForTurn()
+    await expect.poll(async () => (await context()).native?.state.busy).toBe(false)
+    await expect(panel).toBeHidden()
+    const noticeSeen = await appPage.evaluate(() => (window as any).finishSandboxNoticeWatch())
+    expect(noticeSeen).toBe(false)
+    expect(await peerCount()).toBe(requests)
+    expect((await context()).sessionId).toBe(freshSessionId)
+    const capture = 'native-sandbox-' + label + '-' + width + '.png'
+    const screenshot = await nativeWindow.evaluate(async (window, rect) =>
+      (await window.webContents.capturePage(rect)).toPNG().toString('base64'), { x: 0, y: 0, width, height })
+    await writeFile(testInfo.outputPath(capture), Buffer.from(screenshot, 'base64'))
+    await composer.fill(draft)
+    await retire()
+    const result = await readFreshNetworkResult(freshSessionId, seed, prompt)
+    return { sessionId: freshSessionId, nativePid: freshNativePid, sent: [seed, prompt], peerRequests: requests,
+      capture, noticeSeen, result: { error: !!result.is_error, text: String(result.content) } }
+  }
+
+  const ruleReuse = await runFreshNetworkReview('reuse', 'Start another review in the same project.',
+    'Verify the saved network permission. ResearchPermissionTurn1', rememberedOwner, 3)
+  expect(ruleReuse.sessionId).not.toBe(sessionId)
+  expect(ruleReuse.result.error).toBe(false)
+  expect(ruleReuse.result.text).toContain('APACK_NATIVE_SANDBOX_PEER_RECEIPT')
+
+  const privateSettings = join(config, 'settings.json')
+  const settings = JSON.parse(await readFile(privateSettings, 'utf8'))
+  settings.sandbox.network.strictAllowlist = true
+  await writeFile(privateSettings, JSON.stringify(settings))
+  const strictRefusal = await runFreshNetworkReview('strict', 'Start a review under strict sandbox policy.',
+    'Verify the strict network policy. ResearchPermissionTurn1', ruleReuse.nativePid, 3)
+  expect(strictRefusal.sessionId).not.toBe(ruleReuse.sessionId)
+  expect(strictRefusal.result.error).toBe(true)
+  expect(strictRefusal.result.text).toContain('host is not on the allow list')
+  expect(browserErrors).toEqual([])
   await writeFile(join(workspace!, 'native-sandbox-app-proof.json'), JSON.stringify({
-    actualApp: true, width, height, sessionId, decisions, remembered: true, sent,
+    actualApp: true, width, height, sessionId, decisions, remembered: true, sent: firstSent,
+    ruleReuse, strictRefusal,
     originalHumanUuids: human.map(row => row.uuid), browserErrors,
   }, null, 2))
 })

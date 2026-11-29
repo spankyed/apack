@@ -57,7 +57,7 @@ for (const width of [1100, 680]) {
   const port = peer.address().port
   let seed, native
   try {
-    seed = await startSyntheticModel(workspace, 'TextOnly', { captureMessages: true, maxRequests: 5 })
+    seed = await startSyntheticModel(workspace, 'TextOnly', { captureMessages: true, maxRequests: 8 })
     native = await startSyntheticModel(workspace, 'Bash', {
       captureMessages: true,
       forceBash: true,
@@ -119,7 +119,9 @@ child.on('close', (code, signal) => {
     assert.equal(proof.actualApp, true)
     assert.equal(proof.width, width)
     assert.equal(proof.remembered, true)
-    assert.equal(requests.length, 2)
+    assert.equal(proof.ruleReuse.peerRequests, 3)
+    assert.equal(proof.strictRefusal.peerRequests, 3)
+    assert.equal(requests.length, 3)
     assert(requests.every(request => request.path === '/apack-native-sandbox-peer' && request.address === '127.0.0.1'))
     assert.deepEqual(await packHashes(), compiledPackHashes, 'Pack changed during the app journey')
     await writeFile(join(workspace, 'native-sandbox-harness-proof.json'), JSON.stringify({
