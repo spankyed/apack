@@ -324,7 +324,8 @@ def darwin_managed_preferences(run_root, control=None, *, unreadable=False, held
                 'allowManagedHooksOnly': True,
                 'statusLine': {
                     'type': 'command',
-                    **({'refreshInterval': 1} if held_helper and target.parent == user_directory else {}),
+                    # Let the two-second policy poll observe withdrawal before periodic refresh.
+                    **({'refreshInterval': 8} if held_helper and target.parent == user_directory else {}),
                     'command': "/usr/bin/printf '" + caption + r"\nManaged source has priority\n" + "'",
                 },
             }))

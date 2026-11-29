@@ -28,7 +28,11 @@ if sys.argv[-1].startswith("/usr/bin/printf 'Managed OS policy ready"):
             time.sleep(0.025)
         if not (control/'helper-release.json').exists():
             sys.exit(75)
-        print(${JSON.stringify(retiredPolicyMarker)},flush=True)
+        try:
+            print(${JSON.stringify(retiredPolicyMarker)},flush=True)
+        except BrokenPipeError:
+            (control/'helper-stdout-closed.json').write_text(json.dumps({'pid':os.getpid(),'atMs':time.time_ns()//1000000}))
+            os._exit(76)
         finished=control/'helper-finished.tmp'
         finished.write_text(json.dumps({'pid':os.getpid(),'atMs':time.time_ns()//1000000}))
         finished.rename(control/'helper-finished.json')
