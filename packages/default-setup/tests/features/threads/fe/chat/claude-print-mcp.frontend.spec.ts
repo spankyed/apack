@@ -5,7 +5,9 @@ import type { ClaudePrintMcpRequest } from '#features/code/common/print-mcp-auth
 const ask = vi.hoisted(() => vi.fn())
 vi.mock('#generated/events.ts', () => ({ ask }))
 
-it('keeps sign-in in the panel, opens the browser on request and retires the same panel on unmount', async () => {
+it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s and retires the panel on unmount', async method => {
+  ask.mockClear()
+  let browserConnected = false
   const authUrl = 'https://example.test/authorize?state=original'
   const callbackUrl = 'http://localhost:4321/callback?state=original&code=owned'
   const openExternal = vi.fn(async () => {})
@@ -17,7 +19,8 @@ it('keeps sign-in in the panel, opens the browser on request and retires the sam
   prototype.close = function () { this.open = false }
 
   ask.mockImplementation(async (_system, request: ClaudePrintMcpRequest) => {
-    const servers = [{ name: 'Workbench', status: request.kind === 'complete' ? 'connected' : 'needs-auth' }]
+    const connected = request.kind === 'complete' || browserConnected
+    const servers = [{ name: 'Workbench', status: connected ? 'connected' : 'needs-auth' }]
     return { ok: true, value: {
       servers,
       ...(request.kind === 'begin' ? { authentication: {
@@ -38,16 +41,24 @@ it('keeps sign-in in the panel, opens the browser on request and retires the sam
     button('Open sign-in page')!.click()
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(authUrl)
 
-    const field = root.querySelector('input[type="url"]') as HTMLInputElement
-    field.value = callbackUrl
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-    await nextTick()
-    button('Finish sign-in')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('connected'))
+    if (method === 'browser return') {
+      browserConnected = true
+    } else {
+      const field = root.querySelector('input[type="url"]') as HTMLInputElement
+      field.value = callbackUrl
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+      button('Finish sign-in')!.click()
+    }
+    await vi.waitFor(() => expect(root.textContent).toContain('connected'), { timeout: 2500 })
     expect(root.querySelector('input[type="url"]')).toBeNull()
     expect(root.textContent).not.toContain(callbackUrl)
     const complete = ask.mock.calls.find(([, request]) => request.kind === 'complete')?.[1]
-    expect(complete).toMatchObject({ type: 'CLAUDE_PRINT_MCP', threadId: 'thread', attemptId: 'attempt', callbackUrl })
+    if (method === 'pasted redirect') {
+      expect(complete).toMatchObject({ type: 'CLAUDE_PRINT_MCP', threadId: 'thread', attemptId: 'attempt', callbackUrl })
+    } else {
+      expect(complete).toBeUndefined()
+    }
   } finally {
     app.unmount()
     root.remove()
@@ -58,6 +69,6 @@ it('keeps sign-in in the panel, opens the browser on request and retires the sam
     else Reflect.deleteProperty(prototype, 'close')
   }
   const requests = ask.mock.calls.map(([, request]) => request)
-  expect(requests.map(request => request.kind)).toEqual(['status', 'begin', 'complete', 'close'])
+  expect(requests.map(request => request.kind)).toEqual(['status', 'begin', method === 'pasted redirect' ? 'complete' : 'status', 'close'])
   expect(new Set(requests.map(request => request.panelId)).size).toBe(1)
 })

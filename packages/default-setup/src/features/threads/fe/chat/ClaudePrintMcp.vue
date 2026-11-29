@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ask } from '#generated/events.ts'
 import type {
   ClaudePrintMcpAuthentication,
@@ -59,10 +59,14 @@ const problem = ref('')
 const pendingOperation = ref<ClaudePrintMcpRequest['kind']>()
 const pending = computed(() => pendingOperation.value !== undefined)
 const lifetime = new AbortController()
+const browserAttempt = ref<string>()
+let operationRevision = 0
+let checkingBrowser = false
 
 type PanelOperation<T = ClaudePrintMcpRequest> = T extends ClaudePrintMcpRequest ? Omit<T, 'threadId' | 'panelId'> : never
 async function request(operation: PanelOperation) {
   if (lifetime.signal.aborted || pending.value) return
+  operationRevision++
   pendingOperation.value = operation.kind
   problem.value = ''
   try {
@@ -85,12 +89,41 @@ function closePanel() {
 
 function openSignIn() {
   const shell = window.electronAPI?.shell
-  const url = authentication.value?.authUrl
-  if (!shell || !url) { problem.value = 'Opening sign-in requires the desktop app'; return }
-  void shell.openExternal(url).catch(() => {
+  const attempt = authentication.value
+  if (!shell || !attempt) { problem.value = 'Opening sign-in requires the desktop app'; return }
+  void shell.openExternal(attempt.authUrl).then(() => {
+    if (!lifetime.signal.aborted && authentication.value?.attemptId === attempt.attemptId) browserAttempt.value = attempt.attemptId
+  }).catch(() => {
     if (!lifetime.signal.aborted) problem.value = 'Could not open the sign-in page'
   })
 }
+
+// Claude reconnects after its loopback callback. The print protocol reports that through status.
+watch(() => authentication.value?.attemptId === browserAttempt.value ? browserAttempt.value : undefined,
+  (attemptId, _previous, onCleanup) => {
+    if (!attemptId) return
+    async function checkBrowserReturn() {
+      const attempt = authentication.value
+      if (pending.value || checkingBrowser || attempt?.attemptId !== attemptId) return
+      checkingBrowser = true
+      const revision = operationRevision
+      try {
+        const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'status' }, { signal: lifetime.signal })
+        if (lifetime.signal.aborted || revision !== operationRevision || authentication.value !== attempt || !outcome.ok) return
+        if (!outcome.value.servers.some(server => server.name === attempt.serverName && server.status === 'connected')) return
+        servers.value = outcome.value.servers
+        authentication.value = undefined
+        callbackUrl.value = ''
+        problem.value = ''
+      } catch {
+        // Keep the manual callback and Check connection available during a transient status failure.
+      } finally {
+        checkingBrowser = false
+      }
+    }
+    const timer = window.setInterval(() => void checkBrowserReturn(), 1000)
+    onCleanup(() => window.clearInterval(timer))
+  })
 
 function finish() {
   if (!authentication.value || !callbackUrl.value.trim()) return
