@@ -266,6 +266,7 @@
 </template>
 
 <script setup lang="ts">
+import { canRecheckLinuxManagedSettings } from '#features/code/common/native-managed-settings-diagnostic.ts'
 import { claudeTranscriptLayout } from './native-transcript-layout.ts'
 import { readClaudeComposerPhase, commitClaudeComposerPhase } from './native-composer-phase.ts'
 import NativeTerminalPlacements from './NativeTerminalPlacements.vue'
@@ -410,7 +411,7 @@ const canRecheckManagedSettings = computed(() => {
   const owner = nativeComposerOwner.value
   return owner?.view?.kind === 'main' && !owner.inputBlocked && nativeComposerView.value?.threadId === currentThread.value?.id
     && owner.sessionId === currentThread.value?.context?.claudeCode?.sessionId
-    && nativeUiDrawing.value?.managedSettingsDiagnostics?.some(row => row.file === '/etc/claude-code/managed-settings.json' && row.errno === 'EACCES')
+    && canRecheckLinuxManagedSettings(nativeUiDrawing.value?.managedSettingsDiagnostics)
 })
 const managedSettingsRecheck = computed(() => {
   const owner = nativeComposerOwner.value, operation = nativeComposerView.value?.policyRecheck

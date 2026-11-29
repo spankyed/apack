@@ -1,3 +1,5 @@
+import { linuxManagedSettingsRecheckFile } from '../../../common/native-managed-settings-diagnostic.ts'
+
 /** The original settings store owns diagnostic discovery and policy effects. */
 export const claudeManagedSettingsDiagnosticRuntime=String.raw`function observeNativeManagedSettings(detector){
  detector.subscribe(source=>{
@@ -14,10 +16,10 @@ async function readNativeManagedSettingsDiagnostics(current){
  if(JSON.stringify(diagnostics).length>131072)throw Error('Native settings diagnostic output exceeds desktop limit');
  return diagnostics;
 }
-const nativeLinuxManagedSettingsFile='/etc/claude-code/managed-settings.json';
-function nativeManagedFileStamp(){
- accessSync(nativeLinuxManagedSettingsFile,fsConstants.R_OK);
- const stat=statSync(nativeLinuxManagedSettingsFile,{bigint:true});
+const nativeLinuxManagedSettingsRecheckFile=new RegExp(${JSON.stringify(linuxManagedSettingsRecheckFile.source)});
+function nativeManagedFileStamp(file){
+ accessSync(file,fsConstants.R_OK);
+ const stat=statSync(file,{bigint:true});
  if(!stat.isFile())throw Error('Claude managed settings is not a file');
  return [stat.dev,stat.ino,stat.mode,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 }
@@ -43,17 +45,39 @@ async function runNativeManagedSettingsRecheck(n,request,abort){
   if(!sameView||facts.sessionId!==request.session_id||facts.sequence!==request.view_revision)throw Error('Claude settings owner changed');
   return binding.toolContext(abort);
  };
- const hasWarning=()=>settings.D_().some(row=>row.file===nativeLinuxManagedSettingsFile&&row.errno==='EACCES');
- const context=current();
- if(!hasWarning())return {rechecked:true};
+ const warnings=()=>new Set(settings.D_()
+  .filter(row=>row.errno==='EACCES'&&nativeLinuxManagedSettingsRecheckFile.test(row.file)).map(row=>row.file));
+ const context=current(),files=warnings();
+ if(!files.size)return {rechecked:true};
  if(!detector.Ta.isWatching())throw Error('Claude settings watcher is unavailable');
- const stamp=nativeManagedFileStamp();
- // Invoke the same ConfigChange callback installed by the original foreground watcher.
- if(await hooks.dAe(context.session,context.storageV5,context.credentials)('policy_settings',nativeLinuxManagedSettingsFile))throw Error('Claude declined the managed settings recheck');
+ const stamps=new Map();
+ let accessError,readable=false;
+ const readStamp=file=>{
+  try{return nativeManagedFileStamp(file);}
+  catch(error){
+   if(error?.code!=='EACCES'&&error?.code!=='EPERM'&&error?.code!=='ENOENT')throw error;
+   accessError??=error;
+  }
+ };
+ for(const file of files){
+  const stamp=readStamp(file);
+  readable||=stamp!==undefined;
+  stamps.set(file,stamp);
+ }
+ if(!readable)throw accessError;
+ // Invoke the original ConfigChange callback for each repaired path before refreshing the whole layer.
+ for(const [file,stamp] of stamps){
+  current();
+  if(stamp!==undefined&&warnings().has(file)&&await hooks.dAe(context.session,context.storageV5,context.credentials)('policy_settings',file))
+   throw Error('Claude declined the managed settings recheck');
+ }
  current();
- if(!hasWarning())return {rechecked:true};
- if(stamp!==nativeManagedFileStamp())throw Error('The managed settings file changed during the recheck');
- detector.Ta.notifyChange('policySettings');
+ let refresh=false;
+ for(const file of warnings()){
+  if(!stamps.has(file)||stamps.get(file)!==readStamp(file))throw Error('The managed settings file changed during the recheck');
+  refresh||=stamps.get(file)!==undefined;
+ }
+ if(refresh)detector.Ta.notifyChange('policySettings');
  return {rechecked:true};
 }
 `

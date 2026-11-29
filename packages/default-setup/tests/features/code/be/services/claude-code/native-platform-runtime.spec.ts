@@ -8,6 +8,8 @@ import { claudeTerminalComposerRuntime } from '../../../../../../src/features/co
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { createClaudePrintClientRuntime } from '../../../../../../src/features/code/be/services/claude-code/print-client-runtime.ts'
 
+import { canRecheckLinuxManagedSettings, linuxManagedSettingsRecheckFile } from '../../../../../../src/features/code/common/native-managed-settings-diagnostic.ts'
+
 const mac = '5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37'
 function fixture(platform = 'linux', binary = claudeNativeLinuxBindings.binarySha256) {
   const read = vi.fn(() => 'synthetic binary'), digest = vi.fn(() => binary)
@@ -163,9 +165,10 @@ it('runs the original managed ConfigChange gate before notifying and refuses a s
     notifyChange,
     subscribe: (listener: (source: string) => void) => { subscriber = listener },
   }
-  const publish = vi.fn(), stamp = vi.fn(() => 'original')
+  const publish = vi.fn(), stamp = vi.fn((_path: string) => 'original')
+  let rows = [{file, errno: 'EACCES'}]
   const modules: Record<string, object> = {
-    'chunk-1pjd7qsk.js': {D_: () => [{file, errno: 'EACCES'}]},
+    'chunk-1pjd7qsk.js': {D_: () => rows},
     'chunk-ayzz9bjs.js': {Ta: detector},
     'chunk-ne2pzqpv.js': {dAe: producer},
   }
@@ -176,7 +179,7 @@ it('runs the original managed ConfigChange gate before notifying and refuses a s
     importClaudeNativeModule: async (name: string) => modules[name],
     originalContext: {surface: 'terminal', toolContext: () => context},
     nativeViewFacts: () => facts,
-    nativeLinuxManagedSettingsFile: file,
+    nativeLinuxManagedSettingsRecheckFile: linuxManagedSettingsRecheckFile,
     nativeManagedFileStamp: stamp,
     publish,
   })
@@ -209,6 +212,34 @@ it('runs the original managed ConfigChange gate before notifying and refuses a s
   facts.view = {kind: 'agent', taskId: 'selected'}
   await expect(run(native, selected, new AbortController())).resolves.toEqual({rechecked: true})
   expect(notifyChange).toHaveBeenCalledTimes(2)
+
+  const fragment = '/etc/claude-code/managed-settings.d/20-team.json'
+  const hidden = '/etc/claude-code/managed-settings.d/.private.json'
+  const project = '/project/.claude/settings.json'
+  const inaccessible = Object.assign(Error('Permission denied'), { code: 'EACCES' })
+  const row = (path: string) => ({file: path, errno: 'EACCES'})
+  rows = [row(hidden), row(project), {file: fragment, errno: 'ENOENT'}]
+  expect(canRecheckLinuxManagedSettings(rows)).toBe(false)
+  await expect(run(native, selected, new AbortController())).resolves.toEqual({rechecked: true})
+  expect(notifyChange).toHaveBeenCalledTimes(2)
+
+  rows = [row(file), row(fragment), row(hidden), row(project)]
+  expect(canRecheckLinuxManagedSettings([row(fragment)])).toBe(true)
+  stamp.mockImplementation(() => { throw inaccessible })
+  await expect(run(native, selected, new AbortController())).rejects.toBe(inaccessible)
+  expect(notifyChange).toHaveBeenCalledTimes(2)
+  stamp.mockImplementation(path => {
+    if (path === file) throw inaccessible
+    return 'original'
+  })
+  hook.mockClear()
+  await expect(run(native, selected, new AbortController())).resolves.toEqual({rechecked: true})
+  expect(hook).toHaveBeenCalledExactlyOnceWith('policy_settings', fragment)
+  expect(notifyChange).toHaveBeenCalledTimes(3)
+
+  hook.mockImplementationOnce(async () => { stamp.mockReturnValue('newly readable'); return false })
+  await expect(run(native, selected, new AbortController())).rejects.toThrow('file changed')
+  expect(notifyChange).toHaveBeenCalledTimes(3)
 })
 
 

@@ -78,6 +78,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { canRecheckLinuxManagedSettings } from '#features/code/common/native-managed-settings-diagnostic.ts'
 import { provideClaudeHoverGroups } from './native-ui-hover.ts'
 import { claudeTranscriptLayout } from './native-transcript-layout.ts'
 import { createClaudeActionKeyHandler } from './native-action-keys.ts'
@@ -169,7 +170,7 @@ const canStopAgent = computed(() => {
 const agentComposer = ref<InstanceType<typeof NativeAgentComposer>>(), commandPanel = ref<HTMLElement>(), cancelCommand = ref<HTMLButtonElement>(), commandSending = ref(false)
 const managedSettingsDiagnostics = computed(() => selectedOwner.value ? state.value?.managedSettingsDiagnostics : undefined)
 const canRecheckManagedSettings = computed(() => props.active && !!selectedOwner.value && !selectedOwner.value.inputBlocked
-  && !!managedSettingsDiagnostics.value?.some(row => row.file === '/etc/claude-code/managed-settings.json' && row.errno === 'EACCES'))
+  && canRecheckLinuxManagedSettings(managedSettingsDiagnostics.value))
 const managedSettingsRecheck = computed(() => {
   const operation = terminal.value?.policyRecheck
   if (selectedOwner.value && operation?.sessionId === props.target.sessionId && operation.viewRevision === props.target.revision) return operation
