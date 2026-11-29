@@ -3248,6 +3248,7 @@ type ClaudeTerminalViewRequest = {
     continuedInSessionId: string;
     jobId: string;
     revision: number;
+    reopenRequestId?: string;
 } | {
     type: 'CLAUDE_BACKGROUND_INPUT';
     attachmentId: string;

@@ -12,7 +12,7 @@ function fixture(withFeedback = false) {
   const dialog = { item, payload, revision: randomUUID(), sessionId: randomUUID(), store: { getState: () => ({ open }) } }
   let current = dialog
   let refusing = false
-  const onChange = vi.fn((_: string) => { if (refusing) return false; open.pop(); return true })
+  const onChange = vi.fn<(choice: string) => boolean>(() => { if (refusing) return false; open.pop(); return true })
   const onCancel = vi.fn(() => { open.pop() })
   const options: { value: string; label: string; type?: string; initialValue?: string; onChange?: (text: string) => void }[] = [{ value: 'yes', label: 'Original approval' }, { value: 'no', label: 'Original refusal' }]
   const onInputModeToggle = () => {}

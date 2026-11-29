@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 
 const [research, executable, root] = process.argv.slice(2)
 assert(process.platform === 'darwin' && process.arch === 'arm64')
@@ -60,7 +61,7 @@ for (const decision of ['allow', 'escape']) {
     const sendLater = (transport, input, delay = 120) => {
       timers.push(setTimeout(() => transport.send(input), delay))
     }
-    const compact = text => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\s/g, '')
+    const compact = text => stripVTControlCharacters(text).replace(/\s/g, '')
     const run = await record({
       executable: '/usr/bin/python3',
       args: [join(research, 'src/protocol/pty_bridge.py'), executable,
