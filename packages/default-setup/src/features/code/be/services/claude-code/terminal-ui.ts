@@ -4,6 +4,7 @@ import { request as httpRequest, type ClientRequest } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { CLAUDE_NATIVE_UI_TIMEOUT } from '../../../common/native-ui-problem.ts'
 import { ClaudeQuestionImagesSchema } from '../../../common/native-question.ts'
 
 export interface ClaudeTerminalUiTransport {
@@ -98,7 +99,7 @@ export function createClaudeTerminalUiTransport(options: {
         let matching = requestsByValue.get(value)
         if (!matching) { matching = new Set(); requestsByValue.set(value, matching) }
         matching.add(request)
-        request.setTimeout(5000, () => request.destroy(new Error('Native UI request timed out')))
+        request.setTimeout(5000, () => request.destroy(new Error(CLAUDE_NATIVE_UI_TIMEOUT)))
         request.on('error', reject); request.once('close', () => { pending.delete(request); matching.delete(request); if (!matching.size) requestsByValue.delete(value) })
         request.end(body)
       })

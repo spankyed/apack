@@ -907,12 +907,12 @@ const pendingNativeApproval = computed(() => {
 })
 
 const pendingNativePlan = computed(() => {
-  const pending = currentThread.value?.context?.claudeCode?.pendingControlRequest as { approvalMessageId?: unknown; toolName?: unknown; nativeTerminal?: { ownerId?: unknown; sessionId?: unknown; plan?: unknown; reason?: unknown } } | undefined
+  const pending = currentThread.value?.context?.claudeCode?.pendingControlRequest as { approvalMessageId?: unknown; toolName?: unknown; nativeTerminal?: { ownerId?: unknown; sessionId?: unknown; plan?: unknown; reason?: unknown; problem?: unknown } } | undefined
   const native = pending?.nativeTerminal, owner = nativeDecisionOwner.value
   if (!native || !owner || native.ownerId !== owner.ownerId || native.sessionId !== owner.sessionId || !['EnterPlanMode', 'ExitPlanMode'].includes(String(pending?.toolName)) || typeof pending.approvalMessageId !== 'string') return undefined
   const presentation = ClaudePlanPresentationSchema.safeParse(native.plan), message = allMessages.value.find(message => message.id === pending.approvalMessageId)
   if (!presentation.success || !message) return undefined
-  return { messageId: pending.approvalMessageId, pauseScope: readClaudeDecisionPauseScope(pending), entering: pending.toolName === 'EnterPlanMode', presentation: presentation.data, reason: typeof native.reason === 'string' ? native.reason : undefined, disabled: !!message.responseTimestamp }
+  return { messageId: pending.approvalMessageId, pauseScope: readClaudeDecisionPauseScope(pending), entering: pending.toolName === 'EnterPlanMode', presentation: presentation.data, reason: typeof native.reason === 'string' ? native.reason : undefined, problem: typeof native.problem === 'string' ? native.problem : undefined, disabled: !!message.responseTimestamp }
 })
 
 // A fresh action revision or app message can authorize the same original plan request.

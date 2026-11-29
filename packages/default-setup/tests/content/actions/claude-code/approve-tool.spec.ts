@@ -4,6 +4,7 @@ import { mockService } from '@apackdev/testing/harness';
 import { services, type Services } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
 import { action } from '../../../../src/content/actions/claude-code/approve-tool.ts';
+import { CLAUDE_NATIVE_UI_TIMEOUT } from '../../../../src/features/code/common/native-ui-problem.ts';
 
 function setup(requestId?: string) {
   const { id } = repository.threadCommands.create({ topic: 'Approval', instructions: '', tags: [] });
@@ -108,6 +109,42 @@ it.each(['EnterPlanMode', 'ExitPlanMode'].flatMap(toolName => [true, false].map(
   if (matching) expect(answerPlanDialog).toHaveBeenCalledWith({ id: 'plan', revision: 'revision', sessionId: 'session', choice: 'yes-default-keep-context', feedback: 'Keep tests', plan: '# Reviewed' })
   else expect(answerPlanDialog).not.toHaveBeenCalled()
 })
+
+it.each(['current', 'replacement'] as const)('reopens a timed-out edited plan only for the %s revision', async disposition => {
+  const { id } = setup('current');
+  const choice = { value: 'yes-accept-edits', label: 'Clear context and auto-accept edits', mode: 'acceptEdits', clearContext: true };
+  const plan = { plan: '# Initial', planFilePath: '/owned/plan.md', choices: [choice], initialChoice: choice.value, empty: false, withheld: false };
+  const native = { ownerId: 'owner', sessionId: 'session', dialogId: 'dialog', revision: 'current', plan };
+  const pending = { requestId: 'current', approvalMessageId: 'approval', toolName: 'ExitPlanMode', nativeTerminal: native };
+  const replacement = { ...pending, approvalMessageId: 'replacement', nativeTerminal: { ...native, revision: 'replacement' } };
+  const setPending = (value: typeof pending) => repository.threadCommands.update(id, {
+    context: { claudeCode: { pendingControlRequest: value, chatState: 'paused' } },
+  });
+  setPending(pending);
+  const answerPlanDialog = vi.fn().mockImplementationOnce(async () => {
+    if (disposition === 'replacement') setPending(replacement);
+    throw new Error(CLAUDE_NATIVE_UI_TIMEOUT);
+  }).mockResolvedValue(undefined);
+  const owner = { state: { ...native, status: 'live' }, answerPlanDialog };
+  mockService<Services, 'cli'>('cli', { claudeCode: { getNativeTerminal: () => owner } as never });
+  const update = vi.fn(), send = vi.fn();
+  mockService<Services, 'chat'>('chat', { updateMessageState: update, sendBlockMessage: send });
+  const submit = () => action({ threadId: id, requestId: 'current', response: { choice: choice.value, plan: '# Edited' } }, services);
+  const current = () => repository.threadQueries.byId(id)?.context?.claudeCode;
+  await expect(submit()).resolves.toMatchObject({ success: false });
+  expect(send).not.toHaveBeenCalled();
+  expect(current()?.chatState).toBe('paused');
+  if (disposition === 'replacement') {
+    expect(update).not.toHaveBeenCalled();
+    expect(current()?.pendingControlRequest).toEqual(replacement);
+    return;
+  }
+  expect(update).toHaveBeenCalledExactlyOnceWith('approval', { responseTimestamp: undefined, blockResponse: undefined });
+  expect(current()?.pendingControlRequest).toEqual({ ...pending, nativeTerminal: { ...native, problem: CLAUDE_NATIVE_UI_TIMEOUT } });
+  await expect(submit()).resolves.toEqual({ success: true });
+  expect(answerPlanDialog).toHaveBeenCalledTimes(2);
+  expect(current()?.pendingControlRequest).toBeUndefined();
+});
 
 it('keeps native clear-context choices out of the print-session reset branch', async () => {
   const { id } = setup('current')

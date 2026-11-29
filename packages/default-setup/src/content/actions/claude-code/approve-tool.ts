@@ -6,6 +6,7 @@
 import type { ActionMeta } from '@apackdev/sdk/build';
 import type { Services, EntityId } from '#generated/services.ts';
 import { expirePendingControlRequest, getClaudeState, persistClaudeState, setRunning, updateClaudeState, updateChatState } from './_helpers/thread-context.ts';
+import { CLAUDE_NATIVE_UI_TIMEOUT } from '../../../features/code/common/native-ui-problem.ts';
 import { resolvePlanDraft } from './_helpers/plan-artifact.ts';
 
 export const meta: ActionMeta = {
@@ -47,6 +48,10 @@ export async function action(
       expirePendingControlRequest(services, threadId, requestId);
       return { success: false, reason: 'Native approval expired' };
     }
+    // An edited clear-context plan rechecks the connection after its file operations.
+    const planSaveCanRetry = pending.toolName === 'ExitPlanMode' && !!native.plan?.planFilePath
+      && typeof response?.plan === 'string' && response.plan !== native.plan.plan
+      && native.plan.choices.some(choice => choice.value === response.choice && choice.clearContext);
     try {
       if (native.genericTool) await owner.answerGenericToolPermissionDialog({ decision: 'allow', id: native.dialogId, revision: native.revision, sessionId: native.sessionId, toolName: pending.toolName, choice: typeof response?.choice === 'string' ? response.choice : '', choiceToken: typeof response?.choiceToken === 'string' ? response.choiceToken : '', feedback: typeof response?.reason === 'string' ? response.reason : undefined, prefix: response?.prefix });
       else if (pending.toolName === 'EnterPlanMode' || pending.toolName === 'ExitPlanMode') await owner.answerPlanDialog({ id: native.dialogId, revision: native.revision, sessionId: native.sessionId, choice: typeof response?.choice === 'string' ? response.choice : '', feedback: typeof response?.reason === 'string' ? response.reason.trim() : undefined, plan: typeof response?.plan === 'string' ? response.plan : undefined });
@@ -55,7 +60,23 @@ export async function action(
       else if (pending.toolName === 'Bash') await owner.answerBashDialog({ id: native.dialogId, revision: native.revision, sessionId: native.sessionId, decision: 'allow', choice: typeof response?.choice === 'string' ? response.choice : undefined, choiceToken: typeof response?.choiceToken === 'string' ? response.choiceToken : undefined, prefix: typeof response?.prefix === 'string' ? response.prefix : undefined });
       else if (['Read', 'Write', 'Edit', 'NotebookEdit'].includes(pending.toolName)) await owner.answerFileDialog({ id: native.dialogId, revision: native.revision, sessionId: native.sessionId, decision: 'allow', ...(typeof response?.choice === 'string' ? { choice: response.choice } : {}), ...(typeof response?.choiceToken === 'string' ? { choiceToken: response.choiceToken } : {}) });
       else throw new Error('Unsupported native approval');
-    } catch {
+    } catch (error) {
+      if (planSaveCanRetry && error instanceof Error && error.message === CLAUDE_NATIVE_UI_TIMEOUT) {
+        const current = getClaudeState(services, threadId)?.pendingControlRequest;
+        if (current?.requestId !== requestId || current.approvalMessageId !== pending.approvalMessageId
+          || current.nativeTerminal?.ownerId !== native.ownerId || current.nativeTerminal.sessionId !== native.sessionId
+          || current.nativeTerminal.dialogId !== native.dialogId || current.nativeTerminal.revision !== native.revision) {
+          return { success: false, reason: 'Native plan changed while waiting for approval' };
+        }
+        if (services.cli.claudeCode.getNativeTerminal(threadId) === owner
+          && owner.state.status === 'live' && owner.state.sessionId === native.sessionId) {
+          services.chat.updateMessageState(current.approvalMessageId as EntityId, { responseTimestamp: undefined, blockResponse: undefined });
+          persistClaudeState(services, threadId, { pendingControlRequest: {
+            ...current, nativeTerminal: { ...current.nativeTerminal, problem: CLAUDE_NATIVE_UI_TIMEOUT },
+          } });
+          return { success: false, reason: 'Native plan approval was not confirmed' };
+        }
+      }
       expirePendingControlRequest(services, threadId, requestId);
       return { success: false, reason: 'Native approval changed or could not be answered' };
     }

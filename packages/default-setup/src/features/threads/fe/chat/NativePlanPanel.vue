@@ -22,6 +22,7 @@
       </fieldset>
       <label v-if="!entering" class="feedback"><span>Feedback for Claude</span><textarea v-model="feedback" aria-label="Plan feedback" maxlength="4000" rows="2" :disabled="disabled" placeholder="Tell Claude what to change, or add a note to your approval" /></label>
     </div>
+    <p v-if="retryHint" role="status" class="retry-hint">{{ retryHint }}</p>
     <footer><button type="button" class="quiet" :disabled="disabled" @click="emit('pause', pauseScope)">{{ cancelLabel ?? 'Cancel' }}</button><div class="decisions"><button type="button" class="secondary" :disabled="disabled" @click="$emit('respond', { approved: false, reason: feedback.trim() || undefined })">{{ entering ? 'Decline' : 'Keep planning' }}</button><button v-if="presentation.choices.length" type="button" class="primary" :disabled="disabled || !selectedChoice" @click="approve">{{ entering ? 'Enter plan mode' : 'Approve plan' }}</button></div></footer>
   </section>
 </template>
@@ -41,8 +42,12 @@ import { computed, ref, watch } from 'vue'
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 import type { ClaudeDecisionPauseScope } from '#features/code/common/native-decision-pause.ts'
 import type { ClaudePlanPresentation } from '#features/code/common/native-plan.ts'
-const props = defineProps<{ entering: boolean; pauseScope?: ClaudeDecisionPauseScope; cancelLabel?: string; presentation: ClaudePlanPresentation; reason?: string; disabled: boolean }>()
+import { CLAUDE_NATIVE_UI_TIMEOUT } from '#features/code/common/native-ui-problem.ts'
+const props = defineProps<{ entering: boolean; pauseScope?: ClaudeDecisionPauseScope; cancelLabel?: string; presentation: ClaudePlanPresentation; reason?: string; problem?: string; disabled: boolean }>()
 const emit = defineEmits<{ respond: [response: { approved: boolean; choice?: string; reason?: string; plan?: string }]; pause: [scope?: ClaudeDecisionPauseScope] }>()
+const retryHint = computed(() => props.problem === CLAUDE_NATIVE_UI_TIMEOUT
+  ? 'Claude didn’t confirm the approval. Review your edits and approve again.'
+  : props.problem)
 const sharedReview = defineModel<ClaudePlanReviewDraft>('review')
 const original = (presentation: ClaudePlanPresentation) => ({
   plan: presentation.plan, path: presentation.planFilePath, empty: presentation.empty, withheld: presentation.withheld,
@@ -101,6 +106,7 @@ function approve() {
 header { display:flex; flex:none; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px; }
 h2 { margin:0; font-size:14px; font-weight:600; }.eyebrow { font-size:10px; color:#b8a887; text-transform:uppercase; letter-spacing:.08em; }
 .body { flex:1; min-height:0; overflow-y:auto; padding:0 16px 12px; font-size:12px; line-height:1.5; }.muted,.path { color:#aaa; }.path { overflow-wrap:anywhere; font-size:11px; }
+.retry-hint { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid rgb(255 255 255 / .1); color: #f0ca8b; font-size: 12px; line-height: 1.4; }
 .review-toolbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; color:#aaa; }.review-toolbar button { padding:4px 8px; background:#333; }
 .choices { margin:12px 0; padding:8px 10px; border:1px solid #444; border-radius:8px; }.choices legend { padding:0 4px; color:#aaa; }.choices label { display:flex; align-items:flex-start; gap:8px; padding:5px 0; }.choices input { margin-top:3px; accent-color:#c4b5fd; }
 .feedback { display:block; color:#aaa; }textarea { display:block; box-sizing:border-box; width:100%; margin-top:6px; padding:8px 10px; border:1px solid #555; border-radius:6px; background:#191919; color:#eee; resize:vertical; }.plan-editor { min-height:180px; font-family:monospace; }
