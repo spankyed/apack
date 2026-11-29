@@ -2,6 +2,7 @@
   <details ref="notice" data-native-managed-settings class="managed-settings-notice relative mx-4 my-2 min-h-0 shrink-0 rounded-lg border border-amber-500/25 bg-amber-500/5 text-xs text-amber-100">
     <summary ref="summary" class="cursor-pointer px-3 py-2" :class="{ 'managed-settings-summary--recheck': canRecheck }">Claude Code reported settings warnings</summary>
     <div role="region" aria-label="Settings warning details" tabindex="0"
+      :class="{ 'managed-settings-details--single': diagnostics.length === 1 && recheck?.status !== 'error' }"
       class="managed-settings-details max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pb-2 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-2">
       <p v-if="recheck?.status === 'error'" role="alert" class="break-words text-amber-200">{{ recheck.problem }}</p>
       <div v-for="(diagnostic, index) in diagnostics" :key="index" class="whitespace-pre-wrap break-words">
@@ -52,6 +53,10 @@ onBeforeUnmount(() => {
   .managed-settings-details {
     max-height: clamp(2.5rem, calc(50dvh - 16rem), 4.5rem);
     overflow-wrap: anywhere;
+  }
+
+  .managed-settings-details--single {
+    max-height: clamp(2.5rem, calc(50dvh - 14rem), 5rem);
   }
 }
 </style>

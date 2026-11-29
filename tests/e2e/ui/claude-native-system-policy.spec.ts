@@ -161,6 +161,7 @@ test('honors OS-managed policy before user settings in the everyday composer', a
         await appPage.setViewportSize({ width, height })
         await expect(composer).toHaveText(draft)
         expect(await composer.evaluate(element => (element as any).editor.state.doc.toJSON())).toEqual(originalDocument)
+        await expect(composer).toBeInViewport({ ratio: 1 })
         await expect(status).toBeInViewport({ ratio: 1 })
         await expect(card.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({ ratio: 1 })
         if (mode === 0o000) {
