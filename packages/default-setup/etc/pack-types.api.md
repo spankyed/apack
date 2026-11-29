@@ -1176,6 +1176,13 @@ type ClaudeManagedSettingsDiagnostic = {
     userWritable?: boolean;
 };
 
+type ClaudeMcpAuthentication = {
+    authUrl?: string;
+    requiresUserAction: boolean;
+    callbackExpected: boolean;
+    state?: string;
+};
+
 type ClaudeMcpElicitationAnswer = {
     action: 'accept' | 'cancel' | 'decline';
     content?: Record<string, string | number | boolean | string[]>;
@@ -2513,6 +2520,37 @@ interface ClaudePrintClientProjection {
     detach(clientId: string): Promise<void>;
     prompt?(clientId: string, decorations: NonNullable<ClaudePromptHostFill['decorations']>): Promise<NonNullable<ClaudePromptHostFill['decorations']>>;
 }
+
+type ClaudePrintMcpAuthentication = {
+    attemptId: string;
+    serverName: string;
+    authUrl: string;
+    callbackExpected: boolean;
+};
+
+type ClaudePrintMcpReply = {
+    servers: {
+        name: string;
+        status: string;
+    }[];
+    authentication?: ClaudePrintMcpAuthentication;
+};
+
+type ClaudePrintMcpRequest = {
+    threadId: string;
+    panelId: string;
+} & ({
+    kind: 'status';
+} | {
+    kind: 'begin';
+    serverName: string;
+} | {
+    kind: 'complete';
+    attemptId: string;
+    callbackUrl: string;
+} | {
+    kind: 'close';
+});
 
 type ClaudePrintPrediction = {
     kind: 'result';
@@ -8838,6 +8876,8 @@ interface QueryHandle {
     /** Read live MCP server and tool status without a model turn. */
     getMcpStatus(): Promise<ClaudeMcpStatus>;
     controlMcpServer(serverName: string, operation: 'disable' | 'enable' | 'reconnect'): Promise<ClaudeMcpStatus>;
+    beginMcpAuthentication(serverName: string): Promise<ClaudeMcpAuthentication>;
+    submitMcpOAuthCallback(serverName: string, callbackUrl: string): Promise<void>;
     /** Read structured context usage; summary avoids per-category token-count API calls. */
     getContextUsage(): Promise<ClaudeContextUsage>;
     /** Read native instructions and effective memory availability without a model turn. */
@@ -9850,6 +9890,10 @@ type ThreadViewData = Simplify<ThreadCreateData & {
 type ThreadsAsks = {
     EDIT_CLAUDE_QUEUED_PROMPT: {
         args: ClaudeQueuedPromptEdit;
+    };
+    CLAUDE_PRINT_MCP: {
+        args: ClaudePrintMcpRequest;
+        answer: ClaudePrintMcpReply;
     };
     CLAUDE_MEMORY: {
         args: ClaudeMemoryRequest;

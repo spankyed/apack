@@ -63,6 +63,19 @@ import type {
   UserInputMessage,
 } from './types.ts'
 
+type ClaudeMcpAuthentication = {
+  authUrl?: string
+  requiresUserAction: boolean
+  callbackExpected: boolean
+  state?: string
+}
+const claudeMcpAuthenticationSchema = z.object({
+  authUrl: z.string().max(16_384).optional(),
+  requiresUserAction: z.boolean(),
+  callbackExpected: z.boolean(),
+  state: z.string().max(2048).optional(),
+}) satisfies z.ZodType<ClaudeMcpAuthentication>
+
 export interface QueryHandle {
   /** Exact native child identity for owned process handoff and cleanup verification. */
   readonly pid: number | undefined
@@ -115,6 +128,8 @@ export interface QueryHandle {
   /** Read live MCP server and tool status without a model turn. */
   getMcpStatus(): Promise<ClaudeMcpStatus>
   controlMcpServer(serverName: string, operation: 'reconnect' | 'enable' | 'disable'): Promise<ClaudeMcpStatus>
+  beginMcpAuthentication(serverName: string): Promise<ClaudeMcpAuthentication>
+  submitMcpOAuthCallback(serverName: string, callbackUrl: string): Promise<void>
   /** Read structured context usage; summary avoids per-category token-count API calls. */
   getContextUsage(): Promise<ClaudeContextUsage>
   /** Read native instructions and effective memory availability without a model turn. */
@@ -367,6 +382,19 @@ export async function query(opts: QueryOptions, { promptSuggestions = false } = 
           : { subtype: 'mcp_toggle', serverName, enabled: operation === 'enable' })
         return ClaudeMcpStatusSchema.parse(await hostControls.request({ subtype: 'mcp_status' }))
       } finally { mcpControlActive = false }
+    },
+
+    async beginMcpAuthentication(serverName) {
+      const name = z.string().min(1).max(1024).parse(serverName)
+      await initialized
+      return claudeMcpAuthenticationSchema.parse(await hostControls.request({ subtype: 'mcp_authenticate', serverName: name }))
+    },
+
+    async submitMcpOAuthCallback(serverName, callbackUrl) {
+      const name = z.string().min(1).max(1024).parse(serverName)
+      const url = z.string().min(1).max(16_384).parse(callbackUrl)
+      await initialized
+      await hostControls.request({ subtype: 'mcp_oauth_callback_url', serverName: name, callbackUrl: url })
     },
 
     async getMcpStatus(): Promise<ClaudeMcpStatus> {

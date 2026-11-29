@@ -1,0 +1,107 @@
+import { operateClaudePrintMcp, retireClaudePrintMcpWindow } from '#features/threads/be/claude-print-mcp.ts'
+import type { ClaudePrintMcpRequest } from '#features/code/common/print-mcp-authentication.ts'
+
+const mock = vi.hoisted(() => ({
+  getConversation: vi.fn(),
+  getNativeTerminal: vi.fn(),
+}))
+vi.mock('#generated/services.ts', () => ({ services: { cli: { claudeCode: mock } } }))
+
+const original = {
+  authUrl: 'https://example.test/authorize?state=original&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback',
+  state: 'original',
+  requiresUserAction: true,
+  callbackExpected: true,
+}
+const callback = 'http://localhost:4321/callback?state=original&code=owned-code'
+
+type PanelOperation<T = ClaudePrintMcpRequest> = T extends ClaudePrintMcpRequest ? Omit<T, 'threadId' | 'panelId'> : never
+
+function setup(threadId: string) {
+  const owner = {
+    sessionId: 'original-session',
+    closing: false,
+    handle: {
+      getMcpStatus: vi.fn(async () => ({ mcpServers: [{ name: 'fixture', status: 'needs-auth' }] })),
+      beginMcpAuthentication: vi.fn(async () => original),
+      submitMcpOAuthCallback: vi.fn<(_name: string, _callback: string) => Promise<void>>(async () => {}),
+      controlMcpServer: vi.fn(async () => ({ mcpServers: [{ name: 'fixture', status: 'connected' }] })),
+    },
+  }
+  mock.getConversation.mockImplementation(key => key === threadId ? { owner } : undefined)
+  mock.getNativeTerminal.mockReturnValue(undefined)
+  const ask = (operation: PanelOperation, client = 'window-a', panelId = 'panel-a') =>
+    operateClaudePrintMcp({ ...operation, threadId, panelId }, client)
+  return { ask, owner }
+}
+
+it('completes once on the owning panel and reconnects only after the matching native callback', async () => {
+  const { ask, owner } = setup('completed')
+  const { authentication } = await ask({ kind: 'begin', serverName: 'fixture' })
+  expect(authentication?.authUrl).toBe(original.authUrl)
+  const operation = { kind: 'complete', attemptId: authentication!.attemptId, callbackUrl: callback } as const
+  expect((await ask({ kind: 'status' }, 'window-b')).authentication).toBeUndefined()
+  await expect(ask(operation, 'window-b')).rejects.toThrow('expired')
+  await expect(ask(operation, 'window-a', 'previous-panel')).rejects.toThrow('expired')
+  await expect(ask({ ...operation, callbackUrl: callback.replace('state=original', 'state=retired') })).rejects.toThrow('full redirect URL')
+  expect(owner.handle.submitMcpOAuthCallback).not.toHaveBeenCalled()
+
+  await expect(ask(operation)).resolves.toEqual({ servers: [{ name: 'fixture', status: 'connected' }] })
+  expect(owner.handle.submitMcpOAuthCallback).toHaveBeenCalledExactlyOnceWith('fixture', callback)
+  expect(owner.handle.controlMcpServer).toHaveBeenCalledExactlyOnceWith('fixture', 'reconnect')
+  expect(owner.handle.submitMcpOAuthCallback.mock.invocationCallOrder[0]).toBeLessThan(owner.handle.controlMcpServer.mock.invocationCallOrder[0]!)
+  await expect(ask(operation)).rejects.toThrow('expired')
+})
+
+it('retires an original flow if its panel and window close before native startup finishes', async () => {
+  const { ask, owner } = setup('cancel-opening')
+  const started = Promise.withResolvers<void>()
+  const native = Promise.withResolvers<typeof original>()
+  owner.handle.beginMcpAuthentication.mockImplementation(() => {
+    started.resolve()
+    return native.promise
+  })
+  owner.handle.submitMcpOAuthCallback.mockRejectedValue(new Error('OAuth error: access_denied -'))
+  const completion = expect(ask({ kind: 'begin', serverName: 'fixture' })).rejects.toThrow('has closed')
+  await started.promise
+  await ask({ kind: 'close' }, 'window-a', 'previous-panel')
+  expect(owner.handle.submitMcpOAuthCallback).not.toHaveBeenCalled()
+  await ask({ kind: 'close' })
+  retireClaudePrintMcpWindow('window-a')
+  native.resolve(original)
+  await completion
+  expect(owner.handle.submitMcpOAuthCallback).toHaveBeenCalledExactlyOnceWith(
+    'fixture', 'http://localhost:4321/callback?state=original&error=access_denied',
+  )
+  expect(owner.handle.controlMcpServer).not.toHaveBeenCalled()
+})
+
+it('refuses the old sign-in after the print session changes', async () => {
+  const { ask, owner } = setup('replacement')
+  const { authentication } = await ask({ kind: 'begin', serverName: 'fixture' })
+  owner.sessionId = 'replacement-session'
+  await expect(ask({ kind: 'complete', attemptId: authentication!.attemptId, callbackUrl: callback })).rejects.toThrow('expired')
+  await ask({ kind: 'close' })
+  expect(owner.handle.submitMcpOAuthCallback).not.toHaveBeenCalled()
+  expect(owner.handle.controlMcpServer).not.toHaveBeenCalled()
+})
+
+it('does not issue a reconnect after the window retires during callback exchange', async () => {
+  const { ask, owner } = setup('retired-during-exchange')
+  const { authentication } = await ask({ kind: 'begin', serverName: 'fixture' })
+  const started = Promise.withResolvers<void>()
+  const exchanged = Promise.withResolvers<void>()
+  owner.handle.submitMcpOAuthCallback.mockImplementation(() => {
+    started.resolve()
+    return exchanged.promise
+  })
+  const completion = expect(ask({
+    kind: 'complete', attemptId: authentication!.attemptId, callbackUrl: callback,
+  })).rejects.toThrow('could not finish')
+  await started.promise
+  retireClaudePrintMcpWindow('window-a')
+  exchanged.resolve()
+  await completion
+  expect(owner.handle.submitMcpOAuthCallback).toHaveBeenCalledOnce()
+  expect(owner.handle.controlMcpServer).not.toHaveBeenCalled()
+})

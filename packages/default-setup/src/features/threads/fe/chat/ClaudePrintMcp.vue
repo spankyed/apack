@@ -1,0 +1,112 @@
+<template>
+  <dialog ref="dialog" aria-labelledby="claude-mcp-title" class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 text-neutral-200 backdrop:bg-black/60" @cancel.prevent="closePanel">
+    <section class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-white/10 bg-neutral-900 shadow-xl">
+      <header class="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-4 py-3">
+        <h2 id="claude-mcp-title" class="text-sm font-semibold">Claude MCP servers</h2>
+        <button type="button" class="rounded-md px-3 py-2 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-50" :disabled="pendingOperation === 'complete'" @click="closePanel">
+          {{ authentication ? 'Cancel sign-in' : 'Close' }}
+        </button>
+      </header>
+      <div class="min-h-0 space-y-4 overflow-auto p-4 text-sm" :aria-busy="pending">
+        <form v-if="authentication" class="space-y-3" @submit.prevent="finish">
+          <h3 class="break-words font-medium">Sign in to {{ authentication.serverName }}</h3>
+          <button type="button" class="rounded-md bg-blue-600 px-3 py-2 text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-blue-400" @click="openSignIn">Open sign-in page</button>
+          <template v-if="authentication.callbackExpected">
+            <label for="claude-mcp-callback" class="block">Redirect URL</label>
+            <p id="claude-mcp-callback-help" class="text-xs text-neutral-400">If the browser doesn’t finish sign-in automatically, paste its full redirect URL here.</p>
+            <input id="claude-mcp-callback" v-model="callbackUrl" type="url" autocomplete="off" spellcheck="false" aria-describedby="claude-mcp-callback-help" class="w-full rounded-md border border-white/15 bg-neutral-950 px-3 py-2" />
+            <button type="submit" :disabled="pending || !callbackUrl.trim()" class="rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50">Finish sign-in</button>
+          </template>
+        </form>
+        <ul v-else-if="servers.length" class="divide-y divide-white/10">
+          <li v-for="server in servers" :key="server.name" class="flex items-center justify-between gap-4 py-3">
+            <div class="min-w-0">
+              <p class="break-words font-medium">{{ server.name }}</p>
+              <p class="mt-1 text-xs text-neutral-400">{{ server.status === 'needs-auth' ? 'Sign-in required' : server.status }}</p>
+            </div>
+            <button v-if="server.status === 'needs-auth'" type="button" :disabled="pending" class="shrink-0 rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50" @click="request({ kind: 'begin', serverName: server.name })">Sign in</button>
+          </li>
+        </ul>
+        <p v-else-if="!pending && !problem" class="text-neutral-400">No MCP servers in this conversation.</p>
+        <p v-if="problem" role="alert" class="break-words text-amber-200">{{ problem }}</p>
+        <p v-if="pending" role="status" class="text-neutral-400">Waiting for Claude Code…</p>
+      </div>
+      <footer class="flex shrink-0 justify-end border-t border-white/10 p-3">
+        <button type="button" :disabled="pending" class="rounded-md px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-50" @click="request({ kind: 'status' })">Check connection</button>
+      </footer>
+    </section>
+  </dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ask } from '#generated/events.ts'
+import type {
+  ClaudePrintMcpAuthentication,
+  ClaudePrintMcpReply,
+  ClaudePrintMcpRequest,
+} from '#features/code/common/print-mcp-authentication.ts'
+
+const props = defineProps<{ threadId: string }>()
+const emit = defineEmits<{ close: [] }>()
+const threadId = props.threadId
+const panelId = globalThis.crypto.randomUUID()
+const dialog = ref<HTMLDialogElement>()
+const servers = ref<ClaudePrintMcpReply['servers']>([])
+const authentication = ref<ClaudePrintMcpAuthentication>()
+const callbackUrl = ref('')
+const problem = ref('')
+const pendingOperation = ref<ClaudePrintMcpRequest['kind']>()
+const pending = computed(() => pendingOperation.value !== undefined)
+const lifetime = new AbortController()
+
+type PanelOperation<T = ClaudePrintMcpRequest> = T extends ClaudePrintMcpRequest ? Omit<T, 'threadId' | 'panelId'> : never
+async function request(operation: PanelOperation) {
+  if (lifetime.signal.aborted || pending.value) return
+  pendingOperation.value = operation.kind
+  problem.value = ''
+  try {
+    const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, ...operation }, { signal: lifetime.signal })
+    if (lifetime.signal.aborted) return
+    if (!outcome.ok) { problem.value = outcome.failure.message; return }
+    servers.value = outcome.value.servers
+    authentication.value = outcome.value.authentication
+    if (operation.kind === 'complete' || !outcome.value.authentication) callbackUrl.value = ''
+  } catch (error) {
+    if (!lifetime.signal.aborted) problem.value = error instanceof Error ? error.message : 'Claude MCP sign-in is unavailable'
+  } finally {
+    if (!lifetime.signal.aborted) pendingOperation.value = undefined
+  }
+}
+
+function closePanel() {
+  if (pendingOperation.value !== 'complete') emit('close')
+}
+
+function openSignIn() {
+  const shell = window.electronAPI?.shell
+  const url = authentication.value?.authUrl
+  if (!shell || !url) { problem.value = 'Opening sign-in requires the desktop app'; return }
+  void shell.openExternal(url).catch(() => {
+    if (!lifetime.signal.aborted) problem.value = 'Could not open the sign-in page'
+  })
+}
+
+function finish() {
+  if (!authentication.value || !callbackUrl.value.trim()) return
+  const url = callbackUrl.value.trim()
+  callbackUrl.value = ''
+  void request({ kind: 'complete', attemptId: authentication.value.attemptId, callbackUrl: url })
+}
+
+onMounted(() => {
+  dialog.value?.showModal()
+  void request({ kind: 'status' })
+})
+onBeforeUnmount(() => {
+  lifetime.abort()
+  callbackUrl.value = ''
+  dialog.value?.close()
+  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'close' }).catch(() => {})
+})
+</script>
