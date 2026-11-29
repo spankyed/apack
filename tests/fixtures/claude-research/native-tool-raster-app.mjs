@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -20,7 +20,7 @@ await assertIsolatedCheckout(checkout)
 const packFiles = ['runtime/index.cjs', 'runtime/fe.js', 'runtime/fe.css']
 const packHashes = () => Promise.all(packFiles.map(file => sha(join(checkout, 'packages/default-setup/dist', file))))
 const builtPack = await packHashes()
-const workspace = await mkdtemp(join(tmpdir(), 'apack-native-tool-raster-'))
+const workspace = await realpath(await mkdtemp(join(tmpdir(), 'apack-native-tool-raster-')))
 console.log('Raster replay workspace ' + workspace)
 const project = join(workspace, 'project')
 const config = join(workspace, '.claude')
@@ -34,6 +34,7 @@ await writeFile(join(config, '.claude.json'), JSON.stringify({
 }))
 await writeFile(join(config, 'settings.json'), JSON.stringify({
   theme: 'dark', model: 'opus', apiKeyHelper: '/usr/bin/printf apack-synthetic-test-key', permissions: { allow: ['Read'] },
+  statusLine: { type: 'command', command: '/usr/bin/printf "Raster session ready"', refreshInterval: 1 },
 }))
 await writeFile(join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'raster-pair', version: '0.0.1' }))
 await writeFile(join(plugin, 'hooks/hooks.json'), JSON.stringify({ modules: ['./register.ts'] }))

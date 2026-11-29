@@ -48,7 +48,8 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     const thread = state.currentThread
     const view = Object.values(state.nativeTerminalViews).find((entry: any) => entry.threadId === thread?.id) as any
     return { session: thread?.context?.claudeCode?.sessionId, turns: thread?.context?.claudeCode?.turns,
-      pid: view?.state?.nativePid, nativeStatus: view?.state?.status }
+      pid: view?.state?.nativePid, nativeStatus: view?.state?.status,
+      issue: view?.problem, blockedInput: view?.state?.inputBlocked, terminal: view?.output?.map((chunk: any) => chunk.text).join('').slice(-16000) }
   })
   const receipt = async () => {
     const path = join(workspace!, 'project', 'native-raster-pair-receipts.json')
@@ -75,10 +76,10 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await open.click()
   let lastOnboarding = ''
   const project = join(workspace!, 'project')
-  await expect.poll(async () => {
+  try { await expect.poll(async () => {
     const current = await context()
     if (current.nativeStatus === 'live') return true
-    const screen = recognizeOnboardingPrompt(await output.innerText({ timeout: 700 }).catch(() => ''), project)
+    const screen = recognizeOnboardingPrompt(current.terminal ?? await output.innerText({ timeout: 700 }).catch(() => ''), project)
     if (screen && screen !== lastOnboarding) {
       lastOnboarding = screen
       if (screen === 'theme' || screen === 'security-notes' || screen === 'workspace-trust-selected') await input.press('Enter')
@@ -86,6 +87,12 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     }
     return false
   }, { timeout: 25000 }).toBe(true)
+  } catch (error) {
+    await writeFile(join(workspace!, 'native-tool-raster-startup-failure.json'), JSON.stringify({
+      context: await context(), screen: await output.innerText({ timeout: 700 }).catch(() => ''), lastOnboarding,
+    }))
+    throw error
+  }
   const { pid } = await context()
   expect(pid).toBeGreaterThan(1)
   await back.click()
@@ -94,7 +101,16 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
   await open.click()
   await input.press('Control+o')
   await expect(output).toContainText(/Showing detailed transcript/i, { timeout: 10000 })
+  await writeFile(join(workspace!, 'native-tool-raster-terminal-proof.json'), JSON.stringify({
+    visible: await output.innerText(), context: await context(),
+  }))
+  await expect(output).toContainText('RASTER-A')
+  await expect(output).toContainText('RASTER-B')
   await back.click()
+  const block = appPage.locator('[data-native-tool-activity][data-native-tool-ids~="native_broker_approval_1"]').first()
+  const disclosure = block.locator('button[aria-expanded]').first()
+  await expect(disclosure).toBeVisible()
+  if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
   await expect(raster).toHaveText(['RASTER-A', 'RASTER-B'])
   const retained = 'Keep these release notes while the native preview changes.'
   await draft.fill(retained)
@@ -107,12 +123,35 @@ test('mirrors an original Raster update on a Read request and result', async ({ 
     await appPage.setViewportSize({ width, height })
     await expect(draft).toHaveText(retained)
     await expect(send).toBeInViewport()
-    await raster.first().scrollIntoViewIfNeeded()
-    await expect(raster.first()).toBeInViewport()
-    await expect(raster.last()).toBeInViewport()
-    const file = 'native-tool-raster-' + width + '.png'
-    await capture(file, width, height)
-    captures.push(file)
+    try {
+      await expect(raster).toHaveText(['PAINT-OK', 'PAINT-OK'], { timeout: 7000 })
+    } catch (error) {
+      await writeFile(join(workspace!, 'native-tool-raster-resize-failure.json'), JSON.stringify({
+        width, found: await raster.allTextContents(), aria: await block.innerText(),
+      }))
+      await capture('native-tool-raster-' + width + '-resize-failure.png', width, height)
+      throw error
+    }
+    if (width === 1100) {
+      await raster.first().scrollIntoViewIfNeeded()
+      await expect(raster.first()).toBeInViewport()
+      await expect(raster.last()).toBeInViewport()
+      const file = 'native-tool-raster-1100.png'
+      await capture(file, width, height)
+      captures.push(file)
+    } else {
+      for (const [row, name] of [[raster.first(), 'request'], [raster.last(), 'result']] as const) {
+        await expect.poll(async () => {
+          await row.scrollIntoViewIfNeeded({ timeout: 1200 }).catch(() => {})
+          return row.textContent({ timeout: 500 }).catch(() => null)
+        }).toBe('PAINT-OK')
+        await expect(row).toBeInViewport()
+        await expect(send).toBeInViewport()
+        const file = 'native-tool-raster-680-' + name + '.png'
+        await capture(file, width, height)
+        captures.push(file)
+      }
+    }
   }
 
   await command('hide-request')
