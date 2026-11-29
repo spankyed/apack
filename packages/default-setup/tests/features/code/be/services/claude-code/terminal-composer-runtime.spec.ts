@@ -49,6 +49,23 @@ it('renders desktop prompt hints with the original dim Text under the live nativ
  expect(f.factory).not.toHaveBeenCalled()
 })
 
+it('projects the original voice hint for desktop without changing other hints or a hook rewrite', async () => {
+ const f = fixture()
+ const hint = '(shift+tab to cycle) · hold ctrl+space to speak · ← for agents'
+ const facts = { component: 'PromptHint', props: { hint } }
+ const options = { signal: new AbortController().signal }
+ const renderedHint = () => {
+  const wrapper = f.n.staticRender.v6e.mock.calls.at(-1)![0] as any
+  return wrapper.props.children.props.children.props.children
+ }
+ await f.api.format(f.n, facts, facts.props, options)
+ expect(renderedHint()).toBe('(shift+tab to cycle) · Use native interface for voice · ← for agents')
+ expect(facts.props.hint).toBe(hint)
+ const rewritten = 'hold a note to speak'
+ await f.api.format(f.n, facts, { hint: rewritten }, options)
+ expect(renderedHint()).toBe(rewritten)
+})
+
 it('keeps draft flags and revisions scoped to each app composer without mutating terminal inputs',()=>{
  const f=fixture(),input={surface:'terminal',component:'PromptHint',requestId:'prompt-hint',props:{isDraft:false,isWorking:true,hint:'Native hint'}}
  f.fiber.type=f.vY;f.fiber.memoizedState={memoizedState:[input,[]]}

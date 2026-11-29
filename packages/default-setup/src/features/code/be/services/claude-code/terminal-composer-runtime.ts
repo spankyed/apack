@@ -156,11 +156,18 @@ function refreshNativeComposer(n){
   if(changed.length)publish({type:'system',subtype:'ui_invalidate',event:'ui.render',composer_placements:true,client_id:client,instances:changed});
  }
 }
+function desktopComposerHint(facts,props){
+ const hint=typeof props.hint==='string'?props.hint:'';
+ if(hint!==facts.props?.hint)return hint;
+ // The pinned PromptHint joins built-in hints with a middle dot. The Ink
+ // voice key is available in the native terminal, while the desktop editor types text.
+ return hint.split(' · ').map(part=>/^hold [^\r\n]+ to speak$/u.test(part)?'Use native interface for voice':part).join(' · ');
+}
 async function formatNativeComposer(n,facts,props,options){
  options.signal?.throwIfAborted();
  // Desktop has no terminal tail/pill layout. Paint its hint with the original dim Text and live theme.
  const element=facts.component==='PromptHint'
-  ? n.jsx.e(n.terminalComponents.n,{dimColor:true,children:typeof props.hint==='string'?props.hint:''})
+  ? n.jsx.e(n.terminalComponents.n,{dimColor:true,children:desktopComposerHint(facts,props)})
   : facts.factory({...facts.input,surface:'desktop',props});
  return drawNativeComposer(n,element,facts.component==='Spinner'?facts.taskList:undefined,options);
 }
