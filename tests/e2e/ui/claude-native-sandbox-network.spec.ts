@@ -128,6 +128,16 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     expect(await peerCount()).toBe(peerBefore)
     await composer.fill(draft)
     await expect(composer).toHaveText(draft)
+    const body = panel.locator('.sandbox-review__body')
+    await expect(body).toContainText('Do you want to allow this connection?')
+    expect(await body.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    await expect.poll(() => composer.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const rows = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0)
+      return rows.length > 0 && rows.every(rect =>
+        element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)))
+    })).toBe(true)
 
     const capture = 'native-sandbox-' + decision + '-' + width + '.png'
     const screenshot = await nativeWindow.evaluate(async (window, rect) => {

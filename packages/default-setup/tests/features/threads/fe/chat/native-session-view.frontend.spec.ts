@@ -328,9 +328,9 @@ it.each([true, false])('distinguishes a verified managed-policy exit from anothe
 it('keeps sandbox decisions tied to the displayed host and withdraws unavailable persistence', async () => {
   const f=await fixture()
   f.publish({...f.snapshot,state:{...f.snapshot.state!,status:'exited'}});await nextTick();f.back.click();await nextTick()
-  const notice={id:'network',revision:'network-revision',sessionId:'session',kind:'sandbox_network_access' as const,title:'Network request outside of sandbox',paragraphs:['Host: <script>review.example</script>','Allow this connection?'],choices:[{value:'sandbox_allow' as const,label:'Yes'},{value:'sandbox_remember' as const,label:'Remember original rule'},{value:'sandbox_deny' as const,label:'No'}]}
+  const notice={id:'network',revision:'network-revision',sessionId:'session',kind:'sandbox_network_access' as const,title:'Network request outside of sandbox',paragraphs:['╌╌╌╌╌╌\nHost: <script>review.example</script>\n------','Allow this connection?'],choices:[{value:'sandbox_allow' as const,label:'Yes'},{value:'sandbox_remember' as const,label:'Remember original rule'},{value:'sandbox_deny' as const,label:'No'}]}
   f.publish({...f.snapshot,state:{...f.snapshot.state!,notice}});await nextTick()
-  const card=f.root.querySelector('[aria-label="Claude sandbox network request"]')!;expect(card.querySelector('script')).toBeNull();expect(card.textContent).toContain(notice.paragraphs[0])
+  const card=f.root.querySelector('[aria-label="Claude sandbox network request"]')!;expect(card.querySelector('script')).toBeNull();expect(card.textContent).toContain('Host: <script>review.example</script>');expect(card.textContent).toContain('Allow this connection?');expect(card.textContent).not.toMatch(/╌{4}|-{4}/u)
   const [stale, remember]=card.querySelectorAll<HTMLButtonElement>('button')
   const count=actor.send.mock.calls.length
   const limited={...notice,choices:[notice.choices[0]!,notice.choices[2]!]}

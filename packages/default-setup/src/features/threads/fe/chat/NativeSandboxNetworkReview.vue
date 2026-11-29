@@ -2,7 +2,7 @@
   <section class="sandbox-review" aria-label="Claude sandbox network request" data-native-notice="sandbox_network_access" @keydown.esc.stop.prevent="cancel">
     <div class="sandbox-review__body" tabindex="0">
       <h3>{{ notice.title }}</h3>
-      <p v-for="(paragraph, index) in notice.paragraphs" :key="index">{{ paragraph }}</p>
+      <p v-for="(paragraph, index) in readableParagraphs" :key="index">{{ paragraph }}</p>
     </div>
     <p v-if="problem" role="alert" class="sandbox-review__problem">{{ problem }}</p>
     <footer>
@@ -15,6 +15,11 @@ import { computed, onUpdated } from 'vue'
 import type { ClaudeNativeNotice, ClaudeNativeNoticeResponse } from '#features/code/common/native-notice.ts'
 const props = defineProps<{ notice: Extract<ClaudeNativeNotice, { kind: 'sandbox_network_access' }>; pending?: boolean; problem?: string }>()
 const emit = defineEmits<{ answer: [response: ClaudeNativeNoticeResponse] }>()
+// The card supplies its own boundaries. A full-width terminal rule wraps and hides the host on narrow screens.
+const readableParagraphs = computed(() => props.notice.paragraphs
+  .map(paragraph => paragraph.split('\n').filter(line => !/^[-─━┄┈╌–—]{4,}$/u.test(line.trim())).join('\n').trim())
+  .filter(Boolean))
+
 const identity = () => ({ id: props.notice.id, revision: props.notice.revision, sessionId: props.notice.sessionId })
 let presented = identity()
 onUpdated(() => { presented = identity() })
