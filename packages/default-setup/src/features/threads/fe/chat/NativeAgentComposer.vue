@@ -1,5 +1,5 @@
 <template>
-  <form ref="composerRef" :style="[promptThemeStyle, { minHeight: minimumHeight + 'px' }]" :class="{ 'native-agent-composer--tools': toolsExpanded, 'native-agent-composer--background': audience === 'background' }" class="native-agent-composer mx-4 mb-4 flex min-h-28 min-w-0 shrink flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#202022]" :aria-label="audience === 'background' ? 'Background session message' : 'Agent message'" @submit.prevent="submit" @keydown.capture="leaveEditor" @paste.capture="refuseAgentImage" @drop.capture="refuseAgentImage">
+  <form ref="composerRef" :style="[promptThemeStyle, { minHeight: minimumHeight + 'px' }]" :class="{ 'native-agent-composer--tools': toolsExpanded, 'native-agent-composer--background': audience === 'background' }" class="native-agent-composer mx-4 mb-4 flex min-h-28 min-w-0 shrink flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#202022]" :aria-label="audience === 'background' ? 'Background session message' : 'Agent message'" @submit.prevent="submit" @keydown.capture="leaveEditor" @paste.capture="refuseAgentImage" @paste="reportMixedAgentPaste" @drop.capture="refuseAgentImage">
     <div class="flex min-h-0 flex-1 flex-col overflow-clip" :class="{ 'native-agent-body--background-tools': audience === 'background' && toolsExpanded }">
     <StatusLine ref="statusLineRef" :class="{ 'shrink-0': audience === 'background' }" @tools-expanded="toolsExpanded = $event" :native-status="statusText" :native-ui="ui" :attachment-scope="mountId && attachmentId ? mountId + ':' + attachmentId : undefined" :native-focus="focus" @press="(id, href) => emit('press', id, href)" @field="emit('field', $event)" @scroll="emit('scroll', $event)" @focus-report="emit('focus-report', $event)" @return-focus="editorRef?.editor?.commands.focus()" />
     <div class="native-agent-draft-scroll min-h-10 flex-1 overflow-y-auto overscroll-contain" data-native-agent-draft-viewport>
@@ -63,6 +63,7 @@ watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => props.ui
 
 const editorRef = ref<InstanceType<typeof TiptapEditor>>(), problem = ref<string>(), nativeProblem = ref<string>(), submitting = ref(false)
 const imageTransferRefused = ref(false)
+const mixedAgentPastes = new WeakSet<ClipboardEvent>()
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
 const offers = ref<(ClaudePromptCompletionRow & { offerId: string })[]>([])
 const submissionBlocked = computed(() => props.disabled || props.operationPending || submitting.value)
@@ -169,17 +170,15 @@ function refuseAgentImage(event: ClipboardEvent | DragEvent) {
     || Array.from(transfer.files).some(file => file.type.startsWith('image/'))
   if (!image) return
   if (clipboard && transfer.getData('text/plain')) {
-    // Let the editor paste the text first. Its synchronous draft update clears old guidance.
-    const attachment = props.attachmentId
-    queueMicrotask(() => {
-      if (alive && !editor.isDestroyed && editorRef.value?.editor === editor && props.attachmentId === attachment) {
-        imageTransferRefused.value = true
-      }
-    })
+    // The bubbling handler runs after the editor's normal text paste and draft update.
+    mixedAgentPastes.add(event)
     return
   }
   event.preventDefault()
   imageTransferRefused.value = true
+}
+function reportMixedAgentPaste(event: ClipboardEvent) {
+  if (alive && mixedAgentPastes.has(event)) imageTransferRefused.value = true
 }
 function updateDraft(text: string) {
   const editor = editorRef.value?.editor

@@ -83,7 +83,6 @@ it('keeps the text from a mixed paste and identifies the omitted image', async (
     files: [], getData: (type: string) => type === 'text/plain' ? 'Pasted' : '',
   } })
   editor.view.dom.dispatchEvent(paste)
-  await Promise.resolve()
   await nextTick()
   expect(f.root.querySelector('[role="status"]')?.textContent).toBe('Send images from the main conversation.')
   expect(editor.state.doc.textContent).toBe('Pasted Agent draft')
