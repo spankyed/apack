@@ -650,6 +650,40 @@ it('opens only the listed linked child and keeps input/resize authority on its o
     f.views.handle(f.request,'one',f.send);expect(f.openAttachment).toHaveBeenCalledOnce()
   }finally{f.views.clear()}
 })
+it('reopens only the ended background attachment addressed by the current request', async () => {
+  const f = await attachmentFixture()
+  const attachment = () => f.send.mock.calls.at(-1)![0].attachment
+  try {
+    f.views.handle(f.request, 'one', f.send)
+    await vi.waitFor(() => expect(attachment()?.status).toBe('ready'))
+    const prior = attachment().requestId
+    const reopen = { ...f.request, revision: 2, reopenRequestId: prior }
+    f.views.handle(reopen, 'one', f.send)
+    await Promise.resolve()
+    expect(f.openAttachment).toHaveBeenCalledOnce()
+
+    Object.assign(f.child.snapshot, { status: 'exited' })
+    f.notify()
+    await vi.waitFor(() => expect(attachment()?.state?.status).toBe('exited'))
+    const next = { ...f.child, snapshot: { ...f.child.snapshot, id: randomUUID(), status: 'live' as const } }
+    f.openAttachment.mockResolvedValueOnce(next)
+    f.views.handle({ ...reopen, reopenRequestId: randomUUID() }, 'one', f.send)
+    f.views.handle(reopen, 'other', f.send)
+    await Promise.resolve()
+    expect(f.openAttachment).toHaveBeenCalledOnce()
+    f.views.handle(reopen, 'one', f.send)
+    await vi.waitFor(() => expect(attachment()?.state?.id).toBe(next.snapshot.id))
+    expect(attachment().requestId).not.toBe(prior)
+    f.views.handle({ ...reopen, revision: 3 }, 'one', f.send)
+    f.views.handle({ ...mount, type: 'CLAUDE_BACKGROUND_CLOSE', requestId: prior }, 'one', f.send)
+    f.views.handle({ ...mount, type: 'CLAUDE_BACKGROUND_INPUT', attachmentId: f.child.snapshot.id, text: 'old input' }, 'one', f.send)
+    await Promise.resolve()
+    expect(attachment().state.id).toBe(next.snapshot.id)
+    expect(f.openAttachment).toHaveBeenCalledTimes(2)
+    expect(f.child.close).toHaveBeenCalledOnce()
+    expect(f.child.input).not.toHaveBeenCalled()
+  } finally { f.views.clear() }
+})
 it('aborts a pending attach on window unmount and closes an ignored late result',async()=>{
   const f=await attachmentFixture();let finish!:(value:typeof f.child)=>void
   f.openAttachment.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))

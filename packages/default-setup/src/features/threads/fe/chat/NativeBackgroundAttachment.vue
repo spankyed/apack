@@ -3,6 +3,8 @@
     <header>
       <div><h3>{{ attachment.teammate ? 'Teammate terminals' : 'Background session' }}</h3><p :title="attachment.state?.cwd">{{ attachment.status === 'opening' ? 'Opening connection…' : attachment.state?.status === 'exited' ? 'Connection ended' : attachment.status === 'error' ? 'Connection unavailable' : attachment.teammate?.recoveryId ? 'Teammate from the earlier Claude process' : attachment.teammate && parentDisconnected ? 'Parent disconnected. Teammate still connected.' : 'Connected to Claude' }}</p></div>
       <div class="child-terminal__controls">
+        <button v-if="canReopen && !attachment.teammate && (attachment.status === 'error' || attachment.state?.status === 'exited')"
+          type="button" @click="emit('reopen', attachment.requestId)">Reopen session</button>
         <button type="button" :aria-expanded="expanded" @click="emit('toggle-expanded')">{{ expanded ? 'Minimize' : 'Expand' }}</button>
         <button type="button" @click="emit('close', attachment.requestId)">{{ attachment.status === 'opening' ? 'Cancel' : 'Close connection' }}</button>
       </div>
@@ -16,8 +18,8 @@
 import {computed, ref, watch, nextTick, onBeforeUnmount} from 'vue'
 import type {ClaudeBackgroundAttachmentView} from '#features/threads/be/claude-terminal-views.ts'
 import {mountNativeTerminal} from '#extensions/terminal/pool.ts'
-const props = defineProps<{attachment: ClaudeBackgroundAttachmentView; expanded: boolean; parentDisconnected?: boolean}>()
-const emit = defineEmits<{'toggle-expanded': []; close:[requestId:string]; input:[attachmentId:string,text:string]; resize:[attachmentId:string,size:import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize]}>()
+const props = defineProps<{attachment: ClaudeBackgroundAttachmentView; expanded: boolean; parentDisconnected?: boolean; canReopen?: boolean}>()
+const emit = defineEmits<{'toggle-expanded': []; close:[requestId:string]; reopen:[requestId:string]; input:[attachmentId:string,text:string]; resize:[attachmentId:string,size:import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize]}>()
 const viewport = ref<HTMLElement>()
 let terminal: ReturnType<typeof mountNativeTerminal> | undefined, attached: string | undefined
 function detach() {terminal?.detach();terminal=undefined;attached=undefined}

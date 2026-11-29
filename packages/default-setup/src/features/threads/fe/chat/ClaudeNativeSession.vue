@@ -9,7 +9,7 @@
         <button v-if="!active && !view?.attachment && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open"><span aria-hidden="true" class="native-command">›_</span></button>
       </template>
     </NativeBackgroundSession>
-    <NativeBackgroundAttachment v-if="view?.attachment" :attachment="view.attachment" :expanded="expanded" :parent-disconnected="view.state?.status === 'error'" @toggle-expanded="expanded = !expanded" @close="closeBackground" @input="inputBackground" @resize="resizeBackground" />
+    <NativeBackgroundAttachment v-if="view?.attachment" :attachment="view.attachment" :expanded="expanded" :parent-disconnected="view.state?.status === 'error'" @toggle-expanded="expanded = !expanded" :can-reopen="!!continuation && !!view.background?.session" @close="closeBackground" @reopen="reopenBackground" @input="inputBackground" @resize="resizeBackground" />
     <NativeCreditConsent v-if="!active && view?.state?.notice?.kind === 'fable_overage_consent_prompt'" :key="JSON.stringify([view.state.ownerId,view.state.notice.sessionId,view.state.notice.id,view.state.notice.revision])" :notice="view.state.notice" :answer="view.noticeAnswer" @answer="answerCredit" />
     <section v-if="!active && view?.state?.notice?.kind === 'credit_consent_result'" role="status" aria-label="Claude usage credit result" class="rounded-lg border border-neutral-700/50 bg-neutral-900/40 px-3 py-2 text-xs leading-relaxed text-neutral-200"><p v-for="(paragraph,index) in view.state.notice.paragraphs" :key="index" class="whitespace-pre-wrap break-words"><NativeConsentDisclosure :text="paragraph" :links="view.state.notice.links" /></p></section>
     <NativeManagedSecurityReview v-if="view?.state?.notice?.kind === 'managed_settings_security'" :notice="view.state.notice" :pending="noticePending" :problem="noticeProblem" @answer="answerManagedSecurity" />
@@ -398,6 +398,15 @@ function openBackground(target: ClaudeNativeContinuation, jobId: string) {
   if (props.continuation?.sessionId !== target.sessionId || props.continuation.continuedInSessionId !== target.continuedInSessionId || view.value?.attachment) return
   expanded.value = true
   send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,jobId,revision:++attachmentRevision})
+}
+function reopenBackground(requestId: string) {
+  const target = props.continuation, attachment = view.value?.attachment, session = view.value?.background?.session
+  if (!target || !session || !attachment || attachment.requestId !== requestId || attachment.teammate
+    || attachment.sessionId !== target.sessionId || attachment.continuedInSessionId !== target.continuedInSessionId
+    || attachment.status !== 'error' && attachment.state?.status !== 'exited') return
+  expanded.value = true
+  send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,
+    jobId:session.id,revision:++attachmentRevision,reopenRequestId:requestId})
 }
 function closeBackground(requestId: string) {send({type:'CLAUDE_BACKGROUND_CLOSE',...identity(),requestId})}
 function inputBackground(attachmentId: string,text: string) {send({type:'CLAUDE_BACKGROUND_INPUT',...identity(),attachmentId,text})}
