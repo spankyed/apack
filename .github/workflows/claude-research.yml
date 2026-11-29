@@ -41,17 +41,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm ci
       - name: Build candidate pack
-        if: ${{ !startsWith(inputs.case, 'native-') && inputs.case != 'darwin-system-policy-installed-app' }}
+        if: ${{ !startsWith(inputs.case, 'native-') && !startsWith(inputs.case, 'darwin-system-policy-installed-') }}
         shell: bash
         run: npm run build:default-setup 2>&1 | tee "$RUNNER_TEMP/claude-research-pack-build.log"
       - name: Build matching app runtime
-        if: ${{ !startsWith(inputs.case, 'native-') && inputs.case != 'darwin-system-policy-installed-app' }}
+        if: ${{ !startsWith(inputs.case, 'native-') && !startsWith(inputs.case, 'darwin-system-policy-installed-') }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         shell: bash
         run: npm run build:runtime -- --cores 2 2>&1 | tee "$RUNNER_TEMP/claude-research-runtime-build.log"
       - name: Build macOS installer
-        if: inputs.case == 'darwin-system-policy-installed-app'
+        if: startsWith(inputs.case, 'darwin-system-policy-installed-')
         env:
           APACK_DEPENDENCIES_INSTALLED: '1'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

@@ -123,6 +123,13 @@ CASES = {
         'CLAUDE_RESEARCH_DARWIN_SYSTEM_POLICY': '1',
         'CLAUDE_RESEARCH_ISOLATE_TURN_COST': '1',
     },
+    'darwin-system-policy-installed-live-app': {
+        'CLAUDE_RESEARCH_PROMPT_THEME': 'agent',
+        'CLAUDE_RESEARCH_SYSTEM_POLICY': '1',
+        'CLAUDE_RESEARCH_DARWIN_SYSTEM_POLICY': '1',
+        'CLAUDE_RESEARCH_DARWIN_POLICY_LIVE': '1',
+        'CLAUDE_RESEARCH_ISOLATE_TURN_COST': '1',
+    },
     'darwin-system-policy-live-app': {
         'CLAUDE_RESEARCH_PROMPT_THEME': 'agent',
         'CLAUDE_RESEARCH_SYSTEM_POLICY': '1',
@@ -404,7 +411,7 @@ def run(case, linux_container=False):
         binary.chmod(0o700)
         env = {key: value for key, value in os.environ.items() if not key.startswith('CLAUDE_RESEARCH_')}
         env.update(CASES[case])
-        if case == 'darwin-system-policy-installed-app':
+        if case in ('darwin-system-policy-installed-app', 'darwin-system-policy-installed-live-app'):
             env['CLAUDE_RESEARCH_INSTALLED_MAC_EXECUTABLE'] = str(stage_installed_mac(checkout, root))
         if case == 'system-policy-transition-app':
             control = Path(os.environ['CLAUDE_RESEARCH_SYSTEM_POLICY_CONTROL'])
@@ -456,7 +463,7 @@ def run(case, linux_container=False):
             }, indent=2) + '\n')
         (root / 'provenance.json').write_text(json.dumps({'research': manifest, 'productCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout).decode().strip(), 'case': case, 'executionPlatform': target_platform, 'executedTarget': target, 'suppliedNativeArchive': str(Path(supplied_archive).resolve()) if supplied_archive else None}, indent=2) + '\n')
         if case.startswith('darwin-system-policy-'):
-            control = root / 'managed-policy-control' if case == 'darwin-system-policy-live-app' else None
+            control = root / 'managed-policy-control' if env.get('CLAUDE_RESEARCH_DARWIN_POLICY_LIVE') == '1' else None
             if control is not None:
                 env['CLAUDE_RESEARCH_DARWIN_POLICY_CONTROL'] = str(control)
             policy = darwin_managed_preferences(
@@ -465,7 +472,7 @@ def run(case, linux_container=False):
         else:
             policy = nullcontext()
         with policy:
-            subprocess.run(['node', '--input-type=module', '-e', script, str(checkout), str(binary), str(root)], cwd=research, env=env, check=True, timeout=270 if case == 'lsp-lifecycle-app' else 240 if case in ['file-image-lifetime-app', 'file-images-app', 'theme-preview-app', 'resume-upload-app', 'reset-upload-app', 'prompt-reconnect-app', 'system-policy-transition-app', 'lsp-app', 'completion-navigation-app', 'reset-task-app', 'system-policy-unreadable-app', 'system-policy-app', 'darwin-system-policy-app', 'darwin-system-policy-installed-app', 'darwin-system-policy-unreadable-app', 'darwin-system-policy-live-app', 'agent-ime-cancel-app', 'pdf-pages-app', 'native-mcp-legacy-browser-app', 'native-mcp-retry-browser-app', 'native-mcp-browser-return-app', 'native-mcp-modern-url-app', 'native-mcp-url-retry-app', 'native-mcp-url-app', 'native-mcp-form-app', 'mcp-elicitation-app', 'generic-permissions-app', 'tool-permissions-app', 'action-keys-app', 'action-contexts-app', 'action-dialog-app', 'action-panes-app'] else 210)
+            subprocess.run(['node', '--input-type=module', '-e', script, str(checkout), str(binary), str(root)], cwd=research, env=env, check=True, timeout=270 if case == 'lsp-lifecycle-app' else 240 if case in ['file-image-lifetime-app', 'file-images-app', 'theme-preview-app', 'resume-upload-app', 'reset-upload-app', 'prompt-reconnect-app', 'system-policy-transition-app', 'lsp-app', 'completion-navigation-app', 'reset-task-app', 'system-policy-unreadable-app', 'system-policy-app', 'darwin-system-policy-app', 'darwin-system-policy-installed-app', 'darwin-system-policy-unreadable-app', 'darwin-system-policy-live-app', 'darwin-system-policy-installed-live-app', 'agent-ime-cancel-app', 'pdf-pages-app', 'native-mcp-legacy-browser-app', 'native-mcp-retry-browser-app', 'native-mcp-browser-return-app', 'native-mcp-modern-url-app', 'native-mcp-url-retry-app', 'native-mcp-url-app', 'native-mcp-form-app', 'mcp-elicitation-app', 'generic-permissions-app', 'tool-permissions-app', 'action-keys-app', 'action-contexts-app', 'action-dialog-app', 'action-panes-app'] else 210)
 
 
 if __name__ == '__main__':

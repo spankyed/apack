@@ -126,7 +126,9 @@ test('honors OS-managed policy before user settings in the everyday composer', a
   if (process.env.CLAUDE_RESEARCH_DARWIN_POLICY_LIVE === '1') {
     expect(darwinPolicy).toBe(true)
     const control = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_CONTROL!
-    expect(control).toMatch(/\/claude-research-darwin-system-policy-live-app\/managed-policy-control$/)
+    expect(control).toMatch(installedExecutable
+      ? /\/claude-research-darwin-system-policy-installed-live-app\/managed-policy-control$/
+      : /\/claude-research-darwin-system-policy-live-app\/managed-policy-control$/)
     const initial = await context()
     darwinTransitions = []
     for (const [sequence, mode, caption] of [
