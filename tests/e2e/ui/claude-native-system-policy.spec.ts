@@ -2,6 +2,7 @@ import { readFile, writeFile, readdir, realpath, rename } from 'node:fs/promises
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, expect } from '@apackdev/testing'
+import { installHeldDarwinPolicyFixture, retiredPolicyMarker } from './held-darwin-policy-helpers.ts'
 const workspace = process.env.CLAUDE_RESEARCH_WORKSPACE, launcher = process.env.CLAUDE_RESEARCH_LAUNCHER, onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
 delete process.env.FORCE_COLOR
 test.skip(!workspace || !launcher || !onboarding, 'Explicit private native terminal fixture required')
@@ -12,6 +13,13 @@ test('honors OS-managed policy before user settings in the everyday composer', a
   const darwinPolicy = process.env.CLAUDE_RESEARCH_DARWIN_SYSTEM_POLICY === '1'
   expect(process.platform === 'darwin').toBe(darwinPolicy)
   const installedExecutable = process.env.APACK_HOST_EXECUTABLE
+  const heldDarwin = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_HELD === '1'
+  const control = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_CONTROL
+  if (heldDarwin) {
+    expect(darwinPolicy && installedExecutable).toBeTruthy()
+    expect(control).toMatch(/\/claude-research-darwin-system-policy-installed-held-app\/managed-policy-control$/)
+    await installHeldDarwinPolicyFixture(workspace!, control!)
+  }
   const installedHost = installedExecutable ? await electronApp.evaluate(({ app }) => ({
     executable: process.execPath, appPath: app.getAppPath(), profile: app.getPath('userData'), packaged: app.isPackaged,
   })) : undefined
@@ -123,13 +131,38 @@ test('honors OS-managed policy before user settings in the everyday composer', a
     const name='native-system-policy-'+(unreadable?'unreadable-':'')+width+'.png';await writeFile(testInfo.outputPath(name),Buffer.from(captured.png,'base64'));captures.push(name)
   }
   let darwinTransitions: Array<{ mode: number; caption: string; diagnostic?: string; screenshots: string[] }> | undefined
+  let heldDarwinProof: { started: any; children: any[]; transport: any[]; samples: number } | undefined
   if (process.env.CLAUDE_RESEARCH_DARWIN_POLICY_LIVE === '1') {
     expect(darwinPolicy).toBe(true)
     const control = process.env.CLAUDE_RESEARCH_DARWIN_POLICY_CONTROL!
     expect(control).toMatch(installedExecutable
-      ? /\/claude-research-darwin-system-policy-installed-live-app\/managed-policy-control$/
+      ? /\/claude-research-darwin-system-policy-installed-(?:live|held)-app\/managed-policy-control$/
       : /\/claude-research-darwin-system-policy-live-app\/managed-policy-control$/)
     const initial = await context()
+    async function receipts(name: string) {
+      const raw = await readFile(join(control, name), 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return ''
+        throw error
+      })
+      return raw.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+    }
+    let heldStarted: any
+    if (heldDarwin) {
+      await appPage.evaluate(ownerId => {
+        const actor = (window as any).applicationState.system.get('default-setup/threads')
+        const samples: string[] = []
+        const subscription = actor.subscribe((snapshot: any) => {
+          for (const view of Object.values(snapshot.context.nativeTerminalViews) as any[]) {
+            if (view.state?.ownerId === ownerId) samples.push(view.state.mainStatus ?? '')
+          }
+        })
+        ;(window as any).finishDarwinPolicySamples = () => { subscription.unsubscribe(); return samples }
+      }, initial.native.state.ownerId)
+      await writeFile(join(control, 'helper-arm'), '', { flag: 'wx' })
+      await expect.poll(async () => (await receipts('helper-started.json'))[0], { timeout: 12000 })
+        .toMatchObject({ sessionId, pid: expect.any(Number), atMs: expect.any(Number) })
+      heldStarted = (await receipts('helper-started.json'))[0]
+    }
     darwinTransitions = []
     for (const [sequence, mode, caption] of [
       [1, 0o000, 'Device policy fallback'],
@@ -145,6 +178,17 @@ test('honors OS-managed policy before user settings in the everyday composer', a
       }).toMatchObject({ sequence, mode })
       await expect(status).toContainText(caption, { timeout: 15000 })
       await expect(status).not.toContainText(mode === 0o000 ? 'Managed OS policy ready' : 'Device policy fallback')
+      if (heldDarwin && mode === 0o000) {
+        const atMs = Date.now()
+        await writeFile(join(control, 'helper-release.json'), JSON.stringify({ atMs, caption }), { flag: 'wx' })
+        await expect.poll(async () => (await receipts('helper-finished.json'))[0], { timeout: 12000 })
+          .toMatchObject({ pid: heldStarted.pid, atMs: expect.any(Number) })
+        await expect.poll(async () => (await receipts('retired-child-output.jsonl'))[0], { timeout: 12000 })
+          .toMatchObject({ nativePid: boundNativePid, stdout: expect.stringContaining(retiredPolicyMarker) })
+        expect((await receipts('helper-finished.json'))[0].atMs).toBeGreaterThanOrEqual(atMs)
+        await expect(status).toContainText('Device policy fallback')
+        await expect(status).not.toContainText(retiredPolicyMarker)
+      }
       let diagnostic: string | undefined
       if (mode === 0o000) {
         await expect(warning).toBeVisible({ timeout: 15000 })
@@ -182,6 +226,20 @@ test('honors OS-managed policy before user settings in the everyday composer', a
         screenshots.push(name)
       }
       darwinTransitions.push({ mode, caption, diagnostic, screenshots })
+    }
+    if (heldDarwin) {
+      const samples: string[] = await appPage.evaluate(() => (window as any).finishDarwinPolicySamples())
+      expect(samples.some(sample => sample.includes('Device policy fallback'))).toBe(true)
+      expect(samples.every(sample => !sample.includes(retiredPolicyMarker))).toBe(true)
+      const children = await receipts('retired-child-output.jsonl')
+      expect(children).toHaveLength(1)
+      const transport = await receipts('retired-native-status.jsonl')
+      // Changed settings can retire a report in the native observer before the bridge sees it.
+      if (transport.length) {
+        expect(transport.map(entry => entry.phase)).toEqual(['sent', 'answered'])
+        expect(transport[1]).toMatchObject({ status: 409, parentPid: boundNativePid, sessionId })
+      }
+      heldDarwinProof = { started: heldStarted, children, transport, samples: samples.length }
     }
   }
   let liveTransitions:any
@@ -260,7 +318,7 @@ test('honors OS-managed policy before user settings in the everyday composer', a
     warningText = (await warningDetails.textContent())?.trim()
   }
   await writeFile(join(workspace!, 'native-system-policy-app-proof.json'), JSON.stringify({
-    sessionId, boundNativePid, captures, liveTransitions, darwinTransitions, installedHost, draftRetained: true,
+    sessionId, boundNativePid, captures, liveTransitions, darwinTransitions, heldDarwinProof, installedHost, draftRetained: true,
     privateControlsSuppressed: !!expectedCaption, userStatusOverridden: !!expectedCaption,
     managedPreferencePriority: darwinPolicy && !unreadable, nativeManagedWarning: unreadable,
     darwinDeviceFallback: darwinUnreadable, sawSettingsError,
