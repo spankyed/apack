@@ -1,0 +1,209 @@
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { test, expect } from '@apackdev/testing'
+
+const workspace = process.env.CLAUDE_RESEARCH_WORKSPACE
+const launcher = process.env.CLAUDE_RESEARCH_LAUNCHER
+const onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
+const width = Number(process.env.CLAUDE_RESEARCH_SANDBOX_WIDTH)
+const port = Number(process.env.CLAUDE_RESEARCH_SANDBOX_PORT)
+test.skip(!workspace || !launcher || !onboarding || ![1100, 680].includes(width) || !port,
+  'Explicit disposable macOS sandbox fixture required')
+
+test('answers original Claude sandbox consent in the everyday conversation', async ({ app, appPage, electronApp }, testInfo) => {
+  test.setTimeout(145000)
+  expect(process.platform).toBe('darwin')
+  expect(process.env.HOME).toBe(workspace)
+  const height = width === 680 ? 600 : 900
+  await appPage.setViewportSize({ width, height })
+  const { recognizeOnboardingPrompt } = await import(pathToFileURL(onboarding!).href)
+  const browserErrors: string[] = []
+  appPage.on('pageerror', error => browserErrors.push(error.message))
+  await app.waitForSurface('default-setup/threads')
+  await app.navigate('host/settings')
+  await appPage.evaluate(() => {
+    const actor = (window as any).applicationState.system.get('host/settings')
+    actor.send({ type: 'TAB.SELECT', tab: 'general' })
+    actor.send({ type: 'GENERAL_NAV.SELECT', item: 'secrets' })
+  })
+  const provider = appPage.getByText('Claude Code CLI', { exact: true }).locator('..').locator('..').locator('..')
+  await provider.getByPlaceholder('Path override (auto-detected if empty)').fill(launcher!)
+  await expect.poll(() => appPage.evaluate(() =>
+    (window as any).applicationState.system.get('default-setup/code').getSnapshot().context.settings?.cliPaths?.['claude-code'])).toBe(launcher)
+  await app.navigate('default-setup/threads')
+  await appPage.evaluate(cwd => {
+    const actor = (window as any).applicationState.system.get('default-setup/threads')
+    actor.send({ type: 'NEW_THREAD_IN_PROJECT', directory: cwd })
+    actor.send({ type: 'VIEW_DASHBOARD' })
+    actor.send({ type: 'SET_MODE', mode: 'Claude Code' })
+    actor.send({ type: 'SET_PHASE', phase: 'Edit' })
+  }, workspace!)
+  const card = appPage.locator('[data-onboarding-id="agent-chat-input"]')
+  const composer = card.locator('[contenteditable="true"]')
+  const send = card.getByRole('button', { name: 'Send', exact: true })
+  const section = appPage.getByRole('region', { name: 'Claude native interface', exact: true })
+  const open = section.getByRole('button', { name: 'Use native interface', exact: true })
+  const stop = section.getByRole('button', { name: 'Stop session', exact: true })
+  const back = section.getByRole('button', { name: 'Back to conversation', exact: true })
+  const terminalText = section.locator('[data-terminal-text]')
+  const terminalInput = section.getByRole('textbox', { name: 'Terminal input' })
+  const panel = appPage.getByRole('region', { name: 'Claude sandbox network request' })
+  const context = () => appPage.evaluate(() => {
+    const state = (window as any).applicationState.system.get('default-setup/threads').getSnapshot().context
+    const { currentThread, nativeTerminalViews } = state
+    const windowView = Object.entries(nativeTerminalViews).find(([, view]: [string, any]) => view.threadId === currentThread?.id)
+    return { threadId: currentThread?.id, sessionId: currentThread?.context?.claudeCode?.sessionId,
+      turns: currentThread?.context?.claudeCode?.turns, mountId: windowView?.[0], native: windowView?.[1] } as any
+  })
+
+  const sent: string[] = []
+  async function sendPrompt(text: string) {
+    sent.push(text)
+    await composer.fill(text)
+    await expect(composer).toHaveText(text)
+    await send.click()
+  }
+  const waitForTurn = () => expect.poll(async () => (await context()).turns, { timeout: 20000 }).toBe(sent.length)
+  await sendPrompt('Start the saved connection review.')
+  await waitForTurn()
+  const { sessionId } = await context()
+  expect(sessionId).toBeTruthy()
+
+  async function attach() {
+    await open.click()
+    let actedOn = '', trustAt = 0
+    await expect.poll(async () => {
+      const { native } = await context()
+      if (native?.state?.status === 'live') return true
+      const text = await terminalText.innerText({ timeout: 600 }).catch(() => '')
+      const screen = recognizeOnboardingPrompt(text, workspace)
+      if ((screen === 'theme' || screen === 'security-notes') && actedOn !== screen) {
+        actedOn = screen
+        await terminalInput.press('Enter')
+      } else if (screen === 'workspace-trust' && actedOn !== screen) {
+        actedOn = screen
+        trustAt = Date.now()
+        await terminalInput.press('ArrowDown')
+      } else if (screen === 'workspace-trust-selected' && Date.now() - trustAt > 1200) {
+        trustAt = Date.now()
+        await terminalInput.press('Enter')
+      }
+      return false
+    }, { timeout: 20000, intervals: [250] }).toBe(true)
+    await back.click()
+    await expect(card.getByTestId('composer-native-status')).toContainText('Session ready')
+  }
+
+  const peerCount = async () => {
+    try {
+      return JSON.parse(await readFile(join(workspace!, 'native-sandbox-peer-proof.json'), 'utf8')).length
+    } catch (error: any) {
+      if (error.code === 'ENOENT') return 0
+      throw error
+    }
+  }
+  const nativeWindow = await electronApp.browserWindow(appPage)
+  const decisions: Array<{ decision: string; requests: number; capture: string }> = []
+  const draft = 'Preserve this draft while the connection decision is open.'
+  let retired: any
+  async function choose(decision: 'escape' | 'deny' | 'allow' | 'remember', peerBefore: number) {
+    const marker = { escape: 1, deny: 2, allow: 3, remember: 4 }[decision]
+    await sendPrompt('Review the local connection. ResearchPermissionTurn' + marker)
+    await expect(panel.getByRole('heading')).toHaveText('Network request outside of sandbox', { timeout: 12000 })
+    await expect(panel).toContainText('127.0.0.1')
+    const allow = panel.getByRole('button', { name: 'Yes', exact: true })
+    const deny = panel.getByRole('button', { name: /^No, and tell Claude/ })
+    const remember = panel.getByRole('button', { name: /^Yes, and don.t ask again/ })
+    for (const item of [allow, deny, ...(await remember.count() ? [remember] : [])]) {
+      await expect(item).toBeEnabled()
+      await expect(item).toBeInViewport({ ratio: 1 })
+    }
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    const first = await context()
+    expect(first.sessionId).toBe(sessionId)
+    const state = first.native.state
+    expect(state.notice.kind).toBe('sandbox_network_access')
+    expect(state.notice.sessionId).toBe(sessionId)
+    expect(await peerCount()).toBe(peerBefore)
+    await composer.fill(draft)
+    await expect(composer).toHaveText(draft)
+
+    const capture = 'native-sandbox-' + decision + '-' + width + '.png'
+    const screenshot = await nativeWindow.evaluate(async (window, rect) => {
+      return (await window.webContents.capturePage(rect)).toPNG().toString('base64')
+    }, { x: 0, y: 0, width, height })
+    await writeFile(testInfo.outputPath(capture), Buffer.from(screenshot, 'base64'))
+
+    if (retired) {
+      expect(state.notice.revision).not.toBe(retired.revision)
+      await appPage.evaluate(({ threadId, mountId, ownerId, notice }) => {
+        const actor = (window as any).applicationState.system.get('default-setup/threads')
+        actor.send({ type: 'CLAUDE_TERMINAL_NOTICE', threadId, mountId, ownerId, notice })
+      }, { threadId: first.threadId, mountId: first.mountId, ownerId: state.ownerId, notice: retired })
+    }
+    retired = { id: state.notice.id, revision: state.notice.revision, sessionId, decision: 'sandbox_allow' }
+
+    if (decision === 'escape') await deny.press('Escape')
+    else if (decision === 'deny') await deny.click()
+    else if (decision === 'remember') await remember.click()
+    else await allow.click()
+    await expect.poll(async () => (await context()).native?.noticeAnswer, { timeout: 10000 })
+      .toMatchObject({ id: state.notice.id, revision: state.notice.revision, status: 'done' })
+    await expect(panel).toBeHidden()
+    await expect.poll(async () => (await context()).native?.state.busy).toBe(false)
+    await expect(composer).toHaveText(draft)
+    expect((await context()).native.state.nativePid).toBe(state.nativePid)
+    const expected = peerBefore + (decision === 'allow' || decision === 'remember' ? 1 : 0)
+    await expect.poll(peerCount).toBe(expected)
+    await waitForTurn()
+    decisions.push({ decision, requests: expected, capture })
+  }
+
+  async function retire() {
+    await open.click()
+    await stop.click()
+    await expect.poll(async () => (await context()).native?.state.status).toBe('exited')
+    if (await back.isVisible()) await back.click()
+    await expect(composer).toHaveText(draft)
+  }
+
+  await attach()
+  const initialPid = (await context()).native.state.nativePid
+  await choose('escape', 0)
+  await choose('deny', 0)
+  await choose('allow', 0)
+  await retire()
+  await sendPrompt('Continue the same saved connection review.')
+  await waitForTurn()
+  await expect.poll(async () => (await context()).sessionId).toBe(sessionId)
+  await attach()
+  expect((await context()).native.state.nativePid).not.toBe(initialPid)
+  await choose('remember', 1)
+  const config = join(workspace!, '.claude')
+  await expect.poll(async () => {
+    const settings = await Promise.all(['settings.local.json', 'settings.json'].map(async name => {
+      try { return await readFile(join(config, name), 'utf8') }
+      catch (error: any) { if (error.code === 'ENOENT') return ''; throw error }
+    }))
+    return settings.some(value => value.includes('(domain:127.0.0.1)'))
+  }).toBe(true)
+  await retire()
+  expect(browserErrors).toEqual([])
+
+  const directory = join(workspace!, '.claude/projects')
+  const files = await readdir(directory, { recursive: true })
+  const [file] = files.filter(name => name.endsWith('/' + sessionId + '.jsonl'))
+  expect(file).toBeTruthy()
+  const journal = await readFile(join(directory, file), 'utf8')
+  const rows = journal.trim().split('\n').map(line => JSON.parse(line))
+  const human = rows.filter(row => row.type === 'user' && !row.isMeta && typeof row.message?.content === 'string')
+  expect(human.map(row => row.message.content)).toEqual(sent)
+  expect(new Set(human.map(row => row.uuid)).size).toBe(sent.length)
+  expect(journal).toContain('APACK_NATIVE_SANDBOX_PEER_RECEIPT')
+  expect(journal).toContain('deny network-outbound 127.0.0.1:' + port + ' (user denied)')
+  await writeFile(join(workspace!, 'native-sandbox-app-proof.json'), JSON.stringify({
+    actualApp: true, width, height, sessionId, decisions, remembered: true, sent,
+    originalHumanUuids: human.map(row => row.uuid), browserErrors,
+  }, null, 2))
+})

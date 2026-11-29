@@ -91,6 +91,7 @@ CASES = {
     'native-action-contexts': {},
     'native-status-host': {},
     'native-sandbox-host': {},
+    'darwin-sandbox-app': {},
     'action-keys-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1'},
     'action-contexts-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_CONTEXTS': '1'},
     'action-dialog-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_DIALOG': '1'},
@@ -416,6 +417,13 @@ def run(case, linux_container=False):
                 ['node', str(fixture / 'native-sandbox-host.mjs'), str(research), str(binary), str(root)],
                 check=True,
                 timeout=100,
+            )
+            return
+        if case == 'darwin-sandbox-app':
+            subprocess.run(
+                ['node', str(fixture / 'native-sandbox-app.mjs'), str(checkout), str(research), str(binary), str(root)],
+                check=True,
+                timeout=365,
             )
             return
         env = {key: value for key, value in os.environ.items() if not key.startswith('CLAUDE_RESEARCH_')}
