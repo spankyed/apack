@@ -30,6 +30,7 @@ CASES = {
     'file-image-lifetime-app': {'CLAUDE_RESEARCH_TERMINAL_CLIENTS': '1', 'CLAUDE_RESEARCH_IMAGE': '1', 'CLAUDE_RESEARCH_IMAGE_PIXELS': '1', 'CLAUDE_RESEARCH_IMAGE_FILES': '1', 'CLAUDE_RESEARCH_IMAGE_FILE_LIFETIME': '1'},
     'file-images-app': {'CLAUDE_RESEARCH_TERMINAL_CLIENTS': '1', 'CLAUDE_RESEARCH_IMAGE': '1', 'CLAUDE_RESEARCH_IMAGE_PIXELS': '1', 'CLAUDE_RESEARCH_IMAGE_FILES': '1'},
     'client-collapse-app': {},
+    'tool-raster-app': {},
     'safe-mode-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'agent', 'CLAUDE_RESEARCH_SAFE_MODE': '1', 'CLAUDE_RESEARCH_SELECT_EMPTY': '1'},
     'theme-preview-app': {},
     'idle-redraw-app': {'CLAUDE_RESEARCH_SEARCH_REVIEW': '1', 'CLAUDE_RESEARCH_IDLE_REDRAW': '1'},
@@ -393,7 +394,7 @@ def run(case, linux_container=False):
     if (case.startswith('lsp-recommendation-') or case in ['config-desktop-app', 'status-desktop-app', 'status-diagnostics-app', 'settings-editors-app']) and not linux_container:
         raise ValueError('This native probe requires the reviewed owned Linux route')
     target_platform = validate_host(linux_container)
-    if linux_container and case not in ['config-desktop-app', 'status-desktop-app', 'status-diagnostics-app', 'settings-editors-app', 'lsp-recommendation-app', 'lsp-recommendation-install-app', 'lsp-recommendation-never-app', 'lsp-recommendation-disable-app', 'lsp-recommendation-timeout-app', 'shared-images-app', 'file-image-lifetime-app', 'file-images-app', 'client-collapse-app', 'safe-mode-app', 'theme-preview-app', 'resume-upload-app', 'question-tool-notice-app', 'log-app', 'notify-app', 'compose-app', 'reset-upload-app', 'select-empty-app', 'config-shorthand-app', 'idle-redraw-app', 'cwd-navigation-app', 'search-review-app', 'imported-image-app', 'onboarding-import-app', 'direct-resume-app', 'async-agent-app', 'window-agent-app', 'agent-reconnect-app', 'prompt-expiry-app', 'prompt-reconnect-app', 'agent-media-boundary-app', 'held-helper-main-app', 'held-helper-subagent-app', 'system-policy-transition-app', 'question-owner-failure-app', 'lsp-unload-app', 'lsp-lifetime-app', 'lsp-lifecycle-app', 'lsp-app', 'completion-navigation-app', 'reset-task-app', 'system-policy-unreadable-app', 'system-policy-app', 'agent-ime-cancel-app', 'pdf-pages-app', 'native-mcp-legacy-browser-app', 'native-mcp-retry-browser-app', 'native-mcp-browser-return-app', 'native-mcp-modern-url-app', 'native-mcp-url-retry-app', 'native-mcp-url-app', 'native-mcp-form-app', 'mcp-elicitation-app', 'generic-permissions-app', 'tool-permissions-app', 'text-direction-app', 'text-measurement-app', 'resting-hover-app', 'text-links-app', 'everyday', 'rich-streaming-model-app', 'streaming-model-pause-app', 'notebook-edit-app', 'mcp-oauth-app', 'mcp-panel-app', 'held-model-pause-app', 'task-manager-app', 'active-tool-pause-app', 'active-tool-cancel-app', 'attachment-media-app', 'config-theme-app', 'command-interactions-app', 'agent-settings-app', 'config-layout-app', 'config-model-app', 'agent-structured-app', 'composer-wrap-app', 'status-startup-app', 'action-panes-app', 'policy-held-client-app', 'prompt-timeout-app', 'tool-width-app', 'agent-ime-lifetime-app', 'agent-caret-app', 'agent-caret-fast-app']:
+    if linux_container and case not in ['config-desktop-app', 'status-desktop-app', 'status-diagnostics-app', 'settings-editors-app', 'lsp-recommendation-app', 'lsp-recommendation-install-app', 'lsp-recommendation-never-app', 'lsp-recommendation-disable-app', 'lsp-recommendation-timeout-app', 'shared-images-app', 'file-image-lifetime-app', 'file-images-app', 'client-collapse-app', 'tool-raster-app', 'safe-mode-app', 'theme-preview-app', 'resume-upload-app', 'question-tool-notice-app', 'log-app', 'notify-app', 'compose-app', 'reset-upload-app', 'select-empty-app', 'config-shorthand-app', 'idle-redraw-app', 'cwd-navigation-app', 'search-review-app', 'imported-image-app', 'onboarding-import-app', 'direct-resume-app', 'async-agent-app', 'window-agent-app', 'agent-reconnect-app', 'prompt-expiry-app', 'prompt-reconnect-app', 'agent-media-boundary-app', 'held-helper-main-app', 'held-helper-subagent-app', 'system-policy-transition-app', 'question-owner-failure-app', 'lsp-unload-app', 'lsp-lifetime-app', 'lsp-lifecycle-app', 'lsp-app', 'completion-navigation-app', 'reset-task-app', 'system-policy-unreadable-app', 'system-policy-app', 'agent-ime-cancel-app', 'pdf-pages-app', 'native-mcp-legacy-browser-app', 'native-mcp-retry-browser-app', 'native-mcp-browser-return-app', 'native-mcp-modern-url-app', 'native-mcp-url-retry-app', 'native-mcp-url-app', 'native-mcp-form-app', 'mcp-elicitation-app', 'generic-permissions-app', 'tool-permissions-app', 'text-direction-app', 'text-measurement-app', 'resting-hover-app', 'text-links-app', 'everyday', 'rich-streaming-model-app', 'streaming-model-pause-app', 'notebook-edit-app', 'mcp-oauth-app', 'mcp-panel-app', 'held-model-pause-app', 'task-manager-app', 'active-tool-pause-app', 'active-tool-cancel-app', 'attachment-media-app', 'config-theme-app', 'command-interactions-app', 'agent-settings-app', 'config-layout-app', 'config-model-app', 'agent-structured-app', 'composer-wrap-app', 'status-startup-app', 'action-panes-app', 'policy-held-client-app', 'prompt-timeout-app', 'tool-width-app', 'agent-ime-lifetime-app', 'agent-caret-app', 'agent-caret-fast-app']:
         raise ValueError('Linux container adoption covers reviewed pane, held-policy, prompt-timeout, tool-width Agent IME lifetime and Agent caret profiles only')
     if case not in CASES:
         raise ValueError('Unknown Claude research case')
@@ -437,6 +438,17 @@ def run(case, linux_container=False):
             return
         env = {key: value for key, value in os.environ.items() if not key.startswith('CLAUDE_RESEARCH_')}
         env.update(CASES[case])
+        if case == 'tool-raster-app':
+            env['TMPDIR'] = str(root)
+            if linux_container:
+                env['NODE_OPTIONS'] = (env.get('NODE_OPTIONS', '') + ' --import=' + str(fixture / 'linux-electron-launch.mjs')).strip()
+            subprocess.run(
+                ['node', str(fixture / 'native-tool-raster-app.mjs'), str(checkout), str(research), str(binary)],
+                env=env,
+                check=True,
+                timeout=175,
+            )
+            return
         if case.startswith('darwin-system-policy-installed-'):
             env['CLAUDE_RESEARCH_INSTALLED_MAC_EXECUTABLE'] = str(stage_installed_mac(checkout, root))
         if case == 'system-policy-transition-app':

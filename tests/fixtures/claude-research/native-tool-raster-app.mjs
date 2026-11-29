@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [checkout, research, binary] = process.argv.slice(2).map(value => resolve(value))
 assert(checkout && research && binary, 'Provide the built product worktree, research checkout and private pinned binary')
-assert.equal(process.platform, 'darwin')
 assert.equal(process.arch, 'arm64')
+const linux = process.platform === 'linux'
+assert(linux || process.platform === 'darwin')
+if (linux) assert((await stat('/.dockerenv')).isFile(), 'Linux Raster acceptance requires the owned Docker runner')
 const sha = async file => createHash('sha256').update(await readFile(file)).digest('hex')
 const nativeSha = await sha(binary)
-assert.equal(nativeSha, '5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37')
+assert.equal(nativeSha, linux
+  ? '2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10'
+  : '5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37')
 const protocol = name => pathToFileURL(join(research, 'src/protocol', name))
 const { startSyntheticModel } = await import(protocol('synthetic-model.mjs'))
 const { assertIsolatedCheckout } = await import(pathToFileURL(join(research, 'src/integration/checkout-isolation.mjs')))
