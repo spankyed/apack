@@ -90,6 +90,7 @@ CASES = {
     'native-action-keys': {},
     'native-action-contexts': {},
     'native-status-host': {},
+    'native-sandbox-host': {},
     'action-keys-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1'},
     'action-contexts-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_CONTEXTS': '1'},
     'action-dialog-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_DIALOG': '1'},
@@ -409,6 +410,14 @@ def run(case, linux_container=False):
         if digest(binary) != target['binarySha256']:
             raise ValueError('Pinned native binary hash changed')
         binary.chmod(0o700)
+        (root / 'provenance.json').write_text(json.dumps({'research': manifest, 'productCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout).decode().strip(), 'case': case, 'executionPlatform': target_platform, 'executedTarget': target, 'suppliedNativeArchive': str(Path(supplied_archive).resolve()) if supplied_archive else None}, indent=2) + '\n')
+        if case == 'native-sandbox-host':
+            subprocess.run(
+                ['node', str(fixture / 'native-sandbox-host.mjs'), str(research), str(binary), str(root)],
+                check=True,
+                timeout=100,
+            )
+            return
         env = {key: value for key, value in os.environ.items() if not key.startswith('CLAUDE_RESEARCH_')}
         env.update(CASES[case])
         if case in ('darwin-system-policy-installed-app', 'darwin-system-policy-installed-live-app'):
@@ -461,7 +470,6 @@ def run(case, linux_container=False):
             (output / 'native-status-host-tools.json').write_text(json.dumps({
                 'python': {'path': '/usr/bin/python3', 'exit': python.returncode, 'stdout': python.stdout, 'stderr': python.stderr},
             }, indent=2) + '\n')
-        (root / 'provenance.json').write_text(json.dumps({'research': manifest, 'productCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout).decode().strip(), 'case': case, 'executionPlatform': target_platform, 'executedTarget': target, 'suppliedNativeArchive': str(Path(supplied_archive).resolve()) if supplied_archive else None}, indent=2) + '\n')
         if case.startswith('darwin-system-policy-'):
             control = root / 'managed-policy-control' if env.get('CLAUDE_RESEARCH_DARWIN_POLICY_LIVE') == '1' else None
             if control is not None:

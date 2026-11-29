@@ -25,9 +25,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.22.2
-          cache: ${{ inputs.case != 'native-status-host' && 'npm' || '' }}
+          cache: ${{ !endsWith(inputs.case, '-host') && 'npm' || '' }}
       - name: Install pinned npm
-        if: inputs.case != 'native-status-host'
+        if: ${{ !endsWith(inputs.case, '-host') }}
         run: npm install -g npm@11.21.1
       - name: Record platform and candidate
         run: |
@@ -36,7 +36,7 @@ jobs:
           sysctl -n hw.memsize
           node -p 'JSON.stringify({platform:process.platform,arch:process.arch})'
       - name: Install dependencies
-        if: inputs.case != 'native-status-host'
+        if: ${{ !endsWith(inputs.case, '-host') }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm ci
