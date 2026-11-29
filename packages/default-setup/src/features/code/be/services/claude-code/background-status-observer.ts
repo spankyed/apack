@@ -288,7 +288,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
             const main = value.formatter as {command?: unknown} | undefined
             const mainCommand = main?.command ?? null
             if (mainCommand !== null && (typeof mainCommand !== 'string' || mainCommand.length > 32768)) return reply(400, {})
-            const startup = held.main.configure(mainCommand as string | null, snapshot.policyKey)
+            const startup = held.main.configure(mainCommand as string | null, snapshot.policyKey as string)
             if (startup && typeof startup === 'object' && !Array.isArray(startup)) {
               try { if (!await acceptMain(held, startup as Record<string, unknown>)) held.main.discardStartup() }
               catch { /* Native UI binding may still be starting. This same lease retries on its next status report. */ }
