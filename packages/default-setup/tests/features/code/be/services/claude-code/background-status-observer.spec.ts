@@ -277,8 +277,14 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
    directBackgroundSnapshot={sessionId:child,metadata:{model:'sonnet',turns:3},usage:{startedAt:1,cost:{usd:0.00055}},
     statusCommand:'main-caption',helpers:{command:'caption-helper',policyKey:'[true,false,false]',
      agents:[{id:'reviewer',type:'general-purpose',status:'running'}]}}
-   await observer.releaseParent()
-   await vi.waitFor(()=>expect(observer.value?.totalCostUsd).toBe(0.00055),{timeout:4800})
+   const releasedStatus = Promise.withResolvers<void>()
+   const unsubscribe = observer.subscribe(() => {
+    if (observer.value?.totalCostUsd === 0.00055) releasedStatus.resolve()
+   })
+   try {
+    await observer.releaseParent()
+    await releasedStatus.promise
+   } finally { unsubscribe() }
    const generation=JSON.parse(await readFile(join(worker,'observer.json'),'utf8')).generations.subagent
    expect((await post('/native-status',{...helperOutput,generation,policyKey:'[true,false,false]',startedAt:'20'},token)).code).toBe(200)
    expect(observer.value?.agents).toMatchObject([{id:'reviewer',statusText:'Release review caption'}])

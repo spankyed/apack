@@ -117,16 +117,10 @@ describe('a lint disable that names a rule nothing enables', () => {
 
   /** The rules oxlint runs, which is the `correctness` category and nothing else, from oxlint's own listing */
   async function correctnessRules(): Promise<Set<string>> {
-    const { stdout: listing } = await execFileWhileWorking(path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint'), ['--rules'],
-      { cwd: REPO_ROOT });
-    const rules = new Set<string>();
-    let category = '';
-    for (const line of listing.split('\n')) {
-      const heading = /^##\s+(\w+)/.exec(line);
-      if (heading) category = heading[1]!.toLowerCase();
-      const row = /^\|\s*([a-z][\w-]*)\s*\|/.exec(line);
-      if (row && category === 'correctness') rules.add(row[1]!);
-    }
+    const { stdout: listing } = await execFileWhileWorking(path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint'),
+      ['--rules', '--format', 'json'], { cwd: REPO_ROOT });
+    const registered = JSON.parse(listing) as { category: string; value: string }[];
+    const rules = new Set(registered.filter(rule => rule.category === 'correctness').map(rule => rule.value));
     expect(rules.size, "oxlint's `--rules` listing parsed no correctness rule, so every name below would fail")
       .toBeGreaterThan(0);
     return rules;
