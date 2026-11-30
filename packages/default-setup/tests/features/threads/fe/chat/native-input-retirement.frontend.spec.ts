@@ -60,3 +60,65 @@ it('does not send an input composition from collapsed Session tools', async () =
     root.remove()
   }
 })
+
+function mountInput(value: string) {
+  const node = reactive({
+    kind: 'input' as const, actionId: 'native-notes',
+    revision: 0, value, autoFocus: false, rows: 2, submitLabel: 'Apply',
+  })
+  const onField = vi.fn()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(NativeUiField, { node, onField }) })
+  app.mount(root)
+  const input = root.querySelector('textarea')!
+  function pressEnter(keyCode: number) {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', keyCode, bubbles: true, cancelable: true })
+    input.dispatchEvent(event)
+    return event
+  }
+  return { node, onField, root, input, pressEnter, dispose: () => { app.unmount(); root.remove() } }
+}
+
+it('leaves the legacy IME Enter with the field until composition has committed', () => {
+  const fixture = mountInput('Original notes')
+  try {
+    expect(fixture.pressEnter(229).defaultPrevented).toBe(false)
+    expect(fixture.onField).not.toHaveBeenCalled()
+
+    fixture.input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    fixture.input.value = 'Original notes 済'
+    fixture.input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '済' }))
+    expect(fixture.onField).toHaveBeenLastCalledWith({
+      actionId: 'native-notes', kind: 'change', revision: 1, value: 'Original notes 済',
+    })
+    expect(fixture.pressEnter(13).defaultPrevented).toBe(true)
+    expect(fixture.onField).toHaveBeenLastCalledWith({
+      actionId: 'native-notes', kind: 'submit', revision: 2, value: 'Original notes 済',
+    })
+  } finally {
+    fixture.dispose()
+  }
+})
+
+it('accepts a native replacement after a local over-limit submission refusal', async () => {
+  const fixture = mountInput('x'.repeat(16_385))
+  try {
+    fixture.pressEnter(13)
+    await nextTick()
+    expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain('16,384')
+    expect(fixture.onField).not.toHaveBeenCalled()
+
+    fixture.node.value = 'Shorter native notes'
+    await nextTick()
+    expect(fixture.input.value.length).toBe('Shorter native notes'.length)
+    expect(fixture.input.value).toBe('Shorter native notes')
+    expect(fixture.root.querySelector('[role="alert"]')).toBeNull()
+    fixture.pressEnter(13)
+    expect(fixture.onField).toHaveBeenCalledExactlyOnceWith({
+      actionId: 'native-notes', kind: 'submit', revision: 1, value: 'Shorter native notes',
+    })
+  } finally {
+    fixture.dispose()
+  }
+})

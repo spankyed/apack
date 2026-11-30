@@ -150,8 +150,8 @@ watch(visible, shown => {
 }, { flush: 'sync' })
 function send(kind: ClaudeUiFieldEvent['kind']) {
   if (!visible.value || typeof draft.value !== 'string') return
-  ++revision
   if (draft.value.length > nativeInputLimit) { problem.value = 'Shorten this field to 16,384 characters before sending it to Claude.'; return }
+  ++revision
   problem.value = undefined
   emit('field', { actionId: props.node.actionId, revision, kind, value: draft.value })
 }
@@ -186,7 +186,7 @@ function pickOption(event: CustomEvent<{ value?: unknown }>) {
   send('select')
 }
 function keydown(event: KeyboardEvent) {
-  if (event.target === retiredTextarea || event.key !== 'Enter' || event.isComposing || composing) return
+  if (event.target === retiredTextarea || event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || composing) return
   // The outer message composer must never treat field Enter as message submission.
   event.stopPropagation()
   const multiline = props.node.kind === 'input' && props.node.rows > 1
