@@ -4,6 +4,7 @@
 // host has: what they are about is which session a terminal is drawn from, where it is mounted, and what
 // the host is told. So the stand-in records exactly that — every view made, with the session it was made
 // for and what was asked of it — and lets a case say what a real view would have reported.
+import { vi } from 'vitest'
 import type { Command, ViewOptions } from '@apackdev/terminal-view'
 
 export interface FakeView {
@@ -98,7 +99,8 @@ export const lastView = (): FakeView => {
 }
 
 /** What `vi.mock('@apackdev/terminal-view', …)` answers with */
-export function viewModule(): Record<string, unknown> {
+export async function viewModule(): Promise<Record<string, unknown>> {
+  const actual = await vi.importActual<typeof import('@apackdev/terminal-view')>('@apackdev/terminal-view')
   class BrokerViews {
     private readonly closing = new Set<() => void>()
     constructor(stream: { target?: string }) { connections.opened += 1; connections.targets.push(stream?.target) }
@@ -199,5 +201,5 @@ export function viewModule(): Record<string, unknown> {
     }
   }
 
-  return { BrokerViews, TerminalView, xtermPalette: (ansi: readonly number[]) => [...ansi] }
+  return { ...actual, BrokerViews, TerminalView, xtermPalette: (ansi: readonly number[]) => [...ansi] }
 }
