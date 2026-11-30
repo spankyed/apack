@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Claude Code 2.1.302
+
+- Verified everyday Apack workflows at normal and compact sizes. These include composing with native status, tool approvals and questions, Agent switching and return, interruption recovery and same-session resume. Existing Computer Use permission handling and managed policy remain in scope.
+- ANSI Light syntax in the Theme preview now meets the terminal's 7:1 contrast target for the sampled tokens. ANSI Dark and custom preview colors are preserved.
+- Verified the site and requester, Allow, Deny, Cancel, withdrawn controls and draft preservation in the desktop using a recorded native Chrome approval. Live extension verification remains manual.
+- Live macOS Computer Use and signed, enrolled MDM are separate milestones. Remote Control outside-read, iTerm2 teammate setup and Claude serving consent remain deferred. Shared background Agent captions stay available in the expanded terminal until a newer Claude Code pin exposes structured caption data. [Release evidence and manual Chrome walkthrough](https://github.com/spankyed/claude-code-research/blob/master/docs/research-handoff.md#claude-code-21302-release-handoff)
+
 ## v0.3.14 (2026-06-14)
 
 ### Features
