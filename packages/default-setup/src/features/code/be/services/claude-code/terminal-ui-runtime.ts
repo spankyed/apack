@@ -12,6 +12,7 @@ import { claudeTerminalBackgroundRuntime } from './terminal-background-runtime.t
 import { claudeTerminalPublishPluginRuntime } from './terminal-publish-plugin-runtime.ts'
 import { claudeTerminalSandboxNetworkRuntime } from './terminal-sandbox-network-runtime.ts'
 import { claudeTerminalBrowserPermissionRuntime } from './terminal-browser-permission-runtime.ts'
+import { claudeTerminalPermissionOriginRuntime } from './terminal-permission-origin-runtime.ts'
 import { claudeTerminalManagedSecurityRuntime } from './terminal-managed-security-runtime.ts'
 import { claudeTerminalAutocompactOfferRuntime } from './terminal-autocompact-offer-runtime.ts'
 import { claudeTerminalPeerApprovalRuntime } from './terminal-peer-approval-runtime.ts'
@@ -937,6 +938,7 @@ ${claudeTerminalRemoteCalloutRuntime}
 ${claudeTerminalUltraplanChoiceRuntime}
 ${claudeTerminalUltraplanLaunchRuntime}
 ${claudeTerminalLeftArrowRuntime}
+${claudeTerminalPermissionOriginRuntime}
 ${claudeTerminalSandboxNetworkRuntime}
 ${claudeTerminalPublishPluginRuntime}
 ${claudeTerminalBrowserPermissionRuntime}

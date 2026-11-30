@@ -26,7 +26,18 @@ function nativeSandboxNetwork(n){
      if(rows?.length!==1)throw Error('Native sandbox presentation changed');
      const row=rows[0],control=row[39].props.children[1].props.children.props;
      if(typeof control.onChange!=='function'||typeof control.onCancel!=='function'||!Array.isArray(control.options)||control.options.length<2||control.options.length>3||!control.options.some(option=>option.value==='yes')||!control.options.some(option=>option.value==='no')||control.options.some(option=>!['yes','yes-dont-ask-again','no'].includes(option.value))||new Set(control.options.map(option=>option.value)).size!==control.options.length)throw Error('Native sandbox choices changed');
-     if(control.isDisabled===false)matches.push({row,control});
+     if(control.isDisabled===false){
+      const panel=row[43],requestSource=child.memoizedProps.requestSource;
+      if(panel?.props?.requestSource!==requestSource)return unavailable();
+      if(payload.forwardedFromWorker===true){
+       if(requestSource?.type!=='subagent'||requestSource.agentName!==payload.workerName)return unavailable();
+       let header;
+       try{header=nativePermissionRequestOrigin(child,panel,checked);}catch(error){unavailable();throw error;}
+       if(!header?.text)return unavailable();
+       matches.push({row,control,origin:header.text});
+      }else if(requestSource===undefined)matches.push({row,control,origin:undefined});
+      else return unavailable();
+     }
     }
     if(child.sibling)children.push(child.sibling);if(child.child)children.push(child.child);
    }
@@ -35,11 +46,11 @@ function nativeSandboxNetwork(n){
  }
  if(matches.length!==1)return unavailable();
  const source=matches[0],fingerprint=JSON.stringify(payload);let revision=dialogRevisions.get(kind);
- if(revision?.item!==item||revision?.payload!==payload||revision?.fingerprint!==fingerprint||revision?.sessionId!==sessionId||revision?.control!==source.control)revision={item,payload,fingerprint,sessionId,control:source.control,revision:randomUUID()};
+ if(revision?.item!==item||revision?.payload!==payload||revision?.fingerprint!==fingerprint||revision?.sessionId!==sessionId||revision?.control!==source.control||revision?.origin!==source.origin)revision={item,payload,fingerprint,sessionId,control:source.control,origin:source.origin,revision:randomUUID()};
  dialogRevisions.set(kind,revision);return {store,...revision,source};
 }
 async function projectNativeSandboxNetwork(n,d){
- const title=await nativeGenericPermissionText(n,d.source.row[43].props.title),paragraphs=[];
+ const title=await nativeGenericPermissionText(n,d.source.row[43].props.title),paragraphs=d.source.origin?[d.source.origin]:[];
  for(const node of [d.source.row[29],d.source.row[30]]){const text=await nativeGenericPermissionText(n,node);if(text)paragraphs.push(text);}
  const choices=[];for(const option of d.source.control.options)choices.push({value:({'yes':'sandbox_allow','yes-dont-ask-again':'sandbox_remember','no':'sandbox_deny'})[option.value],label:await nativeGenericPermissionText(n,option.label)});
  const current=nativeSandboxNetwork(n);

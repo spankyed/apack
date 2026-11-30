@@ -32,3 +32,17 @@ it('refuses foreign-session, changed-payload and replaced-control decisions',()=
 it('refuses retired native admission and unknown choices',()=>{const f=fixture();f.root.memoizedProps.wouldTakeAnswer=()=>false;expect(f.runtime.read(f.n).item).toBeUndefined();f.root.memoizedProps.wouldTakeAnswer=()=>true;f.control.options[1]!.value='unknown';expect(()=>f.runtime.read(f.n)).toThrow('choices changed')})
 it('rechecks lifetime after asynchronous native text formatting',async()=>{const f=fixture(),d=f.runtime.read(f.n);f.setFormat(async(_n,text)=>{f.open.splice(0);return text});await expect(f.runtime.project(f.n,d)).rejects.toThrow('changed while formatting')})
 it('does not acknowledge a refused settling action',()=>{const f=fixture();f.control.onChange=vi.fn();expect(()=>f.runtime.answer(f.n,f.request())).toThrow('did not accept')})
+
+it.each([
+ [false,'input guard'],[false,'native selector'],[true,'input guard'],[true,'native selector'],
+] as const)('retires a computer consent choice after native withdrawal (OS phase %s, %s)',(os,reason)=>{
+ const f=fixture(os),decision=os?'computer_retry':'computer_allow',stale=f.request(decision)
+ if(reason==='input guard')f.root.memoizedProps.wouldTakeAnswer=()=>false
+ else f.control.isDisabled=true
+ expect(f.runtime.read(f.n).item).toBeUndefined()
+ f.root.memoizedProps.wouldTakeAnswer=()=>true;f.control.isDisabled=false
+ expect(()=>f.runtime.answer(f.n,stale)).toThrow('expired')
+ expect(f.control.onChange).not.toHaveBeenCalled()
+ f.runtime.answer(f.n,f.request(decision))
+ expect(f.control.onChange).toHaveBeenCalledExactlyOnceWith(os?'retry':'allow_all')
+})
