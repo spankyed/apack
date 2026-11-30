@@ -152,6 +152,10 @@ it('mounts a completed built-in print tool pair only with matching source and ex
     { ...read, id: 'failed', status: 'error', outputSummary: 'File does not exist' },
     { ...read, id: 'mcp-failed', tool: 'mcp__review__document', status: 'error' },
     { ...read, id: 'pending', status: 'running' },
+    { ...read, id: 'running', status: 'running', nativeResult: undefined,
+      nativeCall: { uuid: nativeResult.assistantUuid, sessionId: 'session' } },
+    { ...read, id: 'running-foreign', status: 'running', nativeResult: undefined,
+      nativeCall: { uuid: nativeResult.assistantUuid, sessionId: 'foreign' } },
     { ...read, id: 'historical', nativeResult: undefined },
     { ...read, id: 'foreign', nativeResult: { ...nativeResult, sessionId: 'foreign' } },
   ]
@@ -164,5 +168,7 @@ it('mounts a completed built-in print tool pair only with matching source and ex
     expect.objectContaining({ component: 'ToolResult', uuid: 'read', printTool: true, text: 'Notes', isErrored: false }),
     expect.objectContaining({ component: 'ToolUse', uuid: 'failed', printTool: true, activityStatus: 'error' }),
     expect.objectContaining({ component: 'ToolResult', uuid: 'failed', printTool: true, text: 'File does not exist', isErrored: true }),
+    expect.objectContaining({ component: 'ToolUse', uuid: 'running', printTool: true,
+      activityStatus: 'running', assistantUuid: nativeResult.assistantUuid }),
   ])
 })

@@ -382,11 +382,15 @@ export async function consumeStream(
         for (const block of blocks) {
           if (block?.type === 'tool_use') {
             if (block.name === 'ExitPlanMode') continue;
+            let nativeCall: { uuid: string; sessionId: string } | undefined;
             if (!line.isReplay && !line.parent_tool_use_id && typeof block.name === 'string' &&
                 (!block.name.startsWith('mcp__') || handle.mcpApps) &&
                 typeof block.id === 'string' && block.id.length > 0 && block.id.length <= 256 &&
                 typeof line.uuid === 'string' && typeof line.session_id === 'string') {
-              printToolCalls.set(block.id, { uuid: line.uuid, sessionId: line.session_id, mcp: block.name.startsWith('mcp__') });
+              const mcp = block.name.startsWith('mcp__');
+              const source = { uuid: line.uuid, sessionId: line.session_id };
+              printToolCalls.set(block.id, { ...source, mcp });
+              if (!mcp) nativeCall = source;
               if (printToolCalls.size > 256) printToolCalls.delete(printToolCalls.keys().next().value!);
             }
 
@@ -400,6 +404,7 @@ export async function consumeStream(
               tool: block.name,
               summary,
               status: 'running',
+              ...(nativeCall && { nativeCall }),
               details: { input: block.input },
             });
             {

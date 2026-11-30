@@ -46,27 +46,38 @@ export function selectClaudeTranscriptRows(messages: readonly { id?: string; sen
         const entries = (block.props as Record<string, unknown>).entries
         if (!terminal && selected.has(message.id) && blockExpansion.get(message.id)?.has(blockIndex) && Array.isArray(entries)) {
           for (const item of entries) {
-            const result = item?.nativeResult;
-            const isErrored = item?.status === 'error';
-            if (result?.sessionId !== sessionId || !uuid(result.uuid) || !uuid(result.assistantUuid) ||
-                (item.status !== 'ok' && !isErrored) || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
+            if (!item || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
                 typeof item.tool !== 'string' || !item.tool || item.tool.length > 256) continue;
             const printMcp = item.tool.startsWith('mcp__');
-            if (isErrored && printMcp) continue;
-            for (const key of [`tool-use:${item.id}`, `tool-result:${item.id}`]) {
-              if (seen.has(key)) duplicates.add(key);
-              seen.add(key);
-            }
+            const isErrored = item.status === 'error';
+            const result = item.nativeResult;
+            const pending = item.status === 'running' && !result && !printMcp;
+            const resultUuid = pending ? undefined : result?.uuid;
+            const assistantUuid = pending ? item.nativeCall?.uuid : result?.assistantUuid;
+            const sourceSession = pending ? item.nativeCall?.sessionId : result?.sessionId;
+            if (sourceSession !== sessionId || !uuid(assistantUuid) ||
+                (!pending && (!uuid(resultUuid) || (item.status !== 'ok' && (!isErrored || printMcp))))) continue;
+
+            const useKey = `tool-use:${item.id}`;
+            if (seen.has(useKey)) duplicates.add(useKey);
+            seen.add(useKey);
             const address = { messageId: message.id, uuid: item.id, sessionId, start: 0, end: 0,
-              blockIndex, assistantUuid: result.assistantUuid, resultUuid: result.uuid };
+              blockIndex, assistantUuid };
             rows.push({
               ...address, component: 'ToolUse', activityStatus: item.status, printTool: true,
+              ...(resultUuid && { resultUuid }),
               text: typeof item.summary === 'string' ? item.summary : item.tool,
-            }, {
-              ...address, component: 'ToolResult', tool: item.tool, isErrored,
-              text: typeof item.outputSummary === 'string' ? item.outputSummary : '',
-              ...(printMcp ? { printMcp: true } : { printTool: true }),
             });
+            if (resultUuid) {
+              const resultKey = `tool-result:${item.id}`;
+              if (seen.has(resultKey)) duplicates.add(resultKey);
+              seen.add(resultKey);
+              rows.push({
+                ...address, component: 'ToolResult', resultUuid, tool: item.tool, isErrored,
+                text: typeof item.outputSummary === 'string' ? item.outputSummary : '',
+                ...(printMcp ? { printMcp: true } : { printTool: true }),
+              });
+            }
           }
         }
         if (terminal?.sessionId === sessionId && terminal.uuid === context.cliUuid && typeof terminal.uuid === 'string' && /^[a-f0-9-]{36}$/i.test(terminal.uuid) && Array.isArray(entries)) for (const value of entries) {

@@ -90,3 +90,19 @@ it('recovers failed print tools from the original failure and checks the display
   value.props.isErrored = false
   expect(() => f.api.nativePrintToolRender(value, f.binding, 'session', detectInterruption)).toThrow('original source')
 })
+
+it('renders a running print call only while its original request has no result', () => {
+  const f = fixture()
+  const value = { ...f.value, component: 'ToolUse', props: {
+    print_tool: true, session_id: 'session', assistant_uuid: 'assistant',
+  } }
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('completed')
+  f.rows.pop()
+  expect(f.api.nativePrintToolRender(value, f.binding, 'session').props).toEqual({
+    tool_use_id: 'edit', tool: 'NotebookEdit', input: { notebook_path: '/owned/review.ipynb' },
+    isRunning: true, isErrored: false, isInterrupted: false,
+  })
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'foreign')).toThrow('session')
+  f.rows.push(f.rows[0]!)
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('source')
+})

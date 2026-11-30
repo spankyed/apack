@@ -183,7 +183,7 @@ export function createClaudeTranscriptMessageHost(options: {
               : entry.row.component === 'ToolGroup' ? {source_revision:entry.row.revision,isExpanded:entry.row.isExpanded}
               : entry.row.component === 'AssistantMessage' ? { text: originalDisplayText(entry.row), isFirstOfReply: entry.row.isFirstOfReply, ...(entry.row.isSummary ? { isSummary: true } : {}) }
               : entry.row.component === 'ToolUse' && entry.row.printTool ? {
-                print_tool: true, session_id: entry.row.sessionId, source_uuid: entry.row.resultUuid, assistant_uuid: entry.row.assistantUuid,
+                print_tool: true, session_id: entry.row.sessionId, assistant_uuid: entry.row.assistantUuid, ...(entry.row.resultUuid && { source_uuid: entry.row.resultUuid }),
               }
               : (entry.row.component === 'ToolUse' || entry.row.component === 'ToolProgress') ? { assistant_uuid: entry.row.assistantUuid }
               : entry.row.component === 'ToolResult' ? { session_id: entry.row.sessionId, source_uuid: entry.row.resultUuid, assistant_uuid: entry.row.assistantUuid, text: entry.row.text, tool: entry.row.tool, isErrored: entry.row.isErrored, ...(entry.row.printMcp && { print_mcp: true }), ...(entry.row.printTool && { print_tool: true }) }

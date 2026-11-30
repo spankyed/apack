@@ -10321,6 +10321,11 @@ interface ToolActivityEntry {
         statusText?: string;
         canStop?: boolean;
     };
+    /** Exact original print request, including while the tool is running. */
+    nativeCall?: {
+        uuid: string;
+        sessionId: string;
+    };
     /** Exact original result row; structured output remains owned by the native process. */
     nativeResult?: {
         uuid: string;
@@ -10354,6 +10359,7 @@ interface ToolActivityEntry {
  */
 interface ToolEntryEntity {
     entryId: string;
+    nativeCall?: ToolActivityEntry['nativeCall'];
     nativeResult?: ToolActivityEntry['nativeResult'];
     tool: string;
     summary: string;
