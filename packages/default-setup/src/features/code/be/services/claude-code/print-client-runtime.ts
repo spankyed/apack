@@ -54,7 +54,17 @@ function initialize(){return initialization??=(async()=>{
  const source=await import('/$bunfs/root/chunk-hqtnbrjd.js'),session=await import('/$bunfs/root/chunk-hdxpvbx1.js');
  engine=await import('/$bunfs/root/chunk-c7wcn77x.js');gate=await import('/$bunfs/root/chunk-wn0572jb.js');clients=await import('/$bunfs/root/chunk-e980bbar.js');roster=await import('/$bunfs/root/chunk-nkxb8t4d.js');
  const originalRender=engine.I9e.run;
- engine.I9e.run=function(value){return Reflect.apply(originalRender,this,[nativePrintToolRender(value,source.ey(),session.q())]);};
+ engine.I9e.run=async function(value){
+  const native=nativePrintToolRender(value,source.ey(),session.q());
+  const result=await Reflect.apply(originalRender,this,[native]);
+  // New transcript pairs recover input and output inside the native process for hooks.
+  // The app's engine slot already has the ordinary tool body; keep raw payloads off this reply.
+  if(native!==value&&value.props?.print_tool===true){
+   const {input,output,...props}=result.props;
+   return {...result,props};
+  }
+  return result;
+ };
  const registry=()=>createDesktopNativeClientRegistry(clients,clients.A3r({run:({plugin,message})=>engine.I9e.clientMessage({plugin,component:message.component,requestId:message.requestId,key:message.element,module:message.module,data:message.data}).then(value=>value??{})}));
  host=createNativeClientHost(registry,invalidate,clients.R3r,{
   current:entry=>{const scope=scopes.get(scopeKey(entry.client,entry.component,entry.requestId));return scope&&scope.revision===entry.instanceRevision&&roster.Kw.list().some(client=>client.clientId===entry.client);},

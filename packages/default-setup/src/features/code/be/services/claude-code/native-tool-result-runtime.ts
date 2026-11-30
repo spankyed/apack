@@ -8,7 +8,7 @@ export const claudeNativeToolResultRuntime = String.raw`function nativeToolResul
  const text=typeof content==='string'?content:Array.isArray(content)?content.filter(item=>item.type==='text').map(item=>item.text).join('\n'):'';
  // Original media results carry base64; keep their bounded payload local, separate from drawing/text limits.
  if(text.length>65536||JSON.stringify(row.toolUseResult??null).length>32*1024*1024)return;
- return {message:row,messages,block,props:{tool_use_id:id,tool:call.name,output:row.toolUseResult,isErrored:block.is_error===true},text,fingerprint:JSON.stringify([assistantUuid,call,row.uuid,block,row.toolUseResult])};
+ return {message:row,messages,block,call,props:{tool_use_id:id,tool:call.name,output:row.toolUseResult,isErrored:block.is_error===true},text,fingerprint:JSON.stringify([assistantUuid,call,row.uuid,block,row.toolUseResult])};
 }
 function nativeToolResultWireProps(props){
  if(JSON.stringify(props.output??null).length<=65536)return {props};
@@ -16,11 +16,16 @@ function nativeToolResultWireProps(props){
  return {props:presentation,output_in_native_process:true};
 }
 function nativePrintToolRender(value,binding,sessionId){
- if(value.component!=='ToolResult'||!Object.hasOwn(value.props??{},'source_uuid'))return value;
- const p=value.props;
- if(value.surface!=='desktop'||p.session_id!==String(sessionId)||typeof binding?.messages!=='function')throw Error('Print tool result session is unavailable or changed');
+ const p=value.props??{},pairedUse=value.component==='ToolUse'&&p.print_tool===true;
+ const addressedResult=value.component==='ToolResult'&&(p.print_tool===true||Object.hasOwn(p,'source_uuid'));
+ if(!pairedUse&&!addressedResult)return value;
+ if(value.surface!=='desktop'||p.session_id!==String(sessionId)||typeof binding?.messages!=='function')throw Error('Print tool session is unavailable or changed');
+ if(typeof p.source_uuid!=='string'||typeof p.assistant_uuid!=='string')throw Error('Print tool source is unavailable');
  const facts=nativeToolResultFacts(binding.messages(),value.requestId,p.source_uuid,p.assistant_uuid);
- if(!facts||(!p.print_mcp&&p.text!==facts.text)||p.tool!==facts.props.tool||p.isErrored!==facts.props.isErrored)throw Error('Print tool result does not match its original source');
+ if(!facts||((pairedUse||p.print_tool===true)&&facts.props.isErrored))throw Error('Print tool does not match its original source');
+ if(pairedUse)return {...value,props:{...facts.props,input:facts.call.input,isRunning:false,isInterrupted:false}};
+ const text=p.print_tool===true&&facts.text.length>120?facts.text.slice(0,117)+'…':facts.text;
+ if((!p.print_mcp&&p.text!==text)||p.tool!==facts.props.tool||p.isErrored!==facts.props.isErrored)throw Error('Print tool result does not match its original source');
  return {...value,props:facts.props};
 }
 `

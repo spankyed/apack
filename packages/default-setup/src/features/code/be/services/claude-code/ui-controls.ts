@@ -628,7 +628,7 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
     },
     async render(options: ClaudeUiRender): Promise<ClaudeUiRenderResult> {
       const valid = render.parse(options)
-      if(valid.component==='ToolResult')await printClients?.prepareRender?.(valid)
+      if (valid.component === 'ToolResult' || (valid.component === 'ToolUse' && valid.props.print_tool === true)) await printClients?.prepareRender?.(valid)
       const frame = renderResult.parse(await request({ subtype: 'ui_render', ...valid }))
       return printClients ? renderResult.parse(await printClients.project(valid, frame)) : frame
     },

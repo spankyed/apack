@@ -4307,6 +4307,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     assistantUuid: string;
     activityStatus: string;
     resultUuid?: string;
+    printTool?: true;
 } | {
     component: 'ToolProgress';
     blockIndex: number;
@@ -4333,6 +4334,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     tool: string;
     isErrored: boolean;
     printMcp?: boolean;
+    printTool?: true;
 } | {
     component: 'CommandOutput';
     isErrored: boolean;

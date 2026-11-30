@@ -144,10 +144,10 @@ export interface ClaudeUiGroupedTool {
 export type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & (
   | { component: 'AssistantMessage'; isFirstOfReply: boolean; isSummary?: false }
   | { component: 'AssistantMessage'; isFirstOfReply: boolean; isSummary: true; blockIndex: number }
-  | { component: 'ToolUse'; blockIndex: number; assistantUuid: string; activityStatus: string; resultUuid?: string }
+  | { component: 'ToolUse'; blockIndex: number; assistantUuid: string; activityStatus: string; resultUuid?: string; printTool?: true }
   | { component: 'ToolProgress'; blockIndex: number; assistantUuid: string; activityStatus: string; resultUuid?: string }
   | { component: 'ToolGroup'; blockIndex: number; revision: string; isExpanded: boolean; isActive: boolean; usesEngine: boolean; tools: ClaudeUiGroupedTool[]; artifacts: { artifactId: string; label: string }[] }
-  | { component: 'ToolResult'; blockIndex: number; assistantUuid: string; resultUuid: string; tool: string; isErrored: boolean; printMcp?: boolean }
+  | { component: 'ToolResult'; blockIndex: number; assistantUuid: string; resultUuid: string; tool: string; isErrored: boolean; printMcp?: boolean; printTool?: true }
   | { component: 'CommandOutput'; isErrored: boolean }
   | { component: 'Spinner' | 'SessionMode' | 'PromptHint'; sourceRevision: string }
   | { component: 'TurnDuration' | 'InfoNotice'; sourceRevision: string }

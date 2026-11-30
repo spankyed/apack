@@ -49,14 +49,21 @@ export function selectClaudeTranscriptRows(messages: readonly { id?: string; sen
             const result = item?.nativeResult;
             if (result?.sessionId !== sessionId || !uuid(result.uuid) || !uuid(result.assistantUuid) ||
                 item.status !== 'ok' || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
-                typeof item.tool !== 'string' || !item.tool.startsWith('mcp__') || item.tool.length > 256) continue;
-            const key = `tool-result:${item.id}`;
-            if (seen.has(key)) duplicates.add(key);
-            seen.add(key);
-            const text = typeof item.outputSummary === 'string' ? item.outputSummary : '';
-            rows.push({ component: 'ToolResult', messageId: message.id, uuid: item.id, sessionId, text,
-              start: 0, end: 0, blockIndex, assistantUuid: result.assistantUuid, resultUuid: result.uuid,
-              tool: item.tool, isErrored: false, printMcp: true });
+                typeof item.tool !== 'string' || !item.tool || item.tool.length > 256) continue;
+            for (const key of [`tool-use:${item.id}`, `tool-result:${item.id}`]) {
+              if (seen.has(key)) duplicates.add(key);
+              seen.add(key);
+            }
+            const address = { messageId: message.id, uuid: item.id, sessionId, start: 0, end: 0,
+              blockIndex, assistantUuid: result.assistantUuid, resultUuid: result.uuid };
+            rows.push({
+              ...address, component: 'ToolUse', activityStatus: 'ok', printTool: true,
+              text: typeof item.summary === 'string' ? item.summary : item.tool,
+            }, {
+              ...address, component: 'ToolResult', tool: item.tool, isErrored: false,
+              text: typeof item.outputSummary === 'string' ? item.outputSummary : '',
+              ...(item.tool.startsWith('mcp__') ? { printMcp: true } : { printTool: true }),
+            });
           }
         }
         if (terminal?.sessionId === sessionId && terminal.uuid === context.cliUuid && typeof terminal.uuid === 'string' && /^[a-f0-9-]{36}$/i.test(terminal.uuid) && Array.isArray(entries)) for (const value of entries) {

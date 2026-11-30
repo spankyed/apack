@@ -133,7 +133,32 @@ it('projects a print MCP result only for its expanded transcript block and origi
   expect(selectClaudeTranscriptRows([message], 'session', mounted)).toEqual([])
   expect(selectClaudeTranscriptRows([message], 'foreign', mounted, new Map(), open)).toEqual([])
   expect(selectClaudeTranscriptRows([message], 'session', mounted, new Map(), open)).toEqual([
+    expect.objectContaining({ component: 'ToolUse', uuid: 'result', assistantUuid: source.assistantUuid,
+      resultUuid: source.uuid, printTool: true }),
     expect.objectContaining({ component: 'ToolResult', uuid: 'result', assistantUuid: source.assistantUuid,
       resultUuid: source.uuid, printMcp: true, text: 'Summary' }),
+  ])
+})
+
+it('mounts a completed built-in print tool pair only with matching source and expansion', () => {
+  const nativeResult = {
+    uuid: '11111111-1111-1111-1111-111111111111',
+    assistantUuid: '22222222-2222-2222-2222-222222222222',
+    sessionId: 'session',
+  }
+  const read = { id: 'read', tool: 'Read', summary: 'release-notes.md', status: 'ok', nativeResult, outputSummary: 'Notes' }
+  const entries = [
+    read,
+    { ...read, id: 'pending', status: 'running' },
+    { ...read, id: 'historical', nativeResult: undefined },
+    { ...read, id: 'foreign', nativeResult: { ...nativeResult, sessionId: 'foreign' } },
+  ]
+  const message = { id: 'app', sender: 'assistant', text: '', blocks: [{ type: 'tool-activity', props: { entries } }] }
+  const mounted = new Set(['app'])
+  const expanded = new Map([['app', new Set([0])]])
+  expect(selectClaudeTranscriptRows([message], 'session', mounted)).toEqual([])
+  expect(selectClaudeTranscriptRows([message], 'session', mounted, new Map(), expanded)).toEqual([
+    expect.objectContaining({ component: 'ToolUse', uuid: 'read', printTool: true, text: 'release-notes.md' }),
+    expect.objectContaining({ component: 'ToolResult', uuid: 'read', printTool: true, text: 'Notes' }),
   ])
 })

@@ -46,3 +46,28 @@ it('preserves small structured wire props and rejects original payloads above th
  const oversized=fixture({stdout:'A'.repeat(32*1024*1024),isImage:true})
  expect(()=>oversized.api.nativePrintToolRender(oversized.value,oversized.binding,'session')).toThrow()
 })
+
+it('recovers completed print ToolUse props from the native call paired with its result', () => {
+  const f = fixture()
+  const value = {
+    ...f.value, component: 'ToolUse',
+    props: { print_tool: true, session_id: 'session', source_uuid: 'result', assistant_uuid: 'assistant' },
+  }
+  const projected = f.api.nativePrintToolRender(value, f.binding, 'session')
+  expect(projected.props).toEqual({
+    tool_use_id: 'edit', tool: 'NotebookEdit', input: { notebook_path: '/owned/review.ipynb' },
+    output: f.result.toolUseResult, isErrored: false, isRunning: false, isInterrupted: false,
+  })
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'foreign')).toThrow('session')
+  value.props.source_uuid = 'changed'
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('original source')
+})
+
+it('checks the saved result summary without replacing native hook output', () => {
+  const f = fixture()
+  f.result.message.content[0]!.content = 'a'.repeat(256)
+  const value = { ...f.value, props: { ...f.value.props, print_tool: true, text: 'a'.repeat(117) + '…' } }
+  expect(f.api.nativePrintToolRender(value, f.binding, 'session').props.output).toBe(f.result.toolUseResult)
+  value.props.text = 'different'
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('original source')
+})
