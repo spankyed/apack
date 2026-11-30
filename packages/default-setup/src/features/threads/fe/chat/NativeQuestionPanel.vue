@@ -24,6 +24,8 @@
         <input v-if="current.kind === 'number'" ref="numberInput" type="number" :value="state.custom" :min="current.min" :max="current.max" :step="current.step ?? 'any'" :disabled="disabled" @input="setNumber" />
         <textarea v-else ref="customInput" v-model="state.custom" :placeholder="current.placeholder" rows="2" :disabled="disabled" maxlength="32768" @input="markStarted(); state.selected = []" />
       </label>
+      <button v-if="canOpenNativeEditor && viewPresentation?.vimMode && !answering && current.kind !== 'number'"
+        type="button" class="custom-answer" :disabled="disabled" @click="openNativeEditor">Use Vim in native interface</button>
       <div v-if="state.customOpen || state.images.length" class="question-images">
         <label class="attach-image">
           <span>Attach image</span>
@@ -72,13 +74,13 @@ import { describeClaudeUiProblem } from '#features/code/common/native-ui-problem
 import NativeQuestionHtmlPreview from './NativeQuestionHtmlPreview.vue'
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 import { CLAUDE_QUESTION_IMAGE_BYTES, CLAUDE_QUESTION_IMAGE_COUNT, CLAUDE_QUESTION_IMAGE_TYPES, ClaudeQuestionCardSchema, type ClaudeQuestionAnswer, type ClaudeQuestionImage, type ClaudeQuestionPresentation, type ClaudeQuestionPartialAnswer } from '#features/code/common/native-question.ts'
-const props = defineProps<{ card: Record<string, unknown>; cancelLabel?: string; canReject?: boolean; canClarify?: boolean; disabled: boolean; pending?: boolean; error?: string; presentation?: ClaudeQuestionPresentation; countdownSeconds?: number; renderToken?: string }>()
+const props = defineProps<{ card: Record<string, unknown>; cancelLabel?: string; canReject?: boolean; canClarify?: boolean; canOpenNativeEditor?: boolean; disabled: boolean; pending?: boolean; error?: string; presentation?: ClaudeQuestionPresentation; countdownSeconds?: number; renderToken?: string }>()
 const imageProblem = ref(''), readingImages = ref(false)
 const disabled = computed(() => props.disabled || props.pending === true || readingImages.value)
 // Keep the last action focused while Claude processes it. Its handler still rejects duplicate input.
 const actionDisabled = computed(() => disabled.value && !props.pending)
 const displayError = computed(() => describeClaudeUiProblem(props.error, 'decision'))
-const emit = defineEmits<{ respond: [answer: ClaudeQuestionAnswer, decision?: 'clarify', images?: ClaudeQuestionImage[]]; started: [token?: string]; partial: [answer: ClaudeQuestionPartialAnswer, sequence: number, images?: readonly ClaudeQuestionImage[]]; pause: []; reject: [] }>()
+const emit = defineEmits<{ respond: [answer: ClaudeQuestionAnswer, decision?: 'clarify', images?: ClaudeQuestionImage[]]; started: [token?: string]; partial: [answer: ClaudeQuestionPartialAnswer, sequence: number, images?: readonly ClaudeQuestionImage[]]; pause: []; reject: []; 'open-native-editor': [] }>()
 const answering = ref(false), acceptedCard = shallowRef(props.card), acceptedPresentation = shallowRef(props.presentation), acceptedToken = ref(props.renderToken)
 watch(() => [JSON.stringify(props.card), props.presentation, props.renderToken], () => {
   if (!answering.value) { acceptedCard.value = props.card; acceptedPresentation.value = props.presentation; acceptedToken.value = props.renderToken }
@@ -103,6 +105,9 @@ const hasUnsupportedClarificationDraft = computed(() => !!generalResponse.value.
     ? viewPresentation.value.previews.some(preview => preview.question === question.question && preview.kind !== 'empty')
     : question.options.some(option => option.preview?.trim())))
 ))
+function openNativeEditor() {
+  if (!disabled.value && !answering.value && props.canOpenNativeEditor && viewPresentation.value?.vimMode) emit('open-native-editor')
+}
 async function openCustomAnswer() {
   if (disabled.value || !isChoice.value) return
   const draft = state.value

@@ -7,7 +7,11 @@ it('reads only the original current-call notice and uses its native formatter th
   const notices=new Map([['current',{plugin:'review',text:'First'}],['foreign',{plugin:'other',text:'Hidden'}]])
   const format=vi.fn((plugin:string,text:string)=>plugin+': native '+text)
   const n={runtime:{RFe:{noticesStore:()=>({getState:()=>notices})},z4e:format},questionOptions:{yjr:()=>null,ZCe:()=>false,Hzo:()=>true}}
+  const vim = vi.fn(() => true)
   const payload={requestId:'current',questions:[]}
+  expect(present({...n,questionVim:{f8:vim}},payload).vimMode).toBe(true)
+  vim.mockReturnValue(false)
+  expect(present({...n,questionVim:{f8:vim}},payload).vimMode).toBeUndefined()
   expect(present(n,payload).notice).toBe('review: native First')
   expect(format).toHaveBeenCalledWith('review','First')
   notices.set('current',{plugin:'review',text:'Updated'})

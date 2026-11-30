@@ -31,6 +31,7 @@ export const claudeNativeLinuxBindings: {
     "chunk-0xj14bee.js": { "module": "chunk-zpevf1ap.js", "exports": { "jh": "Bh" } },
     "chunk-tj6zgtfh.js": { "module": "chunk-ncvt4jr6.js", "exports": { "io": "io", "Kp": "Kp", "Zr": "Zr", "uL": "aL", "iZt": "KQt" } },
     "chunk-mnx9wh8s.js": { "module": "chunk-ff49f49a.js", "exports": { "Ptt": "ktt" } },
+    "chunk-kqt0j411.js": { "module": "chunk-pmf214w0.js", "exports": { "f8": "o9" } },
     "chunk-0d2czwx3.js": { "module": "chunk-b5ytc2xy.js", "exports": { "Fi": "$i", "Xe": "Xe" } },
     "chunk-35cyt9ex.js": { "module": "chunk-v1an8syz.js", "exports": { "Se": "be" } },
     "chunk-07y7va8x.js": { "module": "chunk-eefy8bve.js", "exports": { "qh": "Kh" } },

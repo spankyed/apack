@@ -30,7 +30,7 @@ type WindowPresence = { ownerId: string; sessionId: string; focused: boolean; te
 export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & (
   | { type: 'CLAUDE_TERMINAL_MOUNT'; queueComposer?: boolean; presence?: WindowPresence }
   | { type: 'CLAUDE_TERMINAL_UNMOUNT' }
-  | { type: 'CLAUDE_TERMINAL_OPEN' }
+  | { type: 'CLAUDE_TERMINAL_OPEN'; expectedOwner?: { ownerId: string; sessionId: string } }
   | { type: 'CLAUDE_TERMINAL_CANCEL_OPEN'; openingId: string }
   | { type: 'CLAUDE_TERMINAL_SUBMIT'; ownerId: string; sessionId: string; revision: number; text: string; references?: MessageReferences; phase?: 'Plan' | 'Edit' }
   | { type: 'CLAUDE_TERMINAL_INPUT'; ownerId: string; text: string }
@@ -775,6 +775,9 @@ export function createClaudeTerminalViews(dependencies: {
       if (event.type === 'CLAUDE_TERMINAL_OPEN') {
         if (target.opening) return
         const existing = dependencies.get(event.threadId)
+        const expected = event.expectedOwner
+        if (expected && (existing?.state.status !== 'live' || existing.state.ownerId !== expected.ownerId
+          || existing.state.sessionId !== expected.sessionId || existing.state.view?.kind !== 'main')) return
         if (existing) { attach(key, target, existing); publish(key, target); return }
         const launch = {id: randomUUID(), abort: new AbortController()}
         target.launch = launch; target.opening = true; target.launchProblem = undefined; target.problem = undefined; publish(key, target)

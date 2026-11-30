@@ -77,11 +77,13 @@ export const ClaudeQuestionCountdownEventSchema = z.object({
   seconds: z.number().int().min(0).max(600).nullable(),
 })
 export const ClaudeQuestionPresentationSchema = z.object({
+  vimMode: z.literal(true).optional(),
   notice: z.string().optional(),
   previewFormat: z.string().nullable(), extendedQuestions: z.boolean(), optionalDescriptions: z.boolean(),
   previews: z.array(z.object({ question: z.string(), option: z.string(), kind: z.enum(['full', 'withheld', 'empty']), markdown: z.string().optional(), html: z.string().optional() })).max(16),
 }) satisfies z.ZodType<ClaudeQuestionPresentation>
 export type ClaudeQuestionPresentation = {
+  vimMode?: true
   previewFormat: string | null
   extendedQuestions: boolean
   optionalDescriptions: boolean

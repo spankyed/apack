@@ -90,6 +90,26 @@ it('publishes incremental bytes, replays to a new view and detaches without stop
     expect(f.send.mock.calls.at(-1)![0].output).toEqual(f.output)
   } finally { f.views.clear() }
 })
+it('attaches a question handoff only to its live main owner and never launches another writer', () => {
+  const f = fixture()
+  const { ownerId, sessionId } = f.owner.state
+  f.owner.state.view = { kind: 'main', revision: 1 }
+  const handoff = { ...mount, type: 'CLAUDE_TERMINAL_OPEN', expectedOwner: { ownerId, sessionId } } as const
+  try {
+    f.views.handle(mount, 'one', f.send)
+    f.send.mockClear()
+    f.views.handle({ ...handoff, expectedOwner: { ownerId, sessionId: randomUUID() } }, 'one', f.send)
+    expect(f.send).not.toHaveBeenCalled()
+    f.views.handle(handoff, 'one', f.send)
+    expect(f.send.mock.calls.at(-1)?.[0].state?.ownerId).toBe(ownerId)
+    f.setCurrent()
+    f.send.mockClear()
+    f.views.handle(handoff, 'one', f.send)
+    expect(f.send).not.toHaveBeenCalled()
+    expect(f.open).not.toHaveBeenCalled()
+  } finally { f.views.clear() }
+})
+
 it('expires abandoned controls and deduplicates handoff while retaining the owner after detach', async () => {
   vi.useFakeTimers()
   const f = fixture(); f.setCurrent()

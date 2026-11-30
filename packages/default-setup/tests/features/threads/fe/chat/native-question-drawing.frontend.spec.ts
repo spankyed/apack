@@ -125,3 +125,42 @@ it.each(['answering', 'outside', 'inactive window'] as const)('returns composer 
     else expect(returnFocus).not.toHaveBeenCalled()
   } finally { windowFocus.mockRestore(); app.unmount(); root.remove() }
 })
+
+it('offers Vim in the owning native interface before editing and suppresses an old question action', async () => {
+  const presentation = { previewFormat: null, extendedQuestions: false, optionalDescriptions: true, previews: [] }
+  const frame = ref<ClaudeUiQuestionFrame>({
+    messageId: 'question', id: 'dialog', revision: 'revision', draftActionId: 'draft', token: 'drawing',
+    shownInput: { questions: [{ question: 'Your preference?', header: 'Preference', kind: 'text' }] },
+    body: { status: 'live', tree: { kind: 'unsupported', component: 'engine' } },
+    presentation,
+  })
+  const root = document.body.appendChild(document.createElement('div'))
+  const open = vi.fn()
+  const app = createApp({ render: () => h(NativeQuestionDrawing, {
+    frame: frame.value, canOpenNativeEditor: true, onOpenNativeEditor: open,
+  }) })
+  app.mount(root)
+  const button = () => [...root.querySelectorAll('button')].find(element => element.textContent?.trim() === 'Use Vim in native interface')
+  try {
+    expect(button()).toBeUndefined()
+    frame.value.presentation = { ...presentation, vimMode: true }
+    await nextTick()
+    const original = button()!
+    original.click()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ messageId: 'question', token: 'drawing' })
+    const input = root.querySelector('textarea')!
+    input.value = 'Keep my answer'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(button()).toBeUndefined()
+    frame.value = { ...frame.value, revision: 'replacement', token: 'fresh' }
+    await nextTick()
+    original.click()
+    expect(open).toHaveBeenCalledTimes(1)
+    button()!.click()
+    expect(open).toHaveBeenLastCalledWith({ messageId: 'question', token: 'fresh' })
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})

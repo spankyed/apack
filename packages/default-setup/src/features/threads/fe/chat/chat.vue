@@ -164,7 +164,8 @@
             <NativeQuestionDrawing :key="pendingNativeQuestion.messageId" :frame="pendingNativeQuestion.frame" :pending="pendingNativeQuestion.pending" :error="pendingNativeQuestion.error" :can-reject="!!nativeDecisionMount" :can-clarify="!!nativeDecisionMount"
               @press="pressNativeQuestion" @field="editNativeQuestion" @started="startNativeQuestionDraft" @partial="stageNativeQuestionPartial"
               @respond="answerNativeQuestion"
-              @reject="rejectNativeQuestion" @pause="pauseNativeQuestion" @return-focus="restoreNativeComposerFocus" />
+              @reject="rejectNativeQuestion" @pause="pauseNativeQuestion" @return-focus="restoreNativeComposerFocus"
+              :can-open-native-editor="canOpenNativeQuestionEditor" @open-native-editor="openNativeQuestionEditor" />
           </div>
           <!-- Keep the draft/editor mounted while the native process needs a decision. -->
           <!-- Input -->
@@ -973,6 +974,19 @@ const pendingNativeQuestion = computed(() => {
   return message ? { messageId: pending.approvalMessageId, frame: frame?.messageId === pending.approvalMessageId ? frame : undefined, presentation: presentation.success ? presentation.data : undefined, card: pending.originalInput, pending: !!message.responseTimestamp && typeof native.problem !== 'string', error: typeof native.problem === 'string' ? native.problem : undefined } : undefined
 })
 
+const canOpenNativeQuestionEditor = computed(() => {
+  const owner = nativeComposerOwner.value
+  return !focusedAgent.value && owner?.view?.kind === 'main' && !!owner.terminalSession
+    && nativeDecisionOwner.value?.ownerId === owner.ownerId
+})
+function openNativeQuestionEditor(identity: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiQuestionAnswerIdentity) {
+  const question = pendingNativeQuestion.value
+  const frame = question?.frame, owner = nativeComposerOwner.value
+  if (owner && canOpenNativeQuestionEditor.value && frame?.messageId === identity.messageId && frame.token === identity.token
+    && frame.presentation?.vimMode && !question?.pending && !frame.pending) {
+    nativeSession.value?.open({ ownerId: owner.ownerId, sessionId: owner.sessionId })
+  }
+}
 function pressNativeQuestion(actionId: string, href?: string) {
   const mount = nativeDecisionMount.value
   if (mount) send({ type: 'CLAUDE_UI_PRESS', ...mount, actionId, ...(href !== undefined ? { href } : {}) })
