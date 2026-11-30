@@ -1204,7 +1204,9 @@ it('retires Client composition and hidden keys on collapse while preserving its 
  expect(f.root.querySelector('[data-native-client-composition]')).toBeNull()
  expect(f.root.querySelector('[data-native-client]')).toBe(region)
  f.root.querySelector<HTMLButtonElement>('[aria-label="Session tools"]')!.click();await nextTick()
- keyboard.focus();keyboard.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'y'}))
+ const reopened=f.root.querySelector<HTMLTextAreaElement>('[data-native-client-text-input]')!
+ expect(reopened).not.toBe(keyboard)
+ reopened.focus();reopened.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'y'}))
  expect(f.clientInput).toHaveBeenCalledWith('collapse-client',{kind:'key',key:'y'})
  expect(f.root.querySelector('[data-native-client]')).toBe(region)
 })

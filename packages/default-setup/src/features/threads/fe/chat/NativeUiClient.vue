@@ -1,7 +1,7 @@
 <template>
   <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel">
     <slot />
-    <textarea v-if="node.keys" ref="textInput" data-native-client-text-input aria-label="Client text input" tabindex="-1" rows="1" maxlength="16384" autocomplete="off" autocapitalize="off" :spellcheck="false" class="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0" @compositionstart="compositionStart" @compositionupdate="compositionUpdate" @compositionend="compositionEnd" @input="textChanged" />
+    <textarea v-if="visible && node.keys" :key="node.id" ref="textInput" :data-native-client-text-input="node.id" aria-label="Client text input" tabindex="-1" rows="1" maxlength="16384" autocomplete="off" autocapitalize="off" :spellcheck="false" class="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0" @compositionstart="compositionStart" @compositionupdate="compositionUpdate" @compositionend="compositionEnd" @input="textChanged" />
     <span v-if="compositionPreview" data-native-client-composition aria-hidden="true" class="pointer-events-none absolute bottom-0 left-0 max-w-full truncate rounded bg-neutral-800 px-1 text-neutral-100 underline decoration-blue-400">{{ compositionPreview }}</span>
     <span ref="measure" aria-hidden="true" class="pointer-events-none invisible absolute whitespace-pre" style="width:100ch;height:1lh">0</span>
   </div>
@@ -21,9 +21,15 @@ let live=true,composing=false,compositionClient:string|undefined,completedCompos
 function focusKeyboard(){if(visible.value&&props.node.keys)textInput.value?.focus({preventScroll:true})}
 function cancelComposition(){compositionPreview.value='';composing=false;compositionClient=undefined;completedComposition=undefined;if(textInput.value)textInput.value.value=''}
 function commitText(text:string){if(!live||!visible.value||!props.node.keys)return;for(const character of text)send?.(props.node.id,{kind:'key',key:character===' '?'space':character==='\n'?'return':character==='\t'?'tab':character})}
-function compositionStart(){if(!visible.value)return;compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined}
-function compositionUpdate(event:CompositionEvent){if(live&&compositionClient===props.node.id)compositionPreview.value=event.data}
+// Late input and composition events belong to the textarea that owned the preedit.
+function ownsTextInput(event:Event){
+ const input=textInput.value
+ return live&&visible.value&&props.node.keys&&input!==null&&event.target===input&&input.dataset.nativeClientTextInput===props.node.id
+}
+function compositionStart(event:CompositionEvent){if(!ownsTextInput(event))return;compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined}
+function compositionUpdate(event:CompositionEvent){if(ownsTextInput(event)&&compositionClient===props.node.id)compositionPreview.value=event.data}
 function compositionEnd(event:CompositionEvent){
+ if(!ownsTextInput(event))return
  compositionPreview.value=''
  const text=event.data,current=compositionClient===props.node.id
  composing=false;compositionClient=undefined;completedComposition=text
@@ -31,6 +37,7 @@ function compositionEnd(event:CompositionEvent){
  if(current)commitText(text)
 }
 function textChanged(event:Event){
+ if(!ownsTextInput(event))return
  const input=event as InputEvent;if(composing||input.isComposing){compositionPreview.value=textInput.value?.value||input.data||'';return}
  const text=textInput.value?.value||input.data||''
  if(textInput.value)textInput.value.value=''

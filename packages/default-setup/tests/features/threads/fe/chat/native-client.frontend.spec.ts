@@ -161,7 +161,7 @@ it('refuses a released Client composition commit',async()=>{
  expect(send).not.toHaveBeenCalled()
 })
 
-it('cancels empty composition and refuses a replaced Client final event on the retained input',async()=>{
+it('cancels empty composition and refuses a final event from the replaced Client input',async()=>{
  const {region,send,node}=await mount(),input=region.querySelector<HTMLTextAreaElement>('[data-native-client-text-input]')!
  region.focus();send.mockClear();input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));input.value='cancelled preview'
  input.dispatchEvent(new CompositionEvent('compositionend',{data:'',bubbles:true}));expect(send).not.toHaveBeenCalled()
@@ -170,6 +170,27 @@ it('cancels empty composition and refuses a replaced Client final event on the r
  expect(send.mock.calls.filter(([,event])=>event.kind==='key')).toEqual([])
 })
 
+
+it.each(['replacement', 'collapse'] as const)('blocks late IME input after Client %s and allows fresh composition', async change => {
+ const visible=ref(true),{region,send,node}=await mount(undefined,visible)
+ const input=()=>region.querySelector<HTMLTextAreaElement>('[data-native-client-text-input]')!
+ region.focus()
+ const old=input()
+ old.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+ if(change==='replacement')node.value.id='replacement'
+ else{visible.value=false;await nextTick();visible.value=true}
+ await nextTick()
+ send.mockClear()
+ old.value='古'
+ old.dispatchEvent(new InputEvent('input',{data:'古',inputType:'insertCompositionText',bubbles:true}))
+ old.dispatchEvent(new CompositionEvent('compositionend',{data:'古',bubbles:true}))
+ expect(send.mock.calls.filter(([,event])=>event.kind==='key')).toEqual([])
+ expect(input()).not.toBe(old)
+ region.focus()
+ input().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+ input().dispatchEvent(new CompositionEvent('compositionend',{data:'新',bubbles:true}))
+ expect(send.mock.calls.filter(([,event])=>event.kind==='key')).toEqual([[node.value.id,{kind:'key',key:'新'}]])
+})
 
 it.each(['replacement','pointer-withdrawal','collapse','unmount'] as const)('retires queued pointer work on %s without forwarding it to a replacement',async change=>{
  const frames=new Map<number,FrameRequestCallback>();let sequence=0

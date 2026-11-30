@@ -111,6 +111,14 @@ test('keeps an empty keyboard Client reachable and retires hidden input without 
     await expect(card.getByRole('button',{name:'Send',exact:true})).toBeInViewport({ratio:1})
     await capture('apack-empty-client-collapsed-'+size.width+'.png')
     await tools.click();await expect(client).toBeVisible();expect(await client.getAttribute('data-native-client')).toBe(token)
+    await expect(client.locator('[data-native-client-text-input]')).toHaveCount(1)
+    expect(await held!.evaluate(node=>node.isConnected)).toBe(false)
+    await held!.evaluate(node=>{
+      const input=node as HTMLTextAreaElement
+      input.value='古'
+      input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',data:'古'}))
+      input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'古'}))
+    })
     const freshKey=index===0?'y':'z';await client.focus();await client.press(freshKey);count++
     await expect.poll(async()=>(await receipts()).at(-1)).toMatchObject({count,key:freshKey})
     const geometry=await client.evaluate(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height,hit:node.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}})
