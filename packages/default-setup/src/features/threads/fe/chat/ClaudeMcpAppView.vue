@@ -37,7 +37,8 @@ async function receive(event: MessageEvent<unknown>) {
   const id = request.id
   if (request.method === 'ui/notifications/initialized' && phase === 'negotiated' && id === undefined) {
     phase = 'ready'
-    send({ method: 'ui/notifications/tool-input', params: { arguments: {} } })
+    send({ method: 'ui/notifications/tool-input', params: { arguments: app.initial?.arguments ?? {} } })
+    if (app.initial) send({ method: 'ui/notifications/tool-result', params: app.initial.result })
     return
   }
   if (request.method === 'ui/notifications/size-changed' && phase === 'ready' && id === undefined) {

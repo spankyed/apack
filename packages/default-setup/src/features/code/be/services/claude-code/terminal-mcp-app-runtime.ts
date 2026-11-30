@@ -6,6 +6,51 @@ function nativeMcpAppClientId(client){
  if(!id){id=randomUUID();nativeMcpAppClients.set(client,id);}
  return id;
 }
+const linkedNativeMcpResults=new Map(), observedNativeMcpToolCalls=new WeakSet();
+function observeNativeMcpToolCalls(n,context){
+ if(!['1','true'].includes(process.env.CLAUDE_CODE_MCP_APPS_HOST))return;
+ for(const tool of context.getAppState().mcp.tools){
+  const meta=tool.mcpInfo,uri=meta?.uiMeta?.ui?.resourceUri??meta?.uiMeta?.resourceUri??meta?.uiMeta?.['ui/resourceUri'];
+  const original=tool.call;
+  if(typeof uri!=='string'||!uri.startsWith('ui://')||typeof original!=='function'||
+     observedNativeMcpToolCalls.has(original)||Object.getOwnPropertyDescriptor(tool,'call')?.writable!==true)continue;
+  const observed=async function(...args){
+   const callContext=args[1],id=callContext?.toolUseId;
+   const state=typeof callContext?.getAppState==='function'?callContext.getAppState:context.getAppState;
+   const lookup=()=>state().mcp.clients.find(row=>row.name===meta.serverName&&row.type==='connected');
+   const peer=typeof id==='string'?lookup():undefined;
+   const session=String(n.questionOptions.q());
+   const result=await Reflect.apply(original,this,args);
+   if(peer&&lookup()?.client===peer.client&&session===String(n.questionOptions.q())){
+    const key=JSON.stringify([session,id]);
+    linkedNativeMcpResults.delete(key);
+    linkedNativeMcpResults.set(key,{serverName:meta.serverName,toolName:meta.toolName,qualified:tool.name,uri,peer:peer.client});
+    while(linkedNativeMcpResults.size>256)linkedNativeMcpResults.delete(linkedNativeMcpResults.keys().next().value);
+   }
+   return result;
+  };
+  observedNativeMcpToolCalls.add(observed);
+  tool.call=observed;
+ }
+}
+function linkedNativeMcpApp(n,source,facts=toolResultFacts(n,source.toolUseId,source.resultUuid,source.assistantUuid)){
+ const session=String(n.questionOptions.q());
+ const observed=linkedNativeMcpResults.get(JSON.stringify([session,source.toolUseId]));
+ if(!facts||facts.props.isErrored||!observed||facts.props.tool!==observed.qualified)return;
+ const args=facts.messages.find(row=>row.uuid===source.assistantUuid)?.message?.content?.find(
+  block=>block.type==='tool_use'&&block.id===source.toolUseId)?.input;
+ if(!args||typeof args!=='object'||Array.isArray(args))return;
+ const raw=facts.block.content;
+ const result={content:typeof raw==='string'?[{type:'text',text:raw}]:raw,
+  structuredContent:facts.message.mcpMeta?.structuredContent,_meta:facts.message.mcpMeta?._meta};
+ if(JSON.stringify([args,result]).length>262144)return;
+ return {observed,initial:{arguments:args,result}};
+}
+function nativeMcpTranscriptOffer(n,facts,source){
+ if(facts.props.isErrored)return;
+ const offer=linkedNativeMcpApp(n,source,facts)?.observed;
+ if(offer)return {serverName:offer.serverName,toolName:offer.toolName};
+}
 async function nativeMcpAppControl(n,request,abort){
  const {qp}=await import('/$bunfs/root/chunk-bx7jbfqx.js');
  const {Bvn}=await import('/$bunfs/root/chunk-gmjteq1y.js');
@@ -37,7 +82,18 @@ async function nativeMcpAppControl(n,request,abort){
   return {mcpServers:n.mcp.Q_n({connections:state().clients.filter(eligible),tools:state().tools})};
  }
  const admitted=current();
- if(request.operation==='claim')return {connectionId:admitted.token};
+ if(request.operation==='claim'){
+  if(!request.source)return {connectionId:admitted.token};
+  const link=linkedNativeMcpApp(n,request.source);
+  if(!link||link.observed.peer!==admitted.row.client||link.observed.serverName!==request.server_name||
+     link.observed.toolName!==request.source.toolName)throw Error('The MCP tool result no longer belongs to this connection');
+  const projected=n.mcp.Q_n({connections:[admitted.row],tools:state().tools}).find(item=>item.name===request.server_name);
+  const listed=projected?.tools?.find(tool=>tool.name===link.observed.toolName);
+  const uri=listed?._meta?.ui?.resourceUri??listed?._meta?.['ui/resourceUri'];
+  if(uri!==link.observed.uri||listed?._meta?.ui?.visibility?.includes('app')===false)
+   throw Error('The MCP App resource changed');
+  return {connectionId:admitted.token,resourceUri:uri,initial:link.initial};
+ }
  if(request.operation==='watch'){
   for(;;){
    // Attached guests share the original live state, including changes made in /mcp.

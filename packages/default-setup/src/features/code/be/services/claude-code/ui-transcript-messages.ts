@@ -16,6 +16,7 @@ type Entry = {
   dirty: boolean
   pressing: boolean
   body: ClaudeUiTranscriptFrame['body']
+  mcpApp?: ClaudeUiTranscriptFrame['mcpApp']
   displayText: string
   outputRewritten?: boolean
   engineOutput?: string
@@ -203,6 +204,7 @@ export function createClaudeTranscriptMessageHost(options: {
           entry.nativeHint = entry.row.component==='PromptHint' && result.native_hint===true
           entry.idleReturnHint = entry.row.component==='PromptHint' ? result.idle_return_hint : undefined
           entry.idleTaskOutput = entry.row.component==='PromptHint' ? result.idle_task_output : undefined
+          entry.mcpApp = entry.row.component === 'ToolResult' ? result.mcp_app : undefined
           entry.outputRewritten = entry.row.component === 'ToolResult' && result.output_rewritten === true
           entry.engineOutput = entry.row.component === 'ToolGroup' || composerRow(entry.row) || entry.row.component === 'ToolResult' || (entry.row.component === 'ToolUse' || entry.row.component === 'ToolProgress') ? result.engine_output : undefined
           if (entry.outputRewritten && !result.output_in_native_process) entry.displayText = typeof result.props.output === 'string' ? result.props.output : JSON.stringify(result.props.output, null, 2) ?? ''
@@ -241,7 +243,7 @@ export function createClaudeTranscriptMessageHost(options: {
   function refresh() { if (!current()) return; sync(); if ([...entries.values()].some(entry => entry.dirty)) schedule() }
   function invalidate(entry: Entry) { if (present(entry)) { retire(entry); publish(); schedule() } }
   return {
-    get state(): ClaudeUiTranscriptFrame[] { return [...entries.values()].map(entry => ({ ...entry.row, instanceRevision: entry.instanceRevision, ...(entry.nativeHint?{nativeHint:true}:{}), ...(entry.idleReturnHint && entry.body.status==='live'?{idleReturnHint:entry.idleReturnHint}:{}), ...(entry.idleTaskOutput && entry.body.status==='live'?{idleTaskOutput:entry.idleTaskOutput}:{}), ...(entry.groupExpanded!==undefined?{groupExpanded:entry.groupExpanded}:{}), displayText: entry.displayText, ...(entry.engineOutput !== undefined ? { engineOutput: entry.engineOutput } : {}), ...(entry.outputRewritten ? { outputRewritten: true } : {}), body: entry.body })) },
+    get state(): ClaudeUiTranscriptFrame[] { return [...entries.values()].map(entry => ({ ...entry.row, instanceRevision: entry.instanceRevision, ...(entry.nativeHint?{nativeHint:true}:{}), ...(entry.idleReturnHint && entry.body.status==='live'?{idleReturnHint:entry.idleReturnHint}:{}), ...(entry.idleTaskOutput && entry.body.status==='live'?{idleTaskOutput:entry.idleTaskOutput}:{}), ...(entry.groupExpanded!==undefined?{groupExpanded:entry.groupExpanded}:{}), displayText: entry.displayText, ...(entry.mcpApp && entry.body.status === 'live' ? { mcpApp: entry.mcpApp } : {}), ...(entry.engineOutput !== undefined ? { engineOutput: entry.engineOutput } : {}), ...(entry.outputRewritten ? { outputRewritten: true } : {}), body: entry.body })) },
     get managedSettingsRevision() { return current() ? managedSettingsRevision : 0 },
     get managedSettingsDiagnostics(){return current()?managedSettingsDiagnostics:[]} ,
     get diagnostics() {

@@ -166,6 +166,7 @@ export type ClaudeUiTranscriptFrame = ClaudeUiTranscriptRow & {
   idleTaskOutput?: string
   groupExpanded?: boolean
   displayText: string
+  mcpApp?: { serverName: string; toolName: string }
   outputRewritten?: boolean
   engineOutput?: string
   body: { status: 'rendering' | 'error' } | { status: 'live'; tree: ClaudeUiNode }

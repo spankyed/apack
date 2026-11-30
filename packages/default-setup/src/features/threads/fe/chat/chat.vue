@@ -43,6 +43,8 @@
               aria-label="Scroll to latest message" @click="scrollToBottom('smooth')">Latest message <span aria-hidden="true">↓</span></button>
           </template>
         </ClaudeNativeSession>
+        <ClaudePrintMcp v-if="transcriptMcpApp && currentThread?.id" :thread-id="currentThread.id" terminal :source="transcriptMcpApp"
+          @close="transcriptMcpApp = undefined" />
         <NativeMemoryPanel v-if="showMemory && memoryTarget" :key="memoryTarget.attachmentId" :target="memoryTarget" :busy="nativeComposerOwner?.busy" :managed-settings-revision="nativeUiDrawing?.managedSettingsRevision" @close="closeMemory" />
         <NativeManagedSettingsNotice v-if="!nativeTerminalActive && !focusedAgent && !agentSelection && nativeUiDrawing?.managedSettingsDiagnostics?.length" :diagnostics="nativeUiDrawing.managedSettingsDiagnostics" :can-recheck="canRecheckManagedSettings" :recheck="managedSettingsRecheck" @recheck="recheckManagedSettings" @return-focus="restoreNativeComposerFocus" />
         <section v-if="!nativeTerminalActive && workflowTasks.length" aria-label="Native Claude workflows" class="mx-4 mt-2 max-h-48 shrink-0 overflow-y-auto rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-xs">
@@ -267,7 +269,9 @@
 
 <script setup lang="ts">
 import { canRecheckLinuxManagedSettings } from '#features/code/common/native-managed-settings-diagnostic.ts'
-import { claudeTranscriptLayout } from './native-transcript-layout.ts'
+import ClaudePrintMcp from './ClaudePrintMcp.vue'
+import type { ClaudeTranscriptMcpApp } from '#features/code/common/print-mcp-authentication.ts'
+import { claudeTranscriptLayout, openClaudeTranscriptMcpApp } from './native-transcript-layout.ts'
 import { readClaudeComposerPhase, commitClaudeComposerPhase } from './native-composer-phase.ts'
 import NativeTerminalPlacements from './NativeTerminalPlacements.vue'
 import NativeManagedSettingsNotice from './NativeManagedSettingsNotice.vue'
@@ -672,6 +676,14 @@ function detachNativeUi(nextThreadId = currentThread.value?.id, retiredOwnerId?:
     }
   }
 }
+const transcriptMcpApp = ref<ClaudeTranscriptMcpApp>()
+watch([() => currentThread.value?.id, () => nativeComposerOwner.value?.ownerId,
+  () => nativeComposerOwner.value?.sessionId, () => nativeComposerOwner.value?.view?.kind],
+  () => { transcriptMcpApp.value = undefined })
+provide(openClaudeTranscriptMcpApp, ({ sessionId, ...source }) => {
+  const owner = nativeComposerOwner.value
+  if (owner?.sessionId === sessionId && owner.view?.kind === 'main') transcriptMcpApp.value = source
+})
 provide(claudeTranscriptLayout, event => { const mount = nativeUiMount.value; if (mount) send({ type: 'CLAUDE_UI_TRANSCRIPT_LAYOUT', ...mount, ...event }) })
 provide(claudeClientReturnFocus,()=>mainComposer.value?.focus())
 let nativeClientSequence=0

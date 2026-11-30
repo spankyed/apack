@@ -60,9 +60,10 @@ import type {
   ClaudePrintMcpAuthentication,
   ClaudePrintMcpReply,
   ClaudePrintMcpRequest,
+  ClaudeTranscriptMcpApp,
 } from '#features/code/common/print-mcp-authentication.ts'
 
-const props = defineProps<{ threadId: string; terminal?: boolean }>()
+const props = defineProps<{ threadId: string; terminal?: boolean; source?: ClaudeTranscriptMcpApp }>()
 const emit = defineEmits<{ close: [] }>()
 const { threadId, terminal } = props
 const panelId = globalThis.crypto.randomUUID()
@@ -188,7 +189,8 @@ function finish() {
 
 onMounted(() => {
   dialog.value?.showModal()
-  void request({ kind: 'status' })
+  const source = props.source
+  void request(source ? { kind: 'openApp', serverName: source.serverName, toolName: source.toolName, source } : { kind: 'status' })
 })
 onBeforeUnmount(() => {
   lifetime.abort()

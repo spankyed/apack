@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import type { ClaudeTranscriptMcpApp } from '../../../common/print-mcp-authentication.ts'
 import type { ClaudeMcpAppConnection } from './mcp-app-connection.ts'
 import { recordWorkflowResumeDenial } from './workflow-resume-denials.ts'
 import { CLAUDE_NATIVE_TERMINAL_COLORS } from '../../terminal-colors.ts'
@@ -96,7 +98,7 @@ export interface ClaudeNativeTerminalOwner {
     canReconnect?: (signal: AbortSignal) => Promise<boolean>
   }>
   getMcpAppStatus?(): Promise<ClaudeMcpStatus>
-  openMcpAppConnection?(serverName: string, signal: AbortSignal): Promise<ClaudeMcpAppConnection>
+  openMcpAppConnection?(serverName: string, signal: AbortSignal, source?: ClaudeTranscriptMcpApp): Promise<ClaudeMcpAppConnection>
   getMcpStatus(): Promise<ClaudeMcpStatus>
   getMemoryDialog(): Promise<ClaudeMemoryDialog>
   setAutoMemory(enabled: boolean): Promise<void>
@@ -706,12 +708,19 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
         })
         return ClaudeMcpStatusSchema.parse(result)
       },
-      async openMcpAppConnection(serverName, signal) {
+      async openMcpAppConnection(serverName, signal, source) {
         const request = { subtype: 'apack_mcp_app', server_name: serverName, session_id: bridge.projection.sessionId }
-        const result = await bridge.uiTransport.request({ ...request, operation: 'claim' }, undefined, signal)
-        const id = result && typeof result === 'object' && 'connectionId' in result ? result.connectionId : undefined
-        if (typeof id !== 'string' || !/^[a-f0-9-]{36}:[0-9]+$/i.test(id)) throw new Error('Claude did not identify the MCP App connection')
-        const bound = { ...request, connection_id: id }
+        const result = await bridge.uiTransport.request({ ...request, operation: 'claim', source }, undefined, signal)
+        const claim = z.object({
+          connectionId: z.string().regex(/^[a-f0-9-]{36}:[0-9]+$/i),
+          resourceUri: z.string().startsWith('ui://').max(4096).optional(),
+          initial: z.object({
+            arguments: z.record(z.string(), z.unknown()),
+            result: z.object({ content: z.array(z.unknown()).max(128).optional(),
+              structuredContent: z.unknown().optional(), _meta: z.record(z.string(), z.unknown()).optional() }),
+          }).optional(),
+        }).parse(result)
+        const bound = { ...request, connection_id: claim.connectionId }
         const retired = new AbortController()
         void bridge.uiTransport.request({ ...bound, operation: 'watch' }, 0, signal).then(
           () => retired.abort(new Error('The MCP server connection changed')),
@@ -719,6 +728,8 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
         )
         return {
           signal: retired.signal,
+          resourceUri: claim.resourceUri,
+          initial: claim.initial,
           read: (uri, signal) => bridge.uiTransport.request({ ...bound, operation: 'read', uri }, 10_000, signal),
           call: (tool, args, signal) => bridge.uiTransport.request({ ...bound, operation: 'call', tool, args }, 10_000, signal),
         }

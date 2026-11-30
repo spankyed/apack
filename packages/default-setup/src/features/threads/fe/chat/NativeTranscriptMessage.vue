@@ -10,14 +10,17 @@
       <pre v-if="frame.component === 'CommandOutput'" class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed" :class="frame.isErrored ? 'text-red-300' : 'text-neutral-300'">{{ frame.displayText }}</pre><pre v-else-if="frame.component === 'AssistantMessage' && frame.isSummary" class="m-0 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-neutral-400">{{ frame.displayText }}</pre><TiptapEditor v-else mode="viewer" variant="chat" :render-math="frame.component === 'AssistantMessage'" :model-value="frame.displayText" />
       </slot><span v-if="frame.body.status === 'error'" role="status" class="text-xs text-neutral-500">Claude message controls unavailable</span>
     </template>
+    <button v-if="mcpAppSource && openMcpApp" type="button"
+      class="mt-2 rounded-md px-2 py-1 text-xs text-blue-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400"
+      @click.stop="openToolApp">Open MCP App</button>
   </div>
 </template>
 <script setup lang="ts">
-import { ref, provide, inject, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, provide, inject, watch, onBeforeUnmount } from 'vue'
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 import type { ClaudeUiTranscriptFrame, ClaudeUiFieldEvent } from '#features/code/be/services/claude-code/ui-presentation.ts'
 import NativeUiNode from './NativeUiNode.vue'
-import { claudeTranscriptLayout } from './native-transcript-layout.ts'
+import { claudeTranscriptLayout, openClaudeTranscriptMcpApp } from './native-transcript-layout.ts'
 import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'
 import { pressClaudeUiHotkey } from './native-ui-hotkeys.ts'
 const props = defineProps<{ frame: ClaudeUiTranscriptFrame }>()
@@ -25,6 +28,17 @@ const emit = defineEmits<{ press: [id: string, href?: string]; field: [event: Cl
 const hover = useClaudeHoverSurface(); provide(claudeHoverSurface, hover)
 watch(() => props.frame.body, () => hover.invalidate(), { flush: 'post' })
 const site = ref<HTMLElement | null>(null), composing = ref(false)
+const openMcpApp = inject(openClaudeTranscriptMcpApp, undefined)
+const mcpAppSource = computed(() => {
+  const frame = props.frame
+  if (frame.component === 'ToolResult' && frame.mcpApp) return {
+    ...frame.mcpApp, toolUseId: frame.uuid, resultUuid: frame.resultUuid,
+    assistantUuid: frame.assistantUuid, sessionId: frame.sessionId,
+  }
+})
+function openToolApp() {
+  if (mcpAppSource.value) openMcpApp?.(mcpAppSource.value)
+}
 const reportLayout = inject(claudeTranscriptLayout, undefined)
 const layoutCell = ref<HTMLElement | null>(null)
 watch(() => [site.value, props.frame.component, props.frame.uuid, props.frame.instanceRevision] as const, ([host, component, uuid, instanceRevision], _, cleanup) => {

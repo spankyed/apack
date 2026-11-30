@@ -275,7 +275,7 @@ export type ClaudeUiIdeContext = {
   text: string
   revision: string
 }
-const renderResult = z.object({ _apack_ide:ideContext.optional().catch(undefined), _apack_action_keys: actionKeys.optional().catch(undefined), native_hint:z.boolean().optional(), idle_return_hint:z.string().min(1).max(256).optional(), idle_task_output:z.string().min(1).max(65536).optional(), group_engine:z.boolean().optional(), tree: z.unknown(), props: z.record(z.string(), z.unknown()), rewritten: z.boolean(), hooked: z.boolean(), output_rewritten: z.boolean().optional(), output_in_native_process:z.boolean().optional(), engine_output: z.string().max(65536).optional(), drawn_by: z.array(z.string()).optional(), client_modules: z.record(z.string(), z.string()).optional() }).passthrough().refine(value => value.tree !== undefined, 'native UI response must contain a tree') satisfies z.ZodType<ClaudeUiRenderResult>
+const renderResult = z.object({ mcp_app: z.object({ serverName: z.string().min(1).max(1024), toolName: z.string().min(1).max(256) }).optional(), _apack_ide:ideContext.optional().catch(undefined), _apack_action_keys: actionKeys.optional().catch(undefined), native_hint:z.boolean().optional(), idle_return_hint:z.string().min(1).max(256).optional(), idle_task_output:z.string().min(1).max(65536).optional(), group_engine:z.boolean().optional(), tree: z.unknown(), props: z.record(z.string(), z.unknown()), rewritten: z.boolean(), hooked: z.boolean(), output_rewritten: z.boolean().optional(), output_in_native_process:z.boolean().optional(), engine_output: z.string().max(65536).optional(), drawn_by: z.array(z.string()).optional(), client_modules: z.record(z.string(), z.string()).optional() }).passthrough().refine(value => value.tree !== undefined, 'native UI response must contain a tree') satisfies z.ZodType<ClaudeUiRenderResult>
 
 export type ClaudeUiAttach = {
   client_id: string
@@ -426,6 +426,7 @@ export type ClaudeUiRenderResult = {
   idle_return_hint?: string
   idle_task_output?: string
   group_engine?: boolean
+  mcp_app?: { serverName: string; toolName: string }
   output_rewritten?: boolean
   output_in_native_process?: boolean
   engine_output?: string
