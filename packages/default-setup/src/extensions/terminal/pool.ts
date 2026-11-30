@@ -828,6 +828,7 @@ type NativeEntry = {
   sent?: string
   inputBlocked?: boolean
   nativeClipboardImages?: boolean
+  fitOnMount?: boolean
   timer?: ReturnType<typeof setTimeout>
 }
 type NativeImageObserver = { connection: NativeImageConnection; reconnect(): void }
@@ -1079,15 +1080,19 @@ function createNativeDrawing(created: NativeEntry): TerminalView {
         }
         clearTimeout(created.timer)
         const lease = created.lease
-        if (lease)
-          created.timer = setTimeout(() => {
-            if (created.lease !== lease || !created.size) return
-            const key = JSON.stringify(created.size)
-            if (key !== created.sent) {
-              created.sent = key
-              created.resize?.(created.size)
-            }
-          }, 100)
+        if (!lease) return
+        const sendFit = () => {
+          if (created.lease !== lease || !created.size) return
+          const key = JSON.stringify(created.size)
+          if (key !== created.sent) {
+            created.sent = key
+            created.resize?.(created.size)
+          }
+        }
+        // A borrowed command panel has already produced output. Send its first
+        // measurement at mount so the broker can reflow before the old grid paints.
+        if (created.fitOnMount && created.sent === undefined) sendFit()
+        else created.timer = setTimeout(sendFit, RESIZE_SETTLE_MS)
       },
       onLink: (link) => {
         void window.electronAPI?.shell
@@ -1132,7 +1137,7 @@ export function mountNativeTerminal(
   container: HTMLElement,
   resize: (size: ClaudeNativeTerminalSize) => void,
   inputBlocked = false,
-  options: { nativeClipboardImages?: boolean } = {}
+  options: { nativeClipboardImages?: boolean; fitOnMount?: boolean } = {}
 ) {
   let entry = nativeEntries.get(ownerId)
   if (
@@ -1168,6 +1173,7 @@ export function mountNativeTerminal(
   target.lease = lease
   target.inputBlocked = inputBlocked
   target.nativeClipboardImages = options.nativeClipboardImages
+  target.fitOnMount = options.fitOnMount
   target.resize = resize
   target.container = container
   // The view measures its parent client box. Keep caller padding/borders outside

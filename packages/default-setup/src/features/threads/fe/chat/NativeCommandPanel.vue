@@ -20,7 +20,9 @@ watch([viewport,()=>props.terminalSession?.id,()=>props.terminalSession?.target,
  if(!element||!session)return
  await nextTick()
  if(viewport.value!==element||props.terminalSession?.id!==session.id||props.terminalSession?.target!==session.target)return
- terminal=mountNativeTerminal(props.ownerId,session,element,size=>emit('resize',size),props.inputBlocked===true);terminal.setInputBlocked(props.inputBlocked===true);terminal.focus()
+ terminal=mountNativeTerminal(props.ownerId,session,element,size=>emit('resize',size),props.inputBlocked===true,{fitOnMount:true})
+ terminal.setInputBlocked(props.inputBlocked===true)
+ terminal.focus()
 },{flush:'post'})
 watch(()=>props.inputBlocked,blocked=>terminal?.setInputBlocked(blocked===true))
 onBeforeUnmount(()=>terminal?.detach())

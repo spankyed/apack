@@ -148,6 +148,20 @@ it('coalesces measured resize and discards a detached host’s queued size', () 
   vi.advanceTimersByTime(100)
   expect(size).toHaveBeenCalledTimes(1)
 })
+it('sends a borrowed command panel’s first fit during mount and coalesces later changes', () => {
+  const resize = vi.fn()
+  const attachment = mountNativeTerminal('command-panel', { id: 'command-session', target: null }, root(), resize, false, { fitOnMount: true })
+  const view = f.views.at(-1)!
+  expect(resize).toHaveBeenCalledExactlyOnceWith({ columns: 80, rows: 24, cell: { width: 8, height: 16 } })
+  view.options.onFit({ columns: 64, rows: 20, cellWidth: 8, cellHeight: 16 })
+  view.options.onFit({ columns: 62, rows: 19, cellWidth: 8, cellHeight: 16 })
+  expect(resize).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(100)
+  expect(resize).toHaveBeenLastCalledWith({ columns: 62, rows: 19, cell: { width: 8, height: 16 } })
+  expect(resize).toHaveBeenCalledTimes(2)
+  attachment.detach()
+})
+
 it('replaces a changed broker session without retaining the old screen or host authority', () => {
   const first = mountNativeTerminal(
       'replace',
