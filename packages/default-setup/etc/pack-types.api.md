@@ -805,6 +805,13 @@ interface ClaudeBackgroundDesktopOwner {
     readonly done: Promise<void>;
 }
 
+/** A pending native question in a particular background worker. */
+interface ClaudeBackgroundQuestionTarget {
+    worker: ClaudeBackgroundUiTarget;
+    id: string;
+    revision: string;
+}
+
 /** Native next-turn reply; an acknowledgement means queued, not a stored transcript receipt. */
 interface ClaudeBackgroundReplyRequest {
     operation: 'reply';
@@ -2059,6 +2066,12 @@ type ClaudeNativeTerminalHandoffOptions = Pick<ClaudeNativeTerminalOptions, 'cli
     resume?: ClaudeNativeLaunch;
 };
 
+interface ClaudeNativeTerminalOpenTarget {
+    ownerId: string;
+    sessionId: string;
+    agent?: ClaudeNativeAgentViewSource;
+}
+
 interface ClaudeNativeTerminalOptions {
     sessionId: string;
     cwd: string;
@@ -2748,6 +2761,7 @@ type ClaudeQuestionPartialAnswer = {
 };
 
 type ClaudeQuestionPresentation = {
+    vimMode?: true;
     previewFormat: string | null;
     extendedQuestions: boolean;
     optionalDescriptions: boolean;
@@ -3247,6 +3261,7 @@ type ClaudeTerminalViewRequest = {
     type: 'CLAUDE_TERMINAL_UNMOUNT';
 } | {
     type: 'CLAUDE_TERMINAL_OPEN';
+    expectedOwner?: ClaudeNativeTerminalOpenTarget;
 } | {
     type: 'CLAUDE_TERMINAL_CANCEL_OPEN';
     openingId: string;
@@ -3344,6 +3359,7 @@ type ClaudeTerminalViewRequest = {
     jobId: string;
     revision: number;
     reopenRequestId?: string;
+    expectedQuestion?: ClaudeBackgroundQuestionTarget;
 } | {
     type: 'CLAUDE_BACKGROUND_INPUT';
     attachmentId: string;
