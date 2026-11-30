@@ -62,22 +62,26 @@ export async function action(
     if (prior?.pendingElicitation || (prior?.pendingControlRequest && !target.mcp)) {
       return { success: false, reason: 'native decision changed' };
     }
+    let interrupted = false;
     if (target.turnId) {
       const current = await native.uiTransport.request({ subtype: 'apack_turn_state', session_id: target.sessionId }) as { turn: { id: string; cancelled: boolean } | null };
       if (services.cli.claudeCode.getNativeTerminal(threadId) !== native || native.state.sessionId !== target.sessionId || current.turn?.id !== target.turnId) {
         return { success: false, reason: 'native turn changed' };
       }
-      if (current.turn.cancelled) return { success: true, noop: true };
-      const result = await native.uiTransport.request({ subtype: 'apack_abort_turn', session_id: target.sessionId, turn_id: target.turnId }) as { cancelled: boolean };
-      if (!result.cancelled) return { success: true, noop: true };
+      if (!current.turn.cancelled) {
+        const result = await native.uiTransport.request({ subtype: 'apack_abort_turn', session_id: target.sessionId, turn_id: target.turnId }) as { cancelled: boolean };
+        interrupted = result.cancelled;
+      }
     }
     if (target.mcp) {
       if (services.cli.claudeCode.getNativeTerminal(threadId) !== native || native.state.sessionId !== target.sessionId) {
         return { success: false, reason: 'native owner changed' };
       }
+      // The addressed input can remain open after its turn starts ending.
       await native.cancelMcpInput({ ...target.mcp, sessionId: target.sessionId });
+      interrupted = true;
     }
-    return { success: true, interrupted: true };
+    return interrupted ? { success: true, interrupted: true } : { success: true, noop: true };
   }
 
   if (params.nativeDecision !== undefined) {

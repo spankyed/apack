@@ -9,12 +9,12 @@ function setup(kind: 'native' | 'print' | 'idle', pending = false, busy = kind =
     ...(pending ? { pendingControlRequest: { requestId: 'permission', toolName: 'Write', approvalMessageId: 'approval' } } : {}),
   } } });
   const events: unknown[][] = [], requests: Record<string, unknown>[] = [];
-  const control = { turn: { id: 'original-turn', cancelled: false } as { id: string; cancelled: boolean } | null, replace: false, refuse: false, nativeForm: false, nativeUrl: false };
+  const control = { turn: { id: 'original-turn', cancelled: false } as { id: string; cancelled: boolean } | null, replace: false, refuse: false, endingOnAbort: false, nativeForm: false, nativeUrl: false };
   const native = { state: { ownerId: 'original-owner', sessionId: 'original-session', get mcpUrl() { return control.nativeUrl ? { id: 'url', revision: 'url-revision', sessionId: 'original-session' } : undefined }, get mcpForm() { return control.nativeForm ? { id: 'form', revision: 'original-revision', sessionId: 'original-session' } : undefined } }, kill: () => { events.push(['native.kill']); }, cancelMcpInput: async (form: unknown) => { events.push(['native.cancelMcpInput', form]); }, uiTransport: { request: async (request: Record<string, unknown>) => {
     requests.push(request);
     if (request.subtype === 'apack_turn_state') return { turn: control.turn };
     if (control.refuse) throw new Error('Native turn changed or ended');
-    return { cancelled: true };
+    return control.endingOnAbort ? { cancelled: false, ending: true } : { cancelled: true };
   } } };
   const print = { kill: () => { events.push(['print.kill']); } };
   let nativeReads = 0;
@@ -96,6 +96,21 @@ it.each(['url-revision', 'retired-revision'])('addresses an independent MCP inpu
   await expect(action({ threadId: f.id, nativePause }, services)).resolves.toMatchObject({ success: current })
   expect(f.requests).toEqual([])
   expect(f.events).toEqual(current ? [['native.cancelMcpInput', { id: 'url', revision, sessionId: 'original-session' }]] : [])
+})
+
+it.each(['already ending', 'ends during abort'])('cancels the addressed MCP form when the native turn %s', async timing => {
+  const f = setup('native')
+  const alreadyEnding = timing === 'already ending'
+  f.control.turn = { id: 'original-turn', cancelled: alreadyEnding }
+  f.control.endingOnAbort = !alreadyEnding
+  f.control.nativeForm = true
+  const form = { id: 'form', revision: 'original-revision' }
+  const nativePause = { ownerId: 'original-owner', sessionId: 'original-session', turnId: 'original-turn', mcp: form }
+
+  await expect(action({ threadId: f.id, nativePause }, services)).resolves.toEqual({ success: true, interrupted: true })
+
+  expect(f.requests.map(request => request.subtype)).toEqual(alreadyEnding ? ['apack_turn_state'] : ['apack_turn_state', 'apack_abort_turn'])
+  expect(f.events).toEqual([['native.cancelMcpInput', { ...form, sessionId: 'original-session' }]])
 })
 
 it('preserves the owner when native turn identity changes during cancellation', async () => {
