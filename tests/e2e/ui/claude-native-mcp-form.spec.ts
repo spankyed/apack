@@ -81,7 +81,14 @@ test('uses original terminal MCP fields, validation and decisions with cancellat
     const captured = await nativeWindow.evaluate(async (window, size) => { const image = await window.webContents.capturePage({ x: 0, y: 0, ...size }); return { size: image.getSize(), png: image.toPNG().toString('base64') } }, { width, height })
     expect(captured.size).toEqual({ width, height }); await writeFile(testInfo.outputPath(name), Buffer.from(captured.png, 'base64')); (cursor ? cursorCaptures : captures).push(name)
   }
-  const cases = [{ phase: 1, scenario: 'form-accept' }, { phase: 2, scenario: 'form-decline' }, { phase: 3, scenario: 'form-cancel' }, { phase: 7, scenario: 'form-interrupt' }]
+  const endingPauseReplay = process.env.CLAUDE_RESEARCH_MCP_PAUSE_ENDING === '1'
+  const interrupt = { phase: 7, scenario: 'form-interrupt' }
+  const cases = endingPauseReplay ? [interrupt] : [
+    { phase: 1, scenario: 'form-accept' },
+    { phase: 2, scenario: 'form-decline' },
+    { phase: 3, scenario: 'form-cancel' },
+    interrupt,
+  ]
   for (const step of cases) {
     await appPage.setViewportSize({ width: 1100, height: 900 })
     await writeFile(join(workspace!, 'mcp-elicitation-phase.txt'), String(step.phase))
@@ -195,12 +202,32 @@ test('uses original terminal MCP fields, validation and decisions with cancellat
         await expect(composer).toHaveText(draft); expect(await composer.evaluate(element => (element as any).editor.state.doc.toJSON())).toEqual(savedDocument)
       }
     }
-    if (step.scenario === 'form-interrupt') await card.getByTitle('Pause agent work', { exact: true }).click()
+    if (step.scenario === 'form-interrupt') {
+      const pause = card.getByTitle('Pause agent work', { exact: true })
+      if (endingPauseReplay) {
+        for (const [width, height] of [[1100, 900], [680, 600]]) {
+          await appPage.setViewportSize({ width, height })
+          await expect(pause).toBeInViewport({ ratio: 1 })
+          const bounds = await panel.boundingBox()
+          expect(bounds).toBeTruthy()
+          geometry.push({ width, height, bounds })
+          await capture('native-mcp-ending-' + width + '-before.png', width, height)
+        }
+      }
+      await pause.click()
+    }
     else await panel.getByRole('button', { name: step.scenario === 'form-accept' ? 'Submit' : step.scenario === 'form-decline' ? 'Decline' : 'Cancel', exact: true }).click()
     await expect(panel).toBeHidden({ timeout: 15000 })
     await expect.poll(async () => (await context()).native.state.busy, { timeout: 15000 }).toBe(false)
     expect((await context()).native.state.nativePid).toBe(boundNativePid); expect((await context()).native.state.status).toBe('live')
     await expect(composer).toHaveText(draft); expect(await composer.evaluate(element => (element as any).editor.state.doc.toJSON())).toEqual(savedDocument); expect(await composer.evaluate(element => (element as any).editor.state.selection.toJSON())).toEqual(savedSelection)
+    if (endingPauseReplay) {
+      for (const [width, height] of [[1100, 900], [680, 600]]) {
+        await appPage.setViewportSize({ width, height })
+        await expect(composer).toHaveText(draft)
+        await capture('native-mcp-ending-' + width + '-after.png', width, height)
+      }
+    }
     steps.push({ ...step, id: original.id, revision: original.revision, retainedDraft: true, nativePid: boundNativePid })
   }
   await writeFile(join(workspace!, 'mcp-elicitation-phase.txt'), '0')
