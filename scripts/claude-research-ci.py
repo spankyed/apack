@@ -96,6 +96,7 @@ CASES = {
     'darwin-sandbox-app': {},
     'darwin-sandbox-forwarded-app': {},
     'darwin-sandbox-forwarded-denials-app': {},
+    'darwin-sandbox-forwarded-remember-app': {},
     'action-keys-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1'},
     'action-contexts-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_CONTEXTS': '1'},
     'action-dialog-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_DIALOG': '1'},
@@ -432,7 +433,8 @@ def run(case, linux_container=False):
             )
             return
         sandbox_modes = {'darwin-sandbox-app': [], 'darwin-sandbox-forwarded-app': ['forwarded'],
-                         'darwin-sandbox-forwarded-denials-app': ['forwarded-denials']}
+                         'darwin-sandbox-forwarded-denials-app': ['forwarded-denials'],
+                         'darwin-sandbox-forwarded-remember-app': ['forwarded-remember']}
         if case in sandbox_modes:
             mode = sandbox_modes[case]
             subprocess.run(

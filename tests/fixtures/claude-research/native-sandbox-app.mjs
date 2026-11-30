@@ -5,11 +5,12 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parentPrompt, startForwardedSandboxModel } from './forwarded-sandbox-model.mjs'
+import { parentPrompt, reuseParentPrompt, startForwardedSandboxModel } from './forwarded-sandbox-model.mjs'
 
 const [checkout, research, executable, root, mode] = process.argv.slice(2)
-assert(mode === undefined || mode === 'forwarded' || mode === 'forwarded-denials')
+assert(mode === undefined || mode === 'forwarded' || mode === 'forwarded-denials' || mode === 'forwarded-remember')
 const forwarded = mode !== undefined
+const rememberReuse = mode === 'forwarded-remember'
 assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted')
 assert(process.platform === 'darwin' && process.arch === 'arm64')
 if (forwarded) execFileSync('tmux', ['-V'], { timeout: 5000 })
@@ -24,7 +25,7 @@ const packHashes = async () => Object.fromEntries(await Promise.all(fixturePaths
 ])))
 const compiledPackHashes = await packHashes()
 
-const decisions = mode === 'forwarded-denials' ? ['deny', 'escape'] : [forwarded ? 'allow' : undefined]
+const decisions = mode === 'forwarded-denials' ? ['deny', 'escape'] : [rememberReuse ? 'remember' : forwarded ? 'allow' : undefined]
 const viewports = decisions.flatMap(decision => [1100, 680].map(width => ({ decision, width })))
 for (const { decision, width } of viewports) {
   const workspace = join(root, 'workspaces', ...(mode === 'forwarded-denials' ? [decision] : []), String(width))
@@ -34,6 +35,7 @@ for (const { decision, width } of viewports) {
   const tmuxRoot = forwarded ? await mkdtemp('/tmp/apack-claude-tmux-') : undefined
   await mkdir(config, { recursive: true })
   await mkdir(temp)
+  if (rememberReuse) await mkdir(join(workspace, 'reuse'))
   await writeFile(join(config, '.claude.json'), JSON.stringify({
     hasCompletedOnboarding: true,
     projects: { [workspace]: { hasTrustDialogAccepted: true } },
@@ -69,7 +71,7 @@ for (const { decision, width } of viewports) {
   let seed, native
   try {
     seed = await startSyntheticModel(workspace, 'TextOnly', { captureMessages: true, maxRequests: 8 })
-    native = forwarded ? await startForwardedSandboxModel(port) : await startSyntheticModel(workspace, 'Bash', {
+    native = forwarded ? await startForwardedSandboxModel(port, { rememberReuse }) : await startSyntheticModel(workspace, 'Bash', {
       captureMessages: true,
       forceBash: true,
       bashPerInput: true,
@@ -81,7 +83,7 @@ for (const { decision, width } of viewports) {
     const exits = join(workspace, 'native-exits.jsonl')
     const nativeDebug = join(workspace, 'native-debug.log')
     await writeFile(launcher, `#!${process.execPath}
-const { appendFileSync } = require('node:fs')
+const { appendFileSync, existsSync } = require('node:fs')
 const { spawn } = require('node:child_process')
 const args = process.argv.slice(2)
 const env = {
@@ -99,7 +101,10 @@ if (${forwarded}) {
   env.TMUX_TMPDIR = ${JSON.stringify(tmuxRoot)}
   env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1'
   env.ENABLE_TOOL_SEARCH = 'false'
-  if (!args.includes('--print')) args.push('--debug-file', ${JSON.stringify(nativeDebug)})
+  if (!args.includes('--print')) {
+    const fresh = ${rememberReuse} && existsSync(${JSON.stringify(join(workspace, 'reuse', 'start'))})
+    args.push('--debug-file', fresh ? ${JSON.stringify(join(workspace, 'reuse', 'native-debug.log'))} : ${JSON.stringify(nativeDebug)})
+  }
 }
 const child = spawn(${JSON.stringify(executable)}, args, { env, stdio: 'inherit' })
 child.on('spawn', () => appendFileSync(${JSON.stringify(journal)}, JSON.stringify({ pid: child.pid, args }) + '\\n'))
@@ -125,6 +130,7 @@ child.on('close', (code, signal) => {
         ...(forwarded ? {
           CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT: parentPrompt,
           CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION: decision,
+          ...(rememberReuse ? { CLAUDE_RESEARCH_FORWARDED_REUSE_PROMPT: reuseParentPrompt } : {}),
         } : {}),
       },
     })
@@ -143,9 +149,9 @@ child.on('close', (code, signal) => {
     assert.equal(proof.width, width)
     if (forwarded) {
       assert.equal(proof.forwardedAgent, 'release-reviewer')
-      const allowed = decision === 'allow'
+      const allowed = decision === 'allow' || decision === 'remember'
       assert.equal(proof.decisions[0].decision, decision)
-      assert.equal(requests.length, allowed ? 1 : 0)
+      assert.equal(requests.length, rememberReuse ? 2 : allowed ? 1 : 0)
       assert.deepEqual(native.errors, [])
       const debug = await readFile(nativeDebug, 'utf8')
       const delivered = Array.from(debug.matchAll(
@@ -155,8 +161,8 @@ child.on('close', (code, signal) => {
       assert.equal(delivered[0][2], String(allowed))
       proof.mailboxRequestId = delivered[0][1]
       await writeFile(join(workspace, 'native-sandbox-app-proof.json'), JSON.stringify(proof, null, 2))
-      assert.equal(native.calls.filter(call => call.actor === 'leader' && call.response === 'Agent').length, 1)
-      assert.equal(native.calls.filter(call => call.actor === 'worker' && call.response === 'Bash').length, 1)
+      assert.equal(native.calls.filter(call => call.actor === 'leader' && call.response === 'Agent').length, rememberReuse ? 2 : 1)
+      assert.equal(native.calls.filter(call => call.actor === 'worker' && call.response === 'Bash').length, rememberReuse ? 2 : 1)
       const results = native.calls.filter(call => call.result).map(call => call.result)
       assert(results.length > 0 && results.every(result => result.denied === !allowed && result.peerReceipt === allowed))
     } else {

@@ -10,6 +10,7 @@ const width = Number(process.env.CLAUDE_RESEARCH_SANDBOX_WIDTH)
 const port = Number(process.env.CLAUDE_RESEARCH_SANDBOX_PORT)
 const forwardedPrompt = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT
 const forwardedDecision = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION
+const forwardedReuse = process.env.CLAUDE_RESEARCH_FORWARDED_REUSE_PROMPT
 test.skip(!workspace || !launcher || !onboarding || ![1100, 680].includes(width) || !port,
   'Explicit disposable macOS sandbox fixture required')
 
@@ -192,31 +193,87 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     await expect(composer).toHaveText(draft)
   }
 
+  const startSandboxNoticeWatch = () => appPage.evaluate(() => {
+      const selector = '[data-native-notice="sandbox_network_access"]'
+      let seen = !!document.querySelector(selector)
+      const observer = new MutationObserver(records => {
+        seen ||= records.some(record => [...record.addedNodes].some(node =>
+          node instanceof Element && (node.matches(selector) || !!node.querySelector(selector))))
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      ;(window as any).finishSandboxNoticeWatch = () => { observer.disconnect(); return seen }
+    })
+
   await attach()
   if (forwardedPrompt) {
     const decision = forwardedDecision ?? 'allow'
-    if (decision !== 'allow' && decision !== 'deny' && decision !== 'escape') {
+    if (decision !== 'allow' && decision !== 'deny' && decision !== 'escape' && decision !== 'remember') {
       throw new Error('Unknown forwarded sandbox decision')
     }
     await choose(decision, 0)
     // Keep the native owner alive until the worker records the decision's original tool result.
-    const workerMarker = decision === 'allow' ? 'APACK_NATIVE_SANDBOX_PEER_RECEIPT' : '(user denied)'
+    const workerMarker = decision === 'allow' || decision === 'remember' ? 'APACK_NATIVE_SANDBOX_PEER_RECEIPT' : '(user denied)'
     const nativeJournals = join(workspace!, '.claude/projects')
-    const workerJournal = async () => {
+    const workerJournal = async (toolId: string, parent: string) => {
       const paths = await readdir(nativeJournals, { recursive: true })
-      for (const path of paths.filter(path => path.endsWith('.jsonl') && !path.endsWith('/' + sessionId + '.jsonl'))) {
+      for (const path of paths.filter(path => path.endsWith('.jsonl') && !path.endsWith('/' + parent + '.jsonl'))) {
         const contents = await readFile(join(nativeJournals, path), 'utf8')
-        if (contents.includes('toolu_fixture_forwarded_sandbox') && contents.includes(workerMarker))
+        if (contents.includes('"tool_use_id":"' + toolId + '"') && contents.includes(workerMarker))
           return path
       }
       return null
     }
-    await expect.poll(workerJournal, { timeout: 15000 }).not.toBeNull()
-    const worker = await workerJournal()
+    const firstJournal = () => workerJournal('toolu_fixture_forwarded_sandbox', sessionId)
+    await expect.poll(firstJournal, { timeout: 15000 }).not.toBeNull()
+    const worker = await firstJournal()
+    const firstSent = [...sent]
+    const firstPid = (await context()).native.state.nativePid
     await retire()
+    let ruleReuse
+    if (decision === 'remember') {
+      expect(forwardedReuse).toBeTruthy()
+      const config = join(workspace!, '.claude')
+      await expect.poll(async () => {
+        const settings = await Promise.all(['settings.local.json', 'settings.json'].map(name =>
+          readFile(join(config, name), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })))
+        return settings.some(value => value.includes('(domain:127.0.0.1)'))
+      }).toBe(true)
+
+      const previousThread = (await context()).threadId
+      await newConversation()
+      await expect.poll(async () => (await context()).threadId).not.toBe(previousThread)
+      sent.length = 0
+      await sendPrompt('Start a fresh release review in the same project.')
+      await waitForTurn()
+      const freshSession = (await context()).sessionId
+      expect(freshSession).toBeTruthy()
+      expect(freshSession).not.toBe(sessionId)
+      await writeFile(join(workspace!, 'reuse', 'start'), '')
+      await attach()
+      const freshPid = (await context()).native.state.nativePid
+      expect(freshPid).toBeTruthy()
+      expect(freshPid).not.toBe(firstPid)
+      await startSandboxNoticeWatch()
+      await sendPrompt(forwardedReuse!)
+      const freshJournal = () => workerJournal('toolu_fixture_forwarded_sandbox_reuse', freshSession)
+      await expect.poll(freshJournal, { timeout: 15000 }).not.toBeNull()
+      await expect(panel).toBeHidden()
+      const noticeSeen = await appPage.evaluate(() => (window as any).finishSandboxNoticeWatch())
+      expect(noticeSeen).toBe(false)
+      await expect.poll(peerCount).toBe(2)
+      const capture = 'native-sandbox-forwarded-reuse-' + width + '.png'
+      const screenshot = await nativeWindow.evaluate(async (window, rect) =>
+        (await window.webContents.capturePage(rect)).toPNG().toString('base64'), { x: 0, y: 0, width, height })
+      await writeFile(testInfo.outputPath(capture), Buffer.from(screenshot, 'base64'))
+      ruleReuse = { sessionId: freshSession, nativePid: freshPid, workerJournal: await freshJournal(),
+        noticeSeen, sent: [...sent], peerRequests: 2, capture }
+      await composer.fill(draft)
+      await retire()
+    }
     expect(browserErrors).toEqual([])
     await writeFile(join(workspace!, 'native-sandbox-app-proof.json'), JSON.stringify({
-      actualApp: true, forwardedAgent: 'release-reviewer', sessionId, workerJournal: worker, sent, decisions, width, height, browserErrors,
+      actualApp: true, forwardedAgent: 'release-reviewer', sessionId, nativePid: firstPid, workerJournal: worker,
+      sent: firstSent, decisions, width, height, browserErrors, ruleReuse,
     }, null, 2))
     return
   }
@@ -283,16 +340,7 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     const freshNativePid = (await context()).native.state.nativePid
     expect(freshNativePid).toBeTruthy()
     expect(freshNativePid).not.toBe(previousPid)
-    await appPage.evaluate(() => {
-      const selector = '[data-native-notice="sandbox_network_access"]'
-      let seen = !!document.querySelector(selector)
-      const observer = new MutationObserver(records => {
-        seen ||= records.some(record => [...record.addedNodes].some(node =>
-          node instanceof Element && (node.matches(selector) || !!node.querySelector(selector))))
-      })
-      observer.observe(document.body, { childList: true, subtree: true })
-      ;(window as any).finishSandboxNoticeWatch = () => { observer.disconnect(); return seen }
-    })
+    await startSandboxNoticeWatch()
     await sendPrompt(prompt)
     await waitForTurn()
     await expect.poll(async () => (await context()).native?.state.busy).toBe(false)

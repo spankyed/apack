@@ -5,12 +5,17 @@ export const parentPrompt = 'Ask the release reviewer to check our local preview
 export const workerPrompt = 'Check the local preview once and report whether it is reachable.'
 export const workerName = 'release-reviewer'
 export const workerToolId = 'toolu_fixture_forwarded_sandbox'
+export const reuseParentPrompt = 'Ask a fresh release reviewer to check the same local preview.'
+const reuseWorkerPrompt = 'Recheck the same local preview once using the saved project permissions.'
+const reuseWorkerToolId = 'toolu_fixture_forwarded_sandbox_reuse'
 
-export async function startForwardedSandboxModel(peerPort) {
+export async function startForwardedSandboxModel(peerPort, { rememberReuse = false } = {}) {
   assert(Number.isInteger(peerPort) && peerPort > 0 && peerPort < 65536)
   const calls = []
-  let launched = false
-  let asked = false
+  const requests = [{ prompt: parentPrompt, assignment: workerPrompt, toolId: workerToolId, agentId: 'toolu_fixture_forwarded_agent' }]
+  if (rememberReuse) {
+    requests.push({ prompt: reuseParentPrompt, assignment: reuseWorkerPrompt, toolId: reuseWorkerToolId, agentId: 'toolu_fixture_forwarded_agent_reuse' })
+  }
   const respond = async (req, res) => {
     if (req.method !== 'POST' || req.url?.split('?')[0] !== '/v1/messages') {
       res.writeHead(404).end()
@@ -26,7 +31,7 @@ export async function startForwardedSandboxModel(peerPort) {
       }
       chunks.push(chunk)
     }
-    if (calls.length >= 12) {
+    if (calls.length >= (rememberReuse ? 24 : 12)) {
       res.writeHead(429).end()
       return
     }
@@ -34,32 +39,33 @@ export async function startForwardedSandboxModel(peerPort) {
     const userBlocks = (messages ?? []).filter(message => message.role === 'user').flatMap(message =>
       typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? [])
     const userTexts = userBlocks.filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text)
-    const workerResult = userBlocks.find(block => block.type === 'tool_result' && block.tool_use_id === workerToolId)
-    const worker = userTexts.some(text => text.includes('<teammate-message') && text.includes(workerPrompt))
-    const leader = userTexts.some(text => text.includes(parentPrompt)) && !worker
+    const workerResult = userBlocks.find(block => block.type === 'tool_result'
+      && requests.some(request => request.asked && request.toolId === block.tool_use_id))
+    const worker = requests.find(request => userTexts.some(text =>
+      text.includes('<teammate-message') && text.includes(request.assignment)))
+    const leader = worker ? undefined : requests.find(request => userTexts.some(text => text.includes(request.prompt)))
     const input = tools?.find(tool => tool.name === 'Agent')?.input_schema?.properties
     const bash = tools?.find(tool => tool.name === 'Bash' && tool.input_schema?.properties?.command)
     const call = { actor: 'other', response: 'text' }
     let block = { type: 'text', text: 'The release review is ready.' }
-    if (leader && input && !launched) {
+    if (leader && input && !leader.launched) {
       assert(input?.name && input.prompt && input.description, 'Native teammate launch tool unavailable')
       call.actor = 'leader'
       call.response = 'Agent'
-      launched = true
-      block = { type: 'tool_use', id: 'toolu_fixture_forwarded_agent', name: 'Agent', input: {
-        name: workerName, description: 'Review the local preview', prompt: workerPrompt,
+      leader.launched = true
+      block = { type: 'tool_use', id: leader.agentId, name: 'Agent', input: {
+        name: workerName, description: 'Review the local preview', prompt: leader.assignment,
         ...(input.run_in_background ? { run_in_background: true } : {}),
       } }
-    } else if (launched && worker && bash && !asked) {
+    } else if (worker?.launched && bash && !worker.asked) {
       call.actor = 'worker'
       call.response = 'Bash'
-      asked = true
-      block = { type: 'tool_use', id: workerToolId, name: 'Bash', input: {
+      worker.asked = true
+      block = { type: 'tool_use', id: worker.toolId, name: 'Bash', input: {
         description: 'Check the owned loopback preview',
         command: '/usr/bin/curl --silent --show-error --fail --max-time 25 --noproxy "" http://127.0.0.1:' + peerPort + '/apack-native-sandbox-peer',
       } }
     } else if (workerResult) {
-      assert(asked, 'Worker result arrived before its tool was requested')
       call.actor = 'worker'
       call.result = { denied: workerResult.is_error === true, peerReceipt: JSON.stringify(workerResult.content ?? '').includes('APACK_NATIVE_SANDBOX_PEER_RECEIPT') }
       block = { type: 'text', text: 'The preview check finished.' }
