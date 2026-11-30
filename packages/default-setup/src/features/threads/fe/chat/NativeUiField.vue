@@ -20,7 +20,7 @@
         </SelectContent>
       </SelectPortal>
     </SelectRoot>
-    <textarea v-else ref="textarea" :data-native-focus-id="node.focusId" :data-native-autofocus="node.autoFocus" :value="draft" :rows="visibleRows" :style="{ maxHeight: maximumHeight + 'px' }" :placeholder="node.placeholder"
+    <textarea v-else :key="textareaEpoch" ref="textarea" :data-native-focus-id="node.focusId" :data-native-autofocus="node.autoFocus" :value="draft" :rows="visibleRows" :style="{ maxHeight: maximumHeight + 'px' }" :placeholder="node.placeholder"
       :aria-label="node.label || 'Claude input'" :maxlength="nativeInputLimit" :aria-invalid="problem ? 'true' : undefined" :aria-describedby="problem ? 'native-field-problem-' + node.actionId : undefined"
       class="min-w-0 max-w-full resize-y rounded-lg border border-current bg-transparent px-3 py-2 text-[13px] leading-5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
       @input="change" @compositionstart="compositionStart" @compositionend="compositionEnd" @keydown="keydown" @focus="focused = true" @blur="focused = false" />
@@ -94,7 +94,8 @@ const problem = ref<string>()
 const draft = ref(props.node.value)
 const visible = inject(claudeNativeSiteVisible, computed(() => true))
 const selectOpen = ref(false)
-watch(visible, value => { if (!value) selectOpen.value = false })
+const textareaEpoch = ref(0)
+let retiredTextarea: HTMLTextAreaElement | undefined
 function selectKeydown(event: KeyboardEvent) {
   // An open picker handles Escape itself. When closed, only a Pane claims that key.
   if (event.key === 'Escape' && !event.isComposing && !selectOpen.value && field.value?.closest('[data-native-pane-panel]')) return
@@ -118,15 +119,34 @@ const focused = ref(false)
 watch(() => [props.node.value, props.node.revision, props.node.kind === 'select' ? props.node.options.map(option => option.value).join('\u0000') : ''] as const, ([value, completed]) => {
   if (value !== nativeValue || (props.node.kind === 'select' && !props.node.options.some(option => option.value === draft.value))) replacement = { value }
   nativeValue = value
-  if (!composing && completed >= revision && replacement !== undefined) {
-    draft.value = replacement.value
-    lastChangeValue = replacement.value
-    replacement = undefined
-    problem.value = undefined
-  }
+  if (!composing) applyReplacement(completed)
 })
+function applyReplacement(completed: number) {
+  if (completed < revision || replacement === undefined) return
+  draft.value = replacement.value
+  lastChangeValue = replacement.value
+  replacement = undefined
+  problem.value = undefined
+}
+function restoreTextarea() {
+  if (textarea.value) textarea.value.value = draft.value ?? ''
+}
+watch(visible, shown => {
+  if (shown) return
+  selectOpen.value = false
+  if (!composing) return
+  composing = false
+  draft.value = lastChangeValue
+  applyReplacement(props.node.revision)
+  restoreTextarea()
+  // A browser can send both compositionend and input after collapse, even after reopening.
+  // Retire that DOM target so neither event can act on the next visible field.
+  retiredTextarea = textarea.value
+  focused.value = false
+  ++textareaEpoch.value
+}, { flush: 'sync' })
 function send(kind: ClaudeUiFieldEvent['kind']) {
-  if (typeof draft.value !== 'string') return
+  if (!visible.value || typeof draft.value !== 'string') return
   ++revision
   if (draft.value.length > nativeInputLimit) { problem.value = 'Shorten this field to 16,384 characters before sending it to Claude.'; return }
   problem.value = undefined
@@ -137,13 +157,19 @@ function updateDraft(value: string, isComposing = false) {
   if (!composing && !isComposing && value !== lastChangeValue) { lastChangeValue = value; send('change') }
 }
 function change(event: Event) {
+  if (event.target === retiredTextarea) return
+  if (!visible.value) { restoreTextarea(); return }
   updateDraft((event.target as HTMLTextAreaElement).value, 'isComposing' in event && event.isComposing === true)
 }
-function compositionStart() { composing = true }
+function compositionStart(event: CompositionEvent) {
+  if (visible.value && event.target !== retiredTextarea) composing = true
+}
 function compositionEnd(event: CompositionEvent) {
+  if (event.target === retiredTextarea) return
+  if (!visible.value || !composing) { restoreTextarea(); return }
   composing = false
   change(event)
-  if (props.node.revision >= revision && replacement !== undefined) { draft.value = replacement.value; lastChangeValue = replacement.value; replacement = undefined; problem.value = undefined }
+  applyReplacement(props.node.revision)
 }
 function pickToken(token: unknown) {
   if (!visible.value || !selectOpen.value || props.node.kind !== 'select' || typeof token !== 'string') return
@@ -153,7 +179,7 @@ function pickToken(token: unknown) {
   send('select')
 }
 function keydown(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.isComposing || composing) return
+  if (event.target === retiredTextarea || event.key !== 'Enter' || event.isComposing || composing) return
   // The outer message composer must never treat field Enter as message submission.
   event.stopPropagation()
   const multiline = props.node.kind === 'input' && props.node.rows > 1
