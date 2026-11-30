@@ -2,7 +2,7 @@ import {createApp,h,reactive,ref,nextTick} from 'vue'
 import NativeQuestionDrawing from '#features/threads/fe/chat/NativeQuestionDrawing.vue'
 import type {ClaudeUiQuestionFrame} from '#features/code/be/services/claude-code/ui-presentation.ts'
 
-it('reveals the focused answer label between the sticky heading and actions', () => {
+it('keeps the focused choice between sticky edges on focus and resize', async () => {
   const frame: ClaudeUiQuestionFrame = {
     messageId: 'question', id: 'dialog', revision: 'revision', draftActionId: 'draft', token: 'drawing',
     shownInput: { questions: [{
@@ -14,6 +14,13 @@ it('reveals the focused answer label between the sticky heading and actions', ()
       { kind: 'unsupported', component: 'engine' },
     ] } },
   }
+  let resize: (() => void) | undefined
+  const disconnect = vi.fn()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify: () => void) { resize = notify }
+    observe() {}
+    disconnect = disconnect
+  })
   const root = document.body.appendChild(document.createElement('div'))
   const app = createApp({ render: () => h(NativeQuestionDrawing, { frame }) })
   app.mount(root)
@@ -25,7 +32,7 @@ it('reveals the focused answer label between the sticky heading and actions', ()
     rect(drawing, 250, 300)
     rect(drawing.querySelector('header')!, 250, 90)
     rect(drawing.querySelector('footer')!, 500, 50)
-    rect(rows[0]!, 325, 70)
+    const first = rect(rows[0]!, 325, 70)
     const second = rect(rows[1]!, 455, 70)
     drawing.scrollTop = 100
     rows[0]!.querySelector('input')!.focus()
@@ -36,10 +43,25 @@ it('reveals the focused answer label between the sticky heading and actions', ()
     drawing.querySelector('footer button')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     rows[1]!.querySelector('input')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(drawing.scrollTop).toBe(110)
+
+    await nextTick()
+    const radio = rows[0]!.querySelector('input')!
+    first.mockReturnValue(new DOMRect(0, 350, 400, 70))
+    radio.focus()
+    expect(drawing.scrollTop).toBe(110)
+    first.mockReturnValue(new DOMRect(0, 333, 400, 70))
+    resize!()
+    expect(document.activeElement).toBe(radio)
+    expect(drawing.scrollTop).toBe(103)
+    drawing.querySelector<HTMLButtonElement>('footer button')!.focus()
+    resize!()
+    expect(drawing.scrollTop).toBe(103)
   } finally {
     app.unmount()
     root.remove()
+    vi.unstubAllGlobals()
   }
+  expect(disconnect).toHaveBeenCalledOnce()
 })
 
 it('blocks decisions while its native frame is pending and exposes retry errors without caller duplication',async()=>{
