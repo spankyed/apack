@@ -33,7 +33,7 @@ const { floatingStyles } = useFloating(anchor, root, {
 })
 function navigate(event: KeyboardEvent) {
   const editor = props.editor
-  if (!visible.value || !editor || editor.isDestroyed || event.defaultPrevented || event.isComposing || editor.view.composing) return
+  if (!visible.value || !editor || editor.isDestroyed || event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor.view.composing) return
   const fromEditor = editor.view.dom.contains(event.target as Node)
   // A portalled row returns Tab to the editor's normal document order.
   if (!fromEditor && event.key === 'Tab') { event.stopPropagation(); emit('dismiss'); editor.view.focus(); return }

@@ -47,7 +47,7 @@ it('leaves arrow navigation in the editor when its visible caret retires the off
   expect(document.activeElement).toBe(f.editor.view.dom)
   expect(f.select).not.toHaveBeenCalled()
 })
-it.each([{ isComposing: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }])('preserves composition and modified editor keys %j', async options => {
+it.each([{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }])('preserves composition and modified editor keys %j', async options => {
   const f = await mount(); key(f.editor.view.dom, 'ArrowDown', options)
   expect(document.activeElement).toBe(f.editor.view.dom); expect(f.select).not.toHaveBeenCalled(); expect(f.dismiss).not.toHaveBeenCalled()
 })

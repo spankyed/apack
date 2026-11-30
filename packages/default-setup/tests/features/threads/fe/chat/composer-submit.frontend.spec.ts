@@ -503,7 +503,7 @@ it('uses a bare digit for a native survey only when the actual composer draft an
   editor.commands.setContent('Draft'); await nextTick()
   expect(key().defaultPrevented).toBe(false)
   editor.commands.clearContent(); await nextTick()
-  for (const init of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { key: 'w' }]) expect(key(init).defaultPrevented).toBe(false)
+  for (const init of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { keyCode: 229 }, { key: 'w' }]) expect(key(init).defaultPrevented).toBe(false)
   attachments.pendingFiles.value = [file('context.txt')]; await nextTick(); expect(key().defaultPrevented).toBe(false)
   attachments.pendingFiles.value = []; attachments.pendingImages.value = [image('context.png')]; await nextTick(); expect(key().defaultPrevented).toBe(false)
   attachments.pendingImages.value = []; f.state.nativeUi = { status: 'disconnected' }; await nextTick(); expect(key().defaultPrevented).toBe(false)

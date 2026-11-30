@@ -465,8 +465,10 @@ const nativeHistoryReserve = computed(() => {
 const statusLineRef = ref<InstanceType<typeof StatusLine> | null>(null)
 function handleComposerNativeHotkey(event: KeyboardEvent) {
   const editor = tiptapRef.value?.editor
+  // An IME key can reach the capture listener before the editor updates its composition state.
+  if (event.isComposing || event.keyCode === 229 || editor?.view.composing) return
   if (props.disabled || !editor?.isEmpty || hasAttachments.value || !(event.target instanceof Node) || !editor.view.dom.contains(event.target)) return
-  if (props.nativeBackground && props.nativePrompt && event.key === 'ArrowLeft' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !editor.view.composing && !submitting.value) {
+  if (props.nativeBackground && props.nativePrompt && event.key === 'ArrowLeft' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !submitting.value) {
     event.preventDefault(); event.stopPropagation(); void pressNativeAgentsGesture(); return
   }
   statusLineRef.value?.pressComposerHotkey(event)

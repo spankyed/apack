@@ -214,7 +214,7 @@ function updateDraft(text: string) {
 }
 function leaveEditor(event: KeyboardEvent) {
   const editor = editorRef.value?.editor
-  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || editor?.view.composing || !editor?.view.dom.contains(event.target as Node)) return
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor?.view.composing || !editor?.view.dom.contains(event.target as Node)) return
   event.preventDefault(); event.stopPropagation()
   if (offers.value.length) bridge?.dismissCompletions()
   else if (!submitting.value) emit('leave')
