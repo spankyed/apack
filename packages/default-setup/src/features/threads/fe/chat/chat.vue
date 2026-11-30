@@ -43,7 +43,7 @@
               aria-label="Scroll to latest message" @click="scrollToBottom('smooth')">Latest message <span aria-hidden="true">↓</span></button>
           </template>
         </ClaudeNativeSession>
-        <ClaudePrintMcp v-if="transcriptMcpApp && currentThread?.id" :thread-id="currentThread.id" terminal :source="transcriptMcpApp"
+        <ClaudePrintMcp v-if="transcriptMcpApp && currentThread?.id" :thread-id="currentThread.id" :terminal="transcriptMcpApp.terminal" :source="transcriptMcpApp.source"
           @close="transcriptMcpApp = undefined" />
         <NativeMemoryPanel v-if="showMemory && memoryTarget" :key="memoryTarget.attachmentId" :target="memoryTarget" :busy="nativeComposerOwner?.busy" :managed-settings-revision="nativeUiDrawing?.managedSettingsRevision" @close="closeMemory" />
         <NativeManagedSettingsNotice v-if="!nativeTerminalActive && !focusedAgent && !agentSelection && nativeUiDrawing?.managedSettingsDiagnostics?.length" :diagnostics="nativeUiDrawing.managedSettingsDiagnostics" :can-recheck="canRecheckManagedSettings" :recheck="managedSettingsRecheck" @recheck="recheckManagedSettings" @return-focus="restoreNativeComposerFocus" />
@@ -676,13 +676,18 @@ function detachNativeUi(nextThreadId = currentThread.value?.id, retiredOwnerId?:
     }
   }
 }
-const transcriptMcpApp = ref<ClaudeTranscriptMcpApp>()
-watch([() => currentThread.value?.id, () => nativeComposerOwner.value?.ownerId,
+const transcriptMcpApp = ref<{ source: ClaudeTranscriptMcpApp; terminal: boolean }>()
+watch([() => currentThread.value?.id, () => currentThread.value?.context?.claudeCode?.sessionId,
+  () => nativeComposerOwner.value?.ownerId,
   () => nativeComposerOwner.value?.sessionId, () => nativeComposerOwner.value?.view?.kind],
   () => { transcriptMcpApp.value = undefined })
 provide(openClaudeTranscriptMcpApp, ({ sessionId, ...source }) => {
   const owner = nativeComposerOwner.value
-  if (owner?.sessionId === sessionId && owner.view?.kind === 'main') transcriptMcpApp.value = source
+  if (owner?.sessionId === sessionId && owner.view?.kind === 'main') {
+    transcriptMcpApp.value = { source, terminal: true }
+  } else if (!owner && currentThread.value?.context?.claudeCode?.sessionId === sessionId) {
+    transcriptMcpApp.value = { source, terminal: false }
+  }
 })
 provide(claudeTranscriptLayout, event => { const mount = nativeUiMount.value; if (mount) send({ type: 'CLAUDE_UI_TRANSCRIPT_LAYOUT', ...mount, ...event }) })
 provide(claudeClientReturnFocus,()=>mainComposer.value?.focus())

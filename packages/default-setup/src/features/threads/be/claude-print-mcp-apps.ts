@@ -110,8 +110,11 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeMcpA
     identity: owner,
     sessionId: owner.sessionId!,
     getStatus: () => owner.handle.getMcpStatus(),
-    async connect(serverName, _signal, source) {
-      if (source) throw new Error('This transcript result belongs to the native terminal')
+    async connect(serverName, signal, source) {
+      if (source) {
+        if (source.serverName !== serverName) throw new Error('The MCP App server changed')
+        return owner.handle.openTranscriptMcpAppConnection(source, owner.sessionId!, signal)
+      }
       return {
         signal: owner.handle.mcpAppConnectionSignal(serverName),
         read: (uri, signal) => owner.handle.readMcpAppResource(serverName, uri, signal),
@@ -126,6 +129,7 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeMcpA
     const appSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
     // Claim first so discovery can only admit the same connection it describes.
     try {
+      if (request.source && request.source.toolName !== request.toolName) throw new Error('The MCP App tool changed')
       const connection = await access.connect(request.serverName, appSignal, request.source)
       const status = await access.getStatus()
       ensureOwner()

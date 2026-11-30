@@ -3,6 +3,8 @@ import { selectClaudeToolGroupRows, type ClaudeUiToolCandidate } from './ui-tool
 import type { ClaudeUiGroupedTool } from './ui-presentation.ts'
 import type { ClaudeUiTranscriptRow } from './ui-presentation.ts'
 
+const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value)
+
 /** Only persisted rows belonging to this thread, session and mounted message set are eligible. */
 export function selectClaudeTranscriptRows(messages: readonly { id?: string; sender?: string; text?: string; status?: string | null; context?: unknown; blocks?: readonly unknown[] }[], sessionId: string | undefined, selected: ReadonlySet<string>, userExpansion: ReadonlyMap<string, boolean> = new Map(), blockExpansion: ReadonlyMap<string, ReadonlySet<number>> = new Map(), nativeGroups: readonly ClaudeUiToolGroup[] = []): ClaudeUiTranscriptRow[] {
   if (!sessionId) return []
@@ -42,6 +44,21 @@ export function selectClaudeTranscriptRows(messages: readonly { id?: string; sen
       if (block.type === 'tool-activity' && block.props && typeof block.props === 'object') {
         const terminal = context.claudeTerminalMessage && typeof context.claudeTerminalMessage === 'object' ? context.claudeTerminalMessage as Record<string, unknown> : undefined
         const entries = (block.props as Record<string, unknown>).entries
+        if (!terminal && selected.has(message.id) && blockExpansion.get(message.id)?.has(blockIndex) && Array.isArray(entries)) {
+          for (const item of entries) {
+            const result = item?.nativeResult;
+            if (result?.sessionId !== sessionId || !uuid(result.uuid) || !uuid(result.assistantUuid) ||
+                item.status !== 'ok' || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
+                typeof item.tool !== 'string' || !item.tool.startsWith('mcp__') || item.tool.length > 256) continue;
+            const key = `tool-result:${item.id}`;
+            if (seen.has(key)) duplicates.add(key);
+            seen.add(key);
+            const text = typeof item.outputSummary === 'string' ? item.outputSummary : '';
+            rows.push({ component: 'ToolResult', messageId: message.id, uuid: item.id, sessionId, text,
+              start: 0, end: 0, blockIndex, assistantUuid: result.assistantUuid, resultUuid: result.uuid,
+              tool: item.tool, isErrored: false, printMcp: true });
+          }
+        }
         if (terminal?.sessionId === sessionId && terminal.uuid === context.cliUuid && typeof terminal.uuid === 'string' && /^[a-f0-9-]{36}$/i.test(terminal.uuid) && Array.isArray(entries)) for (const value of entries) {
           if (!value || typeof value !== 'object') continue
           const item = value as Record<string, unknown>, result = item.nativeResult as Record<string, unknown> | undefined

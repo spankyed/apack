@@ -34,14 +34,14 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
   let closed = false, sequence = 0, nativePid: number | undefined, handshake: Promise<void> | undefined
   const pending = new Set<ClientRequest>(), scopes = new Map<string, { clientId: string; clients: boolean }>()
   const keyOf = (request: { client_id: string; component: string; instance_id: string }) => JSON.stringify([request.client_id, request.component, request.instance_id])
-  async function send(operation: string, value: unknown, frame?: ClaudeUiRenderResult): Promise<unknown> {
+  async function send(operation: string, value: unknown, frame?: ClaudeUiRenderResult, signal?: AbortSignal): Promise<unknown> {
     const launcherPid = options.currentPid(), ownerPid = nativePid ?? launcherPid
     if (closed || !ownerPid) throw Error('Print Client owner is unavailable')
     if (pending.size >= 64) throw Error('Print Client request limit reached')
     const id = randomUUID(), body = JSON.stringify({ id, ownerPid, epoch: config.epoch, sequence: ++sequence, operation, value, ...(frame ? { frame } : {}) })
     if (Buffer.byteLength(body) > 2 * 1048576) throw Error('Print Client request exceeds limit')
     return new Promise((resolve, reject) => {
-      const call = httpRequest({ socketPath: config.socketPath, path: '/clients', method: 'POST', headers: { 'content-type': 'application/json', 'x-apack-native-token': config.token } }, response => {
+      const call = httpRequest({ socketPath: config.socketPath, path: '/clients', method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-apack-native-token': config.token } }, response => {
         const chunks: Buffer[] = []; let bytes = 0
         response.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 2 * 1048576) response.destroy(Error('Print Client response exceeds limit')); else chunks.push(chunk) })
         response.on('error', reject)
@@ -63,9 +63,9 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
       call.end(body)
     })
   }
-  async function request(operation: string, value: unknown, frame?: ClaudeUiRenderResult) {
+  async function request(operation: string, value: unknown, frame?: ClaudeUiRenderResult, signal?: AbortSignal) {
     await (handshake ??= send('hello', {}).then(() => {}).catch(error => { handshake = undefined; nativePid = undefined; throw error }))
-    return send(operation, value, frame)
+    return send(operation, value, frame, signal)
   }
   const projection: ClaudePrintClientProjection = {
     async managedSettingsDiagnostics(clientId){return await request('managed-settings-diagnostics',{client_id:clientId}) as import('./ui-controls.ts').ClaudeManagedSettingsDiagnostic[]},
@@ -84,6 +84,9 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
   }
   return {
     projection,
+    mcpTranscript(value: unknown, signal: AbortSignal) {
+      return request('mcp-transcript', value, undefined, signal)
+    },
     readSessionCost(line: Record<string, unknown>) {
       if (!options.observeCost || line.proof !== config.costProof || typeof line.session_id !== 'string' || !line.session_id
         || typeof line.total_cost_usd !== 'number' || !Number.isFinite(line.total_cost_usd) || line.total_cost_usd < 0) return

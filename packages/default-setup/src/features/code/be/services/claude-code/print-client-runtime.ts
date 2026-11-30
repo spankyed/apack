@@ -7,7 +7,7 @@ import { claudeTerminalClientRuntime } from './terminal-client-runtime.ts'
 
 /** Runs inside the original print CLI; authored UI modules stay in its original sandbox. */
 export function createClaudePrintClientRuntime(config: { socketPath: string; token: string; epoch: string; originalBunOptions?: string; costProof?: string }): string {
-  return withClaudeNativePlatformRuntime(`import {createServer} from 'node:http';import {randomUUID,createHash} from 'node:crypto';import {readFileSync} from 'node:fs';
+  return withClaudeNativePlatformRuntime(`import {createServer} from 'node:http';import {randomUUID,createHash} from 'node:crypto';import {readFileSync} from 'node:fs';import {AsyncLocalStorage} from 'node:async_hooks';
 const config=${JSON.stringify(config)};
 ${claudeTerminalClientRuntime}
 ${claudeNativeThemeRuntime}
@@ -64,9 +64,9 @@ function initialize(){return initialization??=(async()=>{
  });
 })();}
 function validSite(value){if(!value||typeof value.client_id!=='string'||!/^[A-Za-z0-9._-]{1,64}$/.test(value.client_id)||typeof value.component!=='string'||typeof value.instance_id!=='string'||value.component.length>256||value.instance_id.length>256)throw Error('Invalid print Client scope');}
-async function operation(body,live){
+async function operation(body,live,abort){
  const value=body.value;
- if(body.operation==='mcp-transcript-source')return resolvePrintMcpTranscript(value)??null;
+ if(body.operation==='mcp-transcript')return printMcpTranscriptOperation(value,abort);
  await initialize();
  if(body.operation==='managed-settings-diagnostics'){if(!value||typeof value.client_id!=='string')throw Error('Invalid print settings diagnostic owner');await gate._Jo('desktop');return readNativeManagedSettingsDiagnostics(()=>live()&&roster.Kw.list().some(client=>client.clientId===value.client_id));}
  if(body.operation==='decorations'){if(!value||typeof value.client_id!=='string'||!roster.Kw.list().some(client=>client.clientId===value.client_id))throw Error('Print prompt owner is unavailable');await gate._Jo('desktop');return nativePaletteDecorations(await palette(),value.decorations);}
@@ -83,7 +83,11 @@ async function operation(body,live){
   const resolvedPalette=await palette();
   if(!live()||latest.get(key)!==sequence||!roster.Kw.list().some(client=>client.clientId===value.client_id))throw Error('Print Client render was replaced');
   scopes.set(key,{revision:value.instance_revision,hashes,signature,requestId:body.id});
-  return {...body.frame,tree:nativePaletteTree(resolvedPalette,host.render(value.client_id,value.component,value.instance_id,body.frame.tree,value.instance_revision))};
+  const link=value.component==='ToolResult'&&resolvePrintMcpTranscript({
+   sessionId:value.props?.session_id,toolUseId:value.instance_id,resultUuid:value.props?.source_uuid,assistantUuid:value.props?.assistant_uuid,
+  });
+  return {...body.frame,tree:nativePaletteTree(resolvedPalette,host.render(value.client_id,value.component,value.instance_id,body.frame.tree,value.instance_revision)),
+   ...(link?{mcp_app:{serverName:link.observed.serverName,toolName:link.observed.toolName}}:{})};
  }
  if(body.operation==='release'){
   validSite(value);const key=scopeKey(value.client_id,value.component,value.instance_id),scope=scopes.get(key);
@@ -105,6 +109,8 @@ async function operation(body,live){
 }
 const server=createServer(async(request,response)=>{
  let id,body;
+ const abort=new AbortController();
+ response.once('close',()=>{if(!response.writableEnded)abort.abort();});
  response.once('close',()=>{if(response.writableEnded||body?.operation!=='project'||!host)return;const value=body.value;if(!value)return;const key=scopeKey(value.client_id,value.component,value.instance_id);if(scopes.get(key)?.requestId===id){scopes.delete(key);pendingInvalidations.delete(key);host.release(value.client_id,value.component,value.instance_id);}});
  const answer=(status,value)=>{response.writeHead(status,{'content-type':'application/json'});response.end(JSON.stringify({id,pid:process.pid,epoch:config.epoch,...value}));};
  try{
@@ -112,7 +118,7 @@ const server=createServer(async(request,response)=>{
   const chunks=[];let bytes=0;for await(const chunk of request){bytes+=chunk.length;if(bytes>2*1048576)throw Error('Print Client request exceeds limit');chunks.push(chunk);}
   body=JSON.parse(Buffer.concat(chunks));id=body.id;
   if(typeof id!=='string'||(body.operation!=='hello'&&body.ownerPid!==process.pid)||body.epoch!==config.epoch||!Number.isSafeInteger(body.sequence)||body.sequence<1)throw Error('Print Client owner changed');
-  answer(200,{result:body.operation==='hello'?{ready:true}:await operation(body,()=>!response.destroyed)});
+  answer(200,{result:body.operation==='hello'?{ready:true}:await operation(body,()=>!response.destroyed,abort)});
  }catch(error){answer(400,{error:error instanceof Error?error.message:'Print Client request failed'});}
 });
 server.on('error',()=>{});server.listen(config.socketPath);server.unref();

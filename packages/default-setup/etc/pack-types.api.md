@@ -1176,6 +1176,24 @@ type ClaudeManagedSettingsDiagnostic = {
     userWritable?: boolean;
 };
 
+/** One Claude-owned MCP connection for one guest. Closing a view cancels its work. */
+interface ClaudeMcpAppConnection {
+    readonly signal: AbortSignal;
+    readonly resourceUri?: string;
+    readonly initial?: ClaudeMcpAppInitial;
+    read(uri: string, signal: AbortSignal): Promise<unknown>;
+    call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+}
+
+type ClaudeMcpAppInitial = {
+    arguments: Record<string, unknown>;
+    result: {
+        content?: unknown[];
+        structuredContent?: unknown;
+        _meta?: Record<string, unknown>;
+    };
+};
+
 type ClaudeMcpAuthentication = {
     authUrl?: string;
     requiresUserAction: boolean;
@@ -2135,6 +2153,8 @@ interface ClaudeNativeTerminalOwner {
         reconnect?: (signal: AbortSignal) => Promise<ClaudeBackgroundAttachment>;
         canReconnect?: (signal: AbortSignal) => Promise<boolean>;
     }>;
+    getMcpAppStatus?(): Promise<ClaudeMcpStatus>;
+    openMcpAppConnection?(serverName: string, signal: AbortSignal, source?: ClaudeTranscriptMcpApp): Promise<ClaudeMcpAppConnection>;
     getMcpStatus(): Promise<ClaudeMcpStatus>;
     getMemoryDialog(): Promise<ClaudeMemoryDialog>;
     setAutoMemory(enabled: boolean): Promise<void>;
@@ -2532,13 +2552,26 @@ type ClaudePrintMcpReply = {
     servers: {
         name: string;
         status: string;
+        apps?: {
+            name: string;
+            description?: string;
+        }[];
     }[];
+    app?: {
+        id: string;
+        name: string;
+        url: string;
+        initial?: ClaudeMcpAppInitial;
+    };
+    appResult?: unknown;
+    appRetirement?: string;
     authentication?: ClaudePrintMcpAuthentication;
 };
 
 type ClaudePrintMcpRequest = {
     threadId: string;
     panelId: string;
+    terminal?: boolean;
 } & ({
     kind: 'status';
 } | {
@@ -2548,6 +2581,29 @@ type ClaudePrintMcpRequest = {
     kind: 'complete';
     attemptId: string;
     callbackUrl: string;
+} | {
+    kind: 'reconnect';
+    serverName: string;
+} | {
+    kind: 'watchApp';
+    appId: string;
+} | {
+    kind: 'openApp';
+    serverName: string;
+    toolName: string;
+    source?: ClaudeTranscriptMcpApp;
+} | {
+    kind: 'callAppTool';
+    appId: string;
+    toolName: string;
+    arguments: Record<string, unknown>;
+} | {
+    kind: 'readAppResource';
+    appId: string;
+    uri: string;
+} | {
+    kind: 'closeApp';
+    appId: string;
 } | {
     kind: 'close';
 });
@@ -3169,7 +3225,7 @@ interface ClaudeTerminalUiTransport {
     readonly promptHosts: Pick<ReturnType<typeof createClaudePromptHosts>, 'answers' | 'detach' | 'register'>;
     request(value: Record<string, unknown> & {
         subtype: string;
-    }): Promise<unknown>;
+    }, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
     subscribe(listener: (event: Record<string, unknown>) => void): () => void;
 }
 
@@ -3376,6 +3432,14 @@ type ClaudeToolPermissionApproval = {
         value: string;
         ansi?: string;
     }[];
+};
+
+type ClaudeTranscriptMcpApp = {
+    assistantUuid: string;
+    resultUuid: string;
+    toolUseId: string;
+    serverName: string;
+    toolName: string;
 };
 
 type ClaudeTranscriptTimestamp = {
@@ -4069,6 +4133,10 @@ type ClaudeUiRenderResult = {
     idle_return_hint?: string;
     idle_task_output?: string;
     group_engine?: boolean;
+    mcp_app?: {
+        serverName: string;
+        toolName: string;
+    };
     output_rewritten?: boolean;
     output_in_native_process?: boolean;
     engine_output?: string;
@@ -4186,6 +4254,10 @@ type ClaudeUiTranscriptFrame = ClaudeUiTranscriptRow & {
     idleTaskOutput?: string;
     groupExpanded?: boolean;
     displayText: string;
+    mcpApp?: {
+        serverName: string;
+        toolName: string;
+    };
     outputRewritten?: boolean;
     engineOutput?: string;
     body: {
@@ -4243,6 +4315,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     resultUuid: string;
     tool: string;
     isErrored: boolean;
+    printMcp?: boolean;
 } | {
     component: 'CommandOutput';
     isErrored: boolean;
@@ -8823,6 +8896,7 @@ interface QueryHandle {
     readonly ui: ClaudeUiControls;
     /** Native commands, models and capabilities, available before a model turn. */
     readonly initialized: Promise<ClaudeInitialization>;
+    readonly mcpApps: boolean;
     /** Explicit dryRun is required: preview and mutation have different effects. */
     rewindFiles(userMessageId: string, options: {
         dryRun: boolean;
@@ -8875,6 +8949,10 @@ interface QueryHandle {
     getPlan(): Promise<ClaudePlan>;
     /** Read live MCP server and tool status without a model turn. */
     getMcpStatus(): Promise<ClaudeMcpStatus>;
+    openTranscriptMcpAppConnection(source: ClaudeTranscriptMcpApp, sessionId: string, signal: AbortSignal): Promise<ClaudeMcpAppConnection>;
+    mcpAppConnectionSignal(serverName: string): AbortSignal;
+    readMcpAppResource(serverName: string, uri: string, signal?: AbortSignal): Promise<unknown>;
+    callMcpAppTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
     controlMcpServer(serverName: string, operation: 'disable' | 'enable' | 'reconnect'): Promise<ClaudeMcpStatus>;
     beginMcpAuthentication(serverName: string): Promise<ClaudeMcpAuthentication>;
     submitMcpOAuthCallback(serverName: string, callbackUrl: string): Promise<void>;
@@ -10229,6 +10307,7 @@ interface ToolActivityEntry {
         uuid: string;
         sessionId: string;
         outputFile?: string;
+        assistantUuid?: string;
     };
     /** Optional full details revealed when the row is expanded. */
     handbacks?: ClaudeAgentHandback[];
@@ -10256,6 +10335,7 @@ interface ToolActivityEntry {
  */
 interface ToolEntryEntity {
     entryId: string;
+    nativeResult?: ToolActivityEntry['nativeResult'];
     tool: string;
     summary: string;
     status: 'denied' | 'error' | 'ok' | 'running';
@@ -11840,7 +11920,7 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
 declare function createHostControls(write: (value: unknown) => boolean, pid?: number): {
     request(request: Record<string, unknown> & {
         subtype: string;
-    }, timeoutMs?: number): Promise<unknown>;
+    }, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
     receive(value: unknown): void;
     close(error?: Error): void;
 };

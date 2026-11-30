@@ -118,3 +118,22 @@ it('anchors notification-only native groups to canonical selected history withou
  expect(selectClaudeTranscriptRows([source],'session',new Set(),new Map(),new Map(),[group])).toEqual([])
  expect(selectClaudeTranscriptRows([source],'session',selected,new Map(),new Map(),[{...group,anchorIds:['unknown']}])).not.toContainEqual(expect.objectContaining({component:'ToolGroup'}))
 })
+
+
+it('projects a print MCP result only for its expanded transcript block and original session', () => {
+  const source = {
+    uuid: '11111111-1111-1111-1111-111111111111',
+    assistantUuid: '22222222-2222-2222-2222-222222222222',
+    sessionId: 'session',
+  }
+  const entry = { id: 'result', tool: 'mcp__review__document', status: 'ok', nativeResult: source, outputSummary: 'Summary' }
+  const message = { id: 'app', sender: 'assistant', text: '', blocks: [{ type: 'tool-activity', props: { entries: [entry] } }] }
+  const mounted = new Set(['app'])
+  const open = new Map([['app', new Set([0])]])
+  expect(selectClaudeTranscriptRows([message], 'session', mounted)).toEqual([])
+  expect(selectClaudeTranscriptRows([message], 'foreign', mounted, new Map(), open)).toEqual([])
+  expect(selectClaudeTranscriptRows([message], 'session', mounted, new Map(), open)).toEqual([
+    expect.objectContaining({ component: 'ToolResult', uuid: 'result', assistantUuid: source.assistantUuid,
+      resultUuid: source.uuid, printMcp: true, text: 'Summary' }),
+  ])
+})

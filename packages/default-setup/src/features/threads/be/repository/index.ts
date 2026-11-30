@@ -516,7 +516,7 @@ interface BlockChildren {
  * attribute and `pick` reads the ones it names, so leaving `details` out of this list is what stops it
  * being read — and `BLOCK_DETAILS` is where it goes once the entry rows are folded away.
  */
-const TOOL_ENTRY_FIELDS = ['entryId', 'tool', 'summary', 'status', 'durationMs', 'outputSummary'] as const;
+const TOOL_ENTRY_FIELDS = ['entryId', 'tool', 'summary', 'status', 'durationMs', 'outputSummary', 'nativeResult'] as const;
 
 /**
  * The attribute a compacted block keeps its entries' details under, by entry id.
@@ -1366,6 +1366,7 @@ export const chatCommands = {
         status: entry.status,
         ...(entry.durationMs !== undefined && { durationMs: entry.durationMs }),
         ...(entry.outputSummary !== undefined && { outputSummary: entry.outputSummary }),
+        ...(entry.nativeResult !== undefined && { nativeResult: entry.nativeResult }),
         ...(entry.details !== undefined && { details: { ...kept, ...entry.details } }),
       });
       return held;
@@ -1379,6 +1380,7 @@ export const chatCommands = {
       status: entry.status,
       ...(entry.durationMs !== undefined && { durationMs: entry.durationMs }),
       ...(entry.outputSummary !== undefined && { outputSummary: entry.outputSummary }),
+      ...(entry.nativeResult !== undefined && { nativeResult: entry.nativeResult }),
       ...(entry.details !== undefined && { details: entry.details }),
     }).id();
     write(blockId).link(EARS.RelKind.HAS_ENTRY, created, { info: { index } });

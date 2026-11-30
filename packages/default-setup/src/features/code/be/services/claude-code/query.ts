@@ -2,6 +2,9 @@ import { ClaudeMcpElicitationAnswerSchema, type ClaudeMcpElicitationAnswer } fro
 import { prepareClaudePrintClients } from './print-client-bridge.ts'
 import { ClaudeMemoryDialogSchema, ClaudeModelCatalogSchema, type ClaudeMemoryDialog, type ClaudeModelCatalog } from './host-controls.ts'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { ClaudeMcpAppConnection } from './mcp-app-connection.ts'
+import type { ClaudeTranscriptMcpApp } from '#features/code/common/print-mcp-authentication.ts'
 import { createClaudePromptHosts } from './ui-prompt-host.ts'
 import { createClaudeUiControls, type ClaudeUiControls } from './ui-controls.ts'
 import { createBackgroundTaskTracker } from './background-tasks.ts'
@@ -128,6 +131,7 @@ export interface QueryHandle {
   getPlan(): Promise<ClaudePlan>
   /** Read live MCP server and tool status without a model turn. */
   getMcpStatus(): Promise<ClaudeMcpStatus>
+  openTranscriptMcpAppConnection(source: ClaudeTranscriptMcpApp, sessionId: string, signal: AbortSignal): Promise<ClaudeMcpAppConnection>
   mcpAppConnectionSignal(serverName: string): AbortSignal
   readMcpAppResource(serverName: string, uri: string, signal?: AbortSignal): Promise<unknown>
   callMcpAppTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
@@ -414,6 +418,36 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
       const url = z.string().min(1).max(16_384).parse(callbackUrl)
       await initialized
       await hostControls.request({ subtype: 'mcp_oauth_callback_url', serverName: name, callbackUrl: url })
+    },
+
+    async openTranscriptMcpAppConnection(source, sessionId, signal) {
+      const { capabilities } = await initialized
+      if (!mcpAppsEnabled || !capabilities?.includes('mcp_call_result_not_for_model_v1'))
+        throw new Error('Claude did not admit private MCP App operations')
+      const retired = new AbortController()
+      const bound = AbortSignal.any([signal, this.mcpAppConnectionSignal(source.serverName), retired.signal])
+      const operation = (value: object, signal: AbortSignal) =>
+        printClients.mcpTranscript({ ...value, source: { ...source, sessionId } }, signal)
+      const claim = z.object({
+        resourceUri: z.string().startsWith('ui://').max(4096),
+        initial: z.object({
+          arguments: z.record(z.string(), z.unknown()),
+          result: z.object({ content: z.array(z.unknown()).max(128).optional(),
+            structuredContent: z.unknown().optional(), _meta: z.record(z.string(), z.unknown()).optional() }),
+        }),
+      }).parse(await operation({ operation: 'claim' }, bound))
+      void (async () => {
+        for (;;) {
+          await delay(500, undefined, { signal: bound, ref: false })
+          await operation({ operation: 'check' }, bound)
+        }
+      })().catch(error => retired.abort(error))
+      return {
+        ...claim,
+        signal: bound,
+        read: (uri, signal) => operation({ operation: 'read', uri }, AbortSignal.any([bound, signal])),
+        call: (tool, args, signal) => operation({ operation: 'call', tool, args }, AbortSignal.any([bound, signal])),
+      }
     },
 
     mcpAppConnectionSignal(serverName) {

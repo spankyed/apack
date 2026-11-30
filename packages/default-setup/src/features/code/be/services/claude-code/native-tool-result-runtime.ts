@@ -20,7 +20,7 @@ function nativePrintToolRender(value,binding,sessionId){
  const p=value.props;
  if(value.surface!=='desktop'||p.session_id!==String(sessionId)||typeof binding?.messages!=='function')throw Error('Print tool result session is unavailable or changed');
  const facts=nativeToolResultFacts(binding.messages(),value.requestId,p.source_uuid,p.assistant_uuid);
- if(!facts||p.text!==facts.text||p.tool!==facts.props.tool||p.isErrored!==facts.props.isErrored)throw Error('Print tool result does not match its original source');
+ if(!facts||(!p.print_mcp&&p.text!==facts.text)||p.tool!==facts.props.tool||p.isErrored!==facts.props.isErrored)throw Error('Print tool result does not match its original source');
  return {...value,props:facts.props};
 }
 `

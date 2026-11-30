@@ -109,6 +109,7 @@ export interface MessageTextEntity {
  */
 export interface ToolEntryEntity {
   entryId: string;
+  nativeResult?: ToolActivityEntry['nativeResult'];
   tool: string;
   summary: string;
   status: 'running' | 'ok' | 'denied' | 'error';
@@ -137,7 +138,7 @@ export interface ToolActivityEntry {
   /** Native agent matched by structured journal identity, independent of the Agent call's launch result. */
   nativeAgent?: { id: string; ownerId?: string; sessionId?: string; name: string; status: string; statusText?: string; canStop?: boolean };
   /** Exact original result row; structured output remains owned by the native process. */
-  nativeResult?: { uuid: string; sessionId: string; outputFile?: string };
+  nativeResult?: { uuid: string; sessionId: string; outputFile?: string; assistantUuid?: string };
   /** Optional full details revealed when the row is expanded. */
   handbacks?: import('#features/code/common/native-handback.ts').ClaudeAgentHandback[];
   details?: { input?: unknown; output?: string; error?: string };

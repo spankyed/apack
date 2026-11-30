@@ -143,6 +143,7 @@ export async function consumeStream(
   let nativeMessages = createClaudeNativeMessageTracker({ completePartial: true });
   let nativeSessionId = ctx.resumeSessionId;
   const nativeLogIds = new Set<string>();
+  const printMcpCalls = new Map<string, { uuid: string; sessionId: string }>();
   const activity = ctx.activity;
   let nestedToolCount = 0;
   let nestedToolErrors = false;
@@ -256,7 +257,7 @@ export async function consumeStream(
         log.debug('stream event', { n: eventCount, type: typeof line?.type === 'string' ? line.type.slice(0,64) : 'unknown' });
       }
       if (line.type === 'stream_event' && !line.parent_tool_use_id && line.event?.type === 'message_start') streamApiMessageId = typeof line.event.message?.id === 'string' ? line.event.message.id : undefined;
-      if (line.type === 'conversation_reset') { reconciliation.clear(); streamApiMessageId = undefined; }
+      if (line.type === 'conversation_reset') { reconciliation.clear(); printMcpCalls.clear(); streamApiMessageId = undefined; }
       const mismatch = reconciliation.observe(line);
       if (mismatch) {
         log.warn('Claude stream reconciliation', { kind: mismatch.kind });
@@ -381,6 +382,12 @@ export async function consumeStream(
         for (const block of blocks) {
           if (block?.type === 'tool_use') {
             if (block.name === 'ExitPlanMode') continue;
+            if (handle.mcpApps && !line.parent_tool_use_id && typeof block.name === 'string' && block.name.startsWith('mcp__') &&
+                typeof block.id === 'string' && block.id.length <= 256 && typeof line.uuid === 'string' &&
+                typeof line.session_id === 'string') {
+              printMcpCalls.set(block.id, { uuid: line.uuid, sessionId: line.session_id });
+              if (printMcpCalls.size > 256) printMcpCalls.delete(printMcpCalls.keys().next().value!);
+            }
 
             // Finalize thinking and hand blocks ownership to tool-activity.
             finaliseThinking();
@@ -499,7 +506,13 @@ export async function consumeStream(
             ? displayText.slice(0, 117) + '…'
             : displayText;
 
+          const call = printMcpCalls.get(toolUseId);
+          const nativeResult = !isError && !line.isReplay && !line.parent_tool_use_id && call &&
+            call.sessionId === line.session_id && typeof line.uuid === 'string'
+            ? { uuid: line.uuid, sessionId: call.sessionId, assistantUuid: call.uuid }
+            : undefined;
           toolActivity.update(toolUseId, {
+            ...(nativeResult && { nativeResult }),
             status: isError ? 'error' : 'ok',
             outputSummary: outputSummary || undefined,
             details: isError ? { error: displayText } : { output: displayText },

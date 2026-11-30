@@ -147,7 +147,7 @@ export type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & (
   | { component: 'ToolUse'; blockIndex: number; assistantUuid: string; activityStatus: string; resultUuid?: string }
   | { component: 'ToolProgress'; blockIndex: number; assistantUuid: string; activityStatus: string; resultUuid?: string }
   | { component: 'ToolGroup'; blockIndex: number; revision: string; isExpanded: boolean; isActive: boolean; usesEngine: boolean; tools: ClaudeUiGroupedTool[]; artifacts: { artifactId: string; label: string }[] }
-  | { component: 'ToolResult'; blockIndex: number; assistantUuid: string; resultUuid: string; tool: string; isErrored: boolean }
+  | { component: 'ToolResult'; blockIndex: number; assistantUuid: string; resultUuid: string; tool: string; isErrored: boolean; printMcp?: boolean }
   | { component: 'CommandOutput'; isErrored: boolean }
   | { component: 'Spinner' | 'SessionMode' | 'PromptHint'; sourceRevision: string }
   | { component: 'TurnDuration' | 'InfoNotice'; sourceRevision: string }
