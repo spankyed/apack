@@ -110,6 +110,18 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     synchronizeSelection()
     if (completionOffer === offer) return offer
   }
+  // Chromium on macOS can scroll a constrained composer on Home/End without moving its caret.
+  const moveToLineBoundary = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || editor.view.composing || !editor.isEditable
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !/^(Home|End)$/.test(event.key)
+      || dom.ownerDocument.activeElement !== dom || !dom.ownerDocument.defaultView?.navigator.platform.startsWith('Mac')) return
+    const selection = dom.ownerDocument.getSelection()
+    if (!selection?.isCollapsed || !selection.focusNode || !dom.contains(selection.focusNode) || !selection.modify) return
+    selection.modify('move', event.key === 'Home' ? 'backward' : 'forward', 'lineboundary')
+    event.preventDefault()
+    synchronizeSelection()
+  }
+  dom.addEventListener('keydown', moveToLineBoundary, true)
   // ProseMirror's deferred focus repair can paint an earlier range before Chromium
   // delivers selectionchange. Adopt the browser's navigation result at keyup.
   const navigationFinished = (event: KeyboardEvent) => {
@@ -380,6 +392,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
       dom.ownerDocument.removeEventListener('selectionchange', selectionChanged, true)
       dom.ownerDocument.removeEventListener('focusout', onCompletionFocusOut, true)
       dom.removeEventListener('keydown', formattingKey, true)
+      dom.removeEventListener('keydown', moveToLineBoundary, true)
       dom.removeEventListener('keyup', navigationFinished, true)
       dom.removeEventListener('compositionend', compositionEnd)
       dom.removeEventListener('compositionstart', compositionStart)
