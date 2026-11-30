@@ -71,3 +71,17 @@ it('checks the saved result summary without replacing native hook output', () =>
   value.props.text = 'different'
   expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('original source')
 })
+
+it('recovers failed print tools from the original failure and checks the displayed summary', () => {
+  const output = new Error('File does not exist'), f = fixture(output)
+  f.result.message.content[0]!.content = '  <tool_use_error> File does not exist </tool_use_error>  '
+  f.result.message.content[0]!.is_error = true
+  const value = { ...f.value, props: { ...f.value.props, print_tool: true, text: 'File does not exist', isErrored: true } }
+  const request = f.api.nativePrintToolRender({ ...value, component: 'ToolUse' }, f.binding, 'session')
+  expect(request.props).toMatchObject({ isErrored: true, isRunning: false, input: { notebook_path: '/owned/review.ipynb' } })
+  const result = f.api.nativePrintToolRender(value, f.binding, 'session')
+  expect(result.props.output).toBe(output)
+  expect(result.props.isErrored).toBe(true)
+  value.props.isErrored = false
+  expect(() => f.api.nativePrintToolRender(value, f.binding, 'session')).toThrow('original source')
+})

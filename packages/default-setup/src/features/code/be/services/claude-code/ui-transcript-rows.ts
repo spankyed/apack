@@ -47,9 +47,12 @@ export function selectClaudeTranscriptRows(messages: readonly { id?: string; sen
         if (!terminal && selected.has(message.id) && blockExpansion.get(message.id)?.has(blockIndex) && Array.isArray(entries)) {
           for (const item of entries) {
             const result = item?.nativeResult;
+            const isErrored = item?.status === 'error';
             if (result?.sessionId !== sessionId || !uuid(result.uuid) || !uuid(result.assistantUuid) ||
-                item.status !== 'ok' || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
+                (item.status !== 'ok' && !isErrored) || typeof item.id !== 'string' || !item.id || item.id.length > 256 ||
                 typeof item.tool !== 'string' || !item.tool || item.tool.length > 256) continue;
+            const printMcp = item.tool.startsWith('mcp__');
+            if (isErrored && printMcp) continue;
             for (const key of [`tool-use:${item.id}`, `tool-result:${item.id}`]) {
               if (seen.has(key)) duplicates.add(key);
               seen.add(key);
@@ -57,12 +60,12 @@ export function selectClaudeTranscriptRows(messages: readonly { id?: string; sen
             const address = { messageId: message.id, uuid: item.id, sessionId, start: 0, end: 0,
               blockIndex, assistantUuid: result.assistantUuid, resultUuid: result.uuid };
             rows.push({
-              ...address, component: 'ToolUse', activityStatus: 'ok', printTool: true,
+              ...address, component: 'ToolUse', activityStatus: item.status, printTool: true,
               text: typeof item.summary === 'string' ? item.summary : item.tool,
             }, {
-              ...address, component: 'ToolResult', tool: item.tool, isErrored: false,
+              ...address, component: 'ToolResult', tool: item.tool, isErrored,
               text: typeof item.outputSummary === 'string' ? item.outputSummary : '',
-              ...(item.tool.startsWith('mcp__') ? { printMcp: true } : { printTool: true }),
+              ...(printMcp ? { printMcp: true } : { printTool: true }),
             });
           }
         }

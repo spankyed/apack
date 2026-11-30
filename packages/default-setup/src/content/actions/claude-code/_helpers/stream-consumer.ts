@@ -143,7 +143,7 @@ export async function consumeStream(
   let nativeMessages = createClaudeNativeMessageTracker({ completePartial: true });
   let nativeSessionId = ctx.resumeSessionId;
   const nativeLogIds = new Set<string>();
-  const printToolCalls = new Map<string, { uuid: string; sessionId: string }>();
+  const printToolCalls = new Map<string, { uuid: string; sessionId: string; mcp: boolean }>();
   const activity = ctx.activity;
   let nestedToolCount = 0;
   let nestedToolErrors = false;
@@ -386,7 +386,7 @@ export async function consumeStream(
                 (!block.name.startsWith('mcp__') || handle.mcpApps) &&
                 typeof block.id === 'string' && block.id.length > 0 && block.id.length <= 256 &&
                 typeof line.uuid === 'string' && typeof line.session_id === 'string') {
-              printToolCalls.set(block.id, { uuid: line.uuid, sessionId: line.session_id });
+              printToolCalls.set(block.id, { uuid: line.uuid, sessionId: line.session_id, mcp: block.name.startsWith('mcp__') });
               if (printToolCalls.size > 256) printToolCalls.delete(printToolCalls.keys().next().value!);
             }
 
@@ -508,7 +508,7 @@ export async function consumeStream(
             : displayText;
 
           const call = printToolCalls.get(toolUseId);
-          const nativeResult = !isError && !line.isReplay && !line.parent_tool_use_id && call &&
+          const nativeResult = !line.isReplay && !line.parent_tool_use_id && call && (!isError || !call.mcp) &&
             call.sessionId === line.session_id && typeof line.uuid === 'string'
             ? { uuid: line.uuid, sessionId: call.sessionId, assistantUuid: call.uuid }
             : undefined;

@@ -149,6 +149,8 @@ it('mounts a completed built-in print tool pair only with matching source and ex
   const read = { id: 'read', tool: 'Read', summary: 'release-notes.md', status: 'ok', nativeResult, outputSummary: 'Notes' }
   const entries = [
     read,
+    { ...read, id: 'failed', status: 'error', outputSummary: 'File does not exist' },
+    { ...read, id: 'mcp-failed', tool: 'mcp__review__document', status: 'error' },
     { ...read, id: 'pending', status: 'running' },
     { ...read, id: 'historical', nativeResult: undefined },
     { ...read, id: 'foreign', nativeResult: { ...nativeResult, sessionId: 'foreign' } },
@@ -159,6 +161,8 @@ it('mounts a completed built-in print tool pair only with matching source and ex
   expect(selectClaudeTranscriptRows([message], 'session', mounted)).toEqual([])
   expect(selectClaudeTranscriptRows([message], 'session', mounted, new Map(), expanded)).toEqual([
     expect.objectContaining({ component: 'ToolUse', uuid: 'read', printTool: true, text: 'release-notes.md' }),
-    expect.objectContaining({ component: 'ToolResult', uuid: 'read', printTool: true, text: 'Notes' }),
+    expect.objectContaining({ component: 'ToolResult', uuid: 'read', printTool: true, text: 'Notes', isErrored: false }),
+    expect.objectContaining({ component: 'ToolUse', uuid: 'failed', printTool: true, activityStatus: 'error' }),
+    expect.objectContaining({ component: 'ToolResult', uuid: 'failed', printTool: true, text: 'File does not exist', isErrored: true }),
   ])
 })

@@ -22,9 +22,12 @@ function nativePrintToolRender(value,binding,sessionId){
  if(value.surface!=='desktop'||p.session_id!==String(sessionId)||typeof binding?.messages!=='function')throw Error('Print tool session is unavailable or changed');
  if(typeof p.source_uuid!=='string'||typeof p.assistant_uuid!=='string')throw Error('Print tool source is unavailable');
  const facts=nativeToolResultFacts(binding.messages(),value.requestId,p.source_uuid,p.assistant_uuid);
- if(!facts||((pairedUse||p.print_tool===true)&&facts.props.isErrored))throw Error('Print tool does not match its original source');
+ if(!facts)throw Error('Print tool does not match its original source');
  if(pairedUse)return {...value,props:{...facts.props,input:facts.call.input,isRunning:false,isInterrupted:false}};
- const text=p.print_tool===true&&facts.text.length>120?facts.text.slice(0,117)+'…':facts.text;
+ const display=p.print_tool===true&&facts.props.isErrored
+  ? (facts.text.match(/^\s*<tool_use_error>([\s\S]*?)<\/tool_use_error>\s*$/)?.[1]??facts.text).trim()
+  : facts.text;
+ const text=p.print_tool===true&&display.length>120?display.slice(0,117)+'…':display;
  if((!p.print_mcp&&p.text!==text)||p.tool!==facts.props.tool||p.isErrored!==facts.props.isErrored)throw Error('Print tool result does not match its original source');
  return {...value,props:facts.props};
 }
