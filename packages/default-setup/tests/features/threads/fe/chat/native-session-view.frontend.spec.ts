@@ -15,7 +15,7 @@ beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); links
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); vi.unstubAllGlobals() })
 async function fixture(continuation?:import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeContinuation, canPresentIdleComposerNotice?: () => boolean) {
   const active = vi.fn(), root = document.createElement('div'); document.body.append(root)
-  const flags = ref({ busy: false, inputPending: false })
+  const flags = ref({ busy: false, inputPending: false, mcpInputPending: false })
   app = createApp({ render: () => h(ClaudeNativeSession, { threadId: 'thread', continuation, canPresentIdleComposerNotice, ...flags.value, onActive: active }) }); app.mount(root)
   const mount = actor.send.mock.calls.find(([event]) => event.type === 'CLAUDE_TERMINAL_MOUNT')![0]
   const snapshot: ClaudeTerminalViewSnapshot = { opening: false, output: [], state: { ownerId: 'owner', sessionId: 'session', cwd: '/fixture', status: 'live', busy: false, tasks: [{ id: 'agent-a', name: 'Worker', status: 'running' }], view: { kind: 'agent', revision: 2, registryId: 'registry-a', taskId: 'agent-a' } } }
@@ -752,7 +752,7 @@ it.each(['main', 'background'] as const)('keeps canvas focus when a late %s draw
 it('keeps a live owner and Stop reachable while a native submission is pending', async () => {
  const f=await fixture()
  f.publish({...f.snapshot,state:{...f.snapshot.state!,status:'exited'}});await nextTick();f.back.click();await nextTick()
- f.flags.value={busy:true,inputPending:true}
+ f.flags.value.busy=true; f.flags.value.inputPending=true
  f.publish({...f.snapshot,state:{...f.snapshot.state!,busy:true,view:{kind:'main',revision:3}}});await nextTick()
  const open=[...f.root.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('Use native interface'))!
  const opens=actor.send.mock.calls.filter(([event])=>event.type==='CLAUDE_TERMINAL_OPEN').length
@@ -762,6 +762,33 @@ it('keeps a live owner and Stop reachable while a native submission is pending',
  expect(stop.disabled).toBe(false);stop.click();await nextTick()
  expect(actor.send).toHaveBeenLastCalledWith(expect.objectContaining({type:'CLAUDE_TERMINAL_CLOSE',ownerId:'owner'}))
 })
+it('keeps the current MCP form visible until the native edit settles', async () => {
+  const f = await fixture()
+  f.publish({ ...f.snapshot, state: { ...f.snapshot.state!, status: 'exited' } })
+  await nextTick()
+  f.back.click()
+  await nextTick()
+  f.publish({ ...f.snapshot, state: { ...f.snapshot.state!, view: { kind: 'main', revision: 3 } } })
+  f.flags.value.mcpInputPending = true
+  await nextTick()
+
+  const open = [...f.root.querySelectorAll('button')].find(button => button.textContent?.includes('Use native interface'))!
+  actor.send.mockClear()
+  expect(open.disabled).toBe(true)
+  open.click()
+  await nextTick()
+  expect(actor.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_TERMINAL_OPEN' }))
+  expect(f.active).toHaveBeenLastCalledWith(false)
+
+  f.flags.value.mcpInputPending = false
+  await nextTick()
+  expect(open.disabled).toBe(false)
+  open.click()
+  await nextTick()
+  expect(actor.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_TERMINAL_OPEN' }))
+  expect(f.active).toHaveBeenLastCalledWith(true)
+})
+
 it('keeps pending input from starting or replacing an unavailable native owner', async () => {
  const f=await fixture()
  f.publish({...f.snapshot,state:{...f.snapshot.state!,status:'exited'}});await nextTick();f.back.click();await nextTick()

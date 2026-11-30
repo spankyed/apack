@@ -180,7 +180,7 @@ import NativeSandboxNetworkReview from './NativeSandboxNetworkReview.vue'
 import NativePublishPluginReview from './NativePublishPluginReview.vue'
 import { parseClaudeDocument } from '#extensions/blocks/display/native-status-text.ts'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
-const props = defineProps<{ threadId: string; continuation?: ClaudeNativeContinuation; busy: boolean; inputPending?: boolean; canPresentIdleComposerNotice?: () => boolean }>()
+const props = defineProps<{ threadId: string; continuation?: ClaudeNativeContinuation; busy: boolean; inputPending?: boolean; mcpInputPending?: boolean; canPresentIdleComposerNotice?: () => boolean }>()
 const emit = defineEmits<{ active: [value: boolean]; 'background-composing': [value: boolean] }>()
 const backgroundComposing = ref(false)
 watch(backgroundComposing, value => emit('background-composing', value), {immediate:true})
@@ -304,8 +304,10 @@ const expanded = ref(true)
 const dismissed = ref(false)
 const requested = ref(false)
 const ended = computed(() => ['exited', 'error'].includes(view.value?.state?.status ?? ''))
-// A pending send must leave its live owner's native controls reachable.
-const inputBlocksLaunch = computed(() => props.inputPending === true && view.value?.state?.status !== 'live')
+// A pending send leaves the live owner's Stop available. An MCP edit must settle before
+// switching views because both views operate on the same native form.
+const inputBlocksLaunch = computed(() => props.mcpInputPending === true
+  || (props.inputPending === true && view.value?.state?.status !== 'live'))
 const active = computed(() => !!view.value?.state && !view.value.opening && requested.value && !dismissed.value)
 const displayActive = computed(() => active.value || !!view.value?.attachment)
 const { activeSurface } = useShell()
