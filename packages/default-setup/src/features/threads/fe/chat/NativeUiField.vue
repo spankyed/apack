@@ -7,13 +7,13 @@
     <SelectRoot v-if="node.kind === 'select'" :model-value="selectToken" :open="visible && selectOpen" @update:open="selectOpen = visible && $event">
       <SelectTrigger :data-native-focus-id="node.focusId" :data-native-autofocus="node.autoFocus" :aria-label="node.label || 'Claude selection'"
         class="flex h-9 min-w-0 max-w-full items-center justify-between gap-3 rounded-lg border border-current bg-transparent px-2.5 text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current" @keydown="selectKeydown">
-        <span class="native-select-value truncate" :data-selected="selectHasValue ? '' : undefined">{{ selectedLabel }}</span>
+        <span class="native-select-value truncate" :data-selected="selectedOption ? '' : undefined">{{ selectedLabel }}</span>
         <span class="native-select-chevron shrink-0" aria-hidden="true">{{ selectOpen ? '▴' : '▾' }}</span>
       </SelectTrigger>
       <SelectPortal>
         <SelectContent position="popper" :side-offset="4" @close-auto-focus="restoreSelectFocus" :style="{ ...fieldTheme, color: 'var(--native-field-text)' }" class="native-field z-50 max-h-[min(20rem,var(--reka-select-content-available-height))] min-w-[var(--reka-select-trigger-width)] overflow-hidden rounded-lg border border-current bg-[var(--native-field-inverse)] p-1 shadow-lg">
           <SelectViewport>
-            <SelectItem v-for="(option, index) in node.options" :key="option.value" :value="optionToken(index)" @select="pickToken(optionToken(index))" class="cursor-default rounded px-3 py-2 text-[13px] outline-none data-[highlighted]:bg-[var(--native-field-text)] data-[highlighted]:text-[var(--native-field-inverse)]">
+            <SelectItem v-for="option in node.options" :key="option.value" :value="optionToken(option.value)" @select="pickOption" class="cursor-default rounded px-3 py-2 text-[13px] outline-none data-[highlighted]:bg-[var(--native-field-text)] data-[highlighted]:text-[var(--native-field-inverse)]">
               <SelectItemText>{{ option.label }}</SelectItemText>
             </SelectItem>
           </SelectViewport>
@@ -105,11 +105,14 @@ function restoreSelectFocus(event: Event) {
   // Reka normally returns focus to the trigger. A retired surface owns that decision.
   if (!visible.value || !field.value?.isConnected) event.preventDefault()
 }
-const selectHasValue = computed(() => props.node.kind === 'select' && props.node.options.some(option => option.value === draft.value))
-// Private option tokens preserve every native value, including the empty string.
-const optionToken = (index: number) => 'option-' + index
-const selectToken = computed(() => props.node.kind === 'select' && selectHasValue.value ? optionToken(props.node.options.findIndex(option => option.value === draft.value)) : '')
-const selectedLabel = computed(() => props.node.kind === 'select' ? props.node.options.find(option => option.value === draft.value)?.label ?? 'none' : '')
+const selectedOption = computed(() => props.node.kind === 'select'
+  ? props.node.options.find(option => option.value === draft.value)
+  : undefined)
+// Reka retains option identities while the popup is open. Prefix the native value
+// to preserve identity through redraws and keep the valid empty value selectable.
+const optionToken = (value: string) => 'option-' + value
+const selectToken = computed(() => selectedOption.value ? optionToken(selectedOption.value.value) : '')
+const selectedLabel = computed(() => props.node.kind === 'select' ? selectedOption.value?.label ?? 'none' : '')
 let revision = props.node.revision
 let nativeValue = props.node.value
 let lastChangeValue = props.node.value
@@ -171,11 +174,15 @@ function compositionEnd(event: CompositionEvent) {
   change(event)
   applyReplacement(props.node.revision)
 }
-function pickToken(token: unknown) {
-  if (!visible.value || !selectOpen.value || props.node.kind !== 'select' || typeof token !== 'string') return
-  const index = props.node.options.findIndex((_, index) => optionToken(index) === token)
-  if (index < 0) return
-  draft.value = props.node.options[index]!.value
+function pickOption(event: CustomEvent<{ value: unknown }>) {
+  const option = visible.value && selectOpen.value && props.node.kind === 'select'
+    ? props.node.options.find(option => optionToken(option.value) === event.detail.value)
+    : undefined
+  if (!option) {
+    event.preventDefault()
+    return
+  }
+  draft.value = option.value
   send('select')
 }
 function keydown(event: KeyboardEvent) {

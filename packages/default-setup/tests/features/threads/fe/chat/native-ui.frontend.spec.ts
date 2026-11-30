@@ -244,6 +244,44 @@ it('uses native select values and leaves the message composer untouched', async 
 })
 
 
+it('keeps each native Select option identity through a reordered drawing', async () => {
+  const alpha = { value: 'alpha', label: 'Alpha' }
+  const beta = { value: '', label: 'Beta' }
+  const field = { kind: 'select' as const, revision: 0, actionId: 'reordered-select',
+    label: 'Mode', value: alpha.value, autoFocus: false, options: [alpha, beta] }
+  const f = await mount({ nativeUi: { status: 'live', tree: field } })
+  const trigger = f.root.querySelector<HTMLElement>('[role=combobox]')!
+  const selectBeta = async () => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    const option = await vi.waitFor(() => {
+      const betaOption = [...document.body.querySelectorAll<HTMLElement>('[role=option]')]
+        .find(element => element.textContent === 'Beta')
+      expect(betaOption).toBeDefined()
+      return betaOption!
+    })
+    const selection = vi.fn()
+    option.addEventListener('select.select', selection, { once: true })
+    option.dispatchEvent(new Event('pointerup', { bubbles: true }))
+    await vi.waitFor(() => expect(selection).toHaveBeenCalledOnce())
+    return selection.mock.calls[0]![0].detail.value
+  }
+
+  const initialToken = await selectBeta()
+  await vi.waitFor(() => expect(f.field).toHaveBeenCalledExactlyOnceWith({
+    actionId: 'reordered-select', revision: 1, kind: 'select', value: '',
+  }))
+  await vi.waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
+
+  f.state.nativeUi = { status: 'live', tree: { ...field, revision: 1, value: '', options: [beta, alpha] } }
+  await nextTick()
+  expect(trigger.textContent).toContain('Beta')
+  expect(await selectBeta()).toBe(initialToken)
+  await vi.waitFor(() => expect(f.field).toHaveBeenLastCalledWith({
+    actionId: 'reordered-select', revision: 2, kind: 'select', value: '',
+  }))
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
 it('retains native field focus through the owned Select portal and releases it outside', async () => {
   const f = await mount({ nativeUi: { status: 'live', tree: { kind: 'select', revision: 0,
     actionId: 'audience', focusId: 'audience-focus', value: 'developers', label: 'Audience', autoFocus: false,
