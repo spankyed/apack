@@ -55,7 +55,7 @@ function initialize(){return initialization??=(async()=>{
  engine=await import('/$bunfs/root/chunk-c7wcn77x.js');gate=await import('/$bunfs/root/chunk-wn0572jb.js');clients=await import('/$bunfs/root/chunk-e980bbar.js');roster=await import('/$bunfs/root/chunk-nkxb8t4d.js');
  const originalRender=engine.I9e.run;
  engine.I9e.run=async function(value){
-  const native=nativePrintToolRender(value,source.ey(),session.q());
+  const native=nativePrintToolRender(value,source.ey(),session.q(),engine.s1e);
   const result=await Reflect.apply(originalRender,this,[native]);
   // New transcript pairs recover input and output inside the native process for hooks.
   // The app's engine slot already has the ordinary tool body; keep raw payloads off this reply.

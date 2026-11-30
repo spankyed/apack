@@ -15,7 +15,7 @@ function nativeToolResultWireProps(props){
  const {output,...presentation}=props;
  return {props:presentation,output_in_native_process:true};
 }
-function nativePrintToolRender(value,binding,sessionId){
+function nativePrintToolRender(value,binding,sessionId,isInterruptedCall){
  const p=value.props??{},pairedUse=value.component==='ToolUse'&&p.print_tool===true;
  const addressedResult=value.component==='ToolResult'&&(p.print_tool===true||Object.hasOwn(p,'source_uuid'));
  if(!pairedUse&&!addressedResult)return value;
@@ -23,6 +23,9 @@ function nativePrintToolRender(value,binding,sessionId){
  if(typeof p.source_uuid!=='string'||typeof p.assistant_uuid!=='string')throw Error('Print tool source is unavailable');
  const facts=nativeToolResultFacts(binding.messages(),value.requestId,p.source_uuid,p.assistant_uuid);
  if(!facts)throw Error('Print tool does not match its original source');
+ // Native interrupted results take a separate terminal path. Keep their existing app fallback.
+ if((pairedUse||p.print_tool===true)&&facts.props.isErrored&&
+    (typeof isInterruptedCall!=='function'||isInterruptedCall(facts.message)))throw Error('Print tool interruption requires its original presentation');
  if(pairedUse)return {...value,props:{...facts.props,input:facts.call.input,isRunning:false,isInterrupted:false}};
  const display=p.print_tool===true&&facts.props.isErrored
   ? (facts.text.match(/^\s*<tool_use_error>([\s\S]*?)<\/tool_use_error>\s*$/)?.[1]??facts.text).trim()
