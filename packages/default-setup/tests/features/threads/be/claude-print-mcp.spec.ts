@@ -90,6 +90,23 @@ it('refuses the old sign-in after the print session changes', async () => {
   expect(owner.handle.controlMcpServer).not.toHaveBeenCalled()
 })
 
+it('retires the pending browser attempt when the print owner exits', async () => {
+  const { ask, owner } = setup('owner-exited')
+  const { authentication } = await ask({ kind: 'begin', serverName: 'fixture' })
+  expect(authentication).toBeDefined()
+  owner.closing = true
+  await expect(ask({ kind: 'status' })).resolves.toEqual({ servers: [], ownerUnavailable: true })
+  await expect(ask({ kind: 'begin', serverName: 'fixture' })).rejects.toThrow('Start a Claude Code conversation')
+  owner.closing = false
+  await expect(ask({
+    kind: 'complete', attemptId: authentication!.attemptId, callbackUrl: callback,
+  })).rejects.toThrow('expired')
+  expect(owner.handle.submitMcpOAuthCallback).not.toHaveBeenCalled()
+  const fresh = await ask({ kind: 'begin', serverName: 'fixture' })
+  expect(fresh.authentication?.attemptId).not.toBe(authentication?.attemptId)
+  await ask({ kind: 'close' })
+})
+
 it('does not issue a reconnect after the window retires during callback exchange', async () => {
   const { ask, owner } = setup('retired-during-exchange')
   const { authentication } = await ask({ kind: 'begin', serverName: 'fixture' })

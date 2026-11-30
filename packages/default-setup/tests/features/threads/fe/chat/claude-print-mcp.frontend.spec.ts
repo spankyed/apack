@@ -5,11 +5,13 @@ import type { ClaudePrintMcpRequest } from '#features/code/common/print-mcp-auth
 const ask = vi.hoisted(() => vi.fn())
 vi.mock('#generated/events.ts', () => ({ ask }))
 
-it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as const)('handles %s and retires the panel on unmount', async method => {
+it.each(['pasted redirect', 'browser return', 'retired browser attempt', 'lost Claude owner'] as const)('handles %s and retires the panel on unmount', async method => {
   ask.mockClear()
   let browserConnected = false
   let checkingUnavailable = false
   let activeAttempt = ''
+  let ownerUnavailable = false
+  const retiresAttempt = method === 'retired browser attempt' || method === 'lost Claude owner'
   const authUrl = 'https://example.test/authorize?state=original'
   const callbackUrl = 'http://localhost:4321/callback?state=original&code=owned'
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -24,6 +26,9 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as cons
   ask.mockImplementation(async (_system, request: ClaudePrintMcpRequest) => {
     if (request.kind === 'status' && checkingUnavailable) {
       return { ok: false, failure: { message: 'Claude temporarily unavailable' } }
+    }
+    if (request.kind === 'status' && ownerUnavailable) {
+      return { ok: true, value: { servers: [], ownerUnavailable: true } }
     }
     if (request.kind === 'begin') activeAttempt = activeAttempt === 'retired' ? 'fresh-attempt' : 'attempt'
     const connected = request.kind === 'complete' || browserConnected
@@ -46,7 +51,7 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as cons
     button('Open sign-in page')!.click()
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(authUrl)
 
-    if (method === 'retired browser attempt') {
+    if (retiresAttempt) {
       const field = root.querySelector('input[type="url"]') as HTMLInputElement
       field.value = callbackUrl
       field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -59,11 +64,19 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as cons
       expect(field.value).toBe(callbackUrl)
       checkingUnavailable = false
       activeAttempt = 'retired'
+      ownerUnavailable = method === 'lost Claude owner'
       await vi.advanceTimersByTimeAsync(1000)
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Start a new attempt'))
+      const problem = ownerUnavailable ? 'Return to the conversation' : 'Start a new attempt'
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain(problem))
       expect(root.querySelector('input[type="url"]')).toBeNull()
       expect(button('Open sign-in page')).toBeUndefined()
-      expect(button('Sign in')).toBeDefined()
+      if (ownerUnavailable) {
+        expect(button('Sign in')).toBeUndefined()
+        expect(button('Close')).toBeDefined()
+        ownerUnavailable = false
+        button('Check connection')!.click()
+        await vi.waitFor(() => expect(button('Sign in')).toBeDefined())
+      }
       button('Sign in')!.click()
       await vi.waitFor(() => expect(button('Open sign-in page')).toBeDefined())
       expect(root.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('')
@@ -77,7 +90,7 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as cons
       await nextTick()
       button('Finish sign-in')!.click()
     }
-    if (method !== 'retired browser attempt') {
+    if (!retiresAttempt) {
       await vi.waitFor(() => expect(root.textContent).toContain('connected'))
       expect(root.querySelector('input[type="url"]')).toBeNull()
       expect(root.textContent).not.toContain(callbackUrl)
@@ -103,6 +116,7 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as cons
     'pasted redirect': ['complete'],
     'browser return': ['status'],
     'retired browser attempt': ['status', 'status', 'status', 'begin'],
+    'lost Claude owner': ['status', 'status', 'status', 'status', 'begin'],
   }
   expect(requests.map(request => request.kind)).toEqual(['status', 'begin', ...signInOperations[method], 'close'])
   expect(new Set(requests.map(request => request.panelId)).size).toBe(1)

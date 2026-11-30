@@ -37,4 +37,5 @@ export type ClaudePrintMcpReply = {
   appResult?: unknown
   appRetirement?: string
   authentication?: ClaudePrintMcpAuthentication
+  ownerUnavailable?: true
 }

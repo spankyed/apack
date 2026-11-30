@@ -139,7 +139,10 @@ export async function operateClaudePrintMcp(
 
   const owner = printOwner(threadId)
   const sessionId = owner?.sessionId
-  if (!owner || !sessionId) throw new Error('Start a Claude Code conversation to see its MCP connections')
+  if (!owner || !sessionId) {
+    if (request.kind === 'status') return { servers: [], ownerUnavailable: true }
+    throw new Error('Start a Claude Code conversation to see its MCP connections')
+  }
   const ensureOwner = () => {
     signal?.throwIfAborted()
     if (printOwner(threadId) !== owner || owner.sessionId !== sessionId) throw new Error('The Claude conversation changed')

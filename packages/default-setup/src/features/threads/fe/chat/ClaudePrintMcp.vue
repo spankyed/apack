@@ -97,6 +97,7 @@ async function request(operation: PanelOperation) {
     servers.value = outcome.value.servers
     authentication.value = outcome.value.authentication
     if (operation.kind === 'complete' || !outcome.value.authentication) callbackUrl.value = ''
+    if (outcome.value.ownerUnavailable) problem.value = 'Start a Claude Code conversation to see its MCP connections'
   } catch (error) {
     if (!lifetime.signal.aborted) problem.value = error instanceof Error ? error.message : 'Claude MCP sign-in is unavailable'
   } finally {
@@ -170,7 +171,11 @@ watch(() => authentication.value?.attemptId === browserAttempt.value ? browserAt
         servers.value = outcome.value.servers
         authentication.value = undefined
         callbackUrl.value = ''
-        problem.value = connected ? '' : 'This Claude MCP sign-in ended. Start a new attempt to sign in.'
+        if (outcome.value.ownerUnavailable) {
+          problem.value = 'The Claude Code conversation stopped. Return to the conversation before signing in again.'
+        } else {
+          problem.value = connected ? '' : 'This Claude MCP sign-in ended. Start a new attempt to sign in.'
+        }
       } catch {
         // Keep the manual callback and Check connection available during a transient status failure.
       } finally {
