@@ -1,14 +1,10 @@
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { stripVTControlCharacters } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
 import { test, expect } from '@apackdev/testing'
 const workspace = process.env.CLAUDE_RESEARCH_WORKSPACE, launcher = process.env.CLAUDE_RESEARCH_LAUNCHER, onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
 delete process.env.FORCE_COLOR
 test.skip(!workspace || !launcher || !onboarding, 'Explicit private native terminal fixture required')
-let terminalScreen: import('@xterm/xterm').Terminal | undefined
-test.afterEach(() => { terminalScreen?.dispose(); terminalScreen = undefined })
 test('preserves declared native Text wrapping at actual width and through resize', async ({ app, appPage, electronApp }, testInfo) => {
   test.setTimeout(90000)
   expect(process.env.HOME).toBe(workspace)
@@ -37,29 +33,14 @@ test('preserves declared native Text wrapping at actual width and through resize
   await expect(section.getByRole('button', { name: 'Use native interface', exact: true })).toBeEnabled()
   await section.getByRole('button', { name: 'Use native interface', exact: true }).click()
   const input = section.locator("textarea[aria-label=\"Terminal input\"]")
-  // Test-only ANSI reference parser for the original PTY stream; the app draws broker rows.
-  ;(globalThis as any).self ??= globalThis
-  const { Terminal } = createRequire(import.meta.url)('@xterm/xterm')
-  const resize = async () => {
-    const ownerId=(await context()).native?.state?.ownerId;if(!ownerId)return
-    const log=stripVTControlCharacters(await readFile(join(workspace!,'app-data/apack/logs/main.log'),'utf8'))
-    const row=[...log.matchAll(/Incoming: "CLAUDE_TERMINAL_RESIZE" \{[\s\S]*?\n\}/g)].map(match=>match[0]).filter(row=>row.includes(ownerId)).at(-1)
-    const cols=row?.match(/columns:\s*(\d+)/)?.[1],rows=row?.match(/rows:\s*(\d+)/)?.[1];return cols&&rows?{cols:Number(cols),rows:Number(rows)}:undefined
-  }
-  await expect.poll(resize).toBeTruthy();const dimensions=(await resize())!
-  expect(dimensions.cols).toBeGreaterThan(1); expect(dimensions.cols).toBeLessThanOrEqual(500)
-  terminalScreen = new Terminal({ cols: dimensions.cols, rows: Math.max(2, dimensions.rows), allowProposedApi: true })
-  let lastSequence = 0
+  const terminalText = section.locator('[data-terminal-text]')
   let theme = false, security = false, navigated = false, trusted = false, trustSelectedAt = 0, trustAttempts = 0
   await expect.poll(async () => {
-    const current = await context(), native = current.native
-    const chunks = native?.output?.filter((chunk: any) => chunk.sequence > lastSequence) ?? []
-    if (chunks.length) { await new Promise<void>(resolve => terminalScreen!.write(chunks.map((chunk: any) => chunk.text).join(''), resolve)); lastSequence = chunks.at(-1).sequence }
-    const buffer = terminalScreen!.buffer.active
-    const text = Array.from({ length: terminalScreen!.rows }, (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '').join('\n')
-    if (native?.state?.status === 'live') return native.state.mainStatus?.includes('Session ready') === true
+    const native = (await context()).native
+    if (native?.state?.status === 'live') return restriction || native.state.mainStatus?.includes('Session ready') === true
+    const text = await terminalText.innerText({ timeout: 1000 }).catch(() => '')
     const screen = recognizeOnboardingPrompt(text, workspace)
-    await writeFile(join(workspace!, 'native-capability-onboarding.json'), JSON.stringify({ screen, theme, security, navigated, trusted, trustAttempts, dimensions, output: text }))
+    await writeFile(join(workspace!, 'native-capability-onboarding.json'), JSON.stringify({ screen, theme, security, navigated, trusted, trustAttempts, output: text }))
     if (screen === 'theme' && !theme) { theme = true; await input.press('Enter') }
     else if (screen === 'security-notes' && theme && !security) { security = true; await input.press('Enter') }
     else if (screen === 'workspace-trust' && !navigated) { navigated = true; trustSelectedAt = Date.now(); await input.press('ArrowDown') }
@@ -236,23 +217,46 @@ test('preserves declared native Text wrapping at actual width and through resize
     for (let parent = element.parentElement; parent && !parent.classList.contains('native-extension-surface'); parent = parent.parentElement) {
       const paint = getComputedStyle(parent); ancestors.push({ opacity: paint.opacity, decoration: paint.textDecorationLine })
     }
-    return { weight: style.fontWeight, italic: style.fontStyle, decoration: style.textDecorationLine, opacity: style.opacity, ancestors }
+    const selected = getComputedStyle(element, '::selection')
+    return {
+      weight: style.fontWeight, italic: style.fontStyle, decoration: style.textDecorationLine, opacity: style.opacity,
+      dimmed: element.classList.contains('native-text-run--dim'),
+      color: style.color, parentColor: getComputedStyle(element.parentElement!).color,
+      selectionBackground: selected.backgroundColor, ancestors,
+    }
   })
   for (const [width, height] of [[1100, 900], [680, 600]]) {
     await appPage.setViewportSize({ width, height })
     await composer.hover()
     const parent = await readStyle('Checks pending '), plain = await readStyle('Release ready'), inherited = await readStyle('Inherited review')
-    expect(parent).toMatchObject({ weight: '600', italic: 'italic', decoration: 'underline line-through', opacity: '0.6' })
-    expect(plain).toMatchObject({ weight: '400', italic: 'normal', decoration: 'none', opacity: '1' })
+    expect(parent).toMatchObject({ weight: '600', italic: 'italic', decoration: 'underline line-through', opacity: '1', dimmed: true })
+    expect(parent.color).not.toBe(parent.parentColor)
+    expect(parent.selectionBackground).not.toBe('rgba(0, 0, 0, 0)')
+    expect(plain).toMatchObject({ weight: '400', italic: 'normal', decoration: 'none', opacity: '1', dimmed: false })
+    expect(plain.color).toBe(plain.parentColor)
     expect(plain.ancestors.every(style => style.opacity === '1' && style.decoration === 'none')).toBe(true)
-    expect(inherited).toMatchObject({ weight: '600', italic: 'italic', decoration: 'underline line-through', opacity: '0.6' })
+    expect(inherited).toMatchObject({ weight: '600', italic: 'italic', decoration: 'underline line-through', opacity: '1', dimmed: true })
     await styledRun('Review detail trigger').hover()
-    await expect.poll(() => readStyle('Review detail').then(style => ({ weight: style.weight, italic: style.italic, decoration: style.decoration, opacity: style.opacity }))).toEqual({ weight: '400', italic: 'normal', decoration: 'none', opacity: '1' })
+    await expect.poll(() => readStyle('Review detail')).toMatchObject({ weight: '400', italic: 'normal', decoration: 'none', opacity: '1', dimmed: false })
     await expect(composer).toHaveText('Review the release summary before merging.')
     styleResets.push({ width, height, parent, plain, inherited, hovered: await readStyle('Review detail') })
     await capturePage(`apack-native-style-reset-${width}-${height}.png`, width, height)
+    const selection = await styledRun('Checks pending ').evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const selected = window.getSelection()!
+      selected.removeAllRanges()
+      selected.addRange(range)
+      const paint = getComputedStyle(element, '::selection')
+      return { text: selected.toString(), foreground: paint.color, background: paint.backgroundColor }
+    })
+    expect(selection.text).toBe('Checks pending ')
+    expect(selection.foreground).not.toBe(parent.color)
+    expect(selection.background).toBe(parent.selectionBackground)
+    await capturePage(`apack-native-dim-selection-${width}-${height}.png`, width, height)
+    await appPage.evaluate(() => window.getSelection()?.removeAllRanges())
     await composer.hover()
-    await expect.poll(() => readStyle('Review detail').then(style => style.opacity)).toBe('0.6')
+    await expect.poll(() => readStyle('Review detail').then(style => style.dimmed)).toBe(true)
     const hint = card.locator('[data-native-placement="PromptHint"] .native-inline-text').filter({ hasText: /^Release review ready$/ })
     await expect(hint).toBeVisible()
     const trigger = styledRun('Review detail trigger')

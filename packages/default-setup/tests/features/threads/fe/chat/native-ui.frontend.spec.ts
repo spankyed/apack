@@ -552,7 +552,7 @@ it('renders inline Button content as one named action and focuses only on site e
   expect(button.querySelector('.font-semibold')?.textContent).toBe('changes')
   expect(button.classList.contains('bg-blue-400/[0.12]')).toBe(true)
   expect(button.classList.contains('opacity-60')).toBe(true)
-  expect([...button.querySelectorAll<HTMLElement>('.native-text-run')].every(run => run.style.opacity === '1')).toBe(true)
+  expect(button.querySelector('.native-text-run--dim')).toBeNull()
   f.root.querySelector<HTMLElement>('[tabindex="0"]')!.focus()
   expect(document.activeElement).toBe(button)
   button.querySelector('span')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -642,13 +642,14 @@ it('resets nested native text styles per run, including explicit false hover val
   const run = (text: string) => [...f.root.querySelectorAll<HTMLElement>('.native-text-run')].find(element => element.textContent === text)!
   const parent = run('Parent '), plain = run('Plain'), inherited = run('Inherited'), reset = run('Hover reset')
   expect(parent.style.textDecorationLine).toBe('underline line-through')
-  expect(parent.style.opacity).toBe('0.6')
+  expect(parent.classList.contains('native-text-run--dim')).toBe(true)
+  expect(parent.style.opacity).toBe('')
   expect(plain.style.textDecorationLine).toBe('none')
-  expect(plain.style.opacity).toBe('1')
+  expect(plain.classList.contains('native-text-run--dim')).toBe(false)
   expect(plain.parentElement!.style.fontStyle).toBe('normal')
   expect(plain.parentElement!.style.fontWeight).toBe('400')
   expect(inherited.style.textDecorationLine).toBe('underline line-through')
-  expect(inherited.style.opacity).toBe('0.6')
+  expect(inherited.classList.contains('native-text-run--dim')).toBe(true)
   expect(reset.style.textDecorationLine).toBe('underline line-through')
   // No ancestor decoration or composited opacity can defeat the plain run's explicit reset.
   for (let node = plain.parentElement; node && node !== f.root; node = node.parentElement) {
@@ -659,7 +660,7 @@ it('resets nested native text styles per run, including explicit false hover val
   }
   parent.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); await nextTick()
   expect(reset.style.textDecorationLine).toBe('none')
-  expect(reset.style.opacity).toBe('1')
+  expect(reset.classList.contains('native-text-run--dim')).toBe(false)
   expect(reset.parentElement!.style.fontStyle).toBe('normal')
   expect(reset.parentElement!.style.fontWeight).toBe('400')
   expect(f.submit).not.toHaveBeenCalled()

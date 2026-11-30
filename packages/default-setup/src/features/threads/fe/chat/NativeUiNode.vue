@@ -9,7 +9,7 @@
   <NativeUiSvg v-else-if="node.kind === 'svg'" :node="node" />
   <NativeUiDocument v-else-if="node.kind === 'markdown' || node.kind === 'code'" :node="node" @press="(actionId, href) => emit('press', actionId, href)" />
   <NativeUiField v-else-if="node.kind === 'input' || node.kind === 'select'" :key="node.actionId" :node="node" @field="emit('field', $event)" />
-  <span v-else-if="node.kind === 'text'" :ref="hoverElement" class="native-inline-text" :class="textClasses" :style="[textPaint, textLayout.layout.value]" :data-native-text-wrap="inlineParent ? undefined : node.style?.wrap" :dir="node.style?.dir ?? (inlineParent ? undefined : 'auto')" :data-native-plugin="node.plugin"><span v-if="displayedText.text" class="native-text-run" :style="textRunPaint">{{ displayedText.text }}</span><NativeUiNode v-for="(child, index) in displayedText.children" :key="index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode></span>
+  <span v-else-if="node.kind === 'text'" :ref="hoverElement" class="native-inline-text" :class="textClasses" :style="[textPaint, textLayout.layout.value]" :data-native-text-wrap="inlineParent ? undefined : node.style?.wrap" :dir="node.style?.dir ?? (inlineParent ? undefined : 'auto')" :data-native-plugin="node.plugin"><span v-if="displayedText.text" class="native-text-run" :class="{ 'native-text-run--dim': runStyle.dimColor }" :style="textRunPaint">{{ displayedText.text }}</span><NativeUiNode v-for="(child, index) in displayedText.children" :key="index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode></span>
   <component :is="node.href ? 'a' : 'span'" v-else-if="node.kind === 'link'" :href="node.href" :data-native-plugin="node.plugin" :style="{ color: claudeUiColor(node.color) }" :class="node.href ? 'underline focus-visible:outline focus-visible:outline-current' : undefined" @click.prevent="node.href && openLink(node.href)" @auxclick.middle.prevent="node.href && openLink(node.href)">
     <NativeUiNode v-for="(child, index) in node.children" :key="index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </component>
@@ -100,7 +100,7 @@ const logicalPaint = computed<ClaudeTextPaint>(() => {
   return next
 })
 provide(claudeTextPaint, logicalPaint)
-// Decorations and opacity belong to text runs: an ancestor CSS decoration/opacity cannot be reset by a child.
+// Carry decoration and dimming to each text run so an explicit child reset can clear them.
 const runStyle = computed<ClaudeTextRunStyle>(() => {
   const next: ClaudeTextRunStyle = props.node.kind === 'button' ? {} : { ...inheritedRunStyle.value }
   const style = props.node.kind === 'text' ? textStyle.value : {}
@@ -110,7 +110,6 @@ const runStyle = computed<ClaudeTextRunStyle>(() => {
 provide(claudeTextRunStyle, runStyle)
 const textRunPaint = computed<CSSProperties>(() => ({
   textDecorationLine: [runStyle.value.underline && 'underline', runStyle.value.strikethrough && 'line-through'].filter(Boolean).join(' ') || 'none',
-  opacity: runStyle.value.dimColor ? 0.6 : 1,
 }))
 const buttonPaint = computed<CSSProperties>(() => ({ ...claudeUiTextPaint(props.node.kind === 'button' ? logicalPaint.value : {}),
   ...(overrides.value?.text?.bold !== undefined ? { fontWeight: overrides.value.text.bold ? 600 : 400 } : {}),
@@ -168,6 +167,9 @@ const textWeights = { regular: 'font-normal', medium: 'font-medium', semibold: '
 </script>
 
 <style scoped>
+/* Fade only the ink so the browser's selection can paint at full contrast. */
+.native-text-run--dim { color: color-mix(in srgb, currentColor 60%, transparent); }
+.native-text-run--dim::selection { color: HighlightText; background-color: Highlight; }
 .native-box { border-color: var(--native-border-color, currentColor); }
 .native-box[data-native-border-dim="true"] { border-color: color-mix(in srgb, var(--native-border-color, currentColor) 60%, transparent); }
 </style>
