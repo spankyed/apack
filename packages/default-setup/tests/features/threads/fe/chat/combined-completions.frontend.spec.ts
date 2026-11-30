@@ -64,3 +64,16 @@ it.each(['command', 'reference'] as const)('leaves native rows unhighlighted whe
   editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   expect(f.select).toHaveBeenCalledOnce()
 })
+
+it('shows the empty command state only when there are no Apack commands or Claude suggestions', async () => {
+  fixture.empty = true
+  mount('command')
+  await nextTick()
+  const popup = document.querySelector('.command-suggestion-popup')!
+  expect(popup.querySelector('[data-native-completion-rows] button')?.textContent).toContain('Native row')
+  expect(popup.querySelector('.command-suggestion-empty')).toBeNull()
+
+  setEditorCompletionOffer(editor, undefined)
+  await nextTick()
+  expect(popup.querySelector('.command-suggestion-empty')?.textContent).toContain('No matching commands')
+})

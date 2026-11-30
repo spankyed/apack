@@ -17,7 +17,7 @@
         <span class="command-suggestion-name">/{{ cmd.name }}</span>
       </div>
       <CompletionRows :offer="nativeOffer" :selected-index="selectedIndex - filteredCommands.length" @hover="selectedIndex = filteredCommands.length + $event" />
-      <div v-if="filteredCommands.length === 0" class="command-suggestion-empty">
+      <div v-if="filteredCommands.length === 0 && !nativeOffer?.rows.length" class="command-suggestion-empty">
         No matching commands
       </div>
     </div>
