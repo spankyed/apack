@@ -68,7 +68,7 @@ function updatePosition() {
   try {
     const view = props.editor.view
     const coords = view.coordsAtPos(COMMAND_TRIGGER_POS)
-    const anchor = view.dom.closest('[data-command-suggestion-anchor]')
+    const anchor = view.dom.closest('[data-composer-suggestion-anchor]')
     if (!anchor) {
       popupStyle.value = {
         bottom: `${window.innerHeight - coords.top + 4}px`,
@@ -96,7 +96,7 @@ watch([isPopupVisible, () => props.editor], ([visible, editor], _previous, clean
   if (!visible) return
   updatePosition()
   // Hosts can opt in to keeping all surfaces above the editor clear as the card reflows.
-  const anchor = editor.view.dom.closest('[data-command-suggestion-anchor]')
+  const anchor = editor.view.dom.closest('[data-composer-suggestion-anchor]')
   if (!anchor || typeof ResizeObserver === 'undefined') return
   const observer = new ResizeObserver(updatePosition)
   observer.observe(anchor)

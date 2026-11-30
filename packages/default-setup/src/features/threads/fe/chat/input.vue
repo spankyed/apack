@@ -9,7 +9,7 @@
     >
       <div
         ref="inputCardRef"
-        data-command-suggestion-anchor
+        data-composer-suggestion-anchor
         class="relative flex min-h-0 flex-col overflow-x-hidden overflow-y-auto rounded-2xl border bg-[#202022]"
         :style="{ '--composer-history-reserve': nativeHistoryReserve, maxHeight: 'calc(var(--composer-available-height) - var(--composer-navigation-height, 0px) - max(var(--composer-notice-history-reserve, 0px), var(--composer-history-reserve, var(--composer-workspace-history-reserve, var(--composer-default-history-reserve)))))' }"
         :class="[$style.input, { 'opacity-50': disabled, [$style.inputBackgroundNotes]: nativeBackgrounded, [$style.inputCommandActive]: commandHighlight, [$style.inputDropActive]: isDraggingFile, [$style.inputRecording]: isListening }]"

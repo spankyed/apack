@@ -19,7 +19,7 @@
           <component :is="getCategoryIcon(cat.id)" class="reference-suggestion-icon" :size="16" />
           <span>{{ cat.declaration.label }}</span>
         </div>
-        <div v-if="filteredCategories.length === 0" class="reference-suggestion-empty">
+        <div v-if="filteredCategories.length === 0 && !nativeOffer?.rows.length" class="reference-suggestion-empty">
           No matching categories
         </div>
       </template>
@@ -45,7 +45,7 @@
           <span class="reference-suggestion-label">{{ item.label }}</span>
           <span class="reference-suggestion-code" :title="item.shortCode">{{ item.shortCode.length > 12 ? item.shortCode.slice(0, 12) + '…' : item.shortCode }}</span>
         </div>
-        <div v-if="items.length === 0" class="reference-suggestion-empty">
+        <div v-if="items.length === 0 && !nativeOffer?.rows.length" class="reference-suggestion-empty">
           No matching items
         </div>
       </template>
@@ -139,7 +139,23 @@ function updatePosition() {
   if (!isActive.value || !suggestionState.value) return
 
   try {
-    const coords = props.editor.view.coordsAtPos(suggestionState.value.triggerPos)
+    const view = props.editor.view
+    const coords = view.coordsAtPos(suggestionState.value.triggerPos)
+    const anchor = view.dom.closest('[data-composer-suggestion-anchor]')
+    if (anchor) {
+      const gap = 6
+      const inset = 8
+      const width = Math.min(320, window.innerWidth - inset * 2)
+      const top = Math.min(anchor.getBoundingClientRect().top, window.innerHeight)
+      popupStyle.value = {
+        bottom: `${window.innerHeight - top + gap}px`,
+        left: `${Math.max(inset, Math.min(coords.left, window.innerWidth - inset - width))}px`,
+        width: `${width}px`,
+        minWidth: '0',
+        maxHeight: `${Math.max(0, Math.min(280, top - gap - inset))}px`,
+      }
+      return
+    }
     const left = `${coords.left}px`
 
     if (props.variant === 'full') {
@@ -158,11 +174,15 @@ function updatePosition() {
   }
 }
 
-watch(isActive, (active) => {
-  if (active) {
-    nextTick(updatePosition)
-  }
-})
+watch([isActive, () => props.editor], ([active, editor], _previous, cleanup) => {
+  if (!active) return
+  updatePosition()
+  const anchor = editor.view.dom.closest('[data-composer-suggestion-anchor]')
+  if (!anchor || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(updatePosition)
+  observer.observe(anchor)
+  cleanup(() => observer.disconnect())
+}, { immediate: true, flush: 'post' })
 
 watch(() => suggestionState.value?.triggerPos, () => {
   if (isActive.value) nextTick(updatePosition)
