@@ -165,11 +165,12 @@ watch(() => authentication.value?.attemptId === browserAttempt.value ? browserAt
       try {
         const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, kind: 'status' }, { signal: lifetime.signal })
         if (lifetime.signal.aborted || revision !== operationRevision || authentication.value !== attempt || !outcome.ok) return
-        if (!outcome.value.servers.some(server => server.name === attempt.serverName && server.status === 'connected')) return
+        const connected = outcome.value.servers.some(server => server.name === attempt.serverName && server.status === 'connected')
+        if (!connected && outcome.value.authentication?.attemptId === attempt.attemptId) return
         servers.value = outcome.value.servers
         authentication.value = undefined
         callbackUrl.value = ''
-        problem.value = ''
+        problem.value = connected ? '' : 'This Claude MCP sign-in ended. Start a new attempt to sign in.'
       } catch {
         // Keep the manual callback and Check connection available during a transient status failure.
       } finally {

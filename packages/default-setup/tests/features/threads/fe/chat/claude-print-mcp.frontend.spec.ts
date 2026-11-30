@@ -5,9 +5,11 @@ import type { ClaudePrintMcpRequest } from '#features/code/common/print-mcp-auth
 const ask = vi.hoisted(() => vi.fn())
 vi.mock('#generated/events.ts', () => ({ ask }))
 
-it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s and retires the panel on unmount', async method => {
+it.each(['pasted redirect', 'browser return', 'retired browser attempt'] as const)('handles %s and retires the panel on unmount', async method => {
   ask.mockClear()
   let browserConnected = false
+  let checkingUnavailable = false
+  let activeAttempt = ''
   const authUrl = 'https://example.test/authorize?state=original'
   const callbackUrl = 'http://localhost:4321/callback?state=original&code=owned'
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -20,14 +22,16 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
   prototype.close = function () { this.open = false }
 
   ask.mockImplementation(async (_system, request: ClaudePrintMcpRequest) => {
+    if (request.kind === 'status' && checkingUnavailable) {
+      return { ok: false, failure: { message: 'Claude temporarily unavailable' } }
+    }
+    if (request.kind === 'begin') activeAttempt = activeAttempt === 'retired' ? 'fresh-attempt' : 'attempt'
     const connected = request.kind === 'complete' || browserConnected
     const servers = [{ name: 'Workbench', status: connected ? 'connected' : 'needs-auth' }]
-    return { ok: true, value: {
-      servers,
-      ...(request.kind === 'begin' ? { authentication: {
-        attemptId: 'attempt', serverName: 'Workbench', authUrl, callbackExpected: true,
-      }} : {}),
-    }}
+    const authentication = connected || !['status', 'begin'].includes(request.kind) || !activeAttempt || activeAttempt === 'retired'
+      ? undefined
+      : { attemptId: activeAttempt, serverName: 'Workbench', authUrl, callbackExpected: true }
+    return { ok: true, value: { servers, authentication } }
   })
   const root = document.createElement('div')
   document.body.append(root)
@@ -42,7 +46,28 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
     button('Open sign-in page')!.click()
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(authUrl)
 
-    if (method === 'browser return') {
+    if (method === 'retired browser attempt') {
+      const field = root.querySelector('input[type="url"]') as HTMLInputElement
+      field.value = callbackUrl
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(button('Open sign-in page')).toBeDefined()
+      expect(field.value).toBe(callbackUrl)
+      checkingUnavailable = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(button('Open sign-in page')).toBeDefined()
+      expect(field.value).toBe(callbackUrl)
+      checkingUnavailable = false
+      activeAttempt = 'retired'
+      await vi.advanceTimersByTimeAsync(1000)
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Start a new attempt'))
+      expect(root.querySelector('input[type="url"]')).toBeNull()
+      expect(button('Open sign-in page')).toBeUndefined()
+      expect(button('Sign in')).toBeDefined()
+      button('Sign in')!.click()
+      await vi.waitFor(() => expect(button('Open sign-in page')).toBeDefined())
+      expect(root.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('')
+    } else if (method === 'browser return') {
       browserConnected = true
       await vi.advanceTimersByTimeAsync(1000)
     } else {
@@ -52,9 +77,11 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
       await nextTick()
       button('Finish sign-in')!.click()
     }
-    await vi.waitFor(() => expect(root.textContent).toContain('connected'))
-    expect(root.querySelector('input[type="url"]')).toBeNull()
-    expect(root.textContent).not.toContain(callbackUrl)
+    if (method !== 'retired browser attempt') {
+      await vi.waitFor(() => expect(root.textContent).toContain('connected'))
+      expect(root.querySelector('input[type="url"]')).toBeNull()
+      expect(root.textContent).not.toContain(callbackUrl)
+    }
     const complete = ask.mock.calls.find(([, request]) => request.kind === 'complete')?.[1]
     if (method === 'pasted redirect') {
       expect(complete).toMatchObject({ type: 'CLAUDE_PRINT_MCP', threadId: 'thread', attemptId: 'attempt', callbackUrl })
@@ -72,6 +99,11 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
     else Reflect.deleteProperty(prototype, 'close')
   }
   const requests = ask.mock.calls.map(([, request]) => request)
-  expect(requests.map(request => request.kind)).toEqual(['status', 'begin', method === 'pasted redirect' ? 'complete' : 'status', 'close'])
+  const signInOperations = {
+    'pasted redirect': ['complete'],
+    'browser return': ['status'],
+    'retired browser attempt': ['status', 'status', 'status', 'begin'],
+  }
+  expect(requests.map(request => request.kind)).toEqual(['status', 'begin', ...signInOperations[method], 'close'])
   expect(new Set(requests.map(request => request.panelId)).size).toBe(1)
 })
