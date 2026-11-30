@@ -1,3 +1,5 @@
+import { decodeClaudeCommandText, parseClaudeCommandInvocation } from '../../../../features/code/common/claude-command-envelope.ts'
+
 export interface ClaudeNativeUserMessage {
   uuid: string
   sessionId: string
@@ -21,6 +23,17 @@ export function projectClaudeInputReplay(content: unknown, visibleText: string, 
     return { ...projection, claudeNativeUserMessage: { uuid: identity.uuid, sessionId: identity.sessionId, text: projection.text ?? visibleText, origin: { kind: 'unclassified' } } }
   }
   if (accepted === submittedPrompt) return finish({})
+  // The matched native replay can wrap a local command. Use its readable
+  // invocation, including any native canonicalization, while retaining its UUID.
+  if (submittedPrompt === visibleText && /^\/[^\s<>]+(?:\s|$)/.test(visibleText.trim())) {
+    const invocation = parseClaudeCommandInvocation(accepted.trim())
+    if (invocation) {
+      const name = decodeClaudeCommandText(invocation.name)
+      const args = decodeClaudeCommandText(invocation.args).trim()
+      const text = args ? name + ' ' + args : name
+      return finish(text === visibleText ? {} : { text })
+    }
+  }
   if (submittedPrompt === visibleText) return finish({ text: accepted })
   if (submittedPrompt.endsWith(visibleText)) {
     const prefix = submittedPrompt.slice(0, submittedPrompt.length - visibleText.length)

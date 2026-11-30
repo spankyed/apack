@@ -35,3 +35,14 @@ it('requires a real native session and UUID and ignores tool-result-only replay 
   }
   expect(projectClaudeInputReplay([{ type: 'tool_result', content: 'tool output' }], 'typed', 'typed', { uuid: 'tool-result-user', sessionId: 'session' })).toEqual({})
 })
+
+it('retains the typed command and its native identity when print replay adds a command envelope', () => {
+  const native = '<command-name>/advisor</command-name>\n  <command-message>advisor</command-message>\n  <command-args>off</command-args>'
+  const identity = { uuid: 'native-command', sessionId: 'session' }
+  expect(projectClaudeInputReplay(native, '/advisor off', '/advisor off', identity)).toEqual({
+    claudeNativeUserMessage: { ...identity, text: '/advisor off', origin: { kind: 'unclassified' } },
+  })
+  expect(projectClaudeInputReplay(native, native, native, identity).claudeNativeUserMessage?.text).toBe(native)
+  expect(projectClaudeInputReplay(native, '/advisor unset', '/advisor unset', identity).text).toBe('/advisor off')
+  expect(projectClaudeInputReplay(native, 'show the protocol', 'show the protocol', identity).text).toBe(native)
+})
