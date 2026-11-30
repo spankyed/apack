@@ -132,6 +132,16 @@ it('separates Theme preview, syntax toggle and commit under exact native editor 
  try{
   await nextTick();expect(root.querySelector('[aria-label="Native Theme preview"]')?.textContent).toContain('Original code sample')
   const surface=root.querySelector<HTMLElement>('[data-native-theme-surface]')!;expect(surface.style.color).toBe('rgb(34, 34, 34)');expect(surface.style.backgroundColor).toBe('rgb(255, 255, 255)')
+  const editor=state.state.snapshot!.editor
+  if(editor?.kind!=='choice'||!editor.preview)throw Error('Native theme preview fixture is missing')
+  editor.preview.theme={text:'ansi:whiteBright',inverseText:'ansi:black'}
+  await nextTick()
+  expect(surface.style.color).toBe('rgb(250, 250, 250)')
+  expect(surface.style.backgroundColor).toBe('rgb(23, 23, 23)')
+  editor.preview.theme={text:'ansi256(25)',inverseText:'ansi256(255)'}
+  await nextTick()
+  expect(surface.style.color).toBe('rgb(0, 95, 175)')
+  expect(surface.style.backgroundColor).toBe('rgb(238, 238, 238)')
   const preview=root.querySelector<HTMLButtonElement>('[aria-label="Preview Light mode"]')!;expect(preview.getAttribute('aria-pressed')).toBe('true');preview.click()
   expect(operations.at(-1)).toEqual({kind:'editor',revision:'a'.repeat(64),editorRevision:'b'.repeat(64),command:{action:'preview',value:'light'}})
   ;[...root.querySelectorAll('button')].find(button=>button.textContent==='Toggle syntax highlighting')!.click()
