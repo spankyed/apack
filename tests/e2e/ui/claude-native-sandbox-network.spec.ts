@@ -9,6 +9,7 @@ const onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
 const width = Number(process.env.CLAUDE_RESEARCH_SANDBOX_WIDTH)
 const port = Number(process.env.CLAUDE_RESEARCH_SANDBOX_PORT)
 const forwardedPrompt = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT
+const forwardedDecision = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION
 test.skip(!workspace || !launcher || !onboarding || ![1100, 680].includes(width) || !port,
   'Explicit disposable macOS sandbox fixture required')
 
@@ -193,15 +194,19 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
 
   await attach()
   if (forwardedPrompt) {
-    await choose('allow', 0)
-    // The peer can respond before the worker records its tool result. Keep the native owner
-    // alive until that marker appears in a distinct worker transcript.
+    const decision = forwardedDecision ?? 'allow'
+    if (decision !== 'allow' && decision !== 'deny' && decision !== 'escape') {
+      throw new Error('Unknown forwarded sandbox decision')
+    }
+    await choose(decision, 0)
+    // Keep the native owner alive until the worker records the decision's original tool result.
+    const workerMarker = decision === 'allow' ? 'APACK_NATIVE_SANDBOX_PEER_RECEIPT' : '(user denied)'
     const nativeJournals = join(workspace!, '.claude/projects')
     const workerJournal = async () => {
       const paths = await readdir(nativeJournals, { recursive: true })
       for (const path of paths.filter(path => path.endsWith('.jsonl') && !path.endsWith('/' + sessionId + '.jsonl'))) {
         const contents = await readFile(join(nativeJournals, path), 'utf8')
-        if (contents.includes('toolu_fixture_forwarded_sandbox') && contents.includes('APACK_NATIVE_SANDBOX_PEER_RECEIPT'))
+        if (contents.includes('toolu_fixture_forwarded_sandbox') && contents.includes(workerMarker))
           return path
       }
       return null

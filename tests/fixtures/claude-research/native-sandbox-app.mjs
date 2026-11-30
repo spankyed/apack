@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url'
 import { parentPrompt, startForwardedSandboxModel } from './forwarded-sandbox-model.mjs'
 
 const [checkout, research, executable, root, mode] = process.argv.slice(2)
-assert(mode === undefined || mode === 'forwarded')
-const forwarded = mode === 'forwarded'
+assert(mode === undefined || mode === 'forwarded' || mode === 'forwarded-denials')
+const forwarded = mode !== undefined
 assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted')
 assert(process.platform === 'darwin' && process.arch === 'arm64')
 if (forwarded) execFileSync('tmux', ['-V'], { timeout: 5000 })
@@ -24,8 +24,10 @@ const packHashes = async () => Object.fromEntries(await Promise.all(fixturePaths
 ])))
 const compiledPackHashes = await packHashes()
 
-for (const width of [1100, 680]) {
-  const workspace = join(root, 'workspaces', String(width))
+const decisions = mode === 'forwarded-denials' ? ['deny', 'escape'] : [forwarded ? 'allow' : undefined]
+const viewports = decisions.flatMap(decision => [1100, 680].map(width => ({ decision, width })))
+for (const { decision, width } of viewports) {
+  const workspace = join(root, 'workspaces', ...(mode === 'forwarded-denials' ? [decision] : []), String(width))
   const config = join(workspace, '.claude')
   const temp = join(workspace, 'tmp')
   // tmux paths have a platform-length limit. This socket directory is unique to this disposable runner.
@@ -51,10 +53,12 @@ for (const width of [1100, 680]) {
   }))
 
   const requests = []
+  const peerProof = join(workspace, 'native-sandbox-peer-proof.json')
+  if (forwarded) await writeFile(peerProof, '[]')
   const peer = createServer(async (request, response) => {
     try {
       requests.push({ path: request.url, address: request.socket.remoteAddress })
-      await writeFile(join(workspace, 'native-sandbox-peer-proof.json'), JSON.stringify(requests))
+      await writeFile(peerProof, JSON.stringify(requests))
       response.end('APACK_NATIVE_SANDBOX_PEER_RECEIPT')
     } catch {
       response.writeHead(500).end()
@@ -118,7 +122,10 @@ child.on('close', (code, signal) => {
         CLAUDE_RESEARCH_ONBOARDING: join(research, 'src/protocol/pty-onboarding.mjs'),
         CLAUDE_RESEARCH_WORKSPACE: workspace, CLAUDE_RESEARCH_LAUNCHER: launcher,
         CLAUDE_RESEARCH_SANDBOX_WIDTH: String(width), CLAUDE_RESEARCH_SANDBOX_PORT: String(port),
-        ...(forwarded ? { CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT: parentPrompt } : {}),
+        ...(forwarded ? {
+          CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT: parentPrompt,
+          CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION: decision,
+        } : {}),
       },
     })
     const deadline = setTimeout(() => replay.kill('SIGTERM'), 165000)
@@ -136,19 +143,22 @@ child.on('close', (code, signal) => {
     assert.equal(proof.width, width)
     if (forwarded) {
       assert.equal(proof.forwardedAgent, 'release-reviewer')
-      assert.equal(requests.length, 1)
+      const allowed = decision === 'allow'
+      assert.equal(proof.decisions[0].decision, decision)
+      assert.equal(requests.length, allowed ? 1 : 0)
       assert.deepEqual(native.errors, [])
       const debug = await readFile(nativeDebug, 'utf8')
       const delivered = Array.from(debug.matchAll(
-        /Sent sandbox permission response for "(sandbox-[^"]+)" \(host: "127\.0\.0\.1", allow: true\) to worker "release-reviewer" via mailbox/g,
+        /Sent sandbox permission response for "(sandbox-[^"]+)" \(host: "127\.0\.0\.1", allow: (true|false)\) to worker "release-reviewer" via mailbox/g,
       ))
       assert.equal(delivered.length, 1, 'Expected one original worker reply via the native mailbox')
+      assert.equal(delivered[0][2], String(allowed))
       proof.mailboxRequestId = delivered[0][1]
       await writeFile(join(workspace, 'native-sandbox-app-proof.json'), JSON.stringify(proof, null, 2))
       assert.equal(native.calls.filter(call => call.actor === 'leader' && call.response === 'Agent').length, 1)
       assert.equal(native.calls.filter(call => call.actor === 'worker' && call.response === 'Bash').length, 1)
       const results = native.calls.filter(call => call.result).map(call => call.result)
-      assert(results.length > 0 && results.every(result => result.denied === false && result.peerReceipt === true))
+      assert(results.length > 0 && results.every(result => result.denied === !allowed && result.peerReceipt === allowed))
     } else {
       assert.equal(proof.remembered, true)
       assert.equal(proof.ruleReuse.peerRequests, 3)
