@@ -215,6 +215,11 @@
 }
 
 /* Table */
+.tiptap-viewer-chat :is(.ProseMirror, .tiptap-body) .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .tiptap-wrapper :is(.ProseMirror, .tiptap-body) table {
   border-collapse: collapse;
   width: 100%;

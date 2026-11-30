@@ -129,7 +129,7 @@ export function createExtensions({ mode, variant = 'full', placeholder, injected
   if (cfg.fullExtensions) extensions.push(...createFullExtensions(mode))
   if (!cfg.fullExtensions && mode === 'viewer') {
     extensions.push(
-      Table.configure({ resizable: false }),
+      Table.configure({ resizable: false, renderWrapper: true }),
       TableRow,
       TableCell,
       TableHeader,

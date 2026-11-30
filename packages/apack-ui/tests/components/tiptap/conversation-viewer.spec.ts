@@ -88,7 +88,7 @@ it('renders rich Markdown through the existing parser, including table container
   f.messages.value[0].text = '## Heading\n\n**bold** and *italic*\n\n> quoted\n\n- first\n- second\n\n| Name | Value |\n| --- | --- |\n| alpha | beta |\n\n```js\nconst value = "safe <text>"\n```'
   await settle()
   expect(f.root.querySelector('[role="status"]')).toBeNull()
-  for (const selector of ['h2', 'strong', 'em', 'blockquote', 'ul', 'table', 'pre code']) {
+  for (const selector of ['h2', 'strong', 'em', 'blockquote', 'ul', '.tableWrapper > table', 'pre code']) {
     expect(f.root.querySelector(`[data-message="a"] ${selector}`)).not.toBeNull()
   }
 })
