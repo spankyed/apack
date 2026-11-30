@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { parentPrompt, startForwardedSandboxModel } from './forwarded-sandbox-model.mjs'
 
-const [checkout, research, executable, root] = process.argv.slice(2)
+const [checkout, research, executable, root, mode] = process.argv.slice(2)
+assert(mode === undefined || mode === 'forwarded')
+const forwarded = mode === 'forwarded'
 assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted')
 assert(process.platform === 'darwin' && process.arch === 'arm64')
+if (forwarded) execFileSync('tmux', ['-V'], { timeout: 5000 })
 const protocol = file => pathToFileURL(join(research, 'src/protocol', file))
 const { startSyntheticModel } = await import(protocol('synthetic-model.mjs'))
 const { assertIsolatedCheckout } = await import(pathToFileURL(join(research, 'src/integration/checkout-isolation.mjs')))
@@ -24,6 +28,8 @@ for (const width of [1100, 680]) {
   const workspace = join(root, 'workspaces', String(width))
   const config = join(workspace, '.claude')
   const temp = join(workspace, 'tmp')
+  // tmux paths have a platform-length limit. This socket directory is unique to this disposable runner.
+  const tmuxRoot = forwarded ? await mkdtemp('/tmp/apack-claude-tmux-') : undefined
   await mkdir(config, { recursive: true })
   await mkdir(temp)
   await writeFile(join(config, '.claude.json'), JSON.stringify({
@@ -32,6 +38,7 @@ for (const width of [1100, 680]) {
   }))
   await writeFile(join(config, 'settings.json'), JSON.stringify({
     theme: 'dark',
+    ...(forwarded ? { teammateMode: 'tmux' } : {}),
     model: 'opus',
     apiKeyHelper: '/usr/bin/printf apack-synthetic-test-key',
     statusLine: { type: 'command', command: '/usr/bin/printf "Session ready"', refreshInterval: 1 },
@@ -58,7 +65,7 @@ for (const width of [1100, 680]) {
   let seed, native
   try {
     seed = await startSyntheticModel(workspace, 'TextOnly', { captureMessages: true, maxRequests: 8 })
-    native = await startSyntheticModel(workspace, 'Bash', {
+    native = forwarded ? await startForwardedSandboxModel(port) : await startSyntheticModel(workspace, 'Bash', {
       captureMessages: true,
       forceBash: true,
       bashPerInput: true,
@@ -68,6 +75,7 @@ for (const width of [1100, 680]) {
     const launcher = join(workspace, 'claude-launcher.cjs')
     const journal = join(workspace, 'native-children.jsonl')
     const exits = join(workspace, 'native-exits.jsonl')
+    const nativeDebug = join(workspace, 'native-debug.log')
     await writeFile(launcher, `#!${process.execPath}
 const { appendFileSync } = require('node:fs')
 const { spawn } = require('node:child_process')
@@ -82,6 +90,13 @@ const env = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
 }
 for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[name]
+if (${forwarded}) {
+  for (const name of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'ITERM_SESSION_ID']) delete env[name]
+  env.TMUX_TMPDIR = ${JSON.stringify(tmuxRoot)}
+  env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1'
+  env.ENABLE_TOOL_SEARCH = 'false'
+  if (!args.includes('--print')) args.push('--debug-file', ${JSON.stringify(nativeDebug)})
+}
 const child = spawn(${JSON.stringify(executable)}, args, { env, stdio: 'inherit' })
 child.on('spawn', () => appendFileSync(${JSON.stringify(journal)}, JSON.stringify({ pid: child.pid, args }) + '\\n'))
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => child.kill(signal))
@@ -103,6 +118,7 @@ child.on('close', (code, signal) => {
         CLAUDE_RESEARCH_ONBOARDING: join(research, 'src/protocol/pty-onboarding.mjs'),
         CLAUDE_RESEARCH_WORKSPACE: workspace, CLAUDE_RESEARCH_LAUNCHER: launcher,
         CLAUDE_RESEARCH_SANDBOX_WIDTH: String(width), CLAUDE_RESEARCH_SANDBOX_PORT: String(port),
+        ...(forwarded ? { CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT: parentPrompt } : {}),
       },
     })
     const deadline = setTimeout(() => replay.kill('SIGTERM'), 165000)
@@ -118,10 +134,27 @@ child.on('close', (code, signal) => {
     const proof = JSON.parse(await readFile(join(workspace, 'native-sandbox-app-proof.json'), 'utf8'))
     assert.equal(proof.actualApp, true)
     assert.equal(proof.width, width)
-    assert.equal(proof.remembered, true)
-    assert.equal(proof.ruleReuse.peerRequests, 3)
-    assert.equal(proof.strictRefusal.peerRequests, 3)
-    assert.equal(requests.length, 3)
+    if (forwarded) {
+      assert.equal(proof.forwardedAgent, 'release-reviewer')
+      assert.equal(requests.length, 1)
+      assert.deepEqual(native.errors, [])
+      const debug = await readFile(nativeDebug, 'utf8')
+      const delivered = Array.from(debug.matchAll(
+        /Sent sandbox permission response for "(sandbox-[^"]+)" \(host: "127\.0\.0\.1", allow: true\) to worker "release-reviewer" via mailbox/g,
+      ))
+      assert.equal(delivered.length, 1, 'Expected one original worker reply via the native mailbox')
+      proof.mailboxRequestId = delivered[0][1]
+      await writeFile(join(workspace, 'native-sandbox-app-proof.json'), JSON.stringify(proof, null, 2))
+      assert.equal(native.calls.filter(call => call.actor === 'leader' && call.response === 'Agent').length, 1)
+      assert.equal(native.calls.filter(call => call.actor === 'worker' && call.response === 'Bash').length, 1)
+      const results = native.calls.filter(call => call.result).map(call => call.result)
+      assert(results.length > 0 && results.every(result => result.denied === false && result.peerReceipt === true))
+    } else {
+      assert.equal(proof.remembered, true)
+      assert.equal(proof.ruleReuse.peerRequests, 3)
+      assert.equal(proof.strictRefusal.peerRequests, 3)
+      assert.equal(requests.length, 3)
+    }
     assert(requests.every(request => request.path === '/apack-native-sandbox-peer' && request.address === '127.0.0.1'))
     assert.deepEqual(await packHashes(), compiledPackHashes, 'Pack changed during the app journey')
     await writeFile(join(workspace, 'native-sandbox-harness-proof.json'), JSON.stringify({

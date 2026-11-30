@@ -8,6 +8,7 @@ const launcher = process.env.CLAUDE_RESEARCH_LAUNCHER
 const onboarding = process.env.CLAUDE_RESEARCH_ONBOARDING
 const width = Number(process.env.CLAUDE_RESEARCH_SANDBOX_WIDTH)
 const port = Number(process.env.CLAUDE_RESEARCH_SANDBOX_PORT)
+const forwardedPrompt = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT
 test.skip(!workspace || !launcher || !onboarding || ![1100, 680].includes(width) || !port,
   'Explicit disposable macOS sandbox fixture required')
 
@@ -110,9 +111,10 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   let retired: any
   async function choose(decision: 'escape' | 'deny' | 'allow' | 'remember', peerBefore: number) {
     const marker = { escape: 1, deny: 2, allow: 3, remember: 4 }[decision]
-    await sendPrompt('Review the local connection. ResearchPermissionTurn' + marker)
+    await sendPrompt(forwardedPrompt ?? 'Review the local connection. ResearchPermissionTurn' + marker)
     await expect(panel.getByRole('heading')).toHaveText('Network request outside of sandbox', { timeout: 12000 })
     await expect(panel).toContainText('127.0.0.1')
+    if (forwardedPrompt) await expect(panel.getByText('from the release-reviewer agent', { exact: true })).toBeVisible()
     const allow = panel.getByRole('button', { name: 'Yes', exact: true })
     const deny = panel.getByRole('button', { name: /^No, and tell Claude/ })
     const remember = panel.getByRole('button', { name: /^Yes, and don.t ask again/ })
@@ -177,7 +179,7 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     expect((await context()).native.state.nativePid).toBe(state.nativePid)
     const expected = peerBefore + (decision === 'allow' || decision === 'remember' ? 1 : 0)
     await expect.poll(peerCount).toBe(expected)
-    await waitForTurn()
+    if (!forwardedPrompt) await waitForTurn()
     decisions.push({ decision, requests: expected, capture })
   }
 
@@ -190,6 +192,29 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   }
 
   await attach()
+  if (forwardedPrompt) {
+    await choose('allow', 0)
+    // The peer can respond before the worker records its tool result. Keep the native owner
+    // alive until that marker appears in a distinct worker transcript.
+    const nativeJournals = join(workspace!, '.claude/projects')
+    const workerJournal = async () => {
+      const paths = await readdir(nativeJournals, { recursive: true })
+      for (const path of paths.filter(path => path.endsWith('.jsonl') && !path.endsWith('/' + sessionId + '.jsonl'))) {
+        const contents = await readFile(join(nativeJournals, path), 'utf8')
+        if (contents.includes('toolu_fixture_forwarded_sandbox') && contents.includes('APACK_NATIVE_SANDBOX_PEER_RECEIPT'))
+          return path
+      }
+      return null
+    }
+    await expect.poll(workerJournal, { timeout: 15000 }).not.toBeNull()
+    const worker = await workerJournal()
+    await retire()
+    expect(browserErrors).toEqual([])
+    await writeFile(join(workspace!, 'native-sandbox-app-proof.json'), JSON.stringify({
+      actualApp: true, forwardedAgent: 'release-reviewer', sessionId, workerJournal: worker, sent, decisions, width, height, browserErrors,
+    }, null, 2))
+    return
+  }
   const initialPid = (await context()).native.state.nativePid
   await choose('escape', 0)
   await choose('deny', 0)

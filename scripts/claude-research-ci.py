@@ -94,6 +94,7 @@ CASES = {
     'native-status-host': {},
     'native-sandbox-host': {},
     'darwin-sandbox-app': {},
+    'darwin-sandbox-forwarded-app': {},
     'action-keys-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1'},
     'action-contexts-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_CONTEXTS': '1'},
     'action-dialog-app': {'CLAUDE_RESEARCH_PROMPT_THEME': 'rich-selection', 'CLAUDE_RESEARCH_ACTION_KEYS_APP': '1', 'CLAUDE_RESEARCH_ACTION_KEY_DIALOG': '1'},
@@ -429,9 +430,10 @@ def run(case, linux_container=False):
                 timeout=100,
             )
             return
-        if case == 'darwin-sandbox-app':
+        if case in ('darwin-sandbox-app', 'darwin-sandbox-forwarded-app'):
+            mode = ['forwarded'] if case == 'darwin-sandbox-forwarded-app' else []
             subprocess.run(
-                ['node', str(fixture / 'native-sandbox-app.mjs'), str(checkout), str(research), str(binary), str(root)],
+                ['node', str(fixture / 'native-sandbox-app.mjs'), str(checkout), str(research), str(binary), str(root), *mode],
                 check=True,
                 timeout=365,
             )
