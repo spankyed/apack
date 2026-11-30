@@ -90,7 +90,7 @@ it('publishes incremental bytes, replays to a new view and detaches without stop
     expect(f.send.mock.calls.at(-1)![0].output).toEqual(f.output)
   } finally { f.views.clear() }
 })
-it('attaches a question handoff only to its live main owner and never launches another writer', () => {
+it('attaches a question handoff only to its live owner and current view without launching another writer', () => {
   const f = fixture()
   const { ownerId, sessionId } = f.owner.state
   f.owner.state.view = { kind: 'main', revision: 1 }
@@ -102,6 +102,16 @@ it('attaches a question handoff only to its live main owner and never launches a
     expect(f.send).not.toHaveBeenCalled()
     f.views.handle(handoff, 'one', f.send)
     expect(f.send.mock.calls.at(-1)?.[0].state?.ownerId).toBe(ownerId)
+
+    const agent = { taskId: 'agent-one', revision: 3 }
+    f.owner.state.view = { kind: 'agent', registryId: 'registry-agent-one', ...agent }
+    f.send.mockClear()
+    f.views.handle(handoff, 'one', f.send)
+    f.views.handle({ ...handoff, expectedOwner: { ownerId, sessionId, agent: { ...agent, revision: 2 } } }, 'one', f.send)
+    expect(f.send).not.toHaveBeenCalled()
+    f.views.handle({ ...handoff, expectedOwner: { ownerId, sessionId, agent } }, 'one', f.send)
+    expect(f.send.mock.calls.at(-1)?.[0].state?.view).toMatchObject({ kind: 'agent', ...agent })
+
     f.setCurrent()
     f.send.mockClear()
     f.views.handle(handoff, 'one', f.send)

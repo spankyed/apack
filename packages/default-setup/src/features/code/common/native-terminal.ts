@@ -27,6 +27,12 @@ export interface ClaudeNativeAgentUiTarget {
 
 export type ClaudeNativeAgentViewSource = Pick<ClaudeNativeAgentUiTarget, 'taskId' | 'revision'>
 
+export interface ClaudeNativeTerminalOpenTarget {
+  ownerId: string
+  sessionId: string
+  agent?: ClaudeNativeAgentViewSource
+}
+
 export function matchesClaudeAgentView(view: ClaudeNativeTerminalView | undefined, source: ClaudeNativeAgentViewSource): boolean {
   return view?.kind === 'agent' && (view.taskId ?? view.registryId) === source.taskId && view.revision === source.revision
 }

@@ -65,7 +65,8 @@
               <NativeQuestionDrawing :key="pendingNativeQuestion.messageId" :frame="pendingNativeQuestion.frame" :pending="pendingNativeQuestion.pending" :error="pendingNativeQuestion.error" :can-reject="!!nativeDecisionMount" :can-clarify="!!nativeDecisionMount"
                 @press="pressNativeQuestion" @field="editNativeQuestion" @started="startNativeQuestionDraft" @partial="stageNativeQuestionPartial"
                 @respond="answerNativeQuestion"
-                @reject="rejectNativeQuestion" @pause="pauseNativeQuestion" @return-focus="restoreFocus" />
+                @reject="rejectNativeQuestion" @pause="pauseNativeQuestion" @return-focus="restoreFocus"
+                :can-open-native-editor="canOpenNativeQuestionEditor" @open-native-editor="openNativeQuestionEditor" />
             </div>
           </template>
         </NativeAgentView>
@@ -975,16 +976,18 @@ const pendingNativeQuestion = computed(() => {
 })
 
 const canOpenNativeQuestionEditor = computed(() => {
-  const owner = nativeComposerOwner.value
-  return !focusedAgent.value && owner?.view?.kind === 'main' && !!owner.terminalSession
-    && nativeDecisionOwner.value?.ownerId === owner.ownerId
+  const owner = nativeDecisionOwner.value
+  return owner?.status === 'live' && !!owner.terminalSession
+    && (focusedAgent.value ? owner.view?.kind === 'agent' : owner.view?.kind === 'main')
 })
 function openNativeQuestionEditor(identity: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiQuestionAnswerIdentity) {
   const question = pendingNativeQuestion.value
-  const frame = question?.frame, owner = nativeComposerOwner.value
+  const frame = question?.frame, owner = nativeDecisionOwner.value
   if (owner && canOpenNativeQuestionEditor.value && frame?.messageId === identity.messageId && frame.token === identity.token
     && frame.presentation?.vimMode && !question?.pending && !frame.pending) {
-    nativeSession.value?.open({ ownerId: owner.ownerId, sessionId: owner.sessionId })
+    const target = focusedAgent.value?.target
+    const agent = target ? { taskId: target.taskId, revision: target.revision } : undefined
+    nativeSession.value?.open({ ownerId: owner.ownerId, sessionId: owner.sessionId, agent })
   }
 }
 function pressNativeQuestion(actionId: string, href?: string) {

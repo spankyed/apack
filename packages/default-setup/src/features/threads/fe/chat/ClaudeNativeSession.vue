@@ -124,7 +124,7 @@
             <span aria-hidden="true" />{{ stateLabel }}
           </span>
           <button type="button" class="native-button native-button--size" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? 'Minimize' : 'Expand' }}</button>
-          <button v-if="active" type="button" class="native-button native-button--return" :disabled="!ended && (!!stopping || !!returning || view?.task?.status === 'pending')" @click="returnToConversation">Back to conversation <span aria-hidden="true">↗</span></button>
+          <button v-if="active" type="button" class="native-button native-button--return" :disabled="!ended && (!!stopping || !!returning || view?.task?.status === 'pending')" @click="returnToConversation">{{ canReturnToAgent ? 'Back to Agent' : 'Back to conversation' }} <span aria-hidden="true">↗</span></button>
           <button v-if="!ended" type="button" class="native-button native-button--stop" :disabled="!!stopping" @click="stop"><span class="native-stop-icon" aria-hidden="true" />{{ stopping ? 'Stopping…' : 'Stop session' }}</button>
         </div>
       </header>
@@ -170,6 +170,7 @@ import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent, PopoverClos
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useState, useSurface, useShell } from '@apackdev/sdk/fe'
 import type { ThreadsState } from '../state.ts'
+import { matchesClaudeAgentView, type ClaudeNativeTerminalOpenTarget } from '#features/code/common/native-terminal.ts'
 import { mountNativeTerminal } from '#extensions/terminal/pool.ts'
 import { useClaudeViewUnmount } from './native-ui-retirement.ts'
 import NativeBackgroundAttachment from './NativeBackgroundAttachment.vue'
@@ -256,6 +257,12 @@ const stateLabel = computed(() => {
 })
 const selectedAgent = computed(() => { const state = view.value?.state; return state?.view?.kind === 'agent' ? state.tasks.find(task => task.id === (state.view?.kind === 'agent' ? state.view.taskId : undefined))?.name ?? state.view.taskId ?? 'Unavailable Agent' : undefined })
 const returning = ref<{ ownerId: string; sessionId: string; revision: number }>(), returnProblem = ref<string>()
+const agentHandoff = ref<ClaudeNativeTerminalOpenTarget>()
+const canReturnToAgent = computed(() => {
+  const target = agentHandoff.value, state = view.value?.state
+  return !!target?.agent && state?.status === 'live' && state.ownerId === target.ownerId
+    && state.sessionId === target.sessionId && matchesClaudeAgentView(state.view, target.agent)
+})
 const stopping = ref<{ ownerId: string; afterRevision: number }>()
 watch(view, value => {
   const pending = stopping.value
@@ -265,6 +272,12 @@ function returnToConversation() {
   const state = view.value?.state
   if (!state || ended.value) { dismissed.value = true; return }
   if (stopping.value || returning.value || view.value?.task?.status === 'pending') return
+  if (canReturnToAgent.value) {
+    agentHandoff.value = undefined
+    dismissed.value = true
+    return
+  }
+  agentHandoff.value = undefined
   const revision = (view.value?.task?.revision ?? 0) + 1
   returning.value = { ownerId: state.ownerId, sessionId: state.sessionId, revision }; returnProblem.value = undefined
   const selected = state.view
@@ -411,8 +424,9 @@ function reopenBackground(requestId: string) {
 function closeBackground(requestId: string) {send({type:'CLAUDE_BACKGROUND_CLOSE',...identity(),requestId})}
 function inputBackground(attachmentId: string,text: string) {send({type:'CLAUDE_BACKGROUND_INPUT',...identity(),attachmentId,text})}
 function resizeBackground(attachmentId: string,size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize) {send({type:'CLAUDE_BACKGROUND_RESIZE',...identity(),attachmentId,...size})}
-function open(expectedOwner?: { ownerId: string; sessionId: string }) {
+function open(expectedOwner?: ClaudeNativeTerminalOpenTarget) {
   if (inputBlocksLaunch.value) return
+  agentHandoff.value = expectedOwner?.agent ? expectedOwner : undefined
   expanded.value = true; returnProblem.value = undefined; returning.value = undefined; requested.value = true; dismissed.value = false
   if (expectedOwner || !props.inputPending) send({ type: 'CLAUDE_TERMINAL_OPEN', ...identity(), ...(expectedOwner ? { expectedOwner } : {}) })
 }

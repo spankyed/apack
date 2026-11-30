@@ -13,7 +13,7 @@ import type { ClaudeNativeImage } from '#features/code/be/services/claude-code/t
 import type { ClaudeNativeTerminalOwner } from '#features/code/be/services/claude-code/terminal-owner.ts'
 import { workflowResumeDenialRevision } from '#features/code/be/services/claude-code/workflow-resume-denials.ts'
 import type { ClaudeNativeSubmissionReceipt } from '#features/code/be/services/claude-code/terminal-session.ts'
-import { CLAUDE_STALE_DRAFT_MESSAGE, matchesClaudeAgentView, type ClaudeNativeAgentViewSource, type ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
+import { CLAUDE_STALE_DRAFT_MESSAGE, matchesClaudeAgentView, type ClaudeNativeAgentViewSource, type ClaudeNativeTerminalOpenTarget, type ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 
 const queuedDraftImage = z.object({
   mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
@@ -30,7 +30,7 @@ type WindowPresence = { ownerId: string; sessionId: string; focused: boolean; te
 export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & (
   | { type: 'CLAUDE_TERMINAL_MOUNT'; queueComposer?: boolean; presence?: WindowPresence }
   | { type: 'CLAUDE_TERMINAL_UNMOUNT' }
-  | { type: 'CLAUDE_TERMINAL_OPEN'; expectedOwner?: { ownerId: string; sessionId: string } }
+  | { type: 'CLAUDE_TERMINAL_OPEN'; expectedOwner?: ClaudeNativeTerminalOpenTarget }
   | { type: 'CLAUDE_TERMINAL_CANCEL_OPEN'; openingId: string }
   | { type: 'CLAUDE_TERMINAL_SUBMIT'; ownerId: string; sessionId: string; revision: number; text: string; references?: MessageReferences; phase?: 'Plan' | 'Edit' }
   | { type: 'CLAUDE_TERMINAL_INPUT'; ownerId: string; text: string }
@@ -777,7 +777,8 @@ export function createClaudeTerminalViews(dependencies: {
         const existing = dependencies.get(event.threadId)
         const expected = event.expectedOwner
         if (expected && (existing?.state.status !== 'live' || existing.state.ownerId !== expected.ownerId
-          || existing.state.sessionId !== expected.sessionId || existing.state.view?.kind !== 'main')) return
+          || existing.state.sessionId !== expected.sessionId
+          || (expected.agent ? !matchesClaudeAgentView(existing.state.view, expected.agent) : existing.state.view?.kind !== 'main'))) return
         if (existing) { attach(key, target, existing); publish(key, target); return }
         const launch = {id: randomUUID(), abort: new AbortController()}
         target.launch = launch; target.opening = true; target.launchProblem = undefined; target.problem = undefined; publish(key, target)
