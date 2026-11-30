@@ -63,6 +63,7 @@
             @click="emit('native-session-controls')">Session controls</button>
         </div>
 
+        <p v-if="nativeSubmit" class="sr-only" role="status">{{ nativePromptQueue ? `${nativePromptQueue.count} ${nativePromptQueue.count === 1 ? 'prompt' : 'prompts'} in Claude’s queue.` : 'No prompts in Claude’s queue.' }}</p>
         <section v-if="nativePromptQueue" class="border-b border-white/10 px-5 py-2 text-xs" aria-label="Claude prompt queue">
           <div class="flex min-w-0 items-baseline gap-2">
             <button v-if="nativePromptQueue.count > 1" type="button" :aria-expanded="queueExpanded"
@@ -113,7 +114,6 @@
             @pause="pauseWork"
             @open-revert-menu="openRevertMenu"
           />
-          <p v-if="queuedNotice && isBusy && !composerProblem" class="px-3 text-xs text-neutral-400" :class="{ 'sr-only': nativePromptQueue }" role="status">Sent to Claude’s queue.</p>
           <p v-if="composerProblem && !nativeDraftTooLong" class="px-3 text-xs text-neutral-500" role="status">{{ composerProblem }}</p>
           <RevertHistoryPopup
             :open="revertMenuOpen"
@@ -512,7 +512,6 @@ const submitting = computed(() => submittingThreads.has(props.currentThread?.id)
 const submissionProblem = ref<string>()
 const nativeCopyRequired = 'Choose Use native interface, then return to the conversation and send /copy.'
 const isNativeCopyCommand = (text: string) => /^\/copy(?:[ \t]+[^\r\n]*)?$/.test(text)
-const queuedNotice = ref(false)
 const queueExpanded = ref(false)
 watch(() => props.nativePromptQueue?.count, count => { if (count === undefined || count <= 1) queueExpanded.value = false })
 const appliedQueueEdit = ref<string>()
@@ -534,7 +533,6 @@ function restoreQueuedPrompt() {
 watch([unappliedQueueEdit, () => tiptapRef.value?.editor, submitting], () => {
   if (unappliedQueueEdit.value?.automatic) restoreQueuedPrompt()
 }, {flush:'post'})
-watch(() => props.isBusy, busy => { if (!busy) queuedNotice.value = false })
 const rejectedNativeDraft = shallowRef<{ doc: ProseMirrorNode; sessionId: string; sessionChanged: boolean }>()
 const composerProblem = computed(() => {
   const rejected = rejectedNativeDraft.value
@@ -558,7 +556,7 @@ watch(() => props.nativeUi?.agentInput, state => {
   if (state.status === 'command_done' && state.decision === 'confirm') pending.accept()
 })
 const composerEpoch = ref(0)
-watch([() => props.currentThread?.id, () => props.currentThread?.context?.claudeCode?.sessionId, () => props.currentMode, () => props.currentPhase], () => { composerEpoch.value++; submissionProblem.value = undefined; queuedNotice.value = false }, { flush: 'sync' })
+watch([() => props.currentThread?.id, () => props.currentThread?.context?.claudeCode?.sessionId, () => props.currentMode, () => props.currentPhase], () => { composerEpoch.value++; submissionProblem.value = undefined }, { flush: 'sync' })
 onUnmounted(() => { composerEpoch.value++ })
 const promptThemeStyle = computed(() => claudePromptThemeStyle(props.nativeUi?.promptPalette))
 // The editor is recreated on conversation switch, so undo and composition also
@@ -1084,7 +1082,6 @@ const handleSubmit = async () => {
   const draftOwner = composerDraftOwner.value
   submittingThreads.add(threadId)
   submissionProblem.value = undefined
-  queuedNotice.value = false
   rejectedNativeDraft.value = undefined
   try {
     if (bridge) {
@@ -1144,7 +1141,6 @@ const handleSubmit = async () => {
         sentHistory.value.push(md)
         saveHistory(sentHistory.value)
         if (epoch === composerEpoch.value) {
-          queuedNotice.value = props.isBusy && result.queued
           historyIndex.value = -1
           lastClearedContent.value = null
         }

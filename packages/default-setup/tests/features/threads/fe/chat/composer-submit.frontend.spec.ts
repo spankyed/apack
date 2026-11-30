@@ -601,6 +601,35 @@ it('routes an explicitly selected app command through the app while a native own
   expect(editor.state.doc.textContent).toBe('');
 });
 
+it('announces the current Claude queue after a waiting prompt is removed during work', async () => {
+  const f = mount(async () => undefined)
+  f.state.isBusy = true
+  f.state.nativeSubmit = vi.fn(async () => ({ queued: true }))
+  await nextTick()
+  f.submit()
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toBe(''))
+
+  f.state.nativePromptQueue = {
+    revision: 'queue-one',
+    count: 1,
+    items: [{ id: 'one', text: 'first', editable: true, cancellable: true }],
+  }
+  editor.commands.setContent('Keep this draft')
+  editor.commands.setTextSelection(5)
+  await nextTick()
+  const status = f.root.querySelector('[role="status"].sr-only')
+  expect(status?.textContent).toBe('1 prompt in Claude’s queue.')
+  expect(f.root.querySelector('[aria-label="Claude prompt queue"]')).not.toBeNull()
+
+  f.state.nativePromptQueue = undefined
+  await nextTick()
+  expect(status?.textContent).toBe('No prompts in Claude’s queue.')
+  expect(f.root.querySelector('[aria-label="Claude prompt queue"]')).toBeNull()
+  expect(f.root.textContent).not.toContain('Sent to Claude’s queue.')
+  expect(editor.state.doc.textContent).toBe('Keep this draft')
+  expect(editor.state.selection.from).toBe(5)
+})
+
 it('retains the parent draft and explains why a native Agent view holds its composer', async () => {
   const f = mount(vi.fn(async () => undefined))
   editor.commands.setContent('<p>Retained parent draft</p>')
