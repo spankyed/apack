@@ -61,6 +61,34 @@ it.each(['paste', 'drop'] as const)('explains an image %s without altering the s
   expect(f.root.textContent).not.toContain('Send images from the main conversation.')
 })
 
+it.each(['paste', 'drop'] as const)('reports an image %s in an attached background composer', async type => {
+  const send = vi.fn(async () => {})
+  const f = await mount(send, true, undefined, undefined, 'background')
+  editor.commands.setTextSelection({ from: 2, to: 7 })
+  await nextTick()
+  const selection = editor.state.selection.toJSON()
+  const edits = f.edit.mock.calls.length
+  if (type === 'drop') vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null)
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: {
+    items: [{ kind: 'file', type: 'image/png' }], files: [], getData: () => '',
+  } })
+
+  editor.view.dom.dispatchEvent(event)
+  await nextTick()
+  expect(event.defaultPrevented).toBe(true)
+  expect(f.root.querySelector('[role="status"]')?.textContent).toBe('Background messages send text only.')
+  expect(editor.state.doc.textContent).toBe('Unsent Agent draft')
+  expect(editor.state.selection.toJSON()).toEqual(selection)
+  expect(f.edit).toHaveBeenCalledTimes(edits)
+  expect(send).not.toHaveBeenCalled()
+  expect([...f.root.querySelectorAll('button')].map(button => button.textContent)).toContain('Back to parent notes')
+
+  editor.commands.insertContent('New')
+  await nextTick()
+  expect(f.root.textContent).not.toContain('Background messages send text only.')
+})
+
 it('keeps ordinary text paste available in the selected Agent', async () => {
   const f = await mount(undefined, true)
   editor.view.setProps({ handleScrollToSelection: () => true })
