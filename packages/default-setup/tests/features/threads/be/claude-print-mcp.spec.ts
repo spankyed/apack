@@ -1,10 +1,14 @@
 import { operateClaudePrintMcp, retireClaudePrintMcpWindow } from '#features/threads/be/claude-print-mcp.ts'
 import type { ClaudePrintMcpRequest } from '#features/code/common/print-mcp-authentication.ts'
 
-const mock = vi.hoisted(() => ({
-  getConversation: vi.fn(),
-  getNativeTerminal: vi.fn(),
-}))
+const mock = vi.hoisted(() => {
+  // The pack setup imports the controller through its thread system before this spec installs the mock.
+  vi.resetModules()
+  return {
+    getConversation: vi.fn(),
+    getNativeTerminal: vi.fn(),
+  }
+})
 vi.mock('#generated/services.ts', () => ({ services: { cli: { claudeCode: mock } } }))
 
 const original = {
