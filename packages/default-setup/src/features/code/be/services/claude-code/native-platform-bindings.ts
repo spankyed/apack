@@ -382,6 +382,12 @@ export const claudeNativeLinuxBindings: {
         "Jn": "Jn"
       }
     },
+    "chunk-9t8x3kc1.js": {
+      "module": "chunk-ab5vm00h.js",
+      "exports": {
+        "nXr": "M8r"
+      }
+    },
     "chunk-y0a0212f.js": {
       "module": "chunk-7pgnqqdd.js",
       "exports": {

@@ -2,6 +2,7 @@ import { claudeManagedSettingsDiagnosticRuntime } from './native-managed-setting
 import { claudeNativeToolResultRuntime } from './native-tool-result-runtime.ts'
 import { withClaudeNativePlatformRuntime } from './native-platform-runtime.ts'
 import { claudeNativeThemeRuntime } from './native-theme-runtime.ts'
+import { claudePrintMcpTranscriptRuntime } from './print-mcp-transcript-runtime.ts'
 import { claudeTerminalClientRuntime } from './terminal-client-runtime.ts'
 
 /** Runs inside the original print CLI; authored UI modules stay in its original sandbox. */
@@ -11,6 +12,7 @@ const config=${JSON.stringify(config)};
 ${claudeTerminalClientRuntime}
 ${claudeNativeThemeRuntime}
 ${claudeNativeToolResultRuntime}
+${claudePrintMcpTranscriptRuntime}
 ${claudeManagedSettingsDiagnosticRuntime}
 ` + String.raw`
 if(createHash('sha256').update(readFileSync(process.execPath)).digest('hex')==='5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37'){
@@ -30,6 +32,7 @@ if(config.costProof){
   return result;
  };
 }
+if(['1','true'].includes(process.env.CLAUDE_CODE_MCP_APPS_HOST))await observePrintMcpTranscript();
 const scopes=new Map(),latest=new Map(),pendingInvalidations=new Map(),latestAt=new Map();let initialization,host,engine,gate,clients,roster,invalidating,themeSettings,themeResolver,themeFiles,themePalette,stopThemeWatch,loadingTheme;
 const scopeKey=(client,component,instance)=>JSON.stringify([client,component,instance]);
 function invalidate(entry){
@@ -62,7 +65,9 @@ function initialize(){return initialization??=(async()=>{
 })();}
 function validSite(value){if(!value||typeof value.client_id!=='string'||!/^[A-Za-z0-9._-]{1,64}$/.test(value.client_id)||typeof value.component!=='string'||typeof value.instance_id!=='string'||value.component.length>256||value.instance_id.length>256)throw Error('Invalid print Client scope');}
 async function operation(body,live){
- await initialize();const value=body.value;
+ const value=body.value;
+ if(body.operation==='mcp-transcript-source')return resolvePrintMcpTranscript(value)??null;
+ await initialize();
  if(body.operation==='managed-settings-diagnostics'){if(!value||typeof value.client_id!=='string')throw Error('Invalid print settings diagnostic owner');await gate._Jo('desktop');return readNativeManagedSettingsDiagnostics(()=>live()&&roster.Kw.list().some(client=>client.clientId===value.client_id));}
  if(body.operation==='decorations'){if(!value||typeof value.client_id!=='string'||!roster.Kw.list().some(client=>client.clientId===value.client_id))throw Error('Print prompt owner is unavailable');await gate._Jo('desktop');return nativePaletteDecorations(await palette(),value.decorations);}
  if(body.operation==='prepare-render'){validSite(value);if(value.surface!=='desktop')throw Error('Print render surface is unavailable');return {ready:true};}
