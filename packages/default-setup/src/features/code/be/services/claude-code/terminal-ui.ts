@@ -9,7 +9,7 @@ import { ClaudeQuestionImagesSchema } from '../../../common/native-question.ts'
 
 export interface ClaudeTerminalUiTransport {
   readonly promptHosts: Pick<ReturnType<typeof createClaudePromptHosts>, 'register' | 'answers' | 'detach'>
-  request(value: Record<string, unknown> & { subtype: string }): Promise<unknown>
+  request(value: Record<string, unknown> & { subtype: string }, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>
   subscribe(listener: (event: Record<string, unknown>) => void): () => void
 }
 
@@ -60,7 +60,8 @@ export function createClaudeTerminalUiTransport(options: {
   }
   const transport: ClaudeTerminalUiTransport = {
     promptHosts,
-    request(value) {
+    request(value, timeoutMs = 5000, signal) {
+      if (signal?.aborted) return Promise.reject(signal.reason)
       const owner = options.current()
       if (closed || !owner) return Promise.reject(new Error('Native UI owner is unavailable'))
       if (value.question_images !== undefined && (value.subtype === 'apack_answer_question_dialog' || value.subtype === 'apack_hold_question_dialog' && value.partial !== undefined)) return withQuestionImages(value, owner)
@@ -74,7 +75,7 @@ export function createClaudeTerminalUiTransport(options: {
       const responseMaxBytes = textRpc ? CLAUDE_UI_TEXT_MESSAGE_MAX_BYTES : CLAUDE_UI_CONTROL_RESPONSE_MAX_BYTES
       if (Buffer.byteLength(body) > requestMaxBytes) return Promise.reject(new Error('Native UI request exceeds its size limit'))
       return new Promise((resolve, reject) => {
-        const request = httpRequest({ socketPath: options.socketPath, path: '/control', method: 'POST',
+        const request = httpRequest({ socketPath: options.socketPath, path: '/control', method: 'POST', signal,
           headers: { 'content-type': 'application/json', 'x-apack-native-token': options.token } }, response => {
           let bytes = 0
           const chunks: Buffer[] = []
@@ -99,7 +100,7 @@ export function createClaudeTerminalUiTransport(options: {
         let matching = requestsByValue.get(value)
         if (!matching) { matching = new Set(); requestsByValue.set(value, matching) }
         matching.add(request)
-        request.setTimeout(5000, () => request.destroy(new Error(CLAUDE_NATIVE_UI_TIMEOUT)))
+        request.setTimeout(timeoutMs, () => request.destroy(new Error(CLAUDE_NATIVE_UI_TIMEOUT)))
         request.on('error', reject); request.once('close', () => { pending.delete(request); matching.delete(request); if (!matching.size) requestsByValue.delete(value) })
         request.end(body)
       })

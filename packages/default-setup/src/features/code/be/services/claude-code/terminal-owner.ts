@@ -1,3 +1,4 @@
+import type { ClaudeMcpAppConnection } from './mcp-app-connection.ts'
 import { recordWorkflowResumeDenial } from './workflow-resume-denials.ts'
 import { CLAUDE_NATIVE_TERMINAL_COLORS } from '../../terminal-colors.ts'
 import {claudeCreditRequest} from '../../../common/native-credit.ts'
@@ -94,6 +95,8 @@ export interface ClaudeNativeTerminalOwner {
     reconnect?: (signal: AbortSignal) => Promise<ClaudeBackgroundAttachment>
     canReconnect?: (signal: AbortSignal) => Promise<boolean>
   }>
+  getMcpAppStatus?(): Promise<ClaudeMcpStatus>
+  openMcpAppConnection?(serverName: string, signal: AbortSignal): Promise<ClaudeMcpAppConnection>
   getMcpStatus(): Promise<ClaudeMcpStatus>
   getMemoryDialog(): Promise<ClaudeMemoryDialog>
   setAutoMemory(enabled: boolean): Promise<void>
@@ -153,6 +156,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
   // Claude's custom-terminal declaration matches this broker's inline/file/shared-memory support.
   // Keep caller opt-outs; native color, source and allocation admission remain independent.
   terminalEnv.CLAUDE_CODE_FORCE_TERMINAL_IMAGES ??= '1'
+  terminalEnv.CLAUDE_CODE_MCP_APPS_HOST ??= '1'
   // The broker answers capability probes and owns all inline/file/shared-memory image reads.
   const readJournal = createClaudeNativeJournalReader()
   const trace = createClaudeLifecycleTrace('terminal')
@@ -694,6 +698,29 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
         })
         if (!result || typeof result !== 'object' || !('enabled' in result) || result.enabled !== enabled) {
           throw new Error('Native Auto-memory write was not acknowledged')
+        }
+      },
+      async getMcpAppStatus() {
+        const result = await bridge.uiTransport.request({
+          subtype: 'apack_mcp_app', operation: 'status', session_id: bridge.projection.sessionId,
+        })
+        return ClaudeMcpStatusSchema.parse(result)
+      },
+      async openMcpAppConnection(serverName, signal) {
+        const request = { subtype: 'apack_mcp_app', server_name: serverName, session_id: bridge.projection.sessionId }
+        const result = await bridge.uiTransport.request({ ...request, operation: 'claim' }, undefined, signal)
+        const id = result && typeof result === 'object' && 'connectionId' in result ? result.connectionId : undefined
+        if (typeof id !== 'string' || !/^[a-f0-9-]{36}:[0-9]+$/i.test(id)) throw new Error('Claude did not identify the MCP App connection')
+        const bound = { ...request, connection_id: id }
+        const retired = new AbortController()
+        void bridge.uiTransport.request({ ...bound, operation: 'watch' }, 0, signal).then(
+          () => retired.abort(new Error('The MCP server connection changed')),
+          error => retired.abort(error instanceof Error ? error : new Error('The MCP server connection changed')),
+        )
+        return {
+          signal: retired.signal,
+          read: (uri, signal) => bridge.uiTransport.request({ ...bound, operation: 'read', uri }, 10_000, signal),
+          call: (tool, args, signal) => bridge.uiTransport.request({ ...bound, operation: 'call', tool, args }, 10_000, signal),
         }
       },
       async getMcpStatus() {

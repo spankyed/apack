@@ -261,7 +261,7 @@
 
       </div>
     </form>
-    <ClaudePrintMcp v-if="printMcpOpen && printMcpThreadId" :key="printMcpThreadId" :thread-id="printMcpThreadId" @close="printMcpOpen = false" />
+    <ClaudePrintMcp v-if="printMcpOpen && printMcpThreadId" :key="printMcpThreadId + String(terminalMcpApps)" :thread-id="printMcpThreadId" :terminal="terminalMcpApps" @close="printMcpOpen = false" />
     <ClaudeChannelSettings v-if="channelsOpen" :key="currentThread?.id" :channels="savedChannels" :locked="!!nativeSubmit || !!isBusy" @close="channelsOpen=false" @save="channels => { emit('channels-change', channels); channelsOpen=false }" />
   </div>
 </template>
@@ -367,10 +367,11 @@ const props = defineProps<{
 const savedChannels=computed(()=>{const state=props.currentThread?.context?.claudeCode;const raw=state?.channelSelection ?? (state?.nativeLaunch as import('#features/code/common/native-launch.ts').ClaudeNativeLaunch|undefined)?.channels;return Array.isArray(raw)?raw.filter((value):value is string=>typeof value==='string'):[]})
 const channelsOpen=ref(false)
 const printMcpOpen = ref(false)
-const printMcpSessionId = computed(() => props.currentMode === 'Claude Code' && !props.nativeSubmit && !props.nativeBackgrounded
+const terminalMcpApps = computed(() => !!props.nativeSubmit && !!props.nativePrompt)
+const printMcpSessionId = computed(() => props.currentMode === 'Claude Code' && (!props.nativeSubmit || terminalMcpApps.value) && !props.nativeBackgrounded
   ? props.currentThread?.context?.claudeCode?.sessionId : undefined)
 const printMcpThreadId = computed(() => printMcpSessionId.value ? props.currentThread?.id : undefined)
-watch([printMcpThreadId, printMcpSessionId], () => { printMcpOpen.value = false })
+watch([printMcpThreadId, printMcpSessionId, terminalMcpApps], () => { printMcpOpen.value = false })
 const emit = defineEmits<{
   (e: 'native-ui-reconnect'): void
   (e: 'channels-change', channels: string[]): void
@@ -929,7 +930,7 @@ const leftButtons = computed<ActionButton[]>(() => {
     { icon: ListTodo, label: 'Claude tasks', action: 'native-tasks' },
     { icon: Plug, label: 'Claude MCP servers', action: 'native-mcp' },
   )
-  if (printMcpThreadId.value) buttons.push({ icon: Plug, label: 'Claude MCP servers', action: 'print-mcp' })
+  if (printMcpThreadId.value) buttons.push({ icon: Plug, label: terminalMcpApps.value ? 'MCP Apps' : 'Claude MCP servers', action: 'print-mcp' })
   if (props.nativeMemoryAvailable) buttons.push({ icon: BookOpen, label: 'Claude memory', action: 'native-memory' })
   if (props.nativeBackground && props.nativeSubmit && props.nativePrompt) buttons.push({ icon: ListTodo, label: 'Run session in background', action: 'native-background' })
   if(props.currentMode === 'Claude Code' && props.currentThread?.id) buttons.push({icon:Plug,label:'Claude channels',action:'claude-channels'})

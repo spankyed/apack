@@ -30,6 +30,7 @@ import { claudeTerminalSettingsRuntime } from './terminal-settings-runtime.ts'
 import { claudeTerminalLspRecommendationRuntime } from './terminal-lsp-recommendation-runtime.ts'
 import { claudeManagedSettingsDiagnosticRuntime } from './native-managed-settings-runtime.ts'
 import { claudeTerminalMcpUrlRuntime } from './terminal-mcp-url-runtime.ts'
+import { claudeTerminalMcpAppRuntime } from './terminal-mcp-app-runtime.ts'
 import { claudeTerminalMcpPolicyRuntime } from './terminal-mcp-policy-runtime.ts'
 import { claudeTerminalMcpFormRuntime } from './terminal-mcp-form-runtime.ts'
 import { claudeTerminalGenericPermissionRuntime } from './terminal-generic-permission-runtime.ts'
@@ -920,6 +921,7 @@ function drainCompletion(n,clientId,state){
 const dialogRevisions=new Map(),questionFrames=new Map(),questionFrameHistory=new Map(),frozenQuestionFrames=new Map();
 let mcpControlActive=false;
 ${claudeTerminalMcpPolicyRuntime}
+${claudeTerminalMcpAppRuntime}
 ${claudeTerminalMcpFormRuntime}
 ${claudeTerminalMcpUrlRuntime}
 ${claudeTerminalLspRecommendationRuntime}
@@ -1683,6 +1685,7 @@ async function control(request,abort){
    return {enabled:receipt.written.autoMemoryEnabled};
   });
  }
+ if(request.subtype==='apack_mcp_app')return nativeMcpAppControl(n,request,abort);
  if(request.subtype==='apack_mcp_status'){
   const expected=request.session_id;
   if(expected!==String(n.questionOptions.q())||expected!==JSON.parse(readFileSync(configUrl,'utf8')).sessionId)throw Error('Native MCP session changed');

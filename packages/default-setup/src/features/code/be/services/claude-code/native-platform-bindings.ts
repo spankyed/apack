@@ -12,10 +12,14 @@ export const claudeNativeLinuxBindings: {
   "binarySha256": "2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10",
   "platform": "linux",
   "modules": {
+    "chunk-gmjteq1y.js": { "module": "chunk-d5m84ctz.js", "exports": { "Bvn": "xkn" } },
+    "chunk-mjk0wq49.js": { "module": "chunk-00znfmrx.js", "exports": { "co": "co" } },
+    "chunk-sp5b4hyj.js": { "module": "chunk-w85ffhh5.js", "exports": { "cD": "iN" } },
+    "chunk-052h2mzv.js": { "module": "chunk-wa99fenj.js", "exports": { "z$": "UU" } },
     "chunk-7pa9mtjb.js": { "module": "chunk-7295c7v6.js", "exports": { "h3r": "q4r", "cQ": "nQ", "_Xo": "j8o" } },
     "chunk-xzrsvmt7.js": { "module": "chunk-ajynxjjw.js", "exports": { "Yi": "Yi" } },
     "chunk-5w8txcza.js": { "module": "chunk-r7sfyaq1.js", "exports": { "lo": "lo" } },
-    "chunk-jfv2evcj.js": { "module": "chunk-4ss93kw4.js", "exports": { "ohe": "Qge", "Is": "Os" } },
+    "chunk-jfv2evcj.js": { "module": "chunk-4ss93kw4.js", "exports": { "ohe": "Qge", "Is": "Os", "Sne": "pne" } },
     "chunk-k5k90aj0.js": { "module": "chunk-wr2nfky3.js", "exports": { "RSe": "kbe", "s5t": "X6t" } },
     "chunk-cg8hxhdr.js": { "module": "chunk-q83q6ar0.js", "exports": { "tl": "el" } },
     "chunk-ayzz9bjs.js": { "module": "chunk-rwrye22a.js", "exports": { "Ta": "Ra" } },
@@ -166,7 +170,8 @@ export const claudeNativeLinuxBindings: {
     "chunk-7m5psxad.js": {
       "module": "chunk-h8hsfd8j.js",
       "exports": {
-        "Q_n": "L_n"
+        "Q_n": "L_n",
+        "hZn": "ZQn"
       }
     },
     "chunk-9qecvs92.js": {
@@ -337,6 +342,7 @@ export const claudeNativeLinuxBindings: {
         "kfo": "Ypo",
         "kV": "gK",
         "Mc": "Ic",
+        "Io": "Oo",
         "lpe": "rpe",
         "lY": "Z9",
         "mdt": "idt",

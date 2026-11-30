@@ -3,6 +3,7 @@ import { addAbortListener, once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
+import type { ClaudeMcpAppConnection } from '#features/code/be/services/claude-code/mcp-app-connection.ts'
 import type { ClaudeMcpStatus } from '#features/code/be/services/claude-code/host-controls.ts'
 import type { ClaudePrintMcpReply, ClaudePrintMcpRequest } from '#features/code/common/print-mcp-authentication.ts'
 
@@ -47,10 +48,17 @@ export function projectClaudeMcpServers(result: ClaudeMcpStatus, showApps = fals
   })
 }
 
+export interface ClaudeMcpAppOwner {
+  identity: object
+  sessionId: string
+  getStatus(): Promise<ClaudeMcpStatus>
+  connect(serverName: string, signal: AbortSignal): Promise<ClaudeMcpAppConnection>
+}
+
 type AppRequest = Extract<ClaudePrintMcpRequest, { kind: 'openApp' | 'callAppTool' | 'readAppResource' }>
 interface PrintMcpApp {
   id: string
-  owner: ClaudeConversation
+  owner: object
   sessionId: string
   threadId: string
   client: string
@@ -59,6 +67,7 @@ interface PrintMcpApp {
   toolName: string
   uri: string
   lifetime: AbortController
+  connection: ClaudeMcpAppConnection
   watching?: boolean
   busy?: boolean
 }
@@ -95,32 +104,48 @@ function toolFrom(result: ClaudeMcpStatus, serverName: string, toolName: string)
   return uiMetadata(tools[0])
 }
 
-export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConversation, client: string,
+export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeMcpAppOwner | ClaudeConversation, client: string,
   ensureOwner: () => void, signal?: AbortSignal): Promise<ClaudePrintMcpReply> {
+  const access: ClaudeMcpAppOwner = 'handle' in owner ? {
+    identity: owner,
+    sessionId: owner.sessionId!,
+    getStatus: () => owner.handle.getMcpStatus(),
+    async connect(serverName) {
+      return {
+        signal: owner.handle.mcpAppConnectionSignal(serverName),
+        read: (uri, signal) => owner.handle.readMcpAppResource(serverName, uri, signal),
+        call: (tool, args, signal) => owner.handle.callMcpAppTool(tool, args, signal),
+      }
+    },
+  } : owner
   const { threadId, panelId } = request
   const scope = { threadId, client, panelId }
   if (request.kind === 'openApp') {
-    // Capture the connection before awaiting discovery so it cannot admit an old view after reconnect.
-    const connection = owner.handle.mcpAppConnectionSignal(request.serverName)
-    const status = await owner.handle.getMcpStatus()
-    ensureOwner()
-    connection.throwIfAborted()
-    const uri = toolFrom(status, request.serverName, request.toolName)?.uri
-    if (!uri) throw new Error('The MCP App is unavailable on this connection')
-    retireClaudeMcpApp(scope)
-    const app: PrintMcpApp = {
-      ...scope, id: randomUUID(), owner, sessionId: owner.sessionId!, serverName: request.serverName,
-      toolName: request.toolName, uri, lifetime: new AbortController(),
-    }
-    apps.set(app.id, app)
-    const binding = addAbortListener(connection, () =>
-      retireClaudeMcpApp({ id: app.id }, connection.reason))
-    app.lifetime.signal.addEventListener('abort', () => binding[Symbol.dispose](), { once: true })
+    const lifetime = new AbortController()
+    const appSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
+    // Claim first so discovery can only admit the same connection it describes.
     try {
-      const result = resourceSchema.parse(await owner.handle.readMcpAppResource(app.serverName, app.uri,
-        signal ? AbortSignal.any([signal, app.lifetime.signal]) : app.lifetime.signal))
+      const connection = await access.connect(request.serverName, appSignal)
+      const status = await access.getStatus()
       ensureOwner()
-      app.lifetime.signal.throwIfAborted()
+      connection.signal.throwIfAborted()
+      const uri = toolFrom(status, request.serverName, request.toolName)?.uri
+      if (!uri) throw new Error('The MCP App is unavailable on this connection')
+      retireClaudeMcpApp(scope)
+      const app: PrintMcpApp = {
+        ...scope, id: randomUUID(), owner: access.identity, sessionId: access.sessionId, serverName: request.serverName,
+        toolName: request.toolName, uri, lifetime, connection,
+      }
+      apps.set(app.id, app)
+      const binding = addAbortListener(connection.signal, () =>
+        retireClaudeMcpApp({ id: app.id }, connection.signal.reason))
+      lifetime.signal.addEventListener('abort', () => {
+        binding[Symbol.dispose]()
+        apps.delete(app.id)
+      }, { once: true })
+      const result = resourceSchema.parse(await connection.read(app.uri, appSignal))
+      ensureOwner()
+      lifetime.signal.throwIfAborted()
       const resource = result.contents.find(item => item.uri === app.uri && item.mimeType === 'text/html;profile=mcp-app')
       const html = resource?.text ?? (resource?.blob ? Buffer.from(resource.blob, 'base64').toString('utf8') : undefined)
       if (!html) throw new Error('Claude returned no HTML view for this MCP App')
@@ -129,16 +154,16 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
       app.lifetime.signal.throwIfAborted()
       return { servers: [], app: { id: app.id, name: app.toolName, url } }
     } catch (error) {
-      retireClaudeMcpApp({ id: app.id })
+      lifetime.abort()
       throw error
     }
   }
 
   const app = apps.get(request.appId)
-  if (!app || app.owner !== owner || app.sessionId !== owner.sessionId ||
+  if (!app || app.owner !== access.identity || app.sessionId !== access.sessionId ||
       app.threadId !== threadId || app.client !== client || app.panelId !== panelId)
     throw new Error('The MCP App connection changed')
-  const status = await owner.handle.getMcpStatus()
+  const status = await access.getStatus()
   ensureOwner()
   app.lifetime.signal.throwIfAborted()
   if (toolFrom(status, app.serverName, app.toolName)?.uri !== app.uri) {
@@ -153,7 +178,7 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
     let appResult: unknown
     if (request.kind === 'readAppResource') {
       const uri = resourceUri.parse(request.uri)
-      appResult = resourceSchema.parse(await owner.handle.readMcpAppResource(app.serverName, uri, appSignal))
+      appResult = resourceSchema.parse(await app.connection.read(uri, appSignal))
     } else {
       if (!/^[a-zA-Z0-9_-]+$/.test(request.toolName) || !toolFrom(status, app.serverName, request.toolName))
         throw new Error('This tool is unavailable to the MCP App')
@@ -163,7 +188,7 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
       const server = normalized(app.serverName)
       if (status.mcpServers.filter(candidate => normalized(candidate.name) === server).length !== 1)
         throw new Error('The native MCP server name is ambiguous')
-      appResult = toolResult.parse(await owner.handle.callMcpAppTool('mcp__' + server + '__' + request.toolName, args, appSignal))
+      appResult = toolResult.parse(await app.connection.call('mcp__' + server + '__' + request.toolName, args, appSignal))
     }
     ensureOwner()
     appSignal.throwIfAborted()

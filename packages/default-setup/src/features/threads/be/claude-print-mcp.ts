@@ -112,6 +112,31 @@ export async function operateClaudePrintMcp(
 
   if (request.kind === 'watchApp') return watchClaudeMcpApp(request, client, signal)
 
+  if (request.terminal) {
+    const owner = services.cli.claudeCode.getNativeTerminal(threadId)
+    if (!owner?.openMcpAppConnection || !owner.getMcpAppStatus || owner.state.view?.kind !== 'main')
+      throw new Error('Return to the native main conversation to open MCP Apps')
+    const { sessionId } = owner.state
+    const ensureOwner = () => {
+      signal?.throwIfAborted()
+      if (services.cli.claudeCode.getNativeTerminal(threadId) !== owner ||
+          owner.state.sessionId !== sessionId || owner.state.view?.kind !== 'main')
+        throw new Error('The native MCP App conversation changed')
+    }
+    if (request.kind === 'openApp' || request.kind === 'callAppTool' || request.kind === 'readAppResource')
+      return operateClaudeMcpApp(request, {
+        identity: owner, sessionId,
+        getStatus: owner.getMcpAppStatus.bind(owner),
+        connect: owner.openMcpAppConnection.bind(owner),
+      }, client, ensureOwner, signal)
+    if (request.kind === 'reconnect') await owner.controlMcpServer(request.serverName, 'reconnect')
+    else if (request.kind !== 'status') throw new Error('Open the native MCP manager to sign in')
+    ensureOwner()
+    const status = await owner.getMcpAppStatus()
+    ensureOwner()
+    return { servers: projectClaudeMcpServers(status, true).filter(server => server.apps?.length) }
+  }
+
   const owner = printOwner(threadId)
   const sessionId = owner?.sessionId
   if (!owner || !sessionId) throw new Error('Start a Claude Code conversation to see its MCP connections')

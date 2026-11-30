@@ -2,7 +2,7 @@
   <dialog ref="dialog" aria-labelledby="claude-mcp-title" class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 text-neutral-200 backdrop:bg-black/60" @cancel.prevent="closePanel">
     <section class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-white/10 bg-neutral-900 shadow-xl">
       <header class="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-4 py-3">
-        <h2 id="claude-mcp-title" class="text-sm font-semibold">Claude MCP servers</h2>
+        <h2 id="claude-mcp-title" class="text-sm font-semibold">{{ terminal ? 'MCP Apps' : 'Claude MCP servers' }}</h2>
         <button type="button" class="rounded-md px-3 py-2 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-50" :disabled="pendingOperation === 'complete'" @click="closePanel">
           {{ authentication ? 'Cancel sign-in' : 'Close' }}
         </button>
@@ -41,7 +41,7 @@
             <button v-if="server.status === 'needs-auth'" type="button" :disabled="pending" class="shrink-0 rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50" @click="request({ kind: 'begin', serverName: server.name })">Sign in</button>
           </li>
         </ul>
-        <p v-else-if="!pending && !problem" class="text-neutral-400">No MCP servers in this conversation.</p>
+        <p v-else-if="!pending && !problem" class="text-neutral-400">{{ terminal ? 'No MCP Apps are available in this conversation.' : 'No MCP servers in this conversation.' }}</p>
         <p v-if="problem" role="alert" class="break-words text-amber-200">{{ problem }}</p>
         <p v-if="pending" role="status" class="text-neutral-400">Waiting for Claude Code…</p>
       </div>
@@ -62,9 +62,9 @@ import type {
   ClaudePrintMcpRequest,
 } from '#features/code/common/print-mcp-authentication.ts'
 
-const props = defineProps<{ threadId: string }>()
+const props = defineProps<{ threadId: string; terminal?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const threadId = props.threadId
+const { threadId, terminal } = props
 const panelId = globalThis.crypto.randomUUID()
 const dialog = ref<HTMLDialogElement>()
 const servers = ref<ClaudePrintMcpReply['servers']>([])
@@ -86,7 +86,7 @@ async function request(operation: PanelOperation) {
   pendingOperation.value = operation.kind
   problem.value = ''
   try {
-    const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, ...operation }, { signal: lifetime.signal })
+    const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, ...operation }, { signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     if (!outcome.ok) { problem.value = outcome.failure.message; return }
     if (operation.kind === 'openApp') {
@@ -106,7 +106,7 @@ async function request(operation: PanelOperation) {
 async function operateApp(operation: Extract<PanelOperation, { kind: 'callAppTool' | 'readAppResource' }>, signal: AbortSignal) {
   const current = app.value
   if (!current || current.id !== operation.appId) throw new Error('The MCP App closed')
-  const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, ...operation },
+  const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, ...operation },
     { signal: AbortSignal.any([signal, lifetime.signal]) })
   if (!outcome.ok) throw new Error(outcome.failure.message)
   if (current !== app.value) throw new Error('The MCP App closed')
@@ -117,7 +117,7 @@ watch(app, (current, _old, onCleanup) => {
   if (!current) return
   const observer = new AbortController()
   onCleanup(() => observer.abort())
-  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'watchApp', appId: current.id },
+  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, kind: 'watchApp', appId: current.id },
     { signal: AbortSignal.any([observer.signal, lifetime.signal]) }).then(async outcome => {
     if (!outcome.ok || !outcome.value.appRetirement || app.value !== current) return
     app.value = undefined
@@ -133,7 +133,7 @@ async function closeApp() {
   const current = app.value
   if (!current) return
   app.value = undefined
-  try { await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'closeApp', appId: current.id }) }
+  try { await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, kind: 'closeApp', appId: current.id }) }
   finally { void request({ kind: 'status' }) }
 }
 
@@ -162,7 +162,7 @@ watch(() => authentication.value?.attemptId === browserAttempt.value ? browserAt
       checkingBrowser = true
       const revision = operationRevision
       try {
-        const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'status' }, { signal: lifetime.signal })
+        const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, kind: 'status' }, { signal: lifetime.signal })
         if (lifetime.signal.aborted || revision !== operationRevision || authentication.value !== attempt || !outcome.ok) return
         if (!outcome.value.servers.some(server => server.name === attempt.serverName && server.status === 'connected')) return
         servers.value = outcome.value.servers
@@ -194,6 +194,6 @@ onBeforeUnmount(() => {
   lifetime.abort()
   callbackUrl.value = ''
   dialog.value?.close()
-  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'close' }).catch(() => {})
+  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, terminal, kind: 'close' }).catch(() => {})
 })
 </script>

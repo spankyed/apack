@@ -1,4 +1,4 @@
-export type ClaudePrintMcpRequest = { threadId: string; panelId: string } & (
+export type ClaudePrintMcpRequest = { threadId: string; panelId: string; terminal?: boolean } & (
   | { kind: 'status' }
   | { kind: 'begin'; serverName: string }
   | { kind: 'complete'; attemptId: string; callbackUrl: string }
