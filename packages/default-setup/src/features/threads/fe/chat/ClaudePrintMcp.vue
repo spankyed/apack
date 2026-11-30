@@ -8,7 +8,11 @@
         </button>
       </header>
       <div class="min-h-0 space-y-4 overflow-auto p-4 text-sm" :aria-busy="pending">
-        <form v-if="authentication" class="space-y-3" @submit.prevent="finish">
+        <template v-if="app">
+          <button type="button" class="rounded-md px-3 py-2 hover:bg-white/10" @click="closeApp">Back to servers</button>
+          <ClaudeMcpAppView :key="app.id" :app="app" :operate="operateApp" />
+        </template>
+        <form v-else-if="authentication" class="space-y-3" @submit.prevent="finish">
           <h3 class="break-words font-medium">Sign in to {{ authentication.serverName }}</h3>
           <button type="button" class="rounded-md bg-blue-600 px-3 py-2 text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-blue-400" @click="openSignIn">Open sign-in page</button>
           <template v-if="authentication.callbackExpected">
@@ -23,6 +27,13 @@
             <div class="min-w-0">
               <p class="break-words font-medium">{{ server.name }}</p>
               <p class="mt-1 text-xs text-neutral-400">{{ server.status === 'needs-auth' ? 'Sign-in required' : server.status }}</p>
+              <ul v-if="server.apps?.length" class="mt-2 space-y-1">
+                <li v-for="tool in server.apps" :key="tool.name">
+                  <button type="button" :disabled="pending" :title="tool.description"
+                    class="rounded-md px-2 py-1 text-left text-blue-300 hover:bg-white/10 disabled:opacity-50"
+                    @click="request({ kind: 'openApp', serverName: server.name, toolName: tool.name })">Open {{ tool.name }}</button>
+                </li>
+              </ul>
             </div>
             <button v-if="server.status === 'needs-auth'" type="button" :disabled="pending" class="shrink-0 rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50" @click="request({ kind: 'begin', serverName: server.name })">Sign in</button>
           </li>
@@ -31,7 +42,7 @@
         <p v-if="problem" role="alert" class="break-words text-amber-200">{{ problem }}</p>
         <p v-if="pending" role="status" class="text-neutral-400">Waiting for Claude Code…</p>
       </div>
-      <footer class="flex shrink-0 justify-end border-t border-white/10 p-3">
+      <footer v-if="!app" class="flex shrink-0 justify-end border-t border-white/10 p-3">
         <button type="button" :disabled="pending" class="rounded-md px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-50" @click="request({ kind: 'status' })">Check connection</button>
       </footer>
     </section>
@@ -39,6 +50,7 @@
 </template>
 
 <script setup lang="ts">
+import ClaudeMcpAppView from './ClaudeMcpAppView.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ask } from '#generated/events.ts'
 import type {
@@ -53,6 +65,7 @@ const threadId = props.threadId
 const panelId = globalThis.crypto.randomUUID()
 const dialog = ref<HTMLDialogElement>()
 const servers = ref<ClaudePrintMcpReply['servers']>([])
+const app = ref<ClaudePrintMcpReply['app']>()
 const authentication = ref<ClaudePrintMcpAuthentication>()
 const callbackUrl = ref('')
 const problem = ref('')
@@ -73,6 +86,10 @@ async function request(operation: PanelOperation) {
     const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, ...operation }, { signal: lifetime.signal })
     if (lifetime.signal.aborted) return
     if (!outcome.ok) { problem.value = outcome.failure.message; return }
+    if (operation.kind === 'openApp') {
+      app.value = outcome.value.app
+      return
+    }
     servers.value = outcome.value.servers
     authentication.value = outcome.value.authentication
     if (operation.kind === 'complete' || !outcome.value.authentication) callbackUrl.value = ''
@@ -81,6 +98,24 @@ async function request(operation: PanelOperation) {
   } finally {
     if (!lifetime.signal.aborted) pendingOperation.value = undefined
   }
+}
+
+async function operateApp(operation: Extract<PanelOperation, { kind: 'callAppTool' | 'readAppResource' }>, signal: AbortSignal) {
+  const current = app.value
+  if (!current || current.id !== operation.appId) throw new Error('The MCP App closed')
+  const outcome = await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, ...operation },
+    { signal: AbortSignal.any([signal, lifetime.signal]) })
+  if (!outcome.ok) throw new Error(outcome.failure.message)
+  if (current !== app.value) throw new Error('The MCP App closed')
+  return outcome.value.appResult
+}
+
+async function closeApp() {
+  const current = app.value
+  if (!current) return
+  app.value = undefined
+  try { await ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'closeApp', appId: current.id }) }
+  finally { void request({ kind: 'status' }) }
 }
 
 function closePanel() {

@@ -83,6 +83,7 @@ export interface QueryHandle {
   readonly ui: ClaudeUiControls
   /** Native commands, models and capabilities, available before a model turn. */
   readonly initialized: Promise<ClaudeInitialization>
+  readonly mcpApps: boolean
   /** Explicit dryRun is required: preview and mutation have different effects. */
   rewindFiles(userMessageId: string, options: { dryRun: boolean }): Promise<ClaudeFileRewind>
   /** Resolves with the session id as soon as the CLI emits `system/init`. */
@@ -127,6 +128,8 @@ export interface QueryHandle {
   getPlan(): Promise<ClaudePlan>
   /** Read live MCP server and tool status without a model turn. */
   getMcpStatus(): Promise<ClaudeMcpStatus>
+  readMcpAppResource(serverName: string, uri: string, signal?: AbortSignal): Promise<unknown>
+  callMcpAppTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
   controlMcpServer(serverName: string, operation: 'reconnect' | 'enable' | 'disable'): Promise<ClaudeMcpStatus>
   beginMcpAuthentication(serverName: string): Promise<ClaudeMcpAuthentication>
   submitMcpOAuthCallback(serverName: string, callbackUrl: string): Promise<void>
@@ -156,7 +159,9 @@ export interface QueryHandle {
  * Resolves once the child has been spawned — the async iterable and promises
  * on the returned handle drive the rest of the lifecycle.
  */
-export async function query(opts: QueryOptions, { promptSuggestions = false } = {}): Promise<QueryHandle> {
+export async function query(opts: QueryOptions, { promptSuggestions = false, mcpApps = false } = {}): Promise<QueryHandle> {
+  const appHostSetting = opts.env?.CLAUDE_CODE_MCP_APPS_HOST ?? process.env.CLAUDE_CODE_MCP_APPS_HOST ?? '1'
+  const mcpAppsEnabled = mcpApps && ['1', 'true'].includes(appHostSetting)
   const hooks = createHookRegistry(opts.hooks)
   const args = argsFromOptions(opts)
   let processId: number | undefined
@@ -166,7 +171,8 @@ export async function query(opts: QueryOptions, { promptSuggestions = false } = 
   try {
     stream = await runner.spawnStream(args, {
       cwd: opts.cwd,
-      env: { ...opts.env, BUN_OPTIONS: printClients.bunOptions },
+      env: { ...opts.env, BUN_OPTIONS: printClients.bunOptions,
+        ...(mcpApps && { CLAUDE_CODE_MCP_APPS_HOST: appHostSetting }) },
       signal: opts.signal,
       cliPath: opts.cliPath,
     })
@@ -302,6 +308,7 @@ export async function query(opts: QueryOptions, { promptSuggestions = false } = 
     pid: stream.child.pid,
     ui: createClaudeUiControls(() => initialized, hostControls, promptHosts, printClients.projection),
     initialized,
+    mcpApps: mcpAppsEnabled,
     sessionId: sessionId.promise,
     events: eventQueue,
     hasPendingBackgroundTasks: result => backgroundTasks.hasPendingTasks(result),
@@ -395,6 +402,18 @@ export async function query(opts: QueryOptions, { promptSuggestions = false } = 
       const url = z.string().min(1).max(16_384).parse(callbackUrl)
       await initialized
       await hostControls.request({ subtype: 'mcp_oauth_callback_url', serverName: name, callbackUrl: url })
+    },
+
+    async readMcpAppResource(serverName, uri, signal) {
+      const { capabilities } = await initialized
+      if (!mcpAppsEnabled || !capabilities?.includes('mcp_call_result_not_for_model_v1')) throw new Error('Claude did not admit private MCP App operations')
+      return hostControls.request({ subtype: 'mcp_read_resource', serverName, uri }, 10_000, signal)
+    },
+
+    async callMcpAppTool(tool, args, signal) {
+      const { capabilities } = await initialized
+      if (!mcpAppsEnabled || !capabilities?.includes('mcp_call_result_not_for_model_v1')) throw new Error('Claude did not admit private MCP App operations')
+      return hostControls.request({ subtype: 'mcp_call', tool, arguments: args, result_not_for_model: true }, 10_000, signal)
     },
 
     async getMcpStatus(): Promise<ClaudeMcpStatus> {

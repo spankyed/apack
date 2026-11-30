@@ -207,6 +207,7 @@ interface PendingControl {
   resolve(value: unknown): void
   reject(error: Error): void
   timer: ReturnType<typeof setTimeout>
+  dispose?(): void
   trace: ReturnType<typeof createClaudeLifecycleTrace>
 }
 
@@ -222,12 +223,14 @@ export function createHostControls(write: (value: unknown) => boolean, pid?: num
     waiter.trace('control_end', {outcome:'error' in response ? 'error' : 'ok'})
     waiter.trace('exit', {outcome:'error' in response ? 'error' : 'ok'})
     clearTimeout(waiter.timer)
+    waiter.dispose?.()
     if ('error' in response) waiter.reject(response.error)
     else waiter.resolve(response.value)
   }
 
   return {
-    request(request: Record<string, unknown> & { subtype: string }, timeoutMs = 10_000): Promise<unknown> {
+    request(request: Record<string, unknown> & { subtype: string }, timeoutMs = 10_000, signal?: AbortSignal): Promise<unknown> {
+      if (signal?.aborted) return Promise.reject(signal.reason)
       if (closed) return Promise.reject(closed)
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
         return Promise.reject(new ClaudeProtocolError('control timeout must be a positive integer'))
@@ -237,9 +240,25 @@ export function createHostControls(write: (value: unknown) => boolean, pid?: num
       const trace = createClaudeLifecycleTrace('control', undefined, pid)
       trace('control_start')
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { trace('control_end', {outcome:'timeout'}); trace('exit', {outcome:'timeout'}); finish(id, {error:new ClaudeProtocolError(`control request ${request.subtype} timed out after ${timeoutMs}ms`)}) }, timeoutMs)
+        const cancelNative = (error: Error) => {
+          if (!pending.has(id)) return
+          finish(id, { error })
+          try { write({ type: 'control_cancel_request', request_id: id }) }
+          catch { /* The native channel can already be closed during retirement. */ }
+        }
+        const timer = setTimeout(() => {
+          trace('control_end', { outcome: 'timeout' })
+          trace('exit', { outcome: 'timeout' })
+          const error = new ClaudeProtocolError('control request ' + request.subtype + ' timed out after ' + timeoutMs + 'ms')
+          if (signal) cancelNative(error)
+          else finish(id, { error })
+        }, timeoutMs)
         timer.unref()
-        pending.set(id, { resolve, reject, timer, trace })
+        const cancel = () => cancelNative(signal?.reason instanceof Error
+          ? signal.reason : new ClaudeProtocolError('control request cancelled'))
+        pending.set(id, { resolve, reject, timer, trace,
+          dispose: signal ? () => signal.removeEventListener('abort', cancel) : undefined })
+        signal?.addEventListener('abort', cancel, { once: true })
         try {
           if (!write({ type: 'control_request', request_id: id, request })) {
             finish(id, { error: new ClaudeProtocolError(`could not send control request ${request.subtype}`) })

@@ -1,0 +1,144 @@
+import { serveMcpAppView } from './mcp-app-view.ts'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
+import type { ClaudeMcpStatus } from '#features/code/be/services/claude-code/host-controls.ts'
+import type { ClaudePrintMcpReply, ClaudePrintMcpRequest } from '#features/code/common/print-mcp-authentication.ts'
+
+const resourceUri = z.string().startsWith('ui://').max(4096)
+const metaSchema = z.object({
+  ui: z.object({
+    resourceUri: resourceUri.optional(),
+    visibility: z.array(z.enum(['model', 'app'])).max(2).optional(),
+  }).optional(),
+  'ui/resourceUri': resourceUri.optional(),
+})
+const resourceSchema = z.object({ contents: z.array(z.object({
+  uri: resourceUri,
+  mimeType: z.string().max(128).optional(),
+  text: z.string().max(8_388_608).optional(),
+  blob: z.string().max(8_388_608).optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
+})).max(16) })
+const toolResult = z.object({
+  content: z.array(z.unknown()).max(128).optional(),
+  structuredContent: z.unknown().optional(),
+  isError: z.boolean().optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
+})
+
+function uiMetadata(tool: { [key: string]: unknown; name: string }) {
+  const parsed = metaSchema.safeParse(tool._meta)
+  if (!parsed.success || parsed.data.ui?.visibility?.includes('app') === false) return
+  return {
+    uri: parsed.data.ui?.resourceUri ?? parsed.data['ui/resourceUri'],
+    description: typeof tool.description === 'string' ? tool.description.slice(0, 1024) : undefined,
+  }
+}
+
+export function projectClaudeMcpServers(result: ClaudeMcpStatus, showApps = false): ClaudePrintMcpReply['servers'] {
+  return result.mcpServers.map(({ name, status, tools }) => {
+    const apps = showApps && status === 'connected' ? tools?.flatMap(tool => {
+      const meta = uiMetadata(tool)
+      return meta?.uri ? [{ name: tool.name, description: meta.description }] : []
+    }) : undefined
+    return { name, status, ...(apps?.length ? { apps } : {}) }
+  })
+}
+
+type AppRequest = Extract<ClaudePrintMcpRequest, { kind: 'openApp' | 'callAppTool' | 'readAppResource' }>
+interface PrintMcpApp {
+  id: string
+  owner: ClaudeConversation
+  sessionId: string
+  threadId: string
+  client: string
+  panelId: string
+  serverName: string
+  toolName: string
+  uri: string
+  lifetime: AbortController
+  busy?: boolean
+}
+const apps = new Map<string, PrintMcpApp>()
+
+export function retireClaudeMcpApp(scope: Partial<Pick<PrintMcpApp, 'threadId' | 'client' | 'panelId' | 'id'>>) {
+  const matches = (app: PrintMcpApp) => Object.entries(scope).every(([key, value]) => app[key as keyof typeof scope] === value)
+  for (const [id, app] of apps) {
+    if (!matches(app)) continue
+    apps.delete(id)
+    app.lifetime.abort(new Error('The MCP App closed'))
+  }
+}
+
+function toolFrom(result: ClaudeMcpStatus, serverName: string, toolName: string) {
+  const servers = result.mcpServers.filter(server => server.name === serverName && server.status === 'connected')
+  if (servers.length !== 1) return
+  const tools = servers[0]?.tools?.filter(tool => tool.name === toolName)
+  if (tools?.length !== 1 || !tools[0]) return
+  return uiMetadata(tools[0])
+}
+
+export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConversation, client: string,
+  ensureOwner: () => void, signal?: AbortSignal): Promise<ClaudePrintMcpReply> {
+  const status = await owner.handle.getMcpStatus()
+  ensureOwner()
+  const { threadId, panelId } = request
+  const scope = { threadId, client, panelId }
+  if (request.kind === 'openApp') {
+    const uri = toolFrom(status, request.serverName, request.toolName)?.uri
+    if (!uri) throw new Error('The MCP App is unavailable on this connection')
+    retireClaudeMcpApp(scope)
+    const app: PrintMcpApp = {
+      ...scope, id: randomUUID(), owner, sessionId: owner.sessionId!, serverName: request.serverName,
+      toolName: request.toolName, uri, lifetime: new AbortController(),
+    }
+    apps.set(app.id, app)
+    try {
+      const result = resourceSchema.parse(await owner.handle.readMcpAppResource(app.serverName, app.uri,
+        signal ? AbortSignal.any([signal, app.lifetime.signal]) : app.lifetime.signal))
+      ensureOwner()
+      app.lifetime.signal.throwIfAborted()
+      const resource = result.contents.find(item => item.uri === app.uri && item.mimeType === 'text/html;profile=mcp-app')
+      const html = resource?.text ?? (resource?.blob ? Buffer.from(resource.blob, 'base64').toString('utf8') : undefined)
+      if (!html) throw new Error('Claude returned no HTML view for this MCP App')
+      const url = await serveMcpAppView(app.id, html, app.lifetime.signal)
+      ensureOwner()
+      return { servers: [], app: { id: app.id, name: app.toolName, url } }
+    } catch (error) {
+      retireClaudeMcpApp({ id: app.id })
+      throw error
+    }
+  }
+
+  const app = apps.get(request.appId)
+  if (!app || app.owner !== owner || app.sessionId !== owner.sessionId ||
+      app.threadId !== threadId || app.client !== client || app.panelId !== panelId ||
+      toolFrom(status, app.serverName, app.toolName)?.uri !== app.uri)
+    throw new Error('The MCP App connection changed')
+  if (app.busy) throw new Error('An MCP App request is still running')
+  app.busy = true
+  const appSignal = signal ? AbortSignal.any([signal, app.lifetime.signal]) : app.lifetime.signal
+  try {
+    let appResult: unknown
+    if (request.kind === 'readAppResource') {
+      const uri = resourceUri.parse(request.uri)
+      appResult = resourceSchema.parse(await owner.handle.readMcpAppResource(app.serverName, uri, appSignal))
+    } else {
+      if (!/^[a-zA-Z0-9_-]+$/.test(request.toolName) || !toolFrom(status, app.serverName, request.toolName))
+        throw new Error('This tool is unavailable to the MCP App')
+      const args = z.record(z.string(), z.unknown()).parse(request.arguments)
+      if (JSON.stringify(args).length > 262_144) throw new Error('MCP App arguments are too large')
+      const normalized = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_')
+      const server = normalized(app.serverName)
+      if (status.mcpServers.filter(candidate => normalized(candidate.name) === server).length !== 1)
+        throw new Error('The native MCP server name is ambiguous')
+      appResult = toolResult.parse(await owner.handle.callMcpAppTool('mcp__' + server + '__' + request.toolName, args, appSignal))
+    }
+    ensureOwner()
+    appSignal.throwIfAborted()
+    return { servers: [], appResult }
+  } finally {
+    app.busy = false
+  }
+}

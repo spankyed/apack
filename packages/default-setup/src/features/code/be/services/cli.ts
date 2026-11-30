@@ -267,7 +267,7 @@ function createCliService(): CliServiceType {
       openConversation(key, launchKey, opts, consumeAutonomous) {
         const { accountedCostUsd = 0, onSessionCost, ...queryOptions } = opts
         return openConversation(key, launchKey, async () => claudeCode.query({ ...queryOptions, env: await prepareClaudeEnvironment(queryOptions.env), cwd: opts.cwd ?? resolveCwd(),
-          prompt: undefined, keepStdinOpen: true, surfaceControlRequests: true, replayUserMessages: true }, { promptSuggestions: true }), consumeAutonomous, accountedCostUsd, onSessionCost)
+          prompt: undefined, keepStdinOpen: true, surfaceControlRequests: true, replayUserMessages: true }, { promptSuggestions: true, mcpApps: true }), consumeAutonomous, accountedCostUsd, onSessionCost)
       },
       getConversation,
       openNativeTerminal(key, options = {}) { return openNativeTerminal(key, options, prepareClaudeNativeTerminal, async launch => {

@@ -1,3 +1,4 @@
+import { operateClaudeMcpApp, projectClaudeMcpServers, retireClaudeMcpApp } from './claude-print-mcp-apps.ts'
 import { randomUUID } from 'node:crypto'
 import { services } from '#generated/services.ts'
 import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
@@ -67,16 +68,20 @@ async function close(attempt: ClaudePrintMcpAttempt) {
 }
 
 async function serverStatus(owner: ClaudeConversation): Promise<ClaudePrintMcpReply['servers']> {
-  return (await owner.handle.getMcpStatus()).mcpServers.map(({ name, status }) => ({ name, status }))
+  const result = await owner.handle.getMcpStatus()
+  const initialization = await owner.handle.initialized
+  return projectClaudeMcpServers(result, owner.handle.mcpApps && initialization?.capabilities?.includes('mcp_call_result_not_for_model_v1'))
 }
 
 export function retireClaudePrintMcpWindow(client: string): void {
+  retireClaudeMcpApp({ client })
   for (const attempt of attempts.values()) {
     if (attempt.client === client) void close(attempt).catch(() => {})
   }
 }
 
 export function retireClaudePrintMcpThread(threadId: string): void {
+  retireClaudeMcpApp({ threadId })
   const attempt = attempts.get(threadId)
   if (attempt) void close(attempt).catch(() => {})
 }
@@ -94,7 +99,13 @@ export async function operateClaudePrintMcp(
     forget(attempt)
     attempt = undefined
   }
-  if (request.kind === 'close') {
+  if (request.kind === 'closeApp' || request.kind === 'close') {
+    const scope = { client, threadId, panelId }
+    if (request.kind === 'closeApp') {
+      retireClaudeMcpApp({ ...scope, id: request.appId })
+      return { servers: [] }
+    }
+    retireClaudeMcpApp(scope)
     if (attempt?.client === client && attempt.panelId === request.panelId) await close(attempt)
     return { servers: [] }
   }
@@ -106,6 +117,8 @@ export async function operateClaudePrintMcp(
     signal?.throwIfAborted()
     if (printOwner(threadId) !== owner || owner.sessionId !== sessionId) throw new Error('The Claude conversation changed')
   }
+  if (request.kind === 'openApp' || request.kind === 'callAppTool' || request.kind === 'readAppResource')
+    return operateClaudeMcpApp(request, owner, client, ensureOwner, signal)
   if (request.kind === 'status') {
     const servers = await serverStatus(owner)
     ensureOwner()
@@ -170,7 +183,9 @@ export async function operateClaudePrintMcp(
     // Manual callback acknowledgement commits credentials. Claude requires explicit reconnection.
     const result = await owner.handle.controlMcpServer(attempt.serverName, 'reconnect')
     ensureOwner()
-    return { servers: result.mcpServers.map(({ name, status }) => ({ name, status })) }
+    const initialization = await owner.handle.initialized
+    ensureOwner()
+    return { servers: projectClaudeMcpServers(result, owner.handle.mcpApps && initialization?.capabilities?.includes('mcp_call_result_not_for_model_v1')) }
   } catch {
     ensureOwner()
     const servers = await serverStatus(owner)
