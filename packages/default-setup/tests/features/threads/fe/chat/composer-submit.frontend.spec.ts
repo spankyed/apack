@@ -31,7 +31,9 @@ vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', async () => {
     return () => h('div', { 'data-testid': 'editor-fixture' })
   } }) }
 })
-vi.mock('#features/threads/fe/chat/status-indicator.vue', () => ({ default: { render: () => null } }))
+vi.mock('#features/threads/fe/chat/status-indicator.vue', () => ({
+  default: { render: () => h('div', { 'data-testid': 'conversation-indicator' }) },
+}))
 vi.mock('#features/threads/fe/chat/QuickPromptsPopup.vue', () => ({ default: { render: () => null } }))
 vi.mock('#features/threads/fe/chat/RevertHistoryPopup.vue', () => ({ default: { render: () => null } }))
 vi.mock('#features/threads/fe/chat/ModePhaseSelector.vue', () => ({ default: { render: () => null } }))
@@ -42,7 +44,7 @@ beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); vi.stubGlobal
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); app?.unmount(); document.body.replaceChildren(); stopFeTestRuntime(); if (previousElectronApi) Object.defineProperty(window, 'electronAPI', previousElectronApi); else Reflect.deleteProperty(window, 'electronAPI'); vi.unstubAllGlobals() })
 function mount(upload: (...args: unknown[]) => Promise<string | undefined>) {
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: { media: { upload } } })
-  const state = reactive({ currentThread: { id: 'thread-one', messages: [] } as any, currentMode: 'Claude Code', nativeBackgrounded: false, nativeDecisionPending: false, nativeSendWaiting: false, isBusy: false, nativeSubmit: undefined as ((text: string, references: import('#generated/types.ts').MessageReferences) => Promise<import('#features/threads/fe/chat/native-submit.ts').ClaudeComposerSubmitResult>) | undefined, nativeUi: undefined as ClaudeUiMountState | undefined, nativePromptQueue: undefined as ClaudeNativePromptQueue | undefined, nativePrompt: undefined as { hostRequest?: import('#generated/types.ts').ClaudePromptHostRequest; mountId: string; reply?: ClaudePromptReply; completions?: ClaudePromptCompletionReply } | undefined, currentPhase: undefined as string | undefined, modes: [{ name: 'Claude Code' }] as any })
+  const state = reactive({ currentThread: { id: 'thread-one', messages: [] } as any, currentMode: 'Claude Code', nativeBackgrounded: false, nativeDecisionPending: false, nativeConnectionInterrupted: false, nativeSendWaiting: false, isBusy: false, nativeSubmit: undefined as ((text: string, references: import('#generated/types.ts').MessageReferences) => Promise<import('#features/threads/fe/chat/native-submit.ts').ClaudeComposerSubmitResult>) | undefined, nativeUi: undefined as ClaudeUiMountState | undefined, nativePromptQueue: undefined as ClaudeNativePromptQueue | undefined, nativePrompt: undefined as { hostRequest?: import('#generated/types.ts').ClaudePromptHostRequest; mountId: string; reply?: ClaudePromptReply; completions?: ClaudePromptCompletionReply } | undefined, currentPhase: undefined as string | undefined, modes: [{ name: 'Claude Code' }] as any })
   const composer = ref<InstanceType<typeof ChatInput> | null>(null)
   const send = vi.fn(), hostResponse = vi.fn(), press = vi.fn(), command = vi.fn(), prompt = vi.fn(), complete = vi.fn(), root = document.createElement('div'); document.body.append(root)
   app = createApp({ render: () => h(SurfaceScope, { surface: 'default-setup/threads' }, { default: () => h(ChatInput, { ...state, ref: composer, onSendMessage: send, onNativeUiPress: press, onSendCommand: command, onNativePromptHostResponse: hostResponse, onNativePromptEdit: prompt, onNativePromptAutocomplete: complete }) }) }); app.mount(root)
@@ -52,6 +54,28 @@ function mount(upload: (...args: unknown[]) => Promise<string | undefined>) {
 }
 const image = (name: string) => ({ name, dataUrl: 'data:image/png;base64,YQ==' })
 const file = (name: string) => ({ name, path: '/private/' + name, typeLabel: 'Text', isImage: false })
+
+it('keeps the conversation indicator only for active work during a native disconnect', async () => {
+  const { root, state } = mount(async () => undefined)
+  const indicator = () => root.querySelector('[data-testid="conversation-indicator"]')
+  expect(indicator()).not.toBeNull()
+
+  state.nativeConnectionInterrupted = true
+  await nextTick()
+  expect(indicator()).toBeNull()
+
+  state.isBusy = true
+  await nextTick()
+  expect(indicator()).not.toBeNull()
+
+  state.isBusy = false
+  await nextTick()
+  expect(indicator()).toBeNull()
+
+  state.nativeConnectionInterrupted = false
+  await nextTick()
+  expect(indicator()).not.toBeNull()
+})
 
 it('keeps draft text, selection and attachments with their own conversation', async () => {
   const f = mount(async () => 'apack-media://image')
