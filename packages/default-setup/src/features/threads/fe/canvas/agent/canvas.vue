@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col h-full bg-neutral-900" :class="{ 'thread-dashboard': !inline }">
     <template v-if="!inline">
-      <ThreadsHeader />
+      <ThreadsHeader class="dashboard-header" />
       <!-- Tab Bar -->
       <div class="flex shrink-0 items-center border-b border-neutral-800 bg-neutral-900 overflow-hidden" data-onboarding-id="agent-thread-tabs">
         <TabBar class="dashboard-tabs" :tabs="threads.data.tabs" :activeTabId="threads.data.activeTabId" :tabGroups="threads.data.tabGroups" />
@@ -47,6 +47,10 @@ const currentTab = computed(() => threads.value.data.tabs.find(tab => tab.id ===
 
 /* Keep both tab groups reachable when the composer leaves the dashboard a short split. */
 @container thread-dashboard (max-height: 8rem) {
+  .dashboard-header {
+    padding-block: 0.25rem;
+  }
+
   .dashboard-tabs {
     flex-direction: row;
   }
