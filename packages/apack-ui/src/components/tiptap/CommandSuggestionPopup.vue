@@ -50,7 +50,22 @@ const isActive = computed(() => suggestionState.value?.active ?? false)
 const query = computed(() => suggestionState.value?.query ?? '')
 const selectedCommand = computed(() => suggestionState.value?.selectedCommand ?? null)
 
-const isPopupVisible = computed(() => isActive.value && !selectedCommand.value)
+const composing = ref(false)
+watch(() => props.editor, (editor, _previous, cleanup) => {
+  const dom = editor.view.dom
+  composing.value = editor.view.composing
+  const start = () => { composing.value = true }
+  const end = () => { composing.value = false }
+  dom.addEventListener('compositionstart', start)
+  dom.addEventListener('compositionend', end)
+  dom.addEventListener('blur', end)
+  cleanup(() => {
+    dom.removeEventListener('compositionstart', start)
+    dom.removeEventListener('compositionend', end)
+    dom.removeEventListener('blur', end)
+  })
+}, { immediate: true })
+const isPopupVisible = computed(() => isActive.value && !selectedCommand.value && !composing.value)
 
 const { commands: filteredCommands } = useCommandItems(query)
 

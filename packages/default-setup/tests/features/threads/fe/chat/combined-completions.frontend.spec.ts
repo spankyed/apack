@@ -145,3 +145,26 @@ it.each(['command', 'reference'] as const)('leaves IME keys with the editor whil
   expect(f.select).not.toHaveBeenCalled()
   expect(f.dismiss).not.toHaveBeenCalled()
 })
+
+it.each(['command', 'reference'] as const)('hides the %s picker during preedit and restores the fresh offer', async kind => {
+  fixture.empty = true
+  mount(kind)
+  await nextTick()
+  const selector = kind === 'command' ? '.command-suggestion-popup' : '.reference-suggestion-popup'
+  expect(document.querySelector(selector)?.textContent).toContain('Native row')
+  const editorDom = editor.view.dom
+  editorDom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  setEditorCompletionOffer(editor, undefined)
+  await nextTick()
+  expect(document.querySelector(selector)).toBeNull()
+
+  editorDom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  setEditorCompletionOffer(editor, {
+    id: 'offer-after-composition',
+    rows: [{ text: 'next-result', label: 'Fresh native row', select: () => true }],
+    dismiss: () => {},
+  })
+  await nextTick()
+  expect(document.querySelector(selector)?.textContent).toContain('Fresh native row')
+  expect(document.querySelector(selector)?.querySelector('.is-selected')).toBeNull()
+})

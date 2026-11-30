@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div
-      v-if="isActive"
+      v-if="isPopupVisible"
       ref="popupEl"
       class="reference-suggestion-popup"
       :style="popupStyle"
@@ -87,6 +87,22 @@ watch(() => props.editor, (editor, _previous, onCleanup) => {
 }, { immediate: true })
 
 const isActive = computed(() => suggestionState.value?.active ?? false)
+const composing = ref(false)
+watch(() => props.editor, (editor, _previous, cleanup) => {
+  const dom = editor.view.dom
+  composing.value = editor.view.composing
+  const start = () => { composing.value = true }
+  const end = () => { composing.value = false }
+  dom.addEventListener('compositionstart', start)
+  dom.addEventListener('compositionend', end)
+  dom.addEventListener('blur', end)
+  cleanup(() => {
+    dom.removeEventListener('compositionstart', start)
+    dom.removeEventListener('compositionend', end)
+    dom.removeEventListener('blur', end)
+  })
+}, { immediate: true })
+const isPopupVisible = computed(() => isActive.value && !composing.value)
 const level = computed(() => suggestionState.value?.level ?? 'category')
 const query = computed(() => suggestionState.value?.query ?? '')
 const selectedCategory = computed(() => suggestionState.value?.selectedCategory ?? null)
@@ -136,7 +152,7 @@ watch(() => nativeOffer.value?.id, () => {
 })
 
 function updatePosition() {
-  if (!isActive.value || !suggestionState.value) return
+  if (!isPopupVisible.value || !suggestionState.value) return
 
   try {
     const view = props.editor.view
@@ -174,7 +190,7 @@ function updatePosition() {
   }
 }
 
-watch([isActive, () => props.editor], ([active, editor], _previous, cleanup) => {
+watch([isPopupVisible, () => props.editor], ([active, editor], _previous, cleanup) => {
   if (!active) return
   updatePosition()
   const anchor = editor.view.dom.closest('[data-composer-suggestion-anchor]')
@@ -203,13 +219,13 @@ onBeforeUnmount(() => {
 })
 
 function handleClickOutside(event: MouseEvent) {
-  if (!isActive.value) return
+  if (!isPopupVisible.value) return
   const target = event.target as Node
   if (popupEl.value?.contains(target)) return
   deactivateAndClean()
 }
 
-watch(isActive, (active) => {
+watch(isPopupVisible, (active) => {
   if (active) {
     document.addEventListener('mousedown', handleClickOutside, true)
   } else {
@@ -225,7 +241,7 @@ function scrollSelectedIntoView() {
 }
 
 function handleKeyDown(event: KeyboardEvent) {
-  if (!isActive.value) return
+  if (!isPopupVisible.value) return
   if (event.isComposing || event.keyCode === 229 || props.editor.view.composing) return
 
   const currentList = level.value === 'category' ? filteredCategories.value : items.value
@@ -277,7 +293,7 @@ function handleKeyDown(event: KeyboardEvent) {
   }
 }
 
-watch([isActive, () => props.editor], ([active, editor], _previous, onCleanup) => {
+watch([isPopupVisible, () => props.editor], ([active, editor], _previous, onCleanup) => {
   if (!active) return
   const dom = editor.view.dom
   dom.addEventListener('keydown', handleKeyDown, true)
