@@ -16,7 +16,7 @@ function setup(custom = true) {
   const hashes = { root: '661b2d361cc5c8225f327b4aa6f302f7b2695af564c0205efe51eb7e284539ba', editor: 'f9135fea064bf5bd257a0413951940263c2393909867f58a00439ac0cda548ca', picker: '0333a3f408c68ec72bd8c5d0777f46e5e145c460013adb5a0ff665bbf7162ae7' }
   const detail = vi.fn(async () => ({value:'Original theme preview'}))
   const walk = (root: any): any[] => root ? [root, ...walk(root.child), ...walk(root.sibling)] : []
-  const api = vm.runInNewContext(claudeTerminalThemePanelRuntime + ';({readNativeThemePanel,nativeThemePanel,cancelRetiredNativeThemePicker})', {
+  const api = vm.runInNewContext(claudeTerminalThemePanelRuntime + ';({readNativeThemePanel,nativeThemePanel,nativeThemeDismissCallback})', {
     createHash, randomUUID, stripVTControlCharacters, Buffer, process: { stdout: undefined }, setTimeout,
     nativeModelFunctionHash: (fn: any) => fn === Root ? hashes.root : fn === Picker ? hashes.picker : fn === Editor ? hashes.editor : undefined,
     nativeModelFibers: walk, sameNativeSettingsFiber: (a: any, b: any) => a === b,
@@ -57,12 +57,42 @@ it('uses original focused-theme preview and edit wrappers and the original selec
 it('uses the mounted picker Cancel during retirement without committing a theme', () => {
   const s = setup()
   s.cache[54] = 'custom:team'
-  expect(s.api.cancelRetiredNativeThemePicker(s.n, s.entry)).toBe(true)
+  s.api.nativeThemeDismissCallback(s.n, s.entry)()
   expect(s.cancel).toHaveBeenCalledExactlyOnceWith()
   expect(s.select).not.toHaveBeenCalled()
   s.entry.themeCommit = { operation: 'save' }
-  expect(s.api.cancelRetiredNativeThemePicker(s.n, s.entry)).toBe(false)
+  expect(s.api.nativeThemeDismissCallback(s.n, s.entry)).toBeUndefined()
   expect(s.cancel).toHaveBeenCalledOnce()
+})
+
+it('retires the original editor before a held creation can select a theme from the closed window', async () => {
+  const s = setup()
+  fieldEditor(s, 'name')
+  const onDone = s.entry.originalProps.onDone
+  let closed = false
+  const guardedDone = vi.fn(() => { closed = true; onDone() })
+  const withdraw = vi.fn()
+  const originalCancel = vi.fn(() => { withdraw(); guardedDone() })
+  const showSaved = vi.fn()
+  Object.assign(s.owner.updateQueue.memoCache.data[0], {
+    0: onDone, 1: guardedDone, 11: withdraw, 42: guardedDone, 43: showSaved, 44: originalCancel,
+  })
+  s.entry.themeCommit = { operation: 'create' }
+
+  let finishWrite!: () => void
+  const heldWrite = new Promise<void>(resolve => { finishWrite = resolve })
+  const selected = vi.fn()
+  const picked = heldWrite.then(() => { if (!closed) selected() })
+  const cancel = s.api.nativeThemeDismissCallback(s.n, s.entry)
+  cancel?.()
+  finishWrite()
+  await picked
+
+  expect(cancel).toBe(originalCancel)
+  expect(originalCancel).toHaveBeenCalledOnce()
+  expect(withdraw).toHaveBeenCalledOnce()
+  expect(onDone).toHaveBeenCalledOnce()
+  expect(selected).not.toHaveBeenCalled()
 })
 
 it('refuses stale snapshots and unavailable options before invoking original callbacks', async () => {

@@ -12,17 +12,22 @@ function nativeThemeCache(fiber,length){
  const rows=fiber.updateQueue?.memoCache?.data?.filter(row=>Array.isArray(row)&&row.length===length);
  if(rows?.length!==1)throw Error('Native theme presentation changed');return rows[0];
 }
-// A picker Cancel restores its preview; dismissing the dialog alone leaves that palette live.
-function cancelRetiredNativeThemePicker(n,entry){
- if(entry.commandName!=='theme'||entry.themeCreation||entry.themeCommit)return false;
- const owner=nativeThemeCommandFrame(n,entry);
- const pickers=nativeModelFibers(owner).filter(fiber=>nativeThemePanelHashes.picker.includes(nativeModelFunctionHash(fiber.type)));
- if(pickers.length!==1)return false;
- const picker=pickers[0],cache=nativeThemeCache(picker,109);
- const cancel=cache[15];
- if(typeof cancel!=='function'||cache[14]!==picker.memoizedProps.onCancel)return false;
- cancel();
- return true;
+function nativeThemeDismissCallback(n,entry){
+ const owner=nativeThemeCommandFrame(n,entry),fibers=nativeModelFibers(owner);
+ const pickers=fibers.filter(fiber=>nativeThemePanelHashes.picker.includes(nativeModelFunctionHash(fiber.type)));
+ if(pickers.length===1&&!entry.themeCreation&&!entry.themeCommit){
+  // The picker restores preview before calling the root Cancel.
+  const picker=pickers[0],cache=nativeThemeCache(picker,109),cancel=cache[15];
+  if(typeof cancel==='function'&&cache[14]===picker.memoizedProps.onCancel)return cancel;
+ }
+ const editors=fibers.filter(fiber=>nativeThemePanelHashes.editor.includes(nativeModelFunctionHash(fiber.type)));
+ if(pickers.length||editors.length!==1)return;
+ // Editor Escape can enter the picker or submit Done. Use the root's original Cancel instead.
+ // Both builds preserve it in the picker branch cache while the editor is mounted. It withdraws
+ // a pending settings choice and closes through the native guard before a late file write picks.
+ const cache=nativeThemeCache(owner,50),cancel=cache[44];
+ if(cache[0]===entry.originalProps.onDone&&typeof cache[1]==='function'&&typeof cache[11]==='function'&&
+    cache[42]===cache[1]&&typeof cache[43]==='function'&&typeof cancel==='function')return cancel;
 }
 async function readNativeThemePanel(n,entry,signal){
  signal?.throwIfAborted();const owner=nativeThemeCommandFrame(n,entry),fibers=nativeModelFibers(owner);

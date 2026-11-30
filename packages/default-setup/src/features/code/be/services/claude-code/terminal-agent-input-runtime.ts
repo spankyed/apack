@@ -41,19 +41,29 @@ async function nativeAgentPanel(n,request){
  if(!shown)throw Error('Native command panel is no longer shown');
  if(request.operation==='close'&&entry.commandName==='permissions')return closeNativePermissionsPanel(n,entry);
  if(request.operation==='close'&&entry.commandName==='ide')return closeNativeIdePanel(n,entry);
- if(request.operation==='close'){const cancel=entry.commandName==='help'?nativeHelpDismissCallback(n,entry):entry.cancel;entry.answered=true;try{await cancel();await entry.done;}catch(error){if(!entry.closed)entry.answered=false;throw error;}return {open:false};}
+ if(request.operation==='close'){
+  const cancel=entry.commandName==='help'?nativeHelpDismissCallback(n,entry):nativeAgentPanelCancel(n,entry);
+  entry.answered=true;
+  try{await cancel();await entry.done;}catch(error){if(!entry.closed)entry.answered=false;throw error;}
+  return {open:false};
+ }
  if(request.operation!=='input'||typeof request.text!=='string'||!request.text.length||request.text.length>4096)throw Error('Invalid native panel input');
  // Deliver synchronously to the original mounted terminal listeners after checking its live dialog.
  process.stdin.unshift(request.text);process.stdin.emit('readable');
  return {open:!entry.closed};
 }
+function nativeAgentPanelCancel(n,entry){
+ if(entry.commandName==='theme'){
+  try{return nativeThemeDismissCallback(n,entry)??entry.cancel;}catch{/* The native dialog may not have its theme frame yet. */}
+ }
+ return entry.cancel;
+}
 async function retireNativeAgentCommands(n,clientId){
  const retired=[];
  for(const entry of agentCommandDialogs.values())if((clientId===undefined||entry.clientId===clientId)&&!entry.answered&&!entry.closed){
-  let themeCancelled=false;
-  try{themeCancelled=cancelRetiredNativeThemePicker(n,entry);}catch{/* unavailable picker; retire its original dialog below */}
+  const cancel=nativeAgentPanelCancel(n,entry);
   entry.answered=true;
-  try{if(!themeCancelled)entry.cancel();retired.push(entry.done);}catch{entry.closed=true;agentCommandDialogs.delete(entry.id);}
+  try{cancel();retired.push(entry.done);}catch{entry.closed=true;agentCommandDialogs.delete(entry.id);}
  }
  await Promise.allSettled(retired);
  for(const [id,entry] of agentCommandDialogs)if((clientId===undefined||entry.clientId===clientId)&&entry.closed)agentCommandDialogs.delete(id);
