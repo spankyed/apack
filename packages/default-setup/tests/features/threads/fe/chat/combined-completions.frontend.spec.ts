@@ -124,6 +124,9 @@ it.each(['command', 'reference'] as const)('leaves IME keys with the editor whil
   await nextTick()
   const popup = document.querySelector(kind === 'command' ? '.command-suggestion-popup' : '.reference-suggestion-popup')!
   const editorDom = editor.view.dom
+  // Observe the picker's capture listener without letting jsdom run ProseMirror's
+  // default editing. A real input method handles those keys in the desktop test.
+  editorDom.addEventListener('keydown', event => event.stopImmediatePropagation(), { capture: true })
   const draft = editor.state.doc
   const selection = editor.state.selection
   const initial = popup.querySelector('.is-selected')
