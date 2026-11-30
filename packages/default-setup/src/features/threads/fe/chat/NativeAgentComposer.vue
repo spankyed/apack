@@ -9,7 +9,7 @@
     <NativePromptCompletions ref="nativeCompletionMenu" :anchor-el="composerRef" :editor="editorRef?.editor" :rows="offers" :disabled="submissionBlocked" :can-focus="id => bridge?.canFocusCompletion(id) ?? false" @select="(index, id) => bridge?.selectCompletion(index, id)" @dismiss="bridge?.dismissCompletions()" />
     </div>
     <div ref="actionsRef" class="native-agent-actions shrink-0 px-4 pb-3 pt-2">
-      <p v-if="audience === 'background' && imageTransferRefused" role="status" class="mb-2 text-xs text-amber-200">Background messages send text only.</p>
+      <p v-if="audience === 'background' && imageTransferRefused" role="status" class="mb-2 text-xs text-amber-200">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
       <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 items-center gap-2">
           <button v-if="openSettings" type="button" aria-label="Claude settings" title="Claude settings" :disabled="submissionBlocked" class="shrink-0 rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-neutral-200 disabled:opacity-40" @click="openNativeSettings"><Settings2 :size="16" /></button>
@@ -24,6 +24,7 @@
   </form>
 </template>
 <script setup lang="ts">
+import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, hasTransferredImage } from './native-text-composer-images.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import { trackNativeSubmittedDraft, waitForSubmittedDraftComposition } from './native-submitted-draft.ts'
@@ -192,10 +193,7 @@ function handleImageTransfer(event: ClipboardEvent | DragEvent) {
   if (!editor?.view.dom.contains(event.target as Node)) return
   const clipboard = 'clipboardData' in event
   const transfer = clipboard ? event.clipboardData : event.dataTransfer
-  if (!transfer) return
-  const image = Array.from(transfer.items).some(item => item.kind === 'file' && item.type.startsWith('image/'))
-    || Array.from(transfer.files).some(file => file.type.startsWith('image/'))
-  if (!image) return
+  if (!transfer || !hasTransferredImage(transfer)) return
   if (clipboard && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
     mixedImagePaste = event
     setTimeout(() => { if (mixedImagePaste === event) mixedImagePaste = undefined }, 0)

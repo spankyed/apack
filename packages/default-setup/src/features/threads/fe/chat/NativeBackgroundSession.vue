@@ -30,8 +30,9 @@
         <label :for="replyInputId">Message background session</label>
         <span v-if="!draft && state?.operation === 'reply' && state.status === 'done'" role="status">Message queued</span>
       </div>
-      <textarea :id="replyInputId" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" />
+      <textarea :id="replyInputId" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @input="dismissReplyImageNotice" />
       <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : 'Send message' }}</button></div>
+      <p v-if="replyImageRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
   </section>
 </template>
@@ -41,6 +42,7 @@ import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-ne
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
 import { ref as featureRef } from '#generated/ref.ts'
+import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, hasTransferredImage } from './native-text-composer-images.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession } from '#features/code/common/native-background.ts'
@@ -51,9 +53,25 @@ const props = defineProps<{ continuation: ClaudeNativeContinuation; state?: Clau
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
+const replyImageRefused = ref(false)
 const slots = useSlots()
 const hasRequest = computed(() => !!(props.state?.question || props.state?.approval))
 const requestLabel = computed(() => props.state?.question ? 'Answer question' : props.state?.approval ? 'Review request' : 'Reply')
+watch(replyOpen, open => { if (!open) replyImageRefused.value = false })
+function handleReplyPaste(event: ClipboardEvent) {
+  const transfer = event.clipboardData
+  replyImageRefused.value = !!transfer && hasTransferredImage(transfer)
+  if (replyImageRefused.value && !transfer?.getData('text/plain')) event.preventDefault()
+}
+function handleReplyDrop(event: DragEvent) {
+  const transfer = event.dataTransfer
+  replyImageRefused.value = !!transfer && hasTransferredImage(transfer)
+  if (replyImageRefused.value) event.preventDefault()
+}
+function dismissReplyImageNotice(event: Event) {
+  // The textarea inserts the plain-text part of a mixed paste itself.
+  if (!(event instanceof InputEvent) || event.inputType !== 'insertFromPaste') replyImageRefused.value = false
+}
 const requestOpened = ref(false)
 watch(() => [replyOpen.value, props.state?.desktop?.ownerId], ([open, owner], previous) => { if (owner !== previous?.[1]) requestOpened.value = false; if (open) requestOpened.value = true })
 const richReplyActive = computed(() => !!(props.canReply && replyOpen.value && props.state?.desktop && slots.composer
@@ -79,7 +97,7 @@ function saveSnapshot(target: ClaudeNativeContinuation, snapshot: ClaudeAgentDra
 onBeforeUnmount(() => { retireSubmission(); emit('composing', false) })
 const draftKey = () => claudeWindowStorageKey('background-reply', JSON.stringify([props.continuation.sessionId, props.continuation.continuedInSessionId]))
 watch([() => props.continuation.sessionId, () => props.continuation.continuedInSessionId], () => {
-  retireSubmission(); draftSnapshot.value = undefined; let text = ''
+  retireSubmission(); draftSnapshot.value = undefined; replyImageRefused.value = false; let text = ''
   try { const key = draftKey(); if (key) text = surfaceStorage(featureRef('threads')).get(key) ?? '' } catch { /* Storage cannot prevent composing. */ }
   draft.value = text.length <= 32768 ? text : ''; replyOpen.value = !!draft.value
 }, {immediate:true,flush:'sync'})
@@ -182,6 +200,7 @@ p { margin: 0; color: #aaa59e; font-size: 11px; line-height: 16px; }
 .background-session__reply-heading label { color: #bdb7af; }
 .background-session__reply textarea { grid-column: 1; width: 100%; height: 56px; min-height: 56px; max-height: 180px; resize: vertical; padding: 8px 10px; border: 1px solid #ffffff20; border-radius: 7px; background: #11131580; color: #e2ded8; font: inherit; font-size: 12px; line-height: 18px; }
 .background-session__reply textarea:focus-visible { outline: 2px solid #8cabe8; outline-offset: 2px; }
+.background-session__reply-hint { grid-column: 1 / -1; color: #fde68a; }
 .background-session__reply-actions { grid-column: 2; display: flex; align-items: flex-end; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 5px 8px; border: 1px solid #ffffff14; border-radius: 7px; color: #bdb8b0; font-size: 11px; line-height: 18px; }
 button:hover { background: #ffffff08; color: #e2ded8; }
