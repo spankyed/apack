@@ -216,6 +216,11 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
       await expect(composer).toHaveText(draft)
       expect(await peerCount()).toBe(0)
       expect((await context()).native.state.notice.revision).toBe(currentNotice.revision)
+      await expect(allow).toBeInViewport({ ratio: 1 })
+      // The renderer can report a mounted retry before Electron presents the replacement frame.
+      await appPage.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
       const retryCapture = 'native-sandbox-retry-' + width + '.png'
       const retryImage = await nativeWindow.evaluate(async (window, rect) =>
         (await window.webContents.capturePage(rect)).toPNG().toString('base64'), { x: 0, y: 0, width, height })
