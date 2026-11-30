@@ -109,6 +109,7 @@ export async function operateClaudePrintMcp(
   if (request.kind === 'status') {
     const servers = await serverStatus(owner)
     ensureOwner()
+    if (attempt && (attempt.closed || attempts.get(threadId) !== attempt)) attempt = undefined
     if (attempt && servers.some(server => server.name === attempt?.serverName && server.status === 'connected')) {
       forget(attempt)
       attempt = undefined

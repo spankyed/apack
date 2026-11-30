@@ -105,3 +105,51 @@ it('does not issue a reconnect after the window retires during callback exchange
   expect(owner.handle.submitMcpOAuthCallback).toHaveBeenCalledOnce()
   expect(owner.handle.controlMcpServer).not.toHaveBeenCalled()
 })
+
+it.each(['closing', 'replaced'] as const)('withholds a delayed status reply from a %s sign-in panel', async lifecycle => {
+  const { ask, owner } = setup('delayed-status-' + lifecycle)
+  const old = await ask({ kind: 'begin', serverName: 'fixture' })
+  expect(old.authentication).toBeDefined()
+
+  const statusRequested = Promise.withResolvers<void>()
+  const nativeStatus = Promise.withResolvers<Awaited<ReturnType<typeof owner.handle.getMcpStatus>>>()
+  owner.handle.getMcpStatus.mockImplementationOnce(() => {
+    statusRequested.resolve()
+    return nativeStatus.promise
+  })
+  const delayed = ask({ kind: 'status' })
+  await statusRequested.promise
+
+  const cancellationRequested = Promise.withResolvers<void>()
+  const cancellation = Promise.withResolvers<void>()
+  owner.handle.submitMcpOAuthCallback.mockImplementation(() => {
+    cancellationRequested.resolve()
+    return cancellation.promise
+  })
+  const closing = ask({ kind: 'close' })
+  await cancellationRequested.promise
+
+  const servers = [{ name: 'fixture', status: 'needs-auth' }]
+  try {
+    let replacement: Awaited<ReturnType<typeof ask>> | undefined
+    if (lifecycle === 'replaced') {
+      cancellation.resolve()
+      await closing
+      replacement = await ask({ kind: 'begin', serverName: 'fixture' }, 'window-b', 'panel-b')
+    }
+
+    nativeStatus.resolve({ mcpServers: servers })
+    await expect(delayed).resolves.toEqual({ servers, authentication: undefined })
+    if (replacement) {
+      expect(replacement.authentication?.attemptId).not.toBe(old.authentication?.attemptId)
+      await expect(ask({ kind: 'status' }, 'window-b', 'panel-b')).resolves.toEqual({
+        servers, authentication: replacement.authentication,
+      })
+    }
+    expect(owner.handle.submitMcpOAuthCallback).toHaveBeenCalledOnce()
+  } finally {
+    nativeStatus.resolve({ mcpServers: servers })
+    cancellation.resolve()
+    await closing
+  }
+})

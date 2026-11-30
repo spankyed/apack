@@ -10,6 +10,7 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
   let browserConnected = false
   const authUrl = 'https://example.test/authorize?state=original'
   const callbackUrl = 'http://localhost:4321/callback?state=original&code=owned'
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const openExternal = vi.fn(async () => {})
   vi.stubGlobal('electronAPI', { shell: { openExternal } })
   const prototype = HTMLDialogElement.prototype
@@ -43,6 +44,7 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
 
     if (method === 'browser return') {
       browserConnected = true
+      await vi.advanceTimersByTimeAsync(1000)
     } else {
       const field = root.querySelector('input[type="url"]') as HTMLInputElement
       field.value = callbackUrl
@@ -50,7 +52,7 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
       await nextTick()
       button('Finish sign-in')!.click()
     }
-    await vi.waitFor(() => expect(root.textContent).toContain('connected'), { timeout: 2500 })
+    await vi.waitFor(() => expect(root.textContent).toContain('connected'))
     expect(root.querySelector('input[type="url"]')).toBeNull()
     expect(root.textContent).not.toContain(callbackUrl)
     const complete = ask.mock.calls.find(([, request]) => request.kind === 'complete')?.[1]
@@ -61,6 +63,7 @@ it.each(['pasted redirect', 'browser return'] as const)('finishes sign-in by %s 
     }
   } finally {
     app.unmount()
+    vi.useRealTimers()
     root.remove()
     vi.unstubAllGlobals()
     if (originalShow) Object.defineProperty(prototype, 'showModal', originalShow)
