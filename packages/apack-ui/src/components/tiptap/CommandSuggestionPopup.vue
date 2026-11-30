@@ -66,21 +66,42 @@ function updatePosition() {
   if (!isPopupVisible.value || !suggestionState.value) return
 
   try {
-    const coords = props.editor.view.coordsAtPos(COMMAND_TRIGGER_POS)
+    const view = props.editor.view
+    const coords = view.coordsAtPos(COMMAND_TRIGGER_POS)
+    const anchor = view.dom.closest('[data-command-suggestion-anchor]')
+    if (!anchor) {
+      popupStyle.value = {
+        bottom: `${window.innerHeight - coords.top + 4}px`,
+        left: `${coords.left}px`,
+      }
+      return
+    }
+    const gap = 6
+    const inset = 8
+    const width = Math.min(320, window.innerWidth - inset * 2)
+    const top = Math.min(anchor.getBoundingClientRect().top, window.innerHeight)
     popupStyle.value = {
-      bottom: `${window.innerHeight - coords.top + 4}px`,
-      left: `${coords.left}px`,
+      bottom: `${window.innerHeight - top + gap}px`,
+      left: `${Math.max(inset, Math.min(coords.left, window.innerWidth - inset - width))}px`,
+      width: `${width}px`,
+      minWidth: '0',
+      maxHeight: `${Math.max(0, Math.min(280, top - gap - inset))}px`,
     }
   } catch {
     // Position might be invalid during transitions
   }
 }
 
-watch(isPopupVisible, (visible) => {
-  if (visible) {
-    nextTick(updatePosition)
-  }
-})
+watch([isPopupVisible, () => props.editor], ([visible, editor], _previous, cleanup) => {
+  if (!visible) return
+  updatePosition()
+  // Hosts can opt in to keeping all surfaces above the editor clear as the card reflows.
+  const anchor = editor.view.dom.closest('[data-command-suggestion-anchor]')
+  if (!anchor || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(updatePosition)
+  observer.observe(anchor)
+  cleanup(() => observer.disconnect())
+}, { immediate: true, flush: 'post' })
 
 onMounted(() => {
   window.addEventListener('scroll', updatePosition, true)

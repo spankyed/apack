@@ -22,13 +22,21 @@ let app: App, editor: Editor
 beforeEach(() => { fixture.empty = false; startFeTestRuntime({ catalog: { status: () => 'ready', problem: () => undefined, frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], references: () => [], subscribe: () => () => {} } }); HTMLElement.prototype.scrollIntoView = vi.fn() })
 afterEach(() => { app?.unmount(); editor?.destroy(); document.body.replaceChildren(); stopFeTestRuntime() })
 
-function mount(kind: 'command' | 'reference') {
+function mount(kind: 'command' | 'reference', anchorTop?: number) {
   editor = new Editor({ extensions: [StarterKit], content: kind === 'command' ? '/h' : '@n' })
   if (kind === 'command') editor.registerPlugin(new Plugin({ key: commandSuggestionKey, state: { init: () => ({ active: true, query: 'h', selectedCommand: null, previousCommand: null }), apply: (_tr, state) => state } }))
   else editor.registerPlugin(new Plugin({ key: referenceSuggestionKey, state: { init: () => ({ active: true, query: 'n', triggerPos: 1, level: 'category' as const, selectedCategory: null, categoryQuery: '' }), apply: (_tr, state) => state } }))
   const select = vi.fn(() => true), dismiss = vi.fn()
   setEditorCompletionOffer(editor, { id: 'offer-one', rows: [{ text: 'native-result', label: 'Native row', select }], dismiss })
-  const root = document.createElement('div'); document.body.append(root, editor.view.dom)
+  const root = document.createElement('div')
+  const card = document.createElement('div')
+  card.append(editor.view.dom)
+  document.body.append(root, card)
+  vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ top: 510, bottom: 530, left: 130, right: 130 })
+  if (anchorTop !== undefined) {
+    card.setAttribute('data-command-suggestion-anchor', '')
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, anchorTop, 540, 215))
+  }
   app = createApp({ render: () => h(kind === 'command' ? CommandPopup : ReferencePopup, { editor }) }); app.mount(root)
   return { select, dismiss }
 }
@@ -76,4 +84,20 @@ it('shows the empty command state only when there are no Apack commands or Claud
   setEditorCompletionOffer(editor, undefined)
   await nextTick()
   expect(popup.querySelector('.command-suggestion-empty')?.textContent).toContain('No matching commands')
+})
+
+it('positions slash suggestions above the whole composer when its card is the anchor', async () => {
+  mount('command', 345)
+  await nextTick()
+  const popup = document.querySelector<HTMLElement>('.command-suggestion-popup')!
+  expect(popup.style.bottom).toBe(`${window.innerHeight - 345 + 6}px`)
+  expect(popup.style.width).toBe('320px')
+})
+
+it('keeps caret positioning in editors without a composer anchor', async () => {
+  mount('command')
+  await nextTick()
+  const popup = document.querySelector<HTMLElement>('.command-suggestion-popup')!
+  expect(popup.style.bottom).toBe(`${window.innerHeight - 510 + 4}px`)
+  expect(popup.style.left).toBe('130px')
 })
