@@ -138,6 +138,7 @@ function scrollToSelected() {
 
 function handleKeyDown(event: KeyboardEvent) {
   if (!isPopupVisible.value) return
+  if (event.isComposing || event.keyCode === 229 || props.editor.view.composing) return
 
   const maxIndex = filteredCommands.value.length + (nativeOffer.value?.rows.length ?? 0) - 1
 

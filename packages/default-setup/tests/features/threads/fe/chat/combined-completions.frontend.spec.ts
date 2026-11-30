@@ -118,3 +118,27 @@ it.each([
   await nextTick()
   expect(popup.querySelector('.reference-suggestion-empty')?.textContent).toContain(emptyMessage)
 })
+
+it.each(['command', 'reference'] as const)('leaves IME keys with the editor while the %s picker is open', async kind => {
+  const f = mount(kind)
+  await nextTick()
+  const popup = document.querySelector(kind === 'command' ? '.command-suggestion-popup' : '.reference-suggestion-popup')!
+  const editorDom = editor.view.dom
+  const draft = editor.state.doc
+  const selection = editor.state.selection
+  const initial = popup.querySelector('.is-selected')
+  const composingArrow = new KeyboardEvent('keydown', { key: 'ArrowDown', isComposing: true, bubbles: true, cancelable: true })
+  editorDom.dispatchEvent(composingArrow)
+  expect(composingArrow.defaultPrevented).toBe(false)
+  expect(popup.querySelector('.is-selected')).toBe(initial)
+
+  for (const input of [{ key: 'Enter', isComposing: true }, { key: 'Enter', keyCode: 229 }, { key: 'Escape', keyCode: 229 }]) {
+    const event = new KeyboardEvent('keydown', { ...input, bubbles: true, cancelable: true })
+    editorDom.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  }
+  expect(editor.state.doc).toBe(draft)
+  expect(editor.state.selection.eq(selection)).toBe(true)
+  expect(f.select).not.toHaveBeenCalled()
+  expect(f.dismiss).not.toHaveBeenCalled()
+})

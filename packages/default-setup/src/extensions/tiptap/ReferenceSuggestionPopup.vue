@@ -226,6 +226,7 @@ function scrollSelectedIntoView() {
 
 function handleKeyDown(event: KeyboardEvent) {
   if (!isActive.value) return
+  if (event.isComposing || event.keyCode === 229 || props.editor.view.composing) return
 
   const currentList = level.value === 'category' ? filteredCategories.value : items.value
   const maxIndex = currentList.length + (nativeOffer.value?.rows.length ?? 0) - 1
