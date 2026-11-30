@@ -391,6 +391,36 @@ it('cancels only the matching opening view and waits for cleanup before permitti
  send({...mount,type:'CLAUDE_TERMINAL_CANCEL_OPEN',openingId});expect(pending[1].signal.aborted).toBe(false);
  send({...mount,type:'CLAUDE_TERMINAL_UNMOUNT'});expect(pending[1].signal.aborted).toBe(true);pending[1].reject(new Error('Child exited'));views.clear();
 });
+it('clears a losing window’s startup error when the same thread acquires its live owner', async () => {
+  const f = fixture()
+  f.setCurrent()
+  let finish!: (owner: ClaudeNativeTerminalOwner) => void
+  f.open.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const startupProblem = 'Native terminal handoff needs an idle live Claude conversation or a stopped native session'
+  f.open.mockRejectedValueOnce(new Error(startupProblem))
+  const other = { ...mount, mountId: randomUUID() }
+  const receiveOther = vi.fn<(reply: ClaudeTerminalViewReply) => void>()
+  try {
+    f.views.handle(mount, 'first', f.send)
+    f.views.handle(other, 'second', receiveOther)
+    f.views.handle({ ...mount, type: 'CLAUDE_TERMINAL_OPEN' }, 'first', f.send)
+    f.views.handle({ ...other, type: 'CLAUDE_TERMINAL_OPEN' }, 'second', receiveOther)
+    await vi.waitFor(() => expect(receiveOther.mock.calls.at(-1)?.[0]).toMatchObject({
+      opening: false, problem: startupProblem,
+    }))
+
+    f.setCurrent(f.owner)
+    finish(f.owner)
+    await vi.waitFor(() => expect(f.send.mock.calls.at(-1)?.[0].state?.ownerId).toBe(f.owner.state.ownerId))
+    f.views.handle(other, 'second', receiveOther)
+    const attached = receiveOther.mock.calls.at(-1)?.[0]
+    expect(attached?.state?.ownerId).toBe(f.owner.state.ownerId)
+    expect(attached?.problem).toBeUndefined()
+  } finally {
+    f.views.clear()
+  }
+})
+
 it('drains a late published owner after cancellation without attaching it to the retired opening', async () => {
  let resolve!:(owner:ClaudeNativeTerminalOwner)=>void,finish!:()=>void;
  const done=new Promise<void>(yes=>{finish=yes}),close=vi.fn(async()=>{}),owner={state:{ownerId:'late'},done,close} as unknown as ClaudeNativeTerminalOwner;

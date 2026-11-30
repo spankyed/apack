@@ -174,6 +174,7 @@ interface View {
   sequence: number
   opening: boolean
   launch?: {id: string; abort: AbortController}
+  launchProblem?: string
   problem?: string
   queued?: boolean
   background?: ClaudeBackgroundSessionState
@@ -491,7 +492,7 @@ export function createClaudeTerminalViews(dependencies: {
     }
     try {
       view.send({ type: 'CLAUDE_TERMINAL_STATE', backgroundInfo: dependencies.backgroundInfo?.(view.threadId), canReplyBackground: dependencies.get(view.threadId) ? dependencies.get(view.threadId)?.canReplyBackground === true : !!dependencies.replyBackground && !!dependencies.continuation?.(view.threadId), threadId: view.threadId, mountId: view.mountId,
-        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: view.background, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.problem, output: [...output] })
+        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: view.background, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
       if (output.length) view.sequence = output.at(-1)!.sequence
     } catch { drop(key) }
   }
@@ -572,6 +573,7 @@ export function createClaudeTerminalViews(dependencies: {
     })
   }
   function attach(key: string, view: View, owner: ClaudeNativeTerminalOwner) {
+    if (dependencies.get(view.threadId) === owner) view.launchProblem = undefined
     if (view.owner === owner) return
     // Recover the old terminal separately from the resumed owner's task registry. Mint a
     // new action for this mount so old task or terminal requests cannot cross the handoff.
@@ -775,15 +777,17 @@ export function createClaudeTerminalViews(dependencies: {
         const existing = dependencies.get(event.threadId)
         if (existing) { attach(key, target, existing); publish(key, target); return }
         const launch = {id: randomUUID(), abort: new AbortController()}
-        target.launch = launch; target.opening = true; target.problem = undefined; publish(key, target)
+        target.launch = launch; target.opening = true; target.launchProblem = undefined; target.problem = undefined; publish(key, target)
         void dependencies.open(event.threadId, launch.abort.signal).then(async owner => {
           if (launch.abort.signal.aborted) {
             if (dependencies.get(event.threadId) === owner) { await owner.close(); await owner.done }
             return
           }
           if (views.get(key) === target && target.launch === launch) attach(key, target, owner)
-        }).catch(error => { target.problem = launch.abort.signal.aborted ? 'Native startup cancelled' : error instanceof Error ? error.message : 'Native interface could not start' })
-          .finally(() => { if (target.launch === launch) { target.launch = undefined; target.opening = false; publish(key, target) } })
+        }).catch(error => {
+          if (views.get(key) === target && target.launch === launch && !dependencies.get(event.threadId))
+            target.launchProblem = launch.abort.signal.aborted ? 'Native startup cancelled' : error instanceof Error ? error.message : 'Native interface could not start'
+        }).finally(() => { if (target.launch === launch) { target.launch = undefined; target.opening = false; publish(key, target) } })
         return
       }
       if (event.type === 'CLAUDE_TERMINAL_CANCEL_OPEN') {
