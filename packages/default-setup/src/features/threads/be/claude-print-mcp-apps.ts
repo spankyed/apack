@@ -1,4 +1,5 @@
 import { serveMcpAppView } from './mcp-app-view.ts'
+import { addAbortListener, once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
@@ -58,17 +59,32 @@ interface PrintMcpApp {
   toolName: string
   uri: string
   lifetime: AbortController
+  watching?: boolean
   busy?: boolean
 }
 const apps = new Map<string, PrintMcpApp>()
 
-export function retireClaudeMcpApp(scope: Partial<Pick<PrintMcpApp, 'threadId' | 'client' | 'panelId' | 'id'>>) {
+export function retireClaudeMcpApp(scope: Partial<Pick<PrintMcpApp, 'threadId' | 'client' | 'panelId' | 'id'>>, reason = new Error('The MCP App closed')) {
   const matches = (app: PrintMcpApp) => Object.entries(scope).every(([key, value]) => app[key as keyof typeof scope] === value)
   for (const [id, app] of apps) {
     if (!matches(app)) continue
     apps.delete(id)
-    app.lifetime.abort(new Error('The MCP App closed'))
+    app.lifetime.abort(reason)
   }
+}
+
+export async function watchClaudeMcpApp(request: Extract<ClaudePrintMcpRequest, { kind: 'watchApp' }>,
+  client: string, signal?: AbortSignal): Promise<ClaudePrintMcpReply> {
+  const app = apps.get(request.appId)
+  if (!app || app.threadId !== request.threadId || app.client !== client || app.panelId !== request.panelId)
+    return { servers: [], appRetirement: 'The MCP App closed' }
+  if (app.watching) throw new Error('The MCP App is already being watched')
+  app.watching = true
+  try {
+    await once(app.lifetime.signal, 'abort', { signal })
+    const reason = app.lifetime.signal.reason
+    return { servers: [], appRetirement: reason instanceof Error ? reason.message : 'The MCP App closed' }
+  } finally { app.watching = false }
 }
 
 function toolFrom(result: ClaudeMcpStatus, serverName: string, toolName: string) {
@@ -81,11 +97,14 @@ function toolFrom(result: ClaudeMcpStatus, serverName: string, toolName: string)
 
 export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConversation, client: string,
   ensureOwner: () => void, signal?: AbortSignal): Promise<ClaudePrintMcpReply> {
-  const status = await owner.handle.getMcpStatus()
-  ensureOwner()
   const { threadId, panelId } = request
   const scope = { threadId, client, panelId }
   if (request.kind === 'openApp') {
+    // Capture the connection before awaiting discovery so it cannot admit an old view after reconnect.
+    const connection = owner.handle.mcpAppConnectionSignal(request.serverName)
+    const status = await owner.handle.getMcpStatus()
+    ensureOwner()
+    connection.throwIfAborted()
     const uri = toolFrom(status, request.serverName, request.toolName)?.uri
     if (!uri) throw new Error('The MCP App is unavailable on this connection')
     retireClaudeMcpApp(scope)
@@ -94,6 +113,9 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
       toolName: request.toolName, uri, lifetime: new AbortController(),
     }
     apps.set(app.id, app)
+    const binding = addAbortListener(connection, () =>
+      retireClaudeMcpApp({ id: app.id }, connection.reason))
+    app.lifetime.signal.addEventListener('abort', () => binding[Symbol.dispose](), { once: true })
     try {
       const result = resourceSchema.parse(await owner.handle.readMcpAppResource(app.serverName, app.uri,
         signal ? AbortSignal.any([signal, app.lifetime.signal]) : app.lifetime.signal))
@@ -104,6 +126,7 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
       if (!html) throw new Error('Claude returned no HTML view for this MCP App')
       const url = await serveMcpAppView(app.id, html, app.lifetime.signal)
       ensureOwner()
+      app.lifetime.signal.throwIfAborted()
       return { servers: [], app: { id: app.id, name: app.toolName, url } }
     } catch (error) {
       retireClaudeMcpApp({ id: app.id })
@@ -113,9 +136,16 @@ export async function operateClaudeMcpApp(request: AppRequest, owner: ClaudeConv
 
   const app = apps.get(request.appId)
   if (!app || app.owner !== owner || app.sessionId !== owner.sessionId ||
-      app.threadId !== threadId || app.client !== client || app.panelId !== panelId ||
-      toolFrom(status, app.serverName, app.toolName)?.uri !== app.uri)
+      app.threadId !== threadId || app.client !== client || app.panelId !== panelId)
     throw new Error('The MCP App connection changed')
+  const status = await owner.handle.getMcpStatus()
+  ensureOwner()
+  app.lifetime.signal.throwIfAborted()
+  if (toolFrom(status, app.serverName, app.toolName)?.uri !== app.uri) {
+    const reason = new Error('The MCP server connection changed')
+    retireClaudeMcpApp({ id: app.id }, reason)
+    throw reason
+  }
   if (app.busy) throw new Error('An MCP App request is still running')
   app.busy = true
   const appSignal = signal ? AbortSignal.any([signal, app.lifetime.signal]) : app.lifetime.signal

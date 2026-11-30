@@ -390,6 +390,35 @@ describe('query() native control replies', () => {
     await handle.close()
   })
 
+  it('retires only the MCP App connection being reconnected before sending the native request', async () => {
+    const mock = makeMockStream()
+    vi.spyOn(runner, 'spawnStream').mockResolvedValue(mock.handle)
+    const handle = await query({}, { mcpApps: true })
+    const reply = (index: number, response: unknown) => {
+      const request = mock.writes[index] as { request_id: string }
+      mock.pushEvent({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
+    }
+    reply(0, { commands: [], agents: [], models: [] })
+    await handle.initialized
+    const original = handle.mcpAppConnectionSignal('research')
+    const other = handle.mcpAppConnectionSignal('other')
+    const reconnect = handle.controlMcpServer('research', 'reconnect')
+    expect(original.reason?.message).toBe('The MCP server connection changed')
+    expect(other.aborted).toBe(false)
+    expect(() => handle.mcpAppConnectionSignal('research')).toThrow('connection is changing')
+    await vi.waitFor(() => expect(mock.writes[1]).toMatchObject({ request: { subtype: 'mcp_reconnect', serverName: 'research' } }))
+    reply(1, {})
+    await vi.waitFor(() => expect(mock.writes[2]).toMatchObject({ request: { subtype: 'mcp_status' } }))
+    const status = { mcpServers: [{ name: 'research', status: 'connected' }] }
+    reply(2, status)
+    await expect(reconnect).resolves.toEqual(status)
+    const fresh = handle.mcpAppConnectionSignal('research')
+    expect(fresh.aborted).toBe(false)
+    await handle.close()
+    expect(fresh.aborted).toBe(true)
+    expect(other.aborted).toBe(true)
+  })
+
   it('awaits correlated interrupt receipts, validates options and propagates rejection', async () => {
     const mock = makeMockStream()
     vi.spyOn(runner, 'spawnStream').mockResolvedValue(mock.handle)

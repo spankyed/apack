@@ -1,8 +1,9 @@
 import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
-import { operateClaudeMcpApp, retireClaudeMcpApp } from '#features/threads/be/claude-print-mcp-apps.ts'
+import { operateClaudeMcpApp, retireClaudeMcpApp, watchClaudeMcpApp } from '#features/threads/be/claude-print-mcp-apps.ts'
 
-it('isolates the native view and retires a private call with the originating window', async () => {
+it('isolates guests and cancels private calls when the window or connection retires', async () => {
   const uri = 'ui://release/review'
+  let connection = new AbortController()
   const owner = {
     sessionId: 'session',
     handle: {
@@ -13,6 +14,7 @@ it('isolates the native view and retires a private call with the originating win
           { name: 'hidden', _meta: { ui: { visibility: ['model'] } } },
         ],
       }] })),
+      mcpAppConnectionSignal: () => connection.signal,
       readMcpAppResource: vi.fn(async () => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
         text: '<script>window.privateGuest = true</script>' }] })),
       callMcpAppTool: vi.fn((_tool: string, _args: unknown, signal: AbortSignal) =>
@@ -42,7 +44,28 @@ it('isolates the native view and retires a private call with the originating win
     retireClaudeMcpApp({ client: 'window-a' })
     await rejected
     await expect(fetch(app.url)).rejects.toThrow()
+
+    const open = () => operateClaudeMcpApp({ ...scope, kind: 'openApp', serverName: 'release', toolName: 'review' },
+      context, 'window-a', check)
+    const replaced = (await open()).app!
+    const watch = { ...scope, kind: 'watchApp' as const, appId: replaced.id }
+    await expect(watchClaudeMcpApp(watch, 'window-b')).resolves.toMatchObject({ appRetirement: 'The MCP App closed' })
+    const watching = watchClaudeMcpApp(watch, 'window-a')
+    const pending = operateClaudeMcpApp({ ...action, appId: replaced.id }, context, 'window-a', check)
+    const cancelled = expect(pending).rejects.toThrow('connection changed')
+    await vi.waitFor(() => expect(owner.handle.callMcpAppTool).toHaveBeenCalledTimes(2))
+    connection.abort(new Error('The MCP server connection changed'))
+    await cancelled
+    await expect(watching).resolves.toMatchObject({ appRetirement: 'The MCP server connection changed' })
+    await expect(fetch(replaced.url)).rejects.toThrow()
+
+    connection = new AbortController()
+    const next = (await open()).app!
+    try {
+      expect(next.id).not.toBe(replaced.id)
+      expect((await fetch(next.url)).ok).toBe(true)
+    } finally { retireClaudeMcpApp({ id: next.id }) }
   } finally {
-    retireClaudeMcpApp({ id: app.id })
+    retireClaudeMcpApp({ client: 'window-a' })
   }
 })

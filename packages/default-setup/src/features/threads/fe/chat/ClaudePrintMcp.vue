@@ -35,6 +35,9 @@
                 </li>
               </ul>
             </div>
+            <button v-if="server.status === 'connected' || server.status === 'failed'" type="button" :disabled="pending"
+              class="shrink-0 rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50"
+              :aria-label="'Reconnect ' + server.name" @click="request({ kind: 'reconnect', serverName: server.name })">Reconnect</button>
             <button v-if="server.status === 'needs-auth'" type="button" :disabled="pending" class="shrink-0 rounded-md bg-white/10 px-3 py-2 hover:bg-white/15 disabled:opacity-50" @click="request({ kind: 'begin', serverName: server.name })">Sign in</button>
           </li>
         </ul>
@@ -109,6 +112,22 @@ async function operateApp(operation: Extract<PanelOperation, { kind: 'callAppToo
   if (current !== app.value) throw new Error('The MCP App closed')
   return outcome.value.appResult
 }
+
+watch(app, (current, _old, onCleanup) => {
+  if (!current) return
+  const observer = new AbortController()
+  onCleanup(() => observer.abort())
+  void ask('threads', { type: 'CLAUDE_PRINT_MCP', threadId, panelId, kind: 'watchApp', appId: current.id },
+    { signal: AbortSignal.any([observer.signal, lifetime.signal]) }).then(async outcome => {
+    if (!outcome.ok || !outcome.value.appRetirement || app.value !== current) return
+    app.value = undefined
+    await request({ kind: 'status' })
+    if (!lifetime.signal.aborted && !app.value && !problem.value) problem.value = outcome.value.appRetirement
+  }).catch(error => {
+    if (!observer.signal.aborted && !lifetime.signal.aborted && app.value === current)
+      problem.value = error instanceof Error ? error.message : 'Could not follow the MCP App connection'
+  })
+})
 
 async function closeApp() {
   const current = app.value

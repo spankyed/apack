@@ -128,6 +128,7 @@ export interface QueryHandle {
   getPlan(): Promise<ClaudePlan>
   /** Read live MCP server and tool status without a model turn. */
   getMcpStatus(): Promise<ClaudeMcpStatus>
+  mcpAppConnectionSignal(serverName: string): AbortSignal
   readMcpAppResource(serverName: string, uri: string, signal?: AbortSignal): Promise<unknown>
   callMcpAppTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
   controlMcpServer(serverName: string, operation: 'reconnect' | 'enable' | 'disable'): Promise<ClaudeMcpStatus>
@@ -220,7 +221,17 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
 
   // Verified against pinned 2.1.299/2.1.300 binaries: initialization returns native metadata
   // without a user prompt. Route the response independently from the public event consumer.
-  let mcpControlActive = false
+  let mcpControlServer: string | undefined
+  const mcpAppProcess = new AbortController()
+  const mcpAppConnections = new Map<string, AbortController>()
+  const retireMcpAppProcess = () => mcpAppProcess.abort(new Error('The Claude conversation closed'))
+  void stream.done().then(retireMcpAppProcess, retireMcpAppProcess)
+
+  function retireMcpAppConnection(serverName: string) {
+    const connection = mcpAppConnections.get(serverName)
+    mcpAppConnections.delete(serverName)
+    connection?.abort(new Error('The MCP server connection changed'))
+  }
   // Cold initialization loads native settings/plugins before it can answer a control request.
   const initialized = hostControls.request({ subtype: 'initialize', hooks: hooks.registrations, ...(promptSuggestions && { promptSuggestions }) }, 30_000)
     .then(value => ClaudeInitializationSchema.parse(value))
@@ -380,15 +391,16 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
 
     async controlMcpServer(serverName, operation): Promise<ClaudeMcpStatus> {
       if (!serverName.trim() || !['reconnect', 'enable', 'disable'].includes(operation)) throw new Error('Invalid MCP control')
-      if (mcpControlActive) throw new Error('Another MCP control is in progress')
-      mcpControlActive = true
+      if (mcpControlServer !== undefined) throw new Error('Another MCP control is in progress')
+      mcpControlServer = serverName
+      if (operation !== 'enable') retireMcpAppConnection(serverName)
       try {
         await initialized
         await hostControls.request(operation === 'reconnect'
           ? { subtype: 'mcp_reconnect', serverName }
           : { subtype: 'mcp_toggle', serverName, enabled: operation === 'enable' })
         return ClaudeMcpStatusSchema.parse(await hostControls.request({ subtype: 'mcp_status' }))
-      } finally { mcpControlActive = false }
+      } finally { mcpControlServer = undefined }
     },
 
     async beginMcpAuthentication(serverName) {
@@ -402,6 +414,17 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
       const url = z.string().min(1).max(16_384).parse(callbackUrl)
       await initialized
       await hostControls.request({ subtype: 'mcp_oauth_callback_url', serverName: name, callbackUrl: url })
+    },
+
+    mcpAppConnectionSignal(serverName) {
+      mcpAppProcess.signal.throwIfAborted()
+      if (mcpControlServer === serverName) throw new Error('The MCP server connection is changing')
+      let connection = mcpAppConnections.get(serverName)
+      if (!connection) {
+        connection = new AbortController()
+        mcpAppConnections.set(serverName, connection)
+      }
+      return AbortSignal.any([mcpAppProcess.signal, connection.signal])
     },
 
     async readMcpAppResource(serverName, uri, signal) {
@@ -480,6 +503,7 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
      * the one case where there is nothing left to wait for.
      */
     async close(): Promise<void> {
+      retireMcpAppProcess()
       promptHosts.close()
       hostControls.close()
       stream.endInput()
@@ -495,6 +519,7 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
     },
 
     kill(): void {
+      retireMcpAppProcess()
       promptHosts.close()
       hostControls.close()
       stream.kill('SIGTERM')

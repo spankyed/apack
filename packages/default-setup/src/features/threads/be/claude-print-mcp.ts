@@ -1,4 +1,4 @@
-import { operateClaudeMcpApp, projectClaudeMcpServers, retireClaudeMcpApp } from './claude-print-mcp-apps.ts'
+import { operateClaudeMcpApp, projectClaudeMcpServers, retireClaudeMcpApp, watchClaudeMcpApp } from './claude-print-mcp-apps.ts'
 import { randomUUID } from 'node:crypto'
 import { services } from '#generated/services.ts'
 import type { ClaudeConversation } from '#features/code/be/services/claude-code/conversation.ts'
@@ -67,10 +67,10 @@ async function close(attempt: ClaudePrintMcpAttempt) {
   } finally { forget(attempt) }
 }
 
-async function serverStatus(owner: ClaudeConversation): Promise<ClaudePrintMcpReply['servers']> {
-  const result = await owner.handle.getMcpStatus()
+async function serverStatus(owner: ClaudeConversation, result?: Awaited<ReturnType<ClaudeConversation['handle']['getMcpStatus']>>): Promise<ClaudePrintMcpReply['servers']> {
+  const status = result ?? await owner.handle.getMcpStatus()
   const initialization = await owner.handle.initialized
-  return projectClaudeMcpServers(result, owner.handle.mcpApps && initialization?.capabilities?.includes('mcp_call_result_not_for_model_v1'))
+  return projectClaudeMcpServers(status, owner.handle.mcpApps && initialization?.capabilities?.includes('mcp_call_result_not_for_model_v1'))
 }
 
 export function retireClaudePrintMcpWindow(client: string): void {
@@ -110,6 +110,8 @@ export async function operateClaudePrintMcp(
     return { servers: [] }
   }
 
+  if (request.kind === 'watchApp') return watchClaudeMcpApp(request, client, signal)
+
   const owner = printOwner(threadId)
   const sessionId = owner?.sessionId
   if (!owner || !sessionId) throw new Error('Start a Claude Code conversation to see its MCP connections')
@@ -119,6 +121,13 @@ export async function operateClaudePrintMcp(
   }
   if (request.kind === 'openApp' || request.kind === 'callAppTool' || request.kind === 'readAppResource')
     return operateClaudeMcpApp(request, owner, client, ensureOwner, signal)
+  if (request.kind === 'reconnect') {
+    const result = await owner.handle.controlMcpServer(request.serverName, 'reconnect')
+    ensureOwner()
+    const servers = await serverStatus(owner, result)
+    ensureOwner()
+    return { servers }
+  }
   if (request.kind === 'status') {
     const servers = await serverStatus(owner)
     ensureOwner()
