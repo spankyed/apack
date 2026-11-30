@@ -236,6 +236,17 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
     mcpAppConnections.delete(serverName)
     connection?.abort(new Error('The MCP server connection changed'))
   }
+  async function blockedMcpAppServers(signal = mcpAppProcess.signal): Promise<ReadonlySet<string>> {
+    if (!mcpAppsEnabled || !(await initialized).capabilities?.includes('mcp_call_result_not_for_model_v1')) return new Set()
+    try {
+      const blocked = await printClients.mcpTranscript({ operation: 'policy' }, signal)
+      return new Set(z.array(z.string().min(1).max(1024)).max(4096).parse(blocked))
+    } catch (error) {
+      // Unreviewed CLI builds expose the public print controls without a pinned Client socket.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT' && !signal.aborted) return new Set()
+      throw error
+    }
+  }
   // Cold initialization loads native settings/plugins before it can answer a control request.
   const initialized = hostControls.request({ subtype: 'initialize', hooks: hooks.registrations, ...(promptSuggestions && { promptSuggestions }) }, 30_000)
     .then(value => ClaudeInitializationSchema.parse(value))
@@ -400,10 +411,12 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
       if (operation !== 'enable') retireMcpAppConnection(serverName)
       try {
         await initialized
+        if (operation !== 'disable' && (await blockedMcpAppServers()).has(serverName))
+          throw new Error('This MCP server is blocked by managed settings')
         await hostControls.request(operation === 'reconnect'
           ? { subtype: 'mcp_reconnect', serverName }
           : { subtype: 'mcp_toggle', serverName, enabled: operation === 'enable' })
-        return ClaudeMcpStatusSchema.parse(await hostControls.request({ subtype: 'mcp_status' }))
+        return await this.getMcpStatus()
       } finally { mcpControlServer = undefined }
     },
 
@@ -475,7 +488,11 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
 
     async getMcpStatus(): Promise<ClaudeMcpStatus> {
       await initialized
-      return ClaudeMcpStatusSchema.parse(await hostControls.request({ subtype: 'mcp_status' }))
+      const status = ClaudeMcpStatusSchema.parse(await hostControls.request({ subtype: 'mcp_status' }))
+      const blocked = await blockedMcpAppServers()
+      if (!blocked.size) return status
+      return { ...status, mcpServers: status.mcpServers.map(server => blocked.has(server.name)
+        ? { ...server, status: 'blocked-policy', tools: undefined } : server) }
     },
 
     async getContextUsage(): Promise<ClaudeContextUsage> {

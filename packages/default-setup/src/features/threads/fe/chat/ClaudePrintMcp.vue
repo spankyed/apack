@@ -26,7 +26,7 @@
           <li v-for="server in servers" :key="server.name" class="flex items-center justify-between gap-4 py-3">
             <div class="min-w-0">
               <p class="break-words font-medium">{{ server.name }}</p>
-              <p class="mt-1 text-xs text-neutral-400">{{ server.status === 'needs-auth' ? 'Sign-in required' : server.status }}</p>
+              <p class="mt-1 text-xs text-neutral-400">{{ server.status === 'blocked-policy' ? 'Blocked by managed settings' : server.status === 'needs-auth' ? 'Sign-in required' : server.status }}</p>
               <ul v-if="server.apps?.length" class="mt-2 space-y-1">
                 <li v-for="tool in server.apps" :key="tool.name">
                   <button type="button" :disabled="pending" :title="tool.description"

@@ -2,7 +2,7 @@
 export const claudePrintMcpTranscriptRuntime = String.raw`
 const printMcpTranscriptCalls=new Map();
 const printMcpGuestPeer=new AsyncLocalStorage();
-let printMcpBinding,printMcpSession;
+let printMcpBinding,printMcpSession,printMcpPolicy,printMcpDisabled;
 
 function printMcpContext(){
  const binding=printMcpBinding?.();
@@ -25,9 +25,11 @@ function printMcpTool(nativeTools,serverName,toolName){
 
 async function observePrintMcpTranscript(){
  const {nXr}=await import('/$bunfs/root/chunk-9t8x3kc1.js');
- const {ey}=await import('/$bunfs/root/chunk-hqtnbrjd.js');
+ const {ey,Mc,Io}=await import('/$bunfs/root/chunk-hqtnbrjd.js');
  const {q}=await import('/$bunfs/root/chunk-hdxpvbx1.js');
  printMcpBinding=ey;
+ printMcpPolicy=Mc;
+ printMcpDisabled=Io;
  printMcpSession=q;
  const callTool=nXr.prototype.callTool;
  nXr.prototype.callTool=function(params,...args){
@@ -38,13 +40,13 @@ async function observePrintMcpTranscript(){
   if(typeof id==='string'&&id.length>0&&id.length<=256&&typeof params.name==='string'){
    try{
     const owner=printMcpContext();
-    const peers=owner?.state.clients.filter(row=>row.type==='connected'&&row.client===this&&row.config.type==='stdio');
+    const peers=owner?.state.clients.filter(row=>row.type==='connected'&&row.client===this&&row.config.type==='stdio'&&!printMcpPolicy(row.name,row.config));
     if(peers?.length===1){
      const serverName=peers[0].name,toolName=params.name,tool=printMcpTool(owner.state.tools,serverName,toolName);
      const key=JSON.stringify([owner.session,id]);
      if(tool){
       // A retry or duplicate call invalidates an existing association.
-      const observed=printMcpTranscriptCalls.has(key)?null:{peer:this,serverName,toolName,...tool};
+      const observed=printMcpTranscriptCalls.has(key)?null:{peer:this,sessionId:owner.session,serverName,toolName,...tool};
       printMcpTranscriptCalls.set(key,observed);
       while(printMcpTranscriptCalls.size>256)printMcpTranscriptCalls.delete(printMcpTranscriptCalls.keys().next().value);
      }else if(printMcpTranscriptCalls.has(key)){
@@ -65,6 +67,10 @@ function resolvePrintMcpTranscript(value){
  if(!observed)return;
  const peers=owner.state.clients.filter(row=>row.type==='connected'&&row.name===observed.serverName);
  if(peers.length!==1||peers[0].client!==observed.peer)return;
+ if(printMcpPolicy(peers[0].name,peers[0].config)||printMcpDisabled(peers[0].name)){
+  retirePrintMcpResults(owner.session,observed.serverName);
+  return;
+ }
  const tool=printMcpTool(owner.state.tools,observed.serverName,observed.toolName);
  if(tool?.uri!==observed.uri||tool.qualified!==observed.qualified)return;
  const messages=owner.binding.messages();
@@ -73,16 +79,34 @@ function resolvePrintMcpTranscript(value){
  return {owner,row:peers[0],facts,observed};
 }
 
+function retirePrintMcpResults(session,serverName){
+ for(const [key,record] of printMcpTranscriptCalls){
+  if(record?.sessionId===session&&record.serverName===serverName)printMcpTranscriptCalls.set(key,null);
+ }
+}
+
+function printMcpBlockedServers(){
+ const owner=printMcpContext();
+ if(!owner)return [];
+ const blocked=new Set();
+ for(const row of owner.state.clients){
+  if(!row.config||printMcpPolicy(row.name,row.config)!=='managed-policy')continue;
+  blocked.add(row.name);
+  retirePrintMcpResults(owner.session,row.name);
+ }
+ return [...blocked];
+}
+
 async function printMcpTranscriptOperation(value,abort){
+ if(value.operation==='policy')return printMcpBlockedServers();
  const {qp}=await import('/$bunfs/root/chunk-bx7jbfqx.js');
  const {Bvn}=await import('/$bunfs/root/chunk-gmjteq1y.js');
- const {DS,Mc,Io}=await import('/$bunfs/root/chunk-hqtnbrjd.js');
+ const {DS}=await import('/$bunfs/root/chunk-hqtnbrjd.js');
  const current=()=>{
   abort.signal.throwIfAborted();
   const link=resolvePrintMcpTranscript(value.source);
   if(!link||link.observed.serverName!==value.source.serverName||link.observed.toolName!==value.source.toolName||
-     !Bvn({redactsWhatItPersists:qp(link.owner.context.session),isRemoteTransport:false})||
-     Mc(link.row.name,link.row.config)!==null||Io(link.row.name))
+     !Bvn({redactsWhatItPersists:qp(link.owner.context.session),isRemoteTransport:false}))
    throw Error('The MCP tool result no longer belongs to this connection');
   return link;
  };
