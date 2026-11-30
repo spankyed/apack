@@ -22,7 +22,7 @@
         <div v-if="editor.model.canAdjustEffort" class="flex flex-wrap gap-2"><button type="button" :disabled="pending" class="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40" @click="adjustModelEffort('left')">Decrease effort</button><button type="button" :disabled="pending" class="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40" @click="adjustModelEffort('right')">Increase effort</button></div>
         <p v-if="editor.model.fastModeNotice" class="whitespace-pre-wrap break-words text-neutral-400">{{ editor.model.fastModeNotice }}</p>
       </section>
-      <section v-if="editor.preview" aria-label="Native Theme preview" class="rounded-lg border border-white/10 p-3 text-xs"><NativeThemePreview :preview="editor.preview" /></section>
+      <section v-if="editor.preview" aria-label="Native Theme preview" class="rounded-lg border border-white/10 p-3 text-xs"><NativeThemePreview :preview="editor.preview" :match-terminal-contrast="editor.previewValue === 'dark-ansi' || editor.previewValue === 'light-ansi'" /></section>
       <button v-if="editor.canToggleSyntax" type="button" :disabled="pending" class="rounded-lg border border-white/10 px-3 py-2 text-xs text-neutral-300 disabled:opacity-40" @click="emit('toggle-syntax')">Toggle syntax highlighting</button>
       <p v-if="!editor.options.length" role="status" class="text-xs text-neutral-400">Claude Code has provided no available values.</p>
     </div>

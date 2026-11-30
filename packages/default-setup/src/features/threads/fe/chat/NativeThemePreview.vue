@@ -13,11 +13,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { claudeUiColor } from './native-ui-paint.ts'
-import { projectClaudeThemePreview } from './native-theme-preview.ts'
-const props=defineProps<{preview:{theme:{text:string;inverseText:string};text:string;ansi?:string;lines:string[];caption:string}}>()
+import { applyClaudePreviewContrast, projectClaudeThemePreview } from './native-theme-preview.ts'
+const props=defineProps<{preview:{theme:{text:string;inverseText:string};text:string;ansi?:string;lines:string[];caption:string}; matchTerminalContrast?: boolean}>()
 const surfacePaint = computed(() => ({
   color: claudeUiColor(props.preview.theme.text),
   backgroundColor: claudeUiColor(props.preview.theme.inverseText),
 }))
-const rows=computed(()=>projectClaudeThemePreview(props.preview.lines,props.preview.ansi??props.preview.text))
+const rows = computed(() => {
+  const sample = projectClaudeThemePreview(props.preview.lines, props.preview.ansi ?? props.preview.text)
+  if (!sample || !props.matchTerminalContrast) return sample
+  return applyClaudePreviewContrast(sample, surfacePaint.value)
+})
 </script>

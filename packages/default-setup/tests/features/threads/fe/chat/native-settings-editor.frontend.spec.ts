@@ -28,3 +28,41 @@ it('exposes native custom-theme edit/reset actions and disables them while pendi
     editButton.click();root.querySelector<HTMLButtonElement>('[aria-label="Reset success"]')!.click();expect(edit).toHaveBeenCalledOnce();expect(reset).toHaveBeenCalledOnce()
   } finally {app.unmount();root.remove()}
 })
+
+
+it('limits native terminal contrast matching to built-in ANSI previews', async () => {
+  const editor = reactive<Extract<ClaudeSettingsEditor, { kind: 'choice' }>>({
+    kind: 'choice',
+    revision: 'a'.repeat(64),
+    title: 'Theme',
+    disabled: false,
+    options: [],
+    previewValue: 'light-ansi',
+    preview: {
+      theme: { text: 'ansi:black', inverseText: 'ansi:white' },
+      text: '1  \u001b[96mfunction\u001b[0m greet()',
+      lines: [' function greet()'],
+      caption: '',
+    },
+  })
+  const root = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(NativeSettingsEditor, { editor, pending: false }) })
+  app.mount(root)
+  try {
+    const token = () => [...root.querySelectorAll<HTMLElement>('[data-native-theme-row] code span')]
+      .find(span => span.textContent === 'function')!
+    expect(token().style.color).toBe('rgb(31, 69, 75)')
+
+    editor.previewValue = 'custom:review'
+    await nextTick()
+    expect(token().style.color).toBe('rgb(103, 232, 249)')
+
+    editor.previewValue = 'dark-ansi'
+    editor.preview!.theme = { text: 'ansi:whiteBright', inverseText: 'ansi:black' }
+    await nextTick()
+    expect(token().style.color).toBe('rgb(103, 232, 249)')
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})

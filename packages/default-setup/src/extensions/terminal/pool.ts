@@ -1,6 +1,6 @@
 import { observeTerminalPicture, type TerminalPicture, type TerminalPictureSource } from './picture.ts'
 export type { TerminalPicture } from './picture.ts'
-import { BrokerViews, TerminalView, xtermPalette, type Command, type CursorShape, type Detector, type LinkPreview, type Theme, Modifier, type TerminalSource, type KeyInput } from '@apackdev/terminal-view'
+import { BrokerViews, TerminalView, css, drawRow, PLAIN, xtermPalette, type Row, type Command, type CursorShape, type Detector, type LinkPreview, type Theme, Modifier, type TerminalSource, type KeyInput } from '@apackdev/terminal-view'
 
 /** A command the shell marked, as the view holds it: a host draws its command blocks from these without importing the view */
 export type { Command }
@@ -931,6 +931,20 @@ const nativeTheme = {
   selectionForeground: null,
   minimumContrast: 7,
 }
+
+const contrastSample: Row = {
+  line: 0, wrapped: false, prompt: false, text: ['x'], column: new Uint16Array([0]),
+  width: new Uint8Array([1]), style: new Uint16Array([1]), link: new Uint16Array([0]),
+  styles: [PLAIN], links: [''],
+}
+
+/** Use the native terminal's contrast policy for text that the Settings preview paints as DOM. */
+export function nativeTerminalContrastColor(foreground: number, background: number): string | null {
+  const sample = { ...contrastSample, styles: [PLAIN, { ...PLAIN, fg: foreground, bg: background }] }
+  const color = drawRow(sample, nativeTheme).glyphs[0]!.color
+  return color === foreground ? null : css(color)
+}
+
 function nativeConnection(target: string | null, retry = true): NativeConnection {
   const key = target ?? '',
     existing = nativeConnections.get(key)
