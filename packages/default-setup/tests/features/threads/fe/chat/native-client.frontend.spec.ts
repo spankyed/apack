@@ -36,6 +36,37 @@ it('reports fractional region coordinates and retains pointer capture outside it
  expect(send).toHaveBeenLastCalledWith(id,expect.objectContaining({type:'leave',x:-2,y:4}))
 })
 
+it.each(['pointercancel','lostpointercapture'])('releases only the captured pointer on %s',async type=>{
+ const {region,root,send}=await mount()
+ const child=root.querySelector('button')!
+ const release=vi.fn(async (pointerId:number)=>child.dispatchEvent(pointer('lostpointercapture',{pointerId,bubbles:true})))
+ Object.assign(child,{setPointerCapture:vi.fn(),hasPointerCapture:()=>true,releasePointerCapture:release})
+ const gesture=(target:HTMLElement,event:string,pointerId:number)=>target.dispatchEvent(pointer(event,{pointerId,button:0,buttons:1,bubbles:true}))
+ const pointerTypes=()=>send.mock.calls.filter(([,event])=>event.kind==='pointer').map(([,event])=>event.type)
+ send.mockClear()
+ gesture(child,'pointerdown',7)
+ gesture(child,'pointermove',7)
+ gesture(child,type,8)
+ if(type==='lostpointercapture')gesture(region,type,7)
+ expect(pointerTypes()).toEqual(['down'])
+ expect(release).not.toHaveBeenCalled()
+
+ gesture(child,type,7)
+ expect(pointerTypes()).toEqual(['down','move','up'])
+ expect(release).toHaveBeenCalledExactlyOnceWith(7)
+ gesture(child,type,7)
+ gesture(child,'pointerup',7)
+ const press=vi.fn()
+ child.addEventListener('click',press)
+ child.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}))
+ expect(press).not.toHaveBeenCalled()
+ expect(pointerTypes()).toEqual(['down','move','up'])
+
+ gesture(child,'pointerdown',9)
+ gesture(child,type,9)
+ expect(pointerTypes()).toEqual(['down','move','up','down','up'])
+})
+
 it('gives the Client keyboard focus after its button click while leaving nested text input local',async()=>{
  const {region,root}=await mount();root.querySelector('button')!.click();expect(document.activeElement).toBe(region.querySelector('[data-native-client-text-input]'))
  const input=root.querySelector('textarea')!;input.focus();input.click();expect(document.activeElement).toBe(input)

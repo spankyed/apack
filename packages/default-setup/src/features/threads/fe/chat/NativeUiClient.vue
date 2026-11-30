@@ -1,5 +1,5 @@
 <template>
-  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel">
+  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel" @lostpointercapture="cancel">
     <slot />
     <textarea v-if="visible && node.keys" :key="node.id" ref="textInput" :data-native-client-text-input="node.id" aria-label="Client text input" tabindex="-1" rows="1" maxlength="16384" autocomplete="off" autocapitalize="off" :spellcheck="false" class="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0" @compositionstart="compositionStart" @compositionupdate="compositionUpdate" @compositionend="compositionEnd" @input="textChanged" />
     <span v-if="compositionPreview" data-native-client-composition aria-hidden="true" class="pointer-events-none absolute bottom-0 left-0 max-w-full truncate rounded bg-neutral-800 px-1 text-neutral-100 underline decoration-blue-400">{{ compositionPreview }}</span>
@@ -77,6 +77,7 @@ function key(event:KeyboardEvent){
 }
 function pointer(event:PointerEvent){
  if(!visible.value||!props.node.pointer||!region.value)return
+ if(event.type==='pointerup'&&pointerId===undefined)return
  if(pointerId!==undefined&&event.pointerId!==pointerId)return
  const types:Record<string,Extract<ClaudeUiClientInput,{kind:'pointer'}>['type']>={pointerdown:'down',pointermove:'move',pointerup:'up',pointerenter:'enter',pointerleave:'leave'},type=types[event.type];if(!type)return
  const bounds=region.value.getBoundingClientRect(),size=cell(),x=(event.clientX-bounds.left)/size.width,y=(event.clientY-bounds.top)/size.height
@@ -97,8 +98,20 @@ function pointer(event:PointerEvent){
   release()
  }
 }
-function release(){if(pointerId!==undefined&&captured?.hasPointerCapture?.(pointerId))captured.releasePointerCapture(pointerId);captured=undefined;pointerId=undefined}
-function cancel(){flush();if(pointerId!==undefined)send?.(props.node.id,{kind:'pointer',type:'up',...lastPointer});release()}
+function release(){
+ const target=captured,id=pointerId
+ captured=undefined;pointerId=undefined
+ if(id!==undefined&&target?.hasPointerCapture?.(id))target.releasePointerCapture(id)
+}
+function cancel(event:PointerEvent){
+ if(!live||!visible.value||!props.node.pointer||pointerId!==event.pointerId)return
+ if(event.type==='lostpointercapture'&&event.target!==captured)return
+ suppressPointerClick=!!captured?.closest('button,a')
+ flush()
+ send?.(props.node.id,{kind:'pointer',type:'up',...lastPointer})
+ release()
+ event.stopPropagation()
+}
 /** Retiring a drawing drops queued movement; only its captured Client may receive the release. */
 function retirePointer(clientId=props.node.id){
  pending=undefined;suppressPointerClick=false
