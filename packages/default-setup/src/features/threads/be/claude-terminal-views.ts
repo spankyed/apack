@@ -3,7 +3,7 @@ import { ClaudeTeammateEnded } from '#features/code/be/services/claude-code/team
 import type {ClaudeBackgroundAttachment} from '#features/code/be/services/claude-code/background-attachment.ts'
 import type {ClaudeBackgroundAttachmentSnapshot} from '#features/code/common/native-background.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
-import type { ClaudeBackgroundSession, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundSession, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
 import { isClaudeNativeNoticeDecision } from '#features/code/common/native-notice.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -46,7 +46,7 @@ export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & 
   | { type: 'CLAUDE_TERMINAL_MCP_FORM'; ownerId: string; sequence: number; request: import('#features/code/common/native-mcp-form.ts').ClaudeNativeMcpFormRequest }
   | ({ type: 'CLAUDE_TERMINAL_BACKGROUND'; sessionId: string; continuedInSessionId: string; revision: number } & (ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest))
   | { type: 'CLAUDE_TEAMMATE_TERMINAL_OPEN'; ownerId: string; sessionId: string; taskId: string; revision: number; recoveryId?: string }
-  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string }
+  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget }
   | { type: 'CLAUDE_BACKGROUND_INPUT'; attachmentId: string; text: string }
   | { type: 'CLAUDE_BACKGROUND_RESIZE'; attachmentId: string; columns: number; rows: number; cell?: {width:number;height:number} }
   | { type: 'CLAUDE_BACKGROUND_CLOSE'; requestId: string }
@@ -747,6 +747,16 @@ export function createClaudeTerminalViews(dependencies: {
         if (!continuation || !dependencies.openAttachment || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
           || !Number.isSafeInteger(event.revision) || event.revision <= (target.attachmentRevision ?? 0) || target.attachment?.status === 'opening'
           || target.background?.session?.id !== event.jobId || target.background.sessionId !== continuation.sessionId || target.background.continuedInSessionId !== continuation.continuedInSessionId) return
+        const question = event.expectedQuestion
+        const questionCurrent = () => {
+          if (!question) return true
+          const worker = question.worker
+          if (!worker || worker.jobId !== event.jobId || worker.parentSessionId !== event.sessionId
+            || worker.jobSessionId !== event.continuedInSessionId || target.background?.session?.pid !== worker.pid) return false
+          const current = dependencies.backgroundQuestion?.(event.threadId, worker)
+          return !!current && current.id === question.id && current.revision === question.revision
+        }
+        if (!questionCurrent()) return
         if (event.reopenRequestId !== undefined) {
           const attachment = target.attachment
           if (!attachment || attachment.teammate || attachment.requestId !== event.reopenRequestId || !attachmentCurrent(target)
@@ -756,7 +766,10 @@ export function createClaudeTerminalViews(dependencies: {
         if (target.attachmentOwner?.snapshot.jobId === event.jobId && target.attachmentOwner.snapshot.status === 'live') {publish(key,target);return}
         retireAttachment(target)
         const operation: ClaudeBackgroundAttachmentView = {...continuation, requestId:randomUUID(), revision:event.revision, status:'opening'}
-        openAttachment(key, target, operation, signal => dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal), 'Background attachment failed')
+        openAttachment(key, target, operation, async signal => {
+          if (!questionCurrent()) throw Error('The background question changed. Close this connection to return to the conversation.')
+          return dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
+        }, 'Background attachment failed')
         return
       }
       if (event.type === 'CLAUDE_BACKGROUND_CLOSE') {
@@ -1070,6 +1083,10 @@ export function createClaudeTerminalViews(dependencies: {
           target.stop = { ...stop, status: 'error', problem }; target.problem = problem; publish(key, target)
         })
       }
+    },
+    ownsBackgroundTerminal(client: string, threadId: string): boolean {
+      return [...views.values()].some(view => view.client === client && view.threadId === threadId
+        && view.expires > Date.now() && view.attachment && !view.attachment.teammate && attachmentCurrent(view))
     },
     disconnect(client: string) {
       for (const [key, view] of views) if (view.client === client) drop(key)

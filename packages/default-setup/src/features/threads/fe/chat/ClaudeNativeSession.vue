@@ -162,7 +162,7 @@ import NativeBackgroundReview from './NativeBackgroundReview.vue'
 import NativeBackgroundSession from './NativeBackgroundSession.vue'
 import NativeBackgroundComposer from './NativeBackgroundComposer.vue'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
-import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
 import { claudeBillingText } from '#features/code/common/native-billing.ts'
 import { describeClaudeUiProblem } from '#features/code/common/native-ui-problem.ts'
 import { isClaudeNativeNoticeDecision, type ClaudeNativeNoticeResponse } from '#features/code/common/native-notice.ts'
@@ -407,10 +407,10 @@ function reconnectTeammate(target: import('../../be/claude-terminal-views.ts').C
   send({type:'CLAUDE_TEAMMATE_TERMINAL_OPEN',...identity(),ownerId:target.ownerId,sessionId:target.sessionId,
     taskId:target.taskId,recoveryId:target.recoveryId,revision:++attachmentRevision})
 }
-function openBackground(target: ClaudeNativeContinuation, jobId: string) {
+function openBackground(target: ClaudeNativeContinuation, jobId: string, expectedQuestion?: ClaudeBackgroundQuestionTarget) {
   if (props.continuation?.sessionId !== target.sessionId || props.continuation.continuedInSessionId !== target.continuedInSessionId || view.value?.attachment) return
   expanded.value = true
-  send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,jobId,revision:++attachmentRevision})
+  send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,jobId,revision:++attachmentRevision,...(expectedQuestion?{expectedQuestion}:{})})
 }
 function reopenBackground(requestId: string) {
   const target = props.continuation, attachment = view.value?.attachment, session = view.value?.background?.session

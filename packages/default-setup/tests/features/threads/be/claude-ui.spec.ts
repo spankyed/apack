@@ -405,6 +405,33 @@ it('does not retarget a child desktop lease during heartbeats or connection resu
  }finally{read.mockRestore()}
 })
 
+it('blocks child decision events only in the window that owns the background terminal', async () => {
+  const { owner: base } = await native()
+  const token = randomUUID(), reject = vi.fn(async () => {})
+  const row = { messageId: 'child-question', id: 'native-question', revision: randomUUID(), sessionId: 'child', requestId: 'tool' }
+  const question = { ownerId: 'child-owner', row: () => row, hold: vi.fn(async () => {}), reject,
+    render: vi.fn(async () => ({ tree: { type: 'engine' }, question: { token, shownInput: { questions: [] }, presentation: {} } })) }
+  const owner = { ...base, question } as unknown as import('#features/code/be/services/claude-code/ui-mount.ts').ClaudeUiOwner
+  const read = vi.spyOn(uiOwners, 'getClaudeUiOwner').mockReturnValue(owner)
+  const backgroundView = { ownerId: 'child-owner', parentSessionId: 'parent', sessionId: 'child',
+    jobSessionId: 'child', jobId: '11111111', pid: 119, processStart: 'start' }
+  const first = reply(), second = reply()
+  const ownsBackgroundTerminal = (client: string) => client === 'terminal-window'
+  try {
+    handleClaudeUiView({ ...mount, backgroundView }, 'terminal-window', first, ownsBackgroundTerminal)
+    handleClaudeUiView({ ...mount, backgroundView }, 'other-window', second, ownsBackgroundTerminal)
+    await vi.advanceTimersByTimeAsync(100)
+    const event = { type: 'CLAUDE_UI_QUESTION_REJECT' as const, threadId: mount.threadId, mountId,
+      messageId: row.messageId, token }
+    handleClaudeUiView(event, 'terminal-window', first, ownsBackgroundTerminal)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reject).not.toHaveBeenCalled()
+    handleClaudeUiView(event, 'other-window', second, ownsBackgroundTerminal)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reject).toHaveBeenCalledExactlyOnceWith({ ...row, renderToken: token, draftStarted: false })
+  } finally { read.mockRestore() }
+})
+
 it('recovers a failed attachment through a fresh view without replacing its conversation or reviving the failed lease', async () => {
  const {ui}=await native(),delivery=reply(),conversation=getConversation('thread')
  ui.attach.mockRejectedValueOnce(new Error('Native UI request timed out'))

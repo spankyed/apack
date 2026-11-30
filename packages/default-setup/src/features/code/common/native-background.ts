@@ -76,3 +76,10 @@ export interface ClaudeBackgroundUiTarget {
   pid: number
   processStart: string
 }
+
+/** A pending native question in a particular background worker. */
+export interface ClaudeBackgroundQuestionTarget {
+  worker: ClaudeBackgroundUiTarget
+  id: string
+  revision: string
+}

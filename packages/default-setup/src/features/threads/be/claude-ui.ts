@@ -236,7 +236,8 @@ export async function operateClaudeMemory(request: ClaudeMemoryRequest, client: 
 }
 
 /** Delivery identity owns each mount. A heartbeat renews its lease without launching a process. */
-export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, reply?: Reply<OutgoingThreadsEvents>): void {
+export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, reply?: Reply<OutgoingThreadsEvents>,
+  ownsBackgroundTerminal?: (client: string, threadId: string) => boolean): void {
   if (event.type === 'CLAUDE_UI_KEY') logger.debug('Native action key received', { mountId: event.mountId, sequence: event.sequence, client: !!client, reply: !!reply })
   if (!client || !validId(event.mountId) || !event.threadId || event.threadId.length > 256) return
   // A replaced frontend actor cannot receive replies. Its view can still retire its own
@@ -284,6 +285,8 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   if (view && view.threadId !== event.threadId) return
   if (view && event.type === 'CLAUDE_UI_MOUNT' && (!sameNativeView(view.nativeView, event.nativeView) || !sameBackgroundView(view.backgroundView, event.backgroundView))) return
   if (view && view.expires <= Date.now()) { drop(key, view); view = undefined }
+  if (view?.backgroundView && event.type !== 'CLAUDE_UI_MOUNT' && event.type !== 'CLAUDE_UI_UNMOUNT'
+    && ownsBackgroundTerminal?.(client, view.threadId)) return
   if (event.type === 'CLAUDE_PROMPT_HOST_RESPONSE') {
     if (!view) return
     bind(view)
