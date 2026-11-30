@@ -181,6 +181,7 @@
               :prefill-text="prefillText"
               :prefill-references="prefillReferences"
               :is-busy="isBusy"
+              :native-connection-interrupted="nativeSession?.showConnectionError"
               :native-send-waiting="nativeSendWaiting"
               :native-prompt-queue="nativePromptQueue" :native-queue-send-available="nativeQueueSendAvailable"
               :native-queue-operation="nativeQueueOperation" :native-queue-draft="nativeQueueDraft"

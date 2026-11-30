@@ -99,7 +99,7 @@
         {{ target.recoveryId ? 'Open surviving teammate ·' : 'Reconnect to' }} {{ target.name }}
       </button>
     </div>
-    <div v-if="!active && !view?.attachment" v-show="view?.state?.notice?.kind !== 'refusal_fallback_prompt' && (!continuation || launchProblem || view?.opening)" class="native-launch__actions">
+    <div v-if="!active && !view?.attachment" v-show="showLaunchActions" class="native-launch__actions">
       <slot name="conversation-navigation" />
       <span v-if="launchProblem" role="status" class="native-problem" :class="{ 'native-problem--expected': managedPolicyDeclined }">{{ launchProblem }}</span>
       <span v-if="continuation && view?.opening" role="status">{{ view.cancelling ? 'Cancelling native startup…' : 'Opening native interface…' }}</span>
@@ -248,6 +248,10 @@ function selectAutoRule(panel: (typeof noticePanels.value)[number], value: strin
 }
 const workspaceName = computed(() => view.value?.state?.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || 'Current workspace')
 const launchProblem = computed(() => managedPolicyDeclined.value ? 'Claude Code closed because you declined the managed settings.' : view.value?.state?.startupPolicyProblem || view.value?.problem || view.value?.state?.problem || (view.value?.state?.status === 'error' ? 'Claude Code disconnected unexpectedly. Reopen the native interface to continue this session.' : undefined))
+const showLaunchActions = computed(() => view.value?.state?.notice?.kind !== 'refusal_fallback_prompt'
+  && (!props.continuation || !!launchProblem.value || !!view.value?.opening))
+const showConnectionError = computed(() => !active.value && !view.value?.attachment && showLaunchActions.value
+  && view.value?.state?.status === 'error' && !managedPolicyDeclined.value)
 const stateLabel = computed(() => {
   const state = view.value?.state
   if (managedPolicyDeclined.value) return 'Session ended'
@@ -459,7 +463,7 @@ watch([view, active], async ([value, showing]) => {
   }
   terminal?.setInputBlocked(value?.state?.inputBlocked===true)
 }, { flush: 'post' })
-defineExpose({ openTeammateTerminal, open })
+defineExpose({ openTeammateTerminal, open, showConnectionError })
 renew()
 watch([
   () => view.value?.state?.ownerId,

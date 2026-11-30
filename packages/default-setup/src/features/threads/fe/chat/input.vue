@@ -22,7 +22,7 @@
         @dragover.prevent
         @drop.prevent="onDrop">
         <NativePanePanel v-if="nativeUi?.panes" :preferred-rows="paneRowsPreference" @resize="paneRowsPreference = $event" :panes="nativeUi.panes" :focus="nativeFocus" :grant-focus="paneFocusGrant" :initial-focus-revision="nativePaneFocusRevision" @operate="emit('native-ui-pane', $event)" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="reportNativePaneFocus" @return-focus="focusComposer" />
-        <StatusIndicator :anchor="inputCardRef"/>
+        <StatusIndicator v-if="!nativeConnectionInterrupted || isBusy" :anchor="inputCardRef" />
         <StatusLine :reconnect="() => emit('native-ui-reconnect')" ref="statusLineRef" :status-line="statusLine" :native-status="nativeStatus" :native-permission-mode="nativePermissionMode" :native-goal-active="nativeGoalActive" :cwd="statusLineCwd" :native-ui="nativeUi" :attachment-scope="nativePrompt?.attachmentId ? nativePrompt.mountId + ':' + nativePrompt.attachmentId : undefined" :native-focus="nativeFocus"
           @tools-expanded="nativeToolsExpanded = $event; emit('native-tools-expanded', $event)" @return-focus="focusComposer" @click="emit('statusline-click')" @press="(actionId, href) => emit('native-ui-press', actionId, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="emit('native-ui-focus', $event)" />
 
@@ -344,6 +344,7 @@ const props = defineProps<{
   prefillReferences?: MessageReferences
   /** Whether the current thread is in the user-marked "busy" chat state. Controls Pause button visibility. */
   isBusy?: boolean
+  nativeConnectionInterrupted?: boolean
   nativePauseRequested?: boolean
   nativePause?: import('#features/code/common/native-terminal.ts').ClaudeNativePauseScope | null
   /** Max duration (in minutes) for a single voice-input session. */
