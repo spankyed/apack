@@ -908,6 +908,7 @@ export async function consumeStream(
       // whoever superseded this consumer.
       finaliseThinking();
       toolActivity.finalise('done');
+      if (!writer.text && toolActivity.entries.some(e => e.status === 'interrupted')) writer.finalize('');
       services.chat.updateMessageState(currentMessageId as any, {
         responseTimestamp: Date.now(),
         forkable: currentMessageHasCliUuid,
@@ -926,7 +927,7 @@ export async function consumeStream(
       finaliseThinking();
       const segmentHadErrors = nestedToolErrors || toolActivity.entries.some(e => e.status === 'error');
       toolActivity.finalise(segmentHadErrors ? 'error' : 'done');
-      if (writer.text) {
+      if (writer.text || toolActivity.entries.some(e => e.status === 'interrupted')) {
         writer.finalize(writer.text);
         services.chat.updateMessageState(currentMessageId as any, { forkable: currentMessageHasCliUuid } as any);
       } else {

@@ -1,3 +1,4 @@
+import { computeLabel } from '#extensions/blocks/display/tool-activity-label.ts'
 // What the tool-activity writer writes, which until now nothing asked.
 //
 // It had no spec at all while it was the most expensive writer in a turn: `row-interval.spec.ts` drove it
@@ -106,11 +107,19 @@ describe('what the tool-activity writer writes', () => {
     const writer = createToolActivityWriter(services, MESSAGE, {});
 
     writer.append(entry('running-one'));
+    writer.append(entry('native-running', { nativeCall: { uuid: 'assistant', sessionId: 'session' } }));
+    writer.append(entry('native-complete', { status: 'ok', nativeCall: { uuid: 'assistant', sessionId: 'session' } }));
     writer.append(entry('failed', { status: 'error' }));
     writer.append(entry('refused', { status: 'denied' }));
     writer.finalise('done');
 
-    expect(writer.entries.map((held) => held.status)).toEqual(['ok', 'error', 'denied']);
+    expect(writer.entries.map((held) => held.status)).toEqual(['ok', 'interrupted', 'ok', 'error', 'denied']);
+    expect(computeLabel([entry('stopped', { status: 'interrupted', tool: 'Bash' })], 'done'))
+      .toBe('1 tool interrupted');
+    expect(computeLabel([
+      entry('read', { status: 'ok', tool: 'Read' }),
+      entry('stopped', { status: 'interrupted', tool: 'Bash' }),
+    ], 'done')).toBe('Read 1 file · 1 tool interrupted');
   });
 
   /**

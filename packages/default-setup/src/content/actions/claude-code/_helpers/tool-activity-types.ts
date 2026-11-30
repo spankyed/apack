@@ -14,7 +14,7 @@ export interface ToolActivityEntry {
   /** One-line human summary of the input. */
   summary: string;
   /** Row status drives the per-row icon and label. */
-  status: 'running' | 'ok' | 'denied' | 'error';
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted';
   /** Wall-clock duration once the tool has reported progress/completion. */
   durationMs?: number;
   /** One-line output summary if the tool reported one. */

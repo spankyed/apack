@@ -10306,7 +10306,7 @@ interface ToolActivityEntry {
     /** One-line human summary of the input (e.g. a truncated file path). */
     summary: string;
     /** Row status drives the per-row icon and label. */
-    status: 'denied' | 'error' | 'ok' | 'running';
+    status: 'denied' | 'error' | 'interrupted' | 'ok' | 'running';
     /** Wall-clock duration once the tool has reported progress/completion. */
     durationMs?: number;
     /** One-line output summary if the tool reported one (e.g. "3 matches"). */
@@ -10363,7 +10363,7 @@ interface ToolEntryEntity {
     nativeResult?: ToolActivityEntry['nativeResult'];
     tool: string;
     summary: string;
-    status: 'denied' | 'error' | 'ok' | 'running';
+    status: 'denied' | 'error' | 'interrupted' | 'ok' | 'running';
     durationMs?: number;
     outputSummary?: string;
     details?: {

@@ -113,7 +113,7 @@ export interface ToolEntryEntity {
   nativeResult?: ToolActivityEntry['nativeResult'];
   tool: string;
   summary: string;
-  status: 'running' | 'ok' | 'denied' | 'error';
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted';
   durationMs?: number;
   outputSummary?: string;
   details?: { input?: unknown; output?: string; error?: string };
@@ -131,7 +131,7 @@ export interface ToolActivityEntry {
   /** One-line human summary of the input (e.g. a truncated file path). */
   summary: string;
   /** Row status drives the per-row icon and label. */
-  status: 'running' | 'ok' | 'denied' | 'error';
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted';
   /** Wall-clock duration once the tool has reported progress/completion. */
   durationMs?: number;
   /** One-line output summary if the tool reported one (e.g. "3 matches"). */

@@ -64,7 +64,7 @@
           <!-- Status icon -->
           <Check v-if="entry.status === 'ok'" class="w-3 h-3 text-emerald-500 flex-shrink-0" />
           <Loader2 v-else-if="entry.status === 'running'" class="w-3 h-3 text-neutral-400 animate-spin flex-shrink-0" />
-          <X v-else-if="entry.status === 'denied'" class="w-3 h-3 text-neutral-500 flex-shrink-0" />
+          <X v-else-if="entry.status === 'interrupted' || entry.status === 'denied'" class="w-3 h-3 text-neutral-500 flex-shrink-0" />
           <AlertCircle v-else-if="entry.status === 'error'" class="w-3 h-3 text-red-500 flex-shrink-0" />
 
           <!-- Tool name -->
@@ -87,7 +87,8 @@
 
           </NativeToolDrawing>
           <!-- Duration badge -->
-          <span v-if="entry.durationMs != null" class="text-neutral-500 text-[10px] tabular-nums flex-shrink-0 min-w-[2.5rem] text-right">
+          <span v-if="entry.status === 'interrupted'" class="text-neutral-400 text-[10px] flex-shrink-0">Interrupted</span>
+          <span v-else-if="entry.durationMs != null" class="text-neutral-500 text-[10px] tabular-nums flex-shrink-0 min-w-[2.5rem] text-right">
             {{ formatDuration(entry.durationMs) }}
           </span>
           <span v-else-if="entry.status === 'running'" class="text-neutral-500 text-[10px] flex-shrink-0">
