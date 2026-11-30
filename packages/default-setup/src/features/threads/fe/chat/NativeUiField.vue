@@ -174,7 +174,7 @@ function compositionEnd(event: CompositionEvent) {
   change(event)
   applyReplacement(props.node.revision)
 }
-function pickOption(event: CustomEvent<{ value: unknown }>) {
+function pickOption(event: CustomEvent<{ value?: unknown }>) {
   const option = visible.value && selectOpen.value && props.node.kind === 'select'
     ? props.node.options.find(option => optionToken(option.value) === event.detail.value)
     : undefined
