@@ -8,9 +8,10 @@ import { pathToFileURL } from 'node:url'
 import { parentPrompt, reuseParentPrompt, startForwardedSandboxModel } from './forwarded-sandbox-model.mjs'
 
 const [checkout, research, executable, root, mode] = process.argv.slice(2)
-assert(mode === undefined || mode === 'forwarded' || mode === 'forwarded-denials' || mode === 'forwarded-remember')
+assert(mode === undefined || mode === 'forwarded' || mode === 'forwarded-denials' || mode === 'forwarded-remember' || mode === 'forwarded-mailbox-retry')
 const forwarded = mode !== undefined
 const rememberReuse = mode === 'forwarded-remember'
+const mailboxRetry = mode === 'forwarded-mailbox-retry'
 assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted')
 assert(process.platform === 'darwin' && process.arch === 'arm64')
 if (forwarded) execFileSync('tmux', ['-V'], { timeout: 5000 })
@@ -131,6 +132,7 @@ child.on('close', (code, signal) => {
           CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT: parentPrompt,
           CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION: decision,
           ...(rememberReuse ? { CLAUDE_RESEARCH_FORWARDED_REUSE_PROMPT: reuseParentPrompt } : {}),
+          ...(mailboxRetry ? { CLAUDE_RESEARCH_FORWARDED_RETRY: '1' } : {}),
         } : {}),
       },
     })
@@ -160,6 +162,12 @@ child.on('close', (code, signal) => {
       assert.equal(delivered.length, 1, 'Expected one original worker reply via the native mailbox')
       assert.equal(delivered[0][2], String(allowed))
       proof.mailboxRequestId = delivered[0][1]
+      if (mailboxRetry) {
+        const [failed] = debug.split('\n').filter(line => line.includes('asking once more'))
+        assert(failed?.includes(proof.mailboxRequestId), 'Native retry lost the original mailbox request')
+        assert(proof.mailboxRetry && proof.mailboxRetry.retryRevision !== proof.mailboxRetry.retiredRevision)
+        assert.equal(proof.mailboxRetry.peerBeforeFreshChoice, 0)
+      }
       await writeFile(join(workspace, 'native-sandbox-app-proof.json'), JSON.stringify(proof, null, 2))
       assert.equal(native.calls.filter(call => call.actor === 'leader' && call.response === 'Agent').length, rememberReuse ? 2 : 1)
       assert.equal(native.calls.filter(call => call.actor === 'worker' && call.response === 'Bash').length, rememberReuse ? 2 : 1)

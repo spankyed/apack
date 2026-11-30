@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, expect } from '@apackdev/testing'
@@ -11,6 +11,7 @@ const port = Number(process.env.CLAUDE_RESEARCH_SANDBOX_PORT)
 const forwardedPrompt = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_PROMPT
 const forwardedDecision = process.env.CLAUDE_RESEARCH_FORWARDED_SANDBOX_DECISION
 const forwardedReuse = process.env.CLAUDE_RESEARCH_FORWARDED_REUSE_PROMPT
+const forwardedRetry = process.env.CLAUDE_RESEARCH_FORWARDED_RETRY === '1'
 test.skip(!workspace || !launcher || !onboarding || ![1100, 680].includes(width) || !port,
   'Explicit disposable macOS sandbox fixture required')
 
@@ -111,6 +112,14 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
   const decisions: Array<{ decision: string; requests: number; capture: string }> = []
   const draft = 'Preserve this draft while the connection decision is open.'
   let retired: any
+  let mailboxRetry
+
+  async function dispatchRetiredDecision(identity: { threadId: string; mountId: string; ownerId: string }, notice: any) {
+    await appPage.evaluate(({ identity, notice }) => {
+      const actor = (window as any).applicationState.system.get('default-setup/threads')
+      actor.send({ type: 'CLAUDE_TERMINAL_NOTICE', ...identity, notice })
+    }, { identity, notice })
+  }
   async function choose(decision: 'escape' | 'deny' | 'allow' | 'remember', peerBefore: number) {
     const marker = { escape: 1, deny: 2, allow: 3, remember: 4 }[decision]
     await sendPrompt(forwardedPrompt ?? 'Review the local connection. ResearchPermissionTurn' + marker)
@@ -162,19 +171,64 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
 
     if (retired) {
       expect(state.notice.revision).not.toBe(retired.revision)
-      await appPage.evaluate(({ threadId, mountId, ownerId, notice }) => {
-        const actor = (window as any).applicationState.system.get('default-setup/threads')
-        actor.send({ type: 'CLAUDE_TERMINAL_NOTICE', threadId, mountId, ownerId, notice })
-      }, { threadId: first.threadId, mountId: first.mountId, ownerId: state.ownerId, notice: retired })
+      await dispatchRetiredDecision({ threadId: first.threadId, mountId: first.mountId, ownerId: state.ownerId }, retired)
     }
     retired = { id: state.notice.id, revision: state.notice.revision, sessionId, decision: 'sandbox_allow' }
 
+    let currentNotice = state.notice
+    if (forwardedRetry) {
+      expect(process.env.GITHUB_ACTIONS).toBe('true')
+      expect(process.env.RUNNER_ENVIRONMENT).toBe('github-hosted')
+      expect(decision).toBe('allow')
+      const teams = join(workspace!, '.claude', 'teams')
+      const directories = (await readdir(teams, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory() && entry.name.startsWith('session-'))
+      expect(directories).toHaveLength(1)
+      const inboxRoot = join(teams, directories[0].name, 'inboxes')
+      expect((await lstat(inboxRoot)).isDirectory()).toBe(true)
+      const inbox = join(inboxRoot, 'release-reviewer.json')
+      const backup = join(inboxRoot, 'owned-retry-fixture-preimage.json')
+      const prior = await lstat(inbox).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+      if (prior) expect(prior.isFile()).toBe(true)
+      if (prior) await rename(inbox, backup)
+      let blocked = false
+      try {
+        await mkdir(inbox)
+        blocked = true
+        await allow.click()
+        await expect.poll(async () => {
+          const offer = (await context()).native?.state.notice
+          return !!offer && offer.kind === 'sandbox_network_access' && offer.id !== state.notice.id
+            && offer.revision !== state.notice.revision && offer.sessionId === sessionId
+        }, { timeout: 12000 }).toBe(true)
+        expect(await peerCount()).toBe(0)
+      } finally {
+        if (blocked) await rmdir(inbox)
+        if (prior) await rename(backup, inbox)
+      }
+      const retry = await context()
+      currentNotice = retry.native.state.notice
+      expect(retry.native.state.nativePid).toBe(state.nativePid)
+      expect(retry.native.state.ownerId).toBe(state.ownerId)
+      const identity = { threadId: retry.threadId, mountId: retry.mountId, ownerId: state.ownerId }
+      await dispatchRetiredDecision(identity, retired)
+      await expect(panel.getByText('from the release-reviewer agent', { exact: true })).toBeVisible()
+      await expect(composer).toHaveText(draft)
+      expect(await peerCount()).toBe(0)
+      expect((await context()).native.state.notice.revision).toBe(currentNotice.revision)
+      const retryCapture = 'native-sandbox-retry-' + width + '.png'
+      const retryImage = await nativeWindow.evaluate(async (window, rect) =>
+        (await window.webContents.capturePage(rect)).toPNG().toString('base64'), { x: 0, y: 0, width, height })
+      await writeFile(testInfo.outputPath(retryCapture), Buffer.from(retryImage, 'base64'))
+      mailboxRetry = { retiredId: retired.id, retiredRevision: retired.revision, retryId: currentNotice.id,
+        retryRevision: currentNotice.revision, capture: retryCapture, peerBeforeFreshChoice: 0 }
+    }
     if (decision === 'escape') await deny.press('Escape')
     else if (decision === 'deny') await deny.click()
     else if (decision === 'remember') await remember.click()
     else await allow.click()
     await expect.poll(async () => (await context()).native?.noticeAnswer, { timeout: 10000 })
-      .toMatchObject({ id: state.notice.id, revision: state.notice.revision, status: 'done' })
+      .toMatchObject({ id: currentNotice.id, revision: currentNotice.revision, status: 'done' })
     await expect(panel).toBeHidden()
     await expect.poll(async () => (await context()).native?.state.busy).toBe(false)
     await expect(composer).toHaveText(draft)
@@ -273,7 +327,7 @@ test('answers original Claude sandbox consent in the everyday conversation', asy
     expect(browserErrors).toEqual([])
     await writeFile(join(workspace!, 'native-sandbox-app-proof.json'), JSON.stringify({
       actualApp: true, forwardedAgent: 'release-reviewer', sessionId, nativePid: firstPid, workerJournal: worker,
-      sent: firstSent, decisions, width, height, browserErrors, ruleReuse,
+      sent: firstSent, decisions, width, height, browserErrors, ruleReuse, mailboxRetry,
     }, null, 2))
     return
   }
