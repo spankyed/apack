@@ -5,7 +5,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, toRaw } from 'vue'
 import type { ClaudePrintMcpReply, ClaudePrintMcpRequest } from '#features/code/common/print-mcp-authentication.ts'
 
 type AppOperation = Extract<ClaudePrintMcpRequest, { kind: 'callAppTool' | 'readAppResource' }>
@@ -19,7 +19,8 @@ const props = defineProps<{
 const frame = ref<HTMLIFrameElement>()
 const height = ref<number>()
 const lifetime = new AbortController()
-const app = props.app
+// Reply data crosses the iframe structured-clone boundary.
+const app = toRaw(props.app)
 const origin = new URL(app.url).origin
 let busy = false
 let phase: 'initial' | 'negotiated' | 'ready' = 'initial'
