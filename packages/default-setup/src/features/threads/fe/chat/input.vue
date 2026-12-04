@@ -512,8 +512,8 @@ const unconfirmedSend = computed(() => unconfirmedSends.get(composerDraftOwner.v
 const submittingThreads = shallowReactive(new Set<string | undefined>())
 const submitting = computed(() => submittingThreads.has(props.currentThread?.id))
 const submissionProblem = ref<string>()
-const nativeCopyRequired = 'Choose Use native interface, then return to the conversation and send /copy.'
-const isNativeCopyCommand = (text: string) => /^\/copy(?:[ \t]+[^\r\n]*)?$/.test(text)
+const nativeInterfaceCommand = ref<string>()
+const interactiveCommand = (text: string) => /^(\/(?:copy|background|bg))(?:[ \t]+[^\r\n]*)?$/.exec(text)?.[1]
 const queueExpanded = ref(false)
 watch(() => props.nativePromptQueue?.count, count => { if (count === undefined || count <= 1) queueExpanded.value = false })
 const appliedQueueEdit = ref<string>()
@@ -545,7 +545,9 @@ const composerProblem = computed(() => {
   if (submissionProblem.value === CLAUDE_BUSY_DRAFT_MESSAGE && !props.isBusy && !props.nativeSendWaiting) {
     return hasTextContent.value || hasAttachments.value ? 'Your draft was kept. Send it when you’re ready.' : nativePromptProblem.value
   }
-  if (submissionProblem.value === nativeCopyRequired && props.nativeSubmit) return nativePromptProblem.value
+  if (nativeInterfaceCommand.value && !props.nativeSubmit) {
+    return `Choose Use native interface, then return to the conversation and send ${nativeInterfaceCommand.value}.`
+  }
   return submissionProblem.value || nativePromptProblem.value
 })
 watch([() => tiptapRef.value?.editor, () => props.currentThread?.id], () => { rejectedNativeDraft.value = undefined }, { flush: 'sync' })
@@ -558,7 +560,11 @@ watch(() => props.nativeUi?.agentInput, state => {
   if (state.status === 'command_done' && state.decision === 'confirm') pending.accept()
 })
 const composerEpoch = ref(0)
-watch([() => props.currentThread?.id, () => props.currentThread?.context?.claudeCode?.sessionId, () => props.currentMode, () => props.currentPhase], () => { composerEpoch.value++; submissionProblem.value = undefined }, { flush: 'sync' })
+watch([() => props.currentThread?.id, () => props.currentThread?.context?.claudeCode?.sessionId, () => props.currentMode, () => props.currentPhase], () => {
+  composerEpoch.value++
+  submissionProblem.value = undefined
+  nativeInterfaceCommand.value = undefined
+}, { flush: 'sync' })
 onUnmounted(() => { composerEpoch.value++ })
 const promptThemeStyle = computed(() => claudePromptThemeStyle(props.nativeUi?.promptPalette))
 // The editor is recreated on conversation switch, so undo and composition also
@@ -763,7 +769,7 @@ watch(tiptapRef, (ref) => {
 const onContentUpdate = (md: string) => {
   if (rejectedNativeDraft.value && !tiptapRef.value?.editor?.state.doc.eq(rejectedNativeDraft.value.doc)) rejectedNativeDraft.value = undefined
   messageContent.value = md
-  if (submissionProblem.value === nativeCopyRequired && !isNativeCopyCommand(md.trim())) submissionProblem.value = undefined
+  if (nativeInterfaceCommand.value && interactiveCommand(md.trim()) !== nativeInterfaceCommand.value) nativeInterfaceCommand.value = undefined
   hasTextContent.value = !!tiptapRef.value?.editor?.state.doc.textContent.trim()
   if (!navigatingHistory.value) {
     historyIndex.value = -1
@@ -1085,6 +1091,7 @@ const handleSubmit = async () => {
   const draftOwner = composerDraftOwner.value
   submittingThreads.add(threadId)
   submissionProblem.value = undefined
+  nativeInterfaceCommand.value = undefined
   rejectedNativeDraft.value = undefined
   try {
     if (bridge) {
@@ -1105,11 +1112,11 @@ const handleSubmit = async () => {
     const contextRefs = collectContextReferences(editor)
     const cmdState = commandSuggestionKey.getState(editor.state)
     const appCommand = cmdState?.active && cmdState.selectedCommand
-    // Claude's /copy requires its interactive UI, including when the previous reply is plain text.
-    if (!appCommand && !props.nativeSubmit && props.currentMode === 'Claude Code'
-      && props.currentThread?.context?.claudeCode?.sessionId && !hasAttachments.value && contextRefs.length === 0
-      && isNativeCopyCommand(md)) {
-      submissionProblem.value = nativeCopyRequired
+    // These commands require Claude's interactive UI. Keep the draft until the user opens it.
+    const nativeCommand = interactiveCommand(md)
+    if (nativeCommand && !appCommand && !props.nativeSubmit && props.currentMode === 'Claude Code'
+      && props.currentThread?.context?.claudeCode?.sessionId && !hasAttachments.value && contextRefs.length === 0) {
+      nativeInterfaceCommand.value = nativeCommand
       return
     }
     if (props.nativeSubmit && !appCommand) submittedDraft = trackClaudeWindowSubmittedDraft(draftOwner, editor)

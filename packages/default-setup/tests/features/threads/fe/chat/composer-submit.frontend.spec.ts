@@ -77,6 +77,30 @@ it('keeps the conversation indicator only for active work during a native discon
   expect(indicator()).not.toBeNull()
 })
 
+it.each(['/background', '/bg'] as const)('keeps a print-owned %s draft until the native interface is ready', async command => {
+  const f = mount(async () => undefined)
+  f.state.currentThread.context = { claudeCode: { sessionId: 'claude-session' } }
+  await nextTick()
+  const text = `${command} Continue the review.`
+  editor.commands.setContent(text)
+  editor.commands.setTextSelection({ from: 2, to: 4 })
+  const selection = editor.state.selection.toJSON()
+
+  f.submit()
+  await vi.waitFor(() => expect(f.root.textContent).toContain(`return to the conversation and send ${command}.`))
+  expect(f.send).not.toHaveBeenCalled()
+  expect(editor.state.doc.textContent).toBe(text)
+  expect(editor.state.selection.toJSON()).toEqual(selection)
+
+  const nativeSubmit = vi.fn(async () => undefined)
+  f.state.nativeSubmit = nativeSubmit
+  await nextTick()
+  expect(f.root.textContent).not.toContain('Choose Use native interface')
+  f.submit()
+  await vi.waitFor(() => expect(nativeSubmit).toHaveBeenCalledExactlyOnceWith(text, {}))
+  expect(f.send).not.toHaveBeenCalled()
+})
+
 it('keeps draft text, selection and attachments with their own conversation', async () => {
   const f = mount(async () => 'apack-media://image')
   await nextTick()
