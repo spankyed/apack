@@ -31,6 +31,36 @@ async function create(enter = () => {}, pasteImage?: (path: string) => void) {
   await request('/poll', { sessionId: session, agents: [], statusCommand: 'main', subagentCommand: 'sub', shellPrefix: null })
 }
 afterEach(async () => { vi.useRealTimers(); await bridge?.close(); bridge = undefined })
+it('starts worker lookup after the original native background command is prepared', async () => {
+  const prepare = vi.fn(async () => {})
+  bridge = await createClaudeTerminalBridge({
+    backgroundAuthority: () => ({prepare, identify: async () => { throw Error('No child in this fixture') }, close: async () => {}}),
+    sessionId: session, settings: { effective: {}, sources: [] },
+    ownsProcess: async pid => pid === process.pid, changed() {}, enter() {},
+  })
+  await request('/observer-ready', { sessionId: session, pid: process.pid })
+  const conf = await config()
+  const native = http.createServer(async (incoming, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of incoming) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    const result = body.request.text === '/background refused' ? {kind:'not_command'} : {kind:'prepared',id:randomUUID()}
+    response.writeHead(200, {'content-type':'application/json'})
+    response.end(JSON.stringify({id:body.id,pid:body.ownerPid,sessionId:body.sessionId,result}))
+  })
+  await new Promise<void>(resolve => native.listen(conf.uiSocketPath, resolve))
+  try {
+    const command = (text: string) => bridge!.uiTransport.request({subtype:'apack_ui_parent_command',operation:'prepare',text})
+    await command('/config')
+    await command('/background refused')
+    expect(prepare).not.toHaveBeenCalled()
+    await command('/background Review release notes')
+    expect(prepare).toHaveBeenCalledOnce()
+    await command('/background Review release notes')
+    expect(prepare).toHaveBeenCalledOnce()
+  } finally { native.closeAllConnections(); await new Promise<void>(resolve => native.close(() => resolve())) }
+})
+
 it('reopens a parent bridge with fresh plugin bindings and preserves the prior worker files', async () => {
   await create()
   const previous = bridge!, observer = previous.backgroundObserver, pluginRoot = previous.pluginRoot

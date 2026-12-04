@@ -122,8 +122,19 @@ export async function createClaudeTerminalBridge(options: {
   let closed = false, busy = false, ready = false
   const ui = createClaudeTerminalUiTransport({ socketPath: uiSocketPath, token, transportEpoch, current: () => !closed && observerPid ? { pid: observerPid, sessionId: projection.sessionId } : undefined })
   let nativeEditor: Awaited<ReturnType<typeof createClaudeNativeEditorBridge>> | undefined
-  const uiTransport: typeof ui.transport = {...ui.transport, request: value => nativeEditor ? nativeEditor.request(value) : ui.transport.request(value)}
   let backgroundObserver: ClaudeBackgroundStatusObserver | undefined
+  const prepareBackground = (text: string) => {
+    if (/^\/background(?:\s|$)/.test(text.trimStart())) backgroundObserver?.prepareWorkerLookup()
+  }
+  const uiTransport: typeof ui.transport = {...ui.transport, async request(value) {
+    const sessionId = projection.sessionId
+    const result = await (nativeEditor ? nativeEditor.request(value) : ui.transport.request(value))
+    if (!closed && projection.sessionId === sessionId && value.subtype === 'apack_ui_parent_command'
+      && value.operation === 'prepare' && typeof value.text === 'string' && object(result)?.kind === 'prepared') {
+      prepareBackground(value.text)
+    }
+    return result
+  }}
   const linkedBackground = () => { const target = options.backgroundTarget?.(); return target?.parentSessionId === projection.sessionId ? target : undefined }
   type PendingSubmission = { id: string; sessionId: string; text: string; images: readonly ClaudeNativeImage[]; sent: boolean; queue: boolean; queueImageScope?: { turnId: string; viewRevision: number }; prepared?: boolean; entered?: boolean; waitingForInteraction?: boolean; accepted?: ClaudeNativeSubmissionReceipt; timer: ReturnType<typeof setTimeout>; resolve(receipt: ClaudeNativeSubmissionReceipt): void; reject(error: Error): void }
   let pending: PendingSubmission | undefined
@@ -698,7 +709,7 @@ export async function createClaudeTerminalBridge(options: {
         if (pending || busy && !queue || nativeEditor?.active) return Promise.reject(new Error(CLAUDE_BUSY_DRAFT_MESSAGE))
         if (images.some(image => !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mediaType) || !image.data || image.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data))) return Promise.reject(new Error('Native image content is invalid'))
         // The first native caption can finish before a cold worker identity reader is ready.
-        if (/^\/background(?:\s|$)/.test(text.trimStart())) backgroundObserver?.prepareWorkerLookup()
+        prepareBackground(text)
         return new Promise((resolve, reject) => {
           const timer = submissionTimer(images.length > 0)
           const queueImageScope = queue && images.length && activeTurnId && nativeView
