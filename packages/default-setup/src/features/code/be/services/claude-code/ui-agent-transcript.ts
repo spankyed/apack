@@ -20,6 +20,16 @@ export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails
         start: 0, end: 0, blockIndex: 0, assistantUuid: message.uuid, activityStatus: running ? 'running' : 'idle', resultUuid, agentTool: true })
       continue
     }
+    if (message.role === 'assistant' && message.assistantBlocks) {
+      message.assistantBlocks.forEach((block, blockIndex) => {
+        if (block.kind !== 'tool') return
+        rows.push({ component: 'ToolUse', messageId: message.uuid, uuid: block.id, sessionId, text: block.tool,
+          start: 0, end: 0, blockIndex, assistantUuid: message.uuid, activityStatus: block.running ? 'running' : 'idle',
+          resultUuid: block.resultUuid, agentTool: true })
+      })
+      if (message.apiMessageId) replies.add(message.apiMessageId)
+      continue
+    }
     if (message.renderText === undefined) continue
     const source = { messageId: message.uuid, uuid: message.uuid, sessionId, text: message.renderText, start: 0, end: message.renderText.length }
     if (message.role === 'user') rows.push({ ...source, component: 'UserMessage', origin: message.origin ?? { kind: 'unclassified' }, isExpanded: true })

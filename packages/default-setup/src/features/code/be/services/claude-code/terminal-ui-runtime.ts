@@ -225,8 +225,11 @@ async function selectedAgentUseSource(n,clientId,value,abort){
  return ()=>{
   const facts=source();if(!facts)return;
   const {messages,context,task}=facts;
-  const block=nativeAgentToolUse(messages.find(row=>row.uuid===assistantUuid));
+  const block=nativeAgentToolUse(messages.find(row=>row.uuid===assistantUuid),id);
   if(block?.id!==id||JSON.stringify(block.input??null).length>65536)return;
+  const results=messages.flatMap(row=>row.type==='user'&&row.sourceToolAssistantUUID===assistantUuid&&Array.isArray(row.message?.content)
+   ?row.message.content.filter(item=>item?.type==='tool_result'&&item.tool_use_id===id):[]);
+  if(results.length>1)return;
   const progress=context.getAppState().transcripts?.[n.transcriptState.vws(task)]?.inProgressToolUseIDs??n.transcriptState.wOt.inProgressToolUseIDs;
   return nativeToolUseFacts(n,messages,progress,id,assistantUuid);
  };

@@ -190,6 +190,40 @@ it('retains exact text tool result identity from the selected Agent transcript',
   ])
 })
 
+it('projects tools in mixed saved Agent rows in block order and pairs only addressed results', async () => {
+  const f = fixture()
+  const call = (id: string, name: string) => ({ type: 'tool_use', id, name, input: {} })
+  const result = (uuid: string, sourceToolAssistantUUID: string, id: string) => ({
+    uuid, sourceToolAssistantUUID, type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: id, content: uuid }] },
+  })
+  f.saved.mockResolvedValue([
+    { uuid: 'mixed', type: 'assistant', message: { id: 'native-reply', content: [
+      { type: 'text', text: 'Check the release notes.' }, call('call-a', 'Bash'),
+      { type: 'text', text: 'Then verify the checklist.' }, call('call-b', 'Read'),
+    ] } },
+    result('result-a', 'mixed', 'call-a'),
+    result('result-b', 'mixed', 'call-b'),
+    result('unaddressed', 'different-assistant', 'call-a'),
+  ])
+  const details = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(details.messages[0]).toMatchObject({
+    uuid: 'mixed', apiMessageId: 'native-reply',
+    assistantBlocks: [
+      { kind: 'text', text: 'Check the release notes.' },
+      { kind: 'tool', id: 'call-a', tool: 'Bash', resultUuid: 'result-a' },
+      { kind: 'text', text: 'Then verify the checklist.' },
+      { kind: 'tool', id: 'call-b', tool: 'Read', resultUuid: 'result-b' },
+    ],
+  })
+  const rows = selectClaudeAgentTranscriptRows(details, 'session')
+  expect(rows.filter(row => row.component === 'ToolUse')).toMatchObject([
+    { uuid: 'call-a', assistantUuid: 'mixed', blockIndex: 1, resultUuid: 'result-a' },
+    { uuid: 'call-b', assistantUuid: 'mixed', blockIndex: 3, resultUuid: 'result-b' },
+  ])
+  expect(rows.filter(row => row.component === 'ToolResult').map(row => row.messageId)).toEqual(['result-a', 'result-b'])
+})
+
 it('binds Read formatting and actions to the current Agent attachment and native result', async () => {
   const f = fixture()
   const call = { uuid: 'call', type: 'assistant', message: { content: [{ type: 'tool_use', id: 'read', name: 'Read' }] } }
@@ -248,7 +282,7 @@ it('anchors a selected Agent native group once and restores paired rows when exp
   expect(selectClaudeAgentTranscriptRows(details,'session',[foreign]).map(row=>row.component)).toEqual(['AssistantMessage','ToolUse','ToolResult'])
 })
 
-it('keeps a mixed assistant row in the ordinary preview and omits virtual tool calls', async () => {
+it('keeps mixed history and hides virtual tool calls', async () => {
   const f = fixture()
   const tool = { type:'tool_use', id:'agent_call', name:'Bash', input:{ command:'pwd' } }
   f.saved.mockResolvedValue([
@@ -256,9 +290,11 @@ it('keeps a mixed assistant row in the ordinary preview and omits virtual tool c
     { uuid:'virtual', type:'assistant', isVirtual:true, message:{ content:[tool] } },
   ])
   const details=ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
-  expect(details.messages.find(row=>row.uuid==='mixed')).toMatchObject({text:'Plan\nBash {"command":"pwd"}'})
+  expect(details.messages.find(row=>row.uuid==='mixed')).toMatchObject({text:'Plan\nBash'})
   expect(details.messages.some(row=>row.uuid==='virtual')).toBe(false)
-  expect(selectClaudeAgentTranscriptRows(details,'session').filter(row=>row.component==='ToolUse')).toEqual([])
+  expect(selectClaudeAgentTranscriptRows(details,'session').filter(row=>row.component==='ToolUse')).toMatchObject([
+    { uuid: 'agent_call', assistantUuid: 'mixed', blockIndex: 1 },
+  ])
 })
 
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {

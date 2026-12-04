@@ -2053,6 +2053,16 @@ interface ClaudeNativeTaskDetails {
             running: boolean;
             resultUuid?: string;
         };
+        assistantBlocks?: ({
+            kind: 'text';
+            text: string;
+        } | {
+            kind: 'tool';
+            id: string;
+            tool: string;
+            running: boolean;
+            resultUuid?: string;
+        })[];
         toolResult?: {
             toolUseId: string;
             assistantUuid: string;

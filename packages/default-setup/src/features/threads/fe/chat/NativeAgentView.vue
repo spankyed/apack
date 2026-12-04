@@ -46,11 +46,25 @@
           <p class="mb-2 text-[10px] uppercase tracking-wider text-neutral-500">{{ message.toolResult?.tool ?? teammate?.sender ?? (message.role === 'user' ? 'You' : name) }}</p>
           <time v-if="timestamps.has(message.uuid)" :datetime="timestamps.get(message.uuid)?.datetime" data-claude-message-timestamp
             class="mb-1 block break-words text-xs text-neutral-400">{{ timestamps.get(message.uuid)?.label }}</time>
-          <NativeToolGroup v-if="groupAnchors.get(message.uuid)" :frame="groupAnchors.get(message.uuid)!" members-in-transcript @press="press" @field="field" />
-          <NativeTranscriptMessage v-if="frames.get(message.uuid)" :frame="frames.get(message.uuid)!" @press="press" @field="field">
-            <template v-if="teammate" #engine><TiptapEditor mode="viewer" variant="chat" :model-value="teammate.text" /></template>
-          </NativeTranscriptMessage>
-          <TiptapEditor v-else-if="!groupAnchors.has(message.uuid)" mode="viewer" variant="chat" :render-math="!teammate && message.role === 'assistant'" :model-value="teammate?.text ?? message.text" />
+          <div v-if="message.assistantBlocks" class="space-y-2">
+            <template v-for="(block, blockIndex) in message.assistantBlocks" :key="blockIndex">
+              <TiptapEditor v-if="block.kind === 'text'" mode="viewer" variant="chat" render-math :model-value="block.text" />
+              <template v-else>
+                <NativeToolGroup v-if="mixedGroupAnchors.get(message.uuid)?.get(blockIndex)" :frame="mixedGroupAnchors.get(message.uuid)!.get(blockIndex)!" members-in-transcript @press="press" @field="field" />
+                <template v-if="!collapsedTools.has(block.id)">
+                  <NativeTranscriptMessage v-if="toolUseFrames.get(message.uuid)?.get(block.id)" :frame="toolUseFrames.get(message.uuid)!.get(block.id)!" @press="press" @field="field" />
+                  <p v-else class="text-sm text-neutral-300">{{ block.tool }}</p>
+                </template>
+              </template>
+            </template>
+          </div>
+          <template v-else>
+            <NativeToolGroup v-if="groupAnchors.get(message.uuid)" :frame="groupAnchors.get(message.uuid)!" members-in-transcript @press="press" @field="field" />
+            <NativeTranscriptMessage v-if="frames.get(message.uuid)" :frame="frames.get(message.uuid)!" @press="press" @field="field">
+              <template v-if="teammate" #engine><TiptapEditor mode="viewer" variant="chat" :model-value="teammate.text" /></template>
+            </NativeTranscriptMessage>
+            <TiptapEditor v-else-if="!groupAnchors.has(message.uuid)" mode="viewer" variant="chat" :render-math="!teammate && message.role === 'assistant'" :model-value="teammate?.text ?? message.text" />
+          </template>
         </template>
       </article>
       <NativeAgentHandback v-if="state?.agent?.handback" :report="state.agent.handback" />
@@ -141,6 +155,19 @@ const teammateHeader = /^<teammate-message\s+teammate_id="([A-Za-z0-9][A-Za-z0-9
 const teammateFooter = '</teammate-message>'
 const groupFrames = computed(() => (state.value?.transcriptMessages ?? []).filter((frame): frame is Extract<ClaudeUiTranscriptFrame, { component: 'ToolGroup' }> => frame.component === 'ToolGroup' && frame.body.status === 'live'))
 const groupAnchors = computed(() => new Map(groupFrames.value.map(frame => [frame.messageId, frame])))
+function indexAgentFrames<Key, Frame extends ClaudeUiTranscriptFrame>(frames: readonly Frame[], key: (frame: Frame) => Key) {
+  const index = new Map<string, Map<Key, Frame>>()
+  for (const frame of frames) {
+    let row = index.get(frame.messageId)
+    if (!row) { row = new Map(); index.set(frame.messageId, row) }
+    row.set(key(frame), frame)
+  }
+  return index
+}
+const mixedGroupAnchors = computed(() => indexAgentFrames(groupFrames.value, frame => frame.blockIndex))
+const toolUseFrames = computed(() => indexAgentFrames(
+  (state.value?.transcriptMessages ?? []).filter(frame => frame.component === 'ToolUse'), frame => frame.uuid,
+))
 const collapsedTools = computed(() => new Set(groupFrames.value.flatMap(frame =>
   frame.usesEngine && (frame.groupExpanded ?? frame.isExpanded) ? [] : frame.tools.map(tool => tool.id))))
 const transcript = computed(() => (state.value?.agent?.messages ?? []).filter(message => {
