@@ -121,6 +121,13 @@ async function nativeAgentTranscript(n,binding,registry,task,taskId,current){
  if(rows.every(row=>typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp))))rows.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
  return rows;
 }
+function nativeAgentToolUse(row){
+ if(row?.type!=='assistant'||row.isVirtual===true||row.isMeta===true||!Array.isArray(row.message?.content)||row.message.content.length!==1)return;
+ const [block]=row.message.content;
+ if(block?.type!=='tool_use'||typeof block.id!=='string'||!block.id||block.id.length>256||
+  typeof block.name!=='string'||!block.name||block.name.length>256)return;
+ return block;
+}
 function nativeAgentReadResult(row,messagesByUuid){
  if(row.type!=='user'||row.isMeta===true||typeof row.sourceToolAssistantUUID!=='string'||
    !Array.isArray(row.message?.content)||row.message.content.length!==1)return;
@@ -269,6 +276,14 @@ async function nativeTaskControl(n,binding,request,abort,current){
  }
  const rows=await nativeAgentTranscript(n,binding,registry,task,request.task_id,()=>{current();requireHistoryOwner();});
  const messagesByUuid=new Map(rows.map(row=>[row.uuid,row]));
+ const toolResultsByAssistant=new Map();
+ for(const row of rows){
+  if(row.type!=='user'||typeof row.sourceToolAssistantUUID!=='string'||!Array.isArray(row.message?.content))continue;
+  const call=nativeAgentToolUse(messagesByUuid.get(row.sourceToolAssistantUUID));
+  if(!call||!row.message.content.some(block=>block.type==='tool_result'&&block.tool_use_id===call.id))continue;
+  toolResultsByAssistant.set(row.sourceToolAssistantUUID,row.uuid);
+ }
+ const activeTools=n.transcriptState.vws?context.getAppState().transcripts?.[n.transcriptState.vws(task)]?.inProgressToolUseIDs:undefined;
  const pageEnd=history===undefined?rows.length:rows.findIndex(row=>row.uuid===history.before);
  if(pageEnd<0)throw Error('The earlier Agent messages are no longer available');
  let budget=131072,hasEarlier=false,textTruncated=false;const messages=[];
@@ -284,7 +299,9 @@ async function nativeTaskControl(n,binding,request,abort,current){
   const compactSummary=row.type==='user'&&row.isCompactSummary===true;
   if(!['user','assistant'].includes(row.type)||!compactSummary&&row.isMeta===true&&!(row.type==='user'&&['coordinator','human'].includes(row.origin?.kind)))continue;
   const content=row.message?.content;let parts=[];
-  if(typeof content==='string')parts=[content];
+  const toolUse=task.type==='local_agent'?nativeAgentToolUse(row):undefined;
+  if(toolUse)parts=[toolUse.name];
+  else if(typeof content==='string')parts=[content];
   else if(Array.isArray(content))for(const block of content){
    if(block.type==='text'&&typeof block.text==='string')parts.push(block.text);
    else if(compactSummary)continue;
@@ -300,6 +317,7 @@ async function nativeTaskControl(n,binding,request,abort,current){
   const renderable=row.isMeta!==true&&(typeof content==='string'||Array.isArray(content)&&content.every(block=>block.type==='text'))&&exactText;
   if(compactSummary)messages.push({uuid:row.uuid,role:'system',compaction:'summary',text});
   else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{}),
+   ...(toolUse?{toolUse:{id:toolUse.id,running:activeTools?.has(toolUse.id)===true,resultUuid:toolResultsByAssistant.get(row.uuid)}}:{}),
    ...(readResult&&exactText?{readResult:{toolUseId:readResult.toolUseId,assistantUuid:readResult.assistantUuid,isErrored:readResult.isErrored}}:{})});
   budget=exactText?budget-text.length:0;
  }

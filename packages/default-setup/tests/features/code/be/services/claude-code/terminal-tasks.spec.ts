@@ -169,6 +169,18 @@ it('retains exact Read result identity from the selected Agent transcript, inclu
     { role:'user',uuid:'denied-result',text:'Permission denied',
       readResult:{toolUseId:'agent_read_1',assistantUuid:'denied-request',isErrored:true} },
   ])
+  expect(details.messages.find(row => row.uuid === 'read-request')).toMatchObject({
+    text: 'Read', toolUse: { id: 'agent_read_0', running: false, resultUuid: 'read-result' },
+  })
+  expect(details.messages.find(row => row.uuid === 'denied-request')).toMatchObject({
+    text: 'Read', toolUse: { id: 'agent_read_1', running: false, resultUuid: 'denied-result' },
+  })
+  expect(selectClaudeAgentTranscriptRows(details, 'session').filter(row => row.component === 'ToolUse')).toMatchObject([
+    { uuid:'agent_read_0',messageId:'read-request',assistantUuid:'read-request',text:'Read',agentTool:true,resultUuid:'read-result' },
+    { uuid:'agent_read_1',messageId:'denied-request',assistantUuid:'denied-request',text:'Read',agentTool:true,resultUuid:'denied-result' },
+    { uuid:'agent_shell',messageId:'shell-request',assistantUuid:'shell-request',text:'Bash',agentTool:true,resultUuid:'shell-result' },
+    { uuid:'agent_read_2',messageId:'image-request',assistantUuid:'image-request',text:'Read',agentTool:true,resultUuid:'image-result' },
+  ])
   expect(selectClaudeAgentTranscriptRows(details, 'session').filter(row => row.component === 'ToolResult')).toMatchObject([
     { uuid:'agent_read_0',messageId:'read-result',resultUuid:'read-result',assistantUuid:'read-request',tool:'Read',isErrored:false,agentRead:true },
     { uuid:'agent_read_1',messageId:'denied-result',resultUuid:'denied-result',assistantUuid:'denied-request',tool:'Read',isErrored:true,agentRead:true },
@@ -210,6 +222,19 @@ it('binds Read formatting and actions to the current Agent attachment and native
   expect(source()).toBeUndefined()
   expect(() => runtime.currentToolResultAction({}, request)).toThrow('changed or expired')
   await expect(runtime.selectedAgentReadSource({}, 'desktop', { ...value, props: { ...value.props, session_id: 'different-session' } }, abort)).resolves.toBeUndefined()
+})
+
+it('keeps a mixed assistant row in the ordinary preview and omits virtual tool calls', async () => {
+  const f = fixture()
+  const tool = { type:'tool_use', id:'agent_call', name:'Bash', input:{ command:'pwd' } }
+  f.saved.mockResolvedValue([
+    { uuid:'mixed', type:'assistant', message:{ content:[{type:'text',text:'Plan'},tool] } },
+    { uuid:'virtual', type:'assistant', isVirtual:true, message:{ content:[tool] } },
+  ])
+  const details=ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(details.messages.find(row=>row.uuid==='mixed')).toMatchObject({text:'Plan\nBash {"command":"pwd"}'})
+  expect(details.messages.some(row=>row.uuid==='virtual')).toBe(false)
+  expect(selectClaudeAgentTranscriptRows(details,'session').filter(row=>row.component==='ToolUse')).toEqual([])
 })
 
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {

@@ -146,7 +146,7 @@ const transcript = computed(() => (state.value?.agent?.messages ?? []).map(messa
   const sender = header[1] === 'team-lead' ? 'Team lead' : header[1]
   return { message, teammate: { sender: header[2] ? sender + ' (unverified)' : sender, text } }
 }))
-const frames = computed(() => new Map(state.value?.transcriptMessages?.map(frame => [frame.component === 'ToolResult' ? frame.messageId : frame.uuid, frame])))
+const frames = computed(() => new Map(state.value?.transcriptMessages?.map(frame => [frame.component === 'ToolResult' || frame.component === 'ToolUse' ? frame.messageId : frame.uuid, frame])))
 const timestamps = computed(() => new Map(selectedOwner.value ? state.value?.transcriptTimestamps?.map(timestamp => [timestamp.uuid, timestamp]) : []))
 const terminal = computed(() => context.value.nativeTerminalViews[terminalMount])
 const selectedOwner = computed(() => {

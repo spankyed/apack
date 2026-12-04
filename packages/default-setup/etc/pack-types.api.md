@@ -2048,6 +2048,11 @@ interface ClaudeNativeTaskDetails {
             asUser?: boolean;
             server?: string;
         };
+        toolUse?: {
+            id: string;
+            running: boolean;
+            resultUuid?: string;
+        };
         readResult?: {
             toolUseId: string;
             assistantUuid: string;
@@ -4322,6 +4327,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     activityStatus: string;
     resultUuid?: string;
     printTool?: true;
+    agentTool?: true;
 } | {
     component: 'ToolProgress';
     blockIndex: number;
