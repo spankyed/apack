@@ -117,7 +117,7 @@ export function mountClaudeUi(options: {
   const scroll = createClaudeSiteScroll({ ui: owner.handle.ui, client, component: 'AbovePrompt', instanceId, current, drawing: () => drawing ?? fieldDrawing, publish: () => publish(lastState) })
 
   const messages = createClaudeTranscriptMessageHost({ ui: owner.handle.ui, client, current, rows: (groups, composer) => {
-    const rows = [...(owner.readAgent ? selectClaudeAgentTranscriptRows(agent, owner.sessionId ?? '') : options.messages?.(groups) ?? [])]
+    const rows = [...(owner.readAgent ? selectClaudeAgentTranscriptRows(agent, owner.sessionId ?? '', groups) : options.messages?.(groups) ?? [])]
     // Native local output can remain live without ever entering the saved journal.
     const output = agentInput?.status === 'command_output' ? agentInput.output : undefined
     if (!owner.nativeView && owner.sessionId && output && !rows.some(row => row.uuid === output.messageId)) rows.push({ component: 'CommandOutput', messageId: output.messageId, uuid: output.messageId, sessionId: owner.sessionId, text: output.text, start: 0, end: output.text.length, isErrored: output.isErrored })

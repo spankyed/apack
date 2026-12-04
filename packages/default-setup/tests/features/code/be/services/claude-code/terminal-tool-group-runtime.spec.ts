@@ -5,15 +5,29 @@ function fixture(){
  const output={},component=()=>{},call={type:'tool_use',id:'one',name:'Read',input:{file_path:'original.txt'}},result={type:'user',toolUseResult:{file:'original'},interrupted:false}
  const props={message:{type:'collapsed_read_search',uuid:'native-group',messages:[{type:'assistant',message:{content:[call]}}]},lookups:{toolResultByToolUseID:new Map([['one',result]]),erroredToolUseIDs:new Set()},inProgressToolUseIDs:new Set(['one']),isActiveCollapsedGroup:true}
  const fiber:any={type:component,memoizedProps:props},state:{viewingAgentTaskId?:string}={}
+ const agentTranscript: { messages: unknown[] } = { messages: [] }
  const n={themeRoots:{ai:()=>new Map([[output,{container:{current:fiber}}]])},toolRendering:{h3:component},engine:{aK:{isInterruptedCall:(row:any)=>row?.interrupted===true}},nativeClients:{release:vi.fn(),suspend:vi.fn()}}
- const publish=vi.fn(),f=vm.runInNewContext(`${claudeTerminalToolGroupRuntime};({groups:nativeToolGroups,list:nativeToolGroupList,frames:toolGroupFrames,check:currentToolGroupAction,draw:toolGroupDrawing,press:runToolGroupAction,refresh:refreshNativeToolGroups})`,{process:{stdout:output},createHash,AbortController,originalContext:{toolContext:()=>({getAppState:()=>state}),messages:()=>[{type:'assistant',uuid:'prior-answer'},{type:'user',uuid:'notification'}]},clients:new Set(['view']),clientViewCurrent:()=>true,instanceLifetimes:{active:(_request:any,revision:number)=>revision===1},randomUUID:()=> 'scope',nativeDrawingUsesEngine:(tree:any)=>tree.type==='engine',publish})
- return{n,f,props,fiber,state,call,result,publish}
+ const publish=vi.fn(),f=vm.runInNewContext(`${claudeTerminalToolGroupRuntime};({groups:nativeToolGroups,list:nativeToolGroupList,frames:toolGroupFrames,check:currentToolGroupAction,draw:toolGroupDrawing,press:runToolGroupAction,refresh:refreshNativeToolGroups})`,{process:{stdout:output},createHash,AbortController,originalContext:{toolContext:()=>({getAppState:()=>state, taskRegistry:{get:(id:string)=>id==='agent'?{id,type:'local_agent'}:undefined,getTranscript:()=>agentTranscript}}),messages:()=>[{type:'assistant',uuid:'prior-answer'},{type:'user',uuid:'notification'}]},clients:new Set(['view']),clientViewCurrent:()=>true,instanceLifetimes:{active:(_request:any,revision:number)=>revision===1},randomUUID:()=> 'scope',nativeDrawingUsesEngine:(tree:any)=>tree.type==='engine',publish})
+ return{n,f,props,fiber,state,call,result,publish,agentTranscript}
 }
 it('reads original group identity, first tool blocks, running/results and refuses selected Agent fallback',()=>{
  const x=fixture(),group=x.f.groups(x.n).get('native-group')
  expect(group).toMatchObject({id:'native-group',isActive:true,calls:[{tool_use_id:'one',tool:'Read',input:x.call.input,isRunning:true,isErrored:false,isInterrupted:false,output:x.result.toolUseResult}]})
  expect(x.f.list(x.n,'view')[0]).toMatchObject({id:'native-group',members:[{toolUseId:'one',revision:expect.any(String)}],usesEngine:true,initialized:false,isExpanded:false})
  x.state.viewingAgentTaskId='agent';expect(x.f.groups(x.n).size).toBe(0)
+})
+it('exposes the mounted Agent group only while its calls match the selected transcript',()=>{
+ const x=fixture()
+ const mounted={...x.props.message.messages[0]!,uuid:'agent-assistant'}
+ Object.assign(x.props.message,{messages:[mounted]})
+ x.state.viewingAgentTaskId='agent'
+ x.agentTranscript.messages=[mounted]
+ const group=x.f.groups(x.n).get('native-group')
+ expect(group.calls.map((call: { tool_use_id: string })=>call.tool_use_id)).toEqual(['one'])
+ x.agentTranscript.messages=[{...mounted,uuid:'previous-assistant'}]
+ expect(x.f.groups(x.n).size).toBe(0)
+ x.agentTranscript.messages=[{...mounted,message:{content:[{...x.call,input:{file_path:'other.txt'}}]}}]
+ expect(x.f.groups(x.n).size).toBe(0)
 })
 it('deduplicates identical original fibers and refuses contradictory or repeated membership',()=>{
  const x=fixture();x.fiber.sibling={...x.fiber};expect(x.f.groups(x.n).size).toBe(1)

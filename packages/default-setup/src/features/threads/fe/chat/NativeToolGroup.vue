@@ -3,7 +3,7 @@
     <template #engine>
       <div v-if="frame.engineOutput !== undefined" data-native-tool-format class="font-mono whitespace-pre-wrap break-words text-xs"><NativeStatusText :text="frame.engineOutput" /></div>
       <p v-else-if="!expanded" class="my-1 text-xs text-neutral-400">{{ label }}</p>
-      <ToolActivityBlock v-if="expanded && frame.tools.length" :entries="frame.tools" :label="label" :state="frame.isActive ? 'streaming' : 'done'" :native-expansion="expanded" :skip-native-groups="true" :native-grouped="true" />
+      <ToolActivityBlock v-if="expanded && frame.tools.length && !membersInTranscript" :entries="frame.tools" :label="label" :state="frame.isActive ? 'streaming' : 'done'" :native-expansion="expanded" :skip-native-groups="true" :native-grouped="true" />
       <ToolActivityBlock v-for="artifact in frame.artifacts" :key="artifact.artifactId" :entries="[]" label="" state="done" :artifact-ref="artifact" :skip-native-groups="true" :native-grouped="true" />
     </template>
   </NativeTranscriptMessage>
@@ -16,7 +16,7 @@ import { computeLabel } from '#extensions/blocks/display/tool-activity-label.ts'
 import type { ClaudeUiTranscriptFrame, ClaudeUiFieldEvent } from '#features/code/be/services/claude-code/ui-presentation.ts'
 import NativeTranscriptMessage from './NativeTranscriptMessage.vue'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
-const props=defineProps<{frame:Extract<ClaudeUiTranscriptFrame,{component:'ToolGroup'}>}>()
+const props=defineProps<{frame:Extract<ClaudeUiTranscriptFrame,{component:'ToolGroup'}>;membersInTranscript?:boolean}>()
 const bridge=inject(claudeToolDrawings,undefined)
 const emit=defineEmits<{press:[id:string,href?:string];field:[event:ClaudeUiFieldEvent]}>()
 function press(id:string,href?:string){if(bridge)bridge.press(id,href);else emit('press',id,href)}

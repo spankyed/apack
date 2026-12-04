@@ -46,10 +46,11 @@
           <p class="mb-2 text-[10px] uppercase tracking-wider text-neutral-500">{{ message.readResult ? 'Read' : teammate?.sender ?? (message.role === 'user' ? 'You' : name) }}</p>
           <time v-if="timestamps.has(message.uuid)" :datetime="timestamps.get(message.uuid)?.datetime" data-claude-message-timestamp
             class="mb-1 block break-words text-xs text-neutral-400">{{ timestamps.get(message.uuid)?.label }}</time>
+          <NativeToolGroup v-if="groupAnchors.get(message.uuid)" :frame="groupAnchors.get(message.uuid)!" members-in-transcript @press="press" @field="field" />
           <NativeTranscriptMessage v-if="frames.get(message.uuid)" :frame="frames.get(message.uuid)!" @press="press" @field="field">
             <template v-if="teammate" #engine><TiptapEditor mode="viewer" variant="chat" :model-value="teammate.text" /></template>
           </NativeTranscriptMessage>
-          <TiptapEditor v-else mode="viewer" variant="chat" :render-math="!teammate && message.role === 'assistant'" :model-value="teammate?.text ?? message.text" />
+          <TiptapEditor v-else-if="!groupAnchors.has(message.uuid)" mode="viewer" variant="chat" :render-math="!teammate && message.role === 'assistant'" :model-value="teammate?.text ?? message.text" />
         </template>
       </article>
       <NativeAgentHandback v-if="state?.agent?.handback" :report="state.agent.handback" />
@@ -104,7 +105,9 @@ import NativeCommandPanel from './NativeCommandPanel.vue'
 import NativeSettingsPanel from './NativeSettingsPanel.vue'
 import NativeHelpPanel from './NativeHelpPanel.vue'
 import NativeIdePanel from './NativeIdePanel.vue'
+import type { ClaudeUiTranscriptFrame } from '#features/code/be/services/claude-code/ui-presentation.ts'
 import NativeTranscriptMessage from './NativeTranscriptMessage.vue'
+import NativeToolGroup from './NativeToolGroup.vue'
 import NativeManagedSettingsNotice from './NativeManagedSettingsNotice.vue'
 import type { ThreadsState } from '../state.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
@@ -136,7 +139,15 @@ watch(() => JSON.stringify([uiMount.value, state.value?.agent?.messages.filter(m
 // Native teammate messages have their own sender and body. Keep the original row and hook source intact.
 const teammateHeader = /^<teammate-message\s+teammate_id="([A-Za-z0-9][A-Za-z0-9._@-]{0,127})"(?:\s+color="[^"<>]*")?(?:\s+summary="[^"<>]*")?(?:\s+verified="(false)")?>/
 const teammateFooter = '</teammate-message>'
-const transcript = computed(() => (state.value?.agent?.messages ?? []).map(message => {
+const groupFrames = computed(() => (state.value?.transcriptMessages ?? []).filter((frame): frame is Extract<ClaudeUiTranscriptFrame, { component: 'ToolGroup' }> => frame.component === 'ToolGroup' && frame.body.status === 'live'))
+const groupAnchors = computed(() => new Map(groupFrames.value.map(frame => [frame.messageId, frame])))
+const collapsedTools = computed(() => new Set(groupFrames.value.flatMap(frame =>
+  frame.usesEngine && (frame.groupExpanded ?? frame.isExpanded) ? [] : frame.tools.map(tool => tool.id))))
+const transcript = computed(() => (state.value?.agent?.messages ?? []).filter(message => {
+  if (message.role === 'system' || groupAnchors.value.has(message.uuid)) return true
+  const toolId = message.toolUse?.id ?? message.readResult?.toolUseId
+  return !toolId || !collapsedTools.value.has(toolId)
+}).map(message => {
   if (message.role !== 'user' || message.origin?.kind !== 'unclassified' || message.renderText !== message.text
     || !message.text.endsWith(teammateFooter)) return { message }
   const header = teammateHeader.exec(message.text)
@@ -146,7 +157,7 @@ const transcript = computed(() => (state.value?.agent?.messages ?? []).map(messa
   const sender = header[1] === 'team-lead' ? 'Team lead' : header[1]
   return { message, teammate: { sender: header[2] ? sender + ' (unverified)' : sender, text } }
 }))
-const frames = computed(() => new Map(state.value?.transcriptMessages?.map(frame => [frame.component === 'ToolResult' || frame.component === 'ToolUse' ? frame.messageId : frame.uuid, frame])))
+const frames = computed(() => new Map(state.value?.transcriptMessages?.filter(frame => frame.component !== 'ToolGroup').map(frame => [frame.component === 'ToolResult' || frame.component === 'ToolUse' ? frame.messageId : frame.uuid, frame])))
 const timestamps = computed(() => new Map(selectedOwner.value ? state.value?.transcriptTimestamps?.map(timestamp => [timestamp.uuid, timestamp]) : []))
 const terminal = computed(() => context.value.nativeTerminalViews[terminalMount])
 const selectedOwner = computed(() => {

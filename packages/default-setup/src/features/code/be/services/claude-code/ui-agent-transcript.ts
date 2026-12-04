@@ -1,8 +1,10 @@
 import type { ClaudeNativeTaskDetails } from '../../../common/native-terminal.ts'
 import type { ClaudeUiTranscriptRow } from './ui-presentation.ts'
+import type { ClaudeUiToolGroup } from './ui-controls.ts'
+import { selectClaudeToolGroupRows, type ClaudeUiToolCandidate } from './ui-tool-group-rows.ts'
 
 /** Exact native text and paired Read results use their native renderers. */
-export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails | undefined, sessionId: string): ClaudeUiTranscriptRow[] {
+export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails | undefined, sessionId: string, groups: readonly ClaudeUiToolGroup[] = []): ClaudeUiTranscriptRow[] {
   const rows: ClaudeUiTranscriptRow[] = [], replies = new Set<string>()
   for (const message of details?.messages ?? []) {
     if (message.role === 'system') continue
@@ -27,5 +29,16 @@ export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails
       rows.push({ ...source, component: 'AssistantMessage', isFirstOfReply })
     }
   }
-  return rows
+  if (!groups.length) return rows
+  const results = new Map(rows.flatMap(row => row.component === 'ToolResult' ? [[row.uuid, row] as const] : []))
+  const candidates = rows.flatMap<ClaudeUiToolCandidate>(row => {
+    if (row.component !== 'ToolUse') return []
+    const result = results.get(row.uuid)
+    const paired = result?.assistantUuid === row.assistantUuid && result.resultUuid === row.resultUuid ? result : undefined
+    if (result && !paired) return []
+    const status = row.activityStatus === 'running' ? 'running' : paired?.isErrored ? 'error' : 'ok'
+    return [{ messageId: row.messageId, blockIndex: row.blockIndex, expanded: false,
+      tool: { id: row.uuid, tool: row.text, summary: row.text, status }, rows: paired ? [row, paired] : [row] }]
+  })
+  return selectClaudeToolGroupRows(rows, candidates, groups.filter(group => group.members.length > 0), new Set(rows.map(row => row.messageId)))
 }

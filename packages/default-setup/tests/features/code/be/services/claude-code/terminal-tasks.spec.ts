@@ -224,6 +224,27 @@ it('binds Read formatting and actions to the current Agent attachment and native
   await expect(runtime.selectedAgentReadSource({}, 'desktop', { ...value, props: { ...value.props, session_id: 'different-session' } }, abort)).resolves.toBeUndefined()
 })
 
+it('anchors a selected Agent native group once and restores paired rows when expanded',()=>{
+  const details = {
+    taskId:'agent',name:'Worker',status:'completed',canInput:true,canMessage:false,truncated:false,
+    messages:[
+      {uuid:'note',role:'assistant' as const,text:'Earlier note',renderText:'Earlier note'},
+      {uuid:'call',role:'assistant' as const,text:'Read',toolUse:{id:'native-read',running:false,resultUuid:'result'}},
+      {uuid:'result',role:'user' as const,text:'Read 2 lines',readResult:{toolUseId:'native-read',assistantUuid:'call',isErrored:false}},
+    ],
+  }
+  const group={id:'group',revision:'r1',anchorIds:[],members:[{toolUseId:'native-read',revision:'m1'}],
+    usesEngine:true,isActive:false,initialized:true,isExpanded:false}
+  const closed=selectClaudeAgentTranscriptRows(details,'session',[group])
+  expect(closed.map(row=>[row.component,row.messageId])).toEqual([['AssistantMessage','note'],['ToolGroup','call']])
+  const expanded=selectClaudeAgentTranscriptRows(details,'session',[{...group,isExpanded:true}])
+  expect(expanded.map(row=>[row.component,row.messageId,row.producerRevision])).toEqual([
+    ['AssistantMessage','note',undefined],['ToolGroup','call',undefined],['ToolUse','call','m1'],['ToolResult','result','m1'],
+  ])
+  const foreign={...group,members:[{toolUseId:'elsewhere',revision:'m1'}]}
+  expect(selectClaudeAgentTranscriptRows(details,'session',[foreign]).map(row=>row.component)).toEqual(['AssistantMessage','ToolUse','ToolResult'])
+})
+
 it('keeps a mixed assistant row in the ordinary preview and omits virtual tool calls', async () => {
   const f = fixture()
   const tool = { type:'tool_use', id:'agent_call', name:'Bash', input:{ command:'pwd' } }
