@@ -2,7 +2,7 @@ import { deferred } from '../../../../_support/deferred.ts'
 import { createApp, h, reactive, nextTick, type App } from 'vue'
 import { startFeTestRuntime, stopFeTestRuntime } from '@apackdev/sdk/testing'
 import NativeAgentComposer from '#features/threads/fe/chat/NativeAgentComposer.vue'
-import type { ClaudePromptReply, ClaudePromptEdit } from '#generated/types.ts'
+import type { ClaudePromptReply, ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptCompletionReply } from '#generated/types.ts'
 import type { ClaudeAgentComposerSubmitResult } from '#features/threads/fe/chat/native-submit.ts'
 import type { ClaudeNativeAgentInputReview } from '#features/code/common/native-terminal.ts'
 import type { Editor } from '@tiptap/core'
@@ -30,11 +30,51 @@ beforeEach(() => { resizeCallbacks = []; disconnectResize.mockClear(); vi.stubGl
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); stopFeTestRuntime(); vi.unstubAllGlobals() })
 async function mount(send: (text: string) => Promise<ClaudeAgentComposerSubmitResult> = async () => {}, connected = false, draftSnapshot?: ClaudeAgentDraftSnapshot, openSettings?: () => Promise<void>, audience?: 'background') {
   const leave = vi.fn(), draft = vi.fn(), saved = vi.fn(), root = document.createElement('div'); document.body.append(root)
-  const state = reactive({ statusText: 'Ready' as string | undefined, draft: 'Unsent Agent draft', attachmentId: 'native-one', promptRevision: 0, prompt: undefined as ClaudePromptReply | undefined })
+  const state = reactive({ statusText: 'Ready' as string | undefined, draft: 'Unsent Agent draft', attachmentId: 'native-one', promptRevision: 0, prompt: undefined as ClaudePromptReply | undefined, operationPending: false, completions: undefined as ClaudePromptCompletionReply | undefined })
   const edit = vi.fn((value: ClaudePromptEdit) => { state.promptRevision = value.revision; state.prompt = { revision: value.revision, status: 'applied', frame: { text: value.text, cursor: value.cursor } } })
-  app = createApp({ render: () => h(NativeAgentComposer, { audience, statusText: state.statusText, draft: state.draft, draftSnapshot, 'onDraft-snapshot': saved, disabled: false, send, openSettings, mountId: connected ? 'agent-ui' : undefined, attachmentId: state.attachmentId, promptRevision: state.promptRevision, prompt: state.prompt, onEdit: edit, onLeave: leave, onDraft: (text: string) => { draft(text); state.draft = text } }) }); app.mount(root); await nextTick(); await nextTick()
-  return { leave, draft, saved, root, state, edit }
+  const complete = vi.fn<(request: ClaudePromptCompletionRequest) => void>()
+  app = createApp({ render: () => h(NativeAgentComposer, { audience, statusText: state.statusText, draft: state.draft, draftSnapshot, 'onDraft-snapshot': saved, disabled: false, send, openSettings, mountId: connected ? 'agent-ui' : undefined, attachmentId: state.attachmentId, promptRevision: state.promptRevision, prompt: state.prompt, onEdit: edit, operationPending: state.operationPending, completions: state.completions, onComplete: complete, onLeave: leave, onDraft: (text: string) => { draft(text); state.draft = text } }) }); app.mount(root); await nextTick(); await nextTick()
+  return { leave, draft, saved, root, state, edit, complete }
 }
+it('keeps a withdrawn selected-Agent completion closed after an operation settles', async () => {
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    const f = await mount(undefined, true)
+    editor.view.setProps({ handleScrollToSelection: () => true })
+    editor.view.focus()
+    editor.commands.setContent('#rel')
+    editor.commands.setTextSelection(5)
+    await nextTick()
+    await nextTick()
+    const first = f.complete.mock.lastCall![0]
+    const publish = (revision: number) => {
+      f.state.completions = { revision, status: 'ready', result: { start: 0, suggestions: [{ text: '#release' }] } }
+    }
+    const suggestion = () => document.querySelector<HTMLButtonElement>('[aria-label="Claude suggestions"] button')
+    publish(first.revision)
+    await nextTick()
+    expect(suggestion()?.textContent).toContain('#release')
+
+    f.state.operationPending = true
+    await nextTick()
+    expect(suggestion()).toBeNull()
+    f.state.operationPending = false
+    await nextTick()
+    expect(suggestion()).toBeNull()
+    expect(editor.state.doc.textContent).toBe('#rel')
+
+    editor.commands.insertContent('e')
+    await nextTick()
+    await nextTick()
+    const fresh = f.complete.mock.lastCall![0]
+    expect(fresh.revision).toBeGreaterThan(first.revision)
+    publish(fresh.revision)
+    await nextTick()
+    suggestion()?.click()
+    expect(editor.state.doc.textContent).toBe('#release')
+  } finally { focused.mockRestore() }
+})
+
 it.each(['paste', 'drop'] as const)('explains an image %s without altering the selected Agent draft', async type => {
   const send = vi.fn(async () => {})
   const f = await mount(send, true)
