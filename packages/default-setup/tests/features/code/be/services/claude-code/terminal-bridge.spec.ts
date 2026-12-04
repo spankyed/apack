@@ -61,6 +61,23 @@ it('starts worker lookup after the original native background command is prepare
   } finally { native.closeAllConnections(); await new Promise<void>(resolve => native.close(() => resolve())) }
 })
 
+it('prepares the reader only for a background notification on the live owned session', async () => {
+  const prepare = vi.fn(async () => {})
+  bridge = await createClaudeTerminalBridge({
+    backgroundAuthority: () => ({prepare, identify: async () => { throw Error('No child in this fixture') }, close: async () => {}}),
+    sessionId: session, settings: { effective: {}, sources: [] },
+    ownsProcess: async pid => pid === process.pid, changed() {}, enter() {},
+  })
+  expect((await request('/background-prepare', { sessionId: session })).status).toBe(409)
+  await request('/observer-ready', { sessionId: session, pid: process.pid })
+  expect((await request('/background-prepare', { sessionId: randomUUID() })).status).toBe(409)
+  expect((await request('/background-prepare', { sessionId: session }, 'foreign')).status).toBe(403)
+  expect(prepare).not.toHaveBeenCalled()
+  expect((await request('/background-prepare', { sessionId: session })).status).toBe(200)
+  expect((await request('/background-prepare', { sessionId: session })).status).toBe(200)
+  expect(prepare).toHaveBeenCalledOnce()
+})
+
 it('reopens a parent bridge with fresh plugin bindings and preserves the prior worker files', async () => {
   await create()
   const previous = bridge!, observer = previous.backgroundObserver, pluginRoot = previous.pluginRoot

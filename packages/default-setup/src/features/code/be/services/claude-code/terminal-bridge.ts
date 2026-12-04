@@ -261,6 +261,11 @@ export async function createClaudeTerminalBridge(options: {
       if (oversized) return reply(413, {})
       const value = object(JSON.parse(Buffer.concat(chunks).toString()))
       if (!value || typeof value.sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(value.sessionId)) return reply(400, {})
+      if (request.url === '/background-prepare') {
+        if (observerPid === undefined || value.sessionId !== projection.sessionId) return reply(409, {})
+        backgroundObserver?.prepareWorkerLookup()
+        return reply(200, {})
+      }
       if (request.url === '/native-editor-prepare') {
         if (!nativeEditor || value.pid !== observerPid || value.sessionId !== projection.sessionId || typeof value.clientId !== 'string' || typeof value.panelId !== 'string' || typeof value.directory !== 'string') return reply(409, {})
         return reply(200, await nativeEditor.prepare({pid: value.pid as number, sessionId: value.sessionId, clientId: value.clientId, panelId: value.panelId, directory: value.directory}))

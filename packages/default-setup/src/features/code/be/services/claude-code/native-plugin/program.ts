@@ -64,11 +64,12 @@ const BACKGROUND_ROUTES = ['/background-register', '/background-status'];
  * - `turn` — the next exchange reports the session's state, busy flag included.
  * - `submission` — the app polls the prompt's outcome and times the submission out with a reason.
  * - `ui-ready` — startup readiness; the first exchange reports the same session.
+ * - `background-prepare` — the worker still registers on its normal path and starts the reader if needed.
  *
  * So a drop costs latency, and the count is what says how much of it happened. It is not a payload: the
  * app's lifecycle trace carries the route and the number, which is why both are closed sets.
  */
-export const NATIVE_NOTIFICATION_ROUTES = ['transcript', 'append', 'turn', 'submission', 'ui-ready'] as const;
+export const NATIVE_NOTIFICATION_ROUTES = ['transcript', 'append', 'turn', 'submission', 'ui-ready', 'background-prepare'] as const;
 
 export type NativeNotificationRoute = (typeof NATIVE_NOTIFICATION_ROUTES)[number];
 
@@ -189,7 +190,7 @@ async function send($: ClaudePluginApi, path: string, body: Record<string, unkno
  * Tell the app something it will otherwise learn later, and count it if that fails.
  *
  * The route list above says what heals each one. A failure the *tick* meets is different — it drives the
- * lease recovery — so only these five are counted rather than thrown.
+ * lease recovery — so failures on these notification routes are counted rather than thrown.
  */
 async function notify($: ClaudePluginApi, route: NativeNotificationRoute, body: Record<string, unknown>, ownGeneration = generation) {
   if (ownGeneration !== generation) return;
@@ -567,6 +568,12 @@ export function registerApackNativePlugin(on: ClaudeHookRegistrar, configuration
     } finally {
       if (submission === own) submission = undefined;
     }
+  });
+  on('command.run', { command: 'background' }, async ($, event, next) => {
+    // Claude resolves the slash command and its aliases before this hook. Prepare before it hands
+    // the session to a warm worker. The app only needs to know that the command is about to run.
+    await notify($, 'background-prepare', {});
+    return next(event);
   });
   on('session.start', async ($, event, next) => {
     // A render hook can start the producer first. Gate that producer's timer as well as this hook.

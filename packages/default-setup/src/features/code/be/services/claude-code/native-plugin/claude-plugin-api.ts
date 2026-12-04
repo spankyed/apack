@@ -158,6 +158,7 @@ export interface ClaudeHookRegistrar {
   (event: 'session.append', handler: ClaudeHookHandler<ClaudeAppendEvent, ClaudeAppendResult>): void;
   (event: 'prompt.suggest', handler: ClaudeHookHandler<ClaudePromptSuggestEvent, ClaudePromptSuggestResult>): void;
   (event: 'prompt.submit', handler: ClaudeHookHandler<unknown, ClaudePromptSubmitResult>): void;
+  (event: 'command.run', filter: { command: string }, handler: ClaudeHookHandler<unknown, unknown>): void;
   (event: 'session.start', handler: ClaudeHookHandler<unknown, unknown>): void;
   (event: 'ui.render', filter: { component: string }, handler: ClaudeHookHandler<unknown, unknown>): void;
   (event: 'turn.start' | 'turn.complete', handler: ClaudeHookHandler<ClaudeTurnEvent, unknown>): void;

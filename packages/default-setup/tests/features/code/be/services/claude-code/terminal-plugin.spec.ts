@@ -57,6 +57,28 @@ it('suppresses only built-in predictions while a desktop Agent owns the prompt',
  expect(await suggest(api, builtin, next)).toEqual({ isShown: true })
 })
 
+it('prepares the reader before Claude runs its background command without forwarding its arguments', async () => {
+ const registration = vi.fn()
+ createPluginFixture(CONFIG)(registration as ClaudeHookRegistrar)
+ const hook = registration.mock.calls.find(([event]) => event === 'command.run')
+ expect(hook?.[1]).toEqual({ command: 'background' })
+ const fetch = vi.fn(async () => ({ ok: true, text: '{}' }))
+ const api = { session: { id: async () => CONFIG.background.parentSessionId }, http: { fetch } }
+ const event = { command: 'background', args: 'private prompt' }
+ const result = { text: 'original result' }
+ const next = vi.fn(async () => {
+  expect(fetch).toHaveBeenCalledWith('http://apack/background-prepare', expect.objectContaining({
+   body: JSON.stringify({ sessionId: CONFIG.background.parentSessionId }),
+  }))
+  return result
+ })
+ expect(await hook?.[2](api, event, next)).toBe(result)
+ expect(next).toHaveBeenCalledWith(event)
+ fetch.mockRejectedValueOnce(Error('broker disconnected'))
+ expect(await hook?.[2](api, event, next)).toBe(result)
+ expect(next).toHaveBeenCalledTimes(2)
+})
+
 it('configures a new background lease in the same exchange using usage refreshed after registration',async()=>{
  const child='05ff1d31-597d-4537-8737-4407191add6e',hooks=new Map<string,(...args:any[])=>Promise<any>>(),requests:{path:string;body:any}[]=[]
  let tick!:()=>void,cost=0.00028,prefix:string|undefined
@@ -110,7 +132,7 @@ it('writes a program that loads with its config, registers hooks and keeps its e
  // The artifact is an ES module; a realm that evaluates a script hands its export back by name instead.
  const register=runInNewContext('Object.freeze(Error.prototype);'+written.replace(/^export\s*\{[^}]*\};?$/m,'')+';register',{URL,JSON,Object,Number,Date})
  register((event:string,...args:any[])=>hooks.set(event,args.at(-1)))
- expect([...hooks.keys()]).toEqual(['classic.*','session.append','prompt.suggest','prompt.submit','session.start','ui.render','turn.start','turn.complete'])
+ expect([...hooks.keys()]).toEqual(['classic.*','session.append','prompt.suggest','prompt.submit','command.run','session.start','ui.render','turn.start','turn.complete'])
  const requests:string[]=[];let tick!:()=>void
  const api={session:{id:async()=>child,cwd:async()=>'/owned',model:async()=>'sonnet',turns:async()=>2,usage:async()=>({startedAt:1})},agent:{list:async()=>[]},settings:{read:async()=>({})},env:{get:async()=>undefined},clock:{every:(_ms:number,callback:()=>void)=>{tick=callback;return{cancel(){}}}},process:{run:async()=>({exitCode:0,stdout:'119',stderr:''})},
   // The owning app is gone: only a named ApackBrokerUnavailable sends a non-parent session to the observer
