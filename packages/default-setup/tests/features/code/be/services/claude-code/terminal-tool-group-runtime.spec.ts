@@ -1,6 +1,6 @@
 import vm from 'node:vm'
 import { createHash } from 'node:crypto'
-import { claudeTerminalToolGroupRuntime } from '#features/code/be/services/claude-code/terminal-tool-group-runtime.ts'
+import { claudeTerminalToolGroupRuntime, claudeTerminalToolGroupDrawingRuntime } from '#features/code/be/services/claude-code/terminal-tool-group-runtime.ts'
 function fixture(){
  const output={},component=()=>{},call={type:'tool_use',id:'one',name:'Read',input:{file_path:'original.txt'}},result={type:'user',toolUseResult:{file:'original'},interrupted:false}
  const props={message:{type:'collapsed_read_search',uuid:'native-group',messages:[{type:'assistant',message:{content:[call]}}]},lookups:{toolResultByToolUseID:new Map([['one',result]]),erroredToolUseIDs:new Set()},inProgressToolUseIDs:new Set(['one']),isActiveCollapsedGroup:true}
@@ -81,4 +81,14 @@ it('keeps original notification-only group identity and preceding canonical anch
  expect(x.f.list(x.n,'view')[0]).toMatchObject({id:'native-group',members:[],anchorIds:['prior-answer']})
  ;(x.props.message.messages[0] as any).uuid='unknown'
  expect(x.f.groups(x.n).size).toBe(0)
+})
+
+it('leaves the terminal-only disclosure hint out of the Agent desktop summary', async ()=>{
+ const runtime=claudeTerminalToolGroupDrawingRuntime.slice(claudeTerminalToolGroupDrawingRuntime.indexOf('async function formatNativeToolGroup'))
+ const format=vm.runInNewContext(runtime+';formatNativeToolGroup',{
+  nativeToolGroupDefaultDrawing:()=>({}),nativeThemeProvider:()=>({}),process:{stdout:{}},
+ })
+ const native={jsx:{e:()=>({})},staticRender:{v6e:async()=>'Read 2 files (ctrl+o to expand)'}}
+ await expect(format(native,{inAgentView:true})).resolves.toBe('Read 2 files')
+ await expect(format(native,{inAgentView:false})).resolves.toBe('Read 2 files (ctrl+o to expand)')
 })

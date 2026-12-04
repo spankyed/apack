@@ -25,7 +25,7 @@ function nativeToolGroups(n){
     if(!blocks.length){const history=binding.messages?.()??[],index=history.findIndex(row=>row.uuid===message.messages[0]?.uuid);for(let i=index-1;i>=0&&anchorIds.length<256;i--){const row=history[i];if((row.type==='assistant'||row.type==='user')&&typeof row.uuid==='string'&&row.uuid.length<=256)anchorIds.push(row.uuid);}}
     const revision=createHash('sha256').update(JSON.stringify([selected,message,memberRevisions,isActive,anchorIds])).digest('hex');
     if(groups.has(message.uuid)&&groups.get(message.uuid).revision!==revision)ambiguous.add(message.uuid);
-    if(blocks.length||anchorIds.length)groups.set(message.uuid,{id:message.uuid,calls,memberRevisions,isActive,revision,anchorIds,fiber,message});
+    if(blocks.length||anchorIds.length)groups.set(message.uuid,{id:message.uuid,calls,memberRevisions,isActive,revision,anchorIds,fiber,message,inAgentView:agent!==undefined});
    }
   }
   if(fiber.sibling)pending.push(fiber.sibling);if(fiber.child)pending.push(fiber.child);
@@ -84,5 +84,7 @@ async function formatNativeToolGroup(n,group,columns){
  const drawing=nativeToolGroupDefaultDrawing(group);if(drawing===null||drawing===false)return '';
  const theme=nativeThemeProvider(n),tree=n.jsx.e(theme.type,{value:theme.value,children:drawing});
  const output=await n.staticRender.v6e(tree,{columns:Math.max(20,Math.min(240,columns??80))});
- if(typeof output!=='string'||output.length>65536)throw Error('Native group output exceeds limit');return output;
+ if(typeof output!=='string'||output.length>65536)throw Error('Native group output exceeds limit');
+ // The desktop owns its disclosure button. Claude's terminal shortcut still belongs to the PTY.
+ return group.inAgentView?output.replace(/[ \t]*\(ctrl\+o to (?:expand|collapse)\)/g,''):output;
 }`
