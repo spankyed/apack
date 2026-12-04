@@ -1,22 +1,17 @@
-import { setup, type ActorRefFrom } from 'xstate';
+import { state } from '#generated/state.ts';
 import type { __PASCAL__Context, __PASCAL__Inbox } from './contract.ts';
 
 // The feature's name, which this pack's code sends to and opens the surface by (`openSurface` from #generated/fe)
 export const id = '__NAME__';
-export type __PASCAL__State = ActorRefFrom<typeof __CAMEL__State>;
 
-const __CAMEL__State = setup({
-  types: {
-    context: {} as __PASCAL__Context,
-    events: {} as __PASCAL__Inbox | { type: string },
-  },
-}).createMachine({
-  id,
-  initial: 'idle',
-  context: { ready: false },
-  states: {
-    idle: {},
-  },
+// `@apackdev/state` surface machine patterns:
+// - Standing reads (`follows` / `loads`): gate field-dependent reads with `if (!id) return; return { id };`,
+//   and put `{}`-arg reads inside a substate (e.g. `open`) so entering starts them and leaving cancels them.
+// - Writes (`calls`): scope `calls` to the substate that owns them so leaving cancels every in-flight call as a group.
+// - Child machines (`starts`): bind Vue components directly with `useState(() => child('...'))` and send events
+//   straight to the child rather than forwarding child events through this parent.
+const __CAMEL__State = state<{ data: __PASCAL__Context }, __PASCAL__Inbox>()({
+  data: { ready: false },
 });
 
 export default __CAMEL__State;

@@ -9,8 +9,8 @@
 // watches on whatever `getPackRegistration` answers now: a reload re-runs them on the new code, and a pack that's
 // gone, or a view it no longer declares, is delivered as an error and comes back when the pack does.
 //
-// Who subscribes is the caller's: the API holds one subscription per tRPC subscription, so a window closing its
-// socket ends its own, and the test harness one per watch a spec opens.
+// Who subscribes is the caller's: the server link bus holds one subscription per `@apackdev/link` follow, so a window
+// closing its link ends its own, and the test harness one per watch a spec opens.
 import type { Ears, WatchReadContext } from '@elmdb/ears';
 import { viewKey, type PackRegistration, type ViewRead, type ViewRequest, type ViewUpdate } from '@apackdev/sdk/framework';
 import { splitRef } from '@apackdev/sdk/ids';
@@ -36,12 +36,23 @@ export interface ViewHostOptions {
   };
 }
 
+/** Handle for one active view subscription, compatible with `@apackdev/link`'s `Following`. */
+export interface ViewSubscription {
+  /** Ends this subscription; nothing is delivered to its observer afterward. */
+  stop(): void;
+  /**
+   * Calls `then` once the underlying watch has delivered every commit made before this call (or stopped).
+   * When `soon` is true, something is blocked on the answer so the engine lifts its frame-floor gap.
+   */
+  caughtUp(then: () => void, soon: boolean): void;
+}
+
 export interface ViewHost {
   /**
    * Subscribes `observer` to the view `request` names: it hears the view's result, and each changed result after
-   * it, until the returned function is called. Always asynchronously, never inside the call or a write.
+   * it, until `stop()` is called. Always asynchronously, never inside the call or a write.
    */
-  watch(request: ViewRequest, observer: ViewObserver): () => void;
+  watch(request: ViewRequest, observer: ViewObserver): ViewSubscription;
   /** How many distinct views are running, and how many subscriptions share them */
   stats(): { views: number; subscriptions: number };
   /** Ends every subscription and stops listening to the registry */
@@ -58,6 +69,8 @@ interface SharedView {
   last: ViewUpdate | undefined;
   /** Ends what `start` began */
   stop: () => void;
+  /** Calls `then` once the current watch (or error microtask) has caught up to commits made before the call */
+  caughtUp: (then: () => void, soon: boolean) => void;
 }
 
 export function createViewHost({ ears, packs, observe }: ViewHostOptions): ViewHost {
@@ -87,8 +100,18 @@ export function createViewHost({ ears, packs, observe }: ViewHostOptions): ViewH
     if (typeof read === 'string') {
       // Delivered as a watch would deliver it, after the caller has returned
       let stopped = false;
-      queueMicrotask(() => { if (!stopped) deliver(shared, { ok: false, error: read, commit: ears().lastCommit() }); });
+      let delivered = false;
+      queueMicrotask(() => {
+        if (!stopped) {
+          delivered = true;
+          deliver(shared, { ok: false, error: read, commit: ears().lastCommit() });
+        }
+      });
       shared.stop = () => { stopped = true; };
+      shared.caughtUp = (then) => {
+        if (stopped || delivered) then();
+        else queueMicrotask(then);
+      };
       return;
     }
     const args = shared.request.args;
@@ -104,6 +127,9 @@ export function createViewHost({ ears, packs, observe }: ViewHostOptions): ViewH
       error: (error, commit) => deliverRead({ ok: false, error: errorMessage(error), commit }),
     }, { label: `${shared.request.ref} · ${shared.request.view}`, recordCauses: observation?.recordCauses });
     shared.stop = () => watching.stop();
+    shared.caughtUp = (then, soon) => {
+      void watching.caughtUp({ soon }).then(then, then);
+    };
   };
 
   const unlisten = packs.onRegistrationChanged((packId) => {
@@ -120,24 +146,63 @@ export function createViewHost({ ears, packs, observe }: ViewHostOptions): ViewH
       let shared = views.get(key);
       if (!shared) {
         const parts = splitRef(request.ref);
-        shared = { request, packId: parts?.packId ?? '', featureId: parts?.featureId ?? '', observers: new Set(), last: undefined, stop: () => {} };
+        shared = {
+          request,
+          packId: parts?.packId ?? '',
+          featureId: parts?.featureId ?? '',
+          observers: new Set(),
+          last: undefined,
+          stop: () => {},
+          caughtUp: (then) => then(),
+        };
         views.set(key, shared);
         if (parts) start(shared);
         else {
+          let delivered = false;
           const unaddressable = shared;
-          queueMicrotask(() => deliver(unaddressable, { ok: false, error: `"${request.ref}" doesn't name a feature: a view is asked for at "<packId>/<featureId>"`, commit: ears().lastCommit() }));
+          queueMicrotask(() => {
+            delivered = true;
+            deliver(unaddressable, { ok: false, error: `"${request.ref}" doesn't name a feature: a view is asked for at "<packId>/<featureId>"`, commit: ears().lastCommit() });
+          });
+          shared.caughtUp = (then) => {
+            if (delivered) then();
+            else queueMicrotask(then);
+          };
         }
       }
       const joined = shared;
       // Its own function, so one observer subscribed twice is two subscriptions and each unsubscribe ends one
       const subscription: ViewObserver = (update) => observer(update);
       joined.observers.add(subscription);
+      let active = true;
+      let initialPending = false;
       const last = joined.last;
-      if (last) queueMicrotask(() => { if (joined.observers.has(subscription) && joined.last === last) subscription(last); });
-      return () => {
-        if (!joined.observers.delete(subscription) || joined.observers.size > 0) return;
-        joined.stop();
-        views.delete(key);
+      if (last) {
+        initialPending = true;
+        queueMicrotask(() => {
+          initialPending = false;
+          if (joined.observers.has(subscription) && joined.last === last) subscription(last);
+        });
+      }
+      return {
+        stop() {
+          if (!active) return;
+          active = false;
+          if (!joined.observers.delete(subscription) || joined.observers.size > 0) return;
+          joined.stop();
+          views.delete(key);
+        },
+        caughtUp(then, soon) {
+          if (!active) {
+            then();
+            return;
+          }
+          if (initialPending) {
+            joined.caughtUp(() => queueMicrotask(then), soon);
+            return;
+          }
+          joined.caughtUp(then, soon);
+        },
       };
     },
     stats: () => ({ views: views.size, subscriptions: views.values().reduce((sum, shared) => sum + shared.observers.size, 0) }),
