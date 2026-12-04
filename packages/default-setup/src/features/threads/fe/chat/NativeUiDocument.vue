@@ -1,6 +1,6 @@
 <template>
   <p v-if="node.formattingFallback" role="note" class="mb-2 text-xs text-neutral-500">Showing source formatting for this large result.</p>
-  <div v-if="node.kind === 'markdown'" :style="documentPaint" class="native-document-themed" :class="{ 'opacity-60': node.dim }" :data-native-plugin="node.plugin" @click.capture="modifiedClick = $event.metaKey || $event.ctrlKey || $event.shiftKey || $event.altKey">
+  <div v-if="node.kind === 'markdown'" :style="documentPaint" class="native-document-themed" :class="{ 'opacity-60': node.dim }" :data-native-plugin="node.plugin" @click.capture="modifiedClick = $event.metaKey || $event.ctrlKey || $event.shiftKey || $event.altKey" @auxclick="openMarkdownAuxLink">
     <div v-if="node.nativeAnsi !== undefined" class="native-markdown-engine font-mono text-xs leading-5" data-native-markdown-ansi><template v-for="(span, index) in nativeSpans" :key="index"><a v-if="span.href" :href="span.href" :style="span.style" @click.prevent="openMarkdownLink(span.href)">{{ span.text }}</a><span v-else :style="span.style">{{ span.text }}</span></template></div>
     <TiptapEditor v-else mode="viewer" variant="chat" :model-value="node.text" :open-viewer-link="openMarkdownLink" />
   </div>
@@ -39,11 +39,18 @@ const emit = defineEmits<{ press: [actionId: string, href?: string] }>()
 const modifiedClick = ref(false)
 const documentPaint = computed(() => ({ color: claudeUiColor(props.node.color) }))
 const nativeSpans = computed(() => props.node.nativeAnsi === undefined ? [] : props.node.kind === 'markdown' ? parseClaudeDocument(props.node.nativeAnsi) : parseClaudeStatus(props.node.nativeAnsi))
-function openMarkdownLink(href: string) {
+function openMarkdownAuxLink(event: MouseEvent) {
+  if (event.button !== 1 || !(event.target instanceof Element)) return
+  const href = event.target.closest('a')?.getAttribute('href')
+  if (!href) return
+  event.preventDefault()
+  openMarkdownLink(href, true)
+}
+function openMarkdownLink(href: string, modified = modifiedClick.value) {
   // eslint-disable-next-line no-control-regex -- Match or reject native terminal control sequences explicitly.
   if (props.node.kind !== 'markdown' || href.length > 2048 || /[\u0000-\u0020\u007f]/.test(href)) return
   try { if (!['https:', 'http:', 'file:'].includes(new URL(href).protocol)) return } catch { return }
-  if (!modifiedClick.value && props.node.actionId && (!props.node.pressableLinks || props.node.pressableLinks.includes(href))) emit('press', props.node.actionId, href)
+  if (!modified && props.node.actionId && (!props.node.pressableLinks || props.node.pressableLinks.includes(href))) emit('press', props.node.actionId, href)
   else openLink(href)
 }
 const diffRows = computed(() => props.node.kind === 'code' && props.node.format === 'diff' ? claudeCodeDiffRows(props.node.source) : undefined)
