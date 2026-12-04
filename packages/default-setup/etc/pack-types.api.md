@@ -2048,6 +2048,11 @@ interface ClaudeNativeTaskDetails {
             asUser?: boolean;
             server?: string;
         };
+        readResult?: {
+            toolUseId: string;
+            assistantUuid: string;
+            isErrored: boolean;
+        };
     } | {
         uuid: string;
         role: 'system';

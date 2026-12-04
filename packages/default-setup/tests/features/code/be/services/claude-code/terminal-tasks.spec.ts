@@ -140,6 +140,36 @@ it('keeps a full older row for its own page and distinguishes one oversized mess
   expect(older.textTruncated).toBe(true)
 })
 
+it('retains exact Read result identity from the selected Agent transcript, including refusals', async () => {
+  const f = fixture()
+  const call = (uuid: string, id: string, tool = 'Read') => ({
+    uuid, type: 'assistant', message: { content: [{ type: 'tool_use', id, name: tool, input: { file_path: '/owned/release.md' } }] },
+  })
+  const result = (uuid: string, assistant: string, id: string, content: unknown, denied = false) => ({
+    uuid, type: 'user', sourceToolAssistantUUID: assistant,
+    message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: denied }] },
+  })
+  f.saved.mockResolvedValue([
+    call('read-request','agent_read_0'),
+    result('read-result','read-request','agent_read_0','1	Migration notes'),
+    call('denied-request','agent_read_1'),
+    result('denied-result','denied-request','agent_read_1','Permission denied',true),
+    result('foreign-result','read-request','agent_read_1','Do not attribute this to the other call'),
+    call('shell-request','agent_shell','Bash'),
+    result('shell-result','shell-request','agent_shell','Shell output'),
+    call('image-request','agent_read_2'),
+    result('image-result','image-request','agent_read_2',[{ type:'image',source:{type:'base64',data:'not-separate-media'} }]),
+  ])
+
+  const details = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(details.messages.filter(row => row.role === 'user' && row.readResult)).toEqual([
+    { role:'user',uuid:'read-result',text:'1	Migration notes',
+      readResult:{toolUseId:'agent_read_0',assistantUuid:'read-request',isErrored:false} },
+    { role:'user',uuid:'denied-result',text:'Permission denied',
+      readResult:{toolUseId:'agent_read_1',assistantUuid:'denied-request',isErrored:true} },
+  ])
+})
+
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {
   const f = fixture()
   f.saved.mockResolvedValue([

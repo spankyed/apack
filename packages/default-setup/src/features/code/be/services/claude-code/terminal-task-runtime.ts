@@ -108,6 +108,33 @@ function nativeAgentAncestors(n,registry,task){
  }
  return ancestors.reverse();
 }
+async function nativeAgentTranscript(n,binding,registry,task,taskId,current){
+ const live=registry.getTranscript(task.id)?.messages??[];
+ // The running teammate publishes its own display rows. Its journal records the same inputs with different UUIDs.
+ const hasLiveTeammateTranscript=task.type==='in_process_teammate'&&task.status==='running'&&live.length>0;
+ const saved=!hasLiveTeammateTranscript&&typeof binding.savedAgentMessages==='function'?await binding.savedAgentMessages(taskId):[];
+ current();
+ const liveIds=new Set(live.map(row=>row?.uuid));
+ const unique=new Map();for(const row of [...(saved??[]).filter(row=>!liveIds.has(row?.uuid)),...live])if(row?.uuid)unique.set(row.uuid,row);
+ const visibleHumanEnvelopes=new Set(live.filter(row=>row?.type==='user'&&row.origin?.kind==='human'&&row.isMeta!==true&&typeof row.message?.content==='string').map(row=>n.runtime.Ewe(row.message.content,{kind:'human'},{isMeta:true,wholeMessage:true})));
+ const rows=[...unique.values()].filter(row=>!(row.type==='user'&&row.isMeta===true&&row.origin?.kind==='human'&&visibleHumanEnvelopes.has(row.message?.content)));
+ if(rows.every(row=>typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp))))rows.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
+ return rows;
+}
+function nativeAgentReadResult(row,messagesByUuid){
+ if(row.type!=='user'||row.isMeta===true||typeof row.sourceToolAssistantUUID!=='string'||
+   !Array.isArray(row.message?.content)||row.message.content.length!==1)return;
+ const [result]=row.message.content;
+ if(result?.type!=='tool_result'||typeof result.tool_use_id!=='string'||!result.tool_use_id||result.tool_use_id.length>256)return;
+ const assistant=messagesByUuid.get(row.sourceToolAssistantUUID);
+ if(assistant?.type!=='assistant'||!Array.isArray(assistant.message?.content))return;
+ const calls=assistant.message.content.filter(block=>block.type==='tool_use'&&block.id===result.tool_use_id);
+ if(calls.length!==1||calls[0].name!=='Read')return;
+ const text=typeof result.content==='string'?result.content:Array.isArray(result.content)&&result.content.every(block=>block.type==='text'&&typeof block.text==='string')
+  ?result.content.map(block=>block.text).join('\n'):undefined;
+ if(!text||text.length>65536)return;
+ return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,isErrored:result.is_error===true};
+}
 async function nativeTaskControl(n,binding,request,abort,current){
  current();
  if(typeof request.task_id!=='string'||!request.task_id||request.task_id.length>256||!['inspect','stop','send','input','foreground','background','skip_worker','retry_worker','pause_workflow','resume_workflow'].includes(request.operation))throw Error('Invalid native task operation');
@@ -240,16 +267,8 @@ async function nativeTaskControl(n,binding,request,abort,current){
   await n.taskControls.gAe(task.id,{taskRegistry:registry,setAppState:context.setAppState,getAppState:context.getAppState,session:context.session,storageV5:context.storageV5,source:'user'});
   current();return {stopped:true};
  }
- const live=registry.getTranscript(task.id)?.messages??[];
- // The running teammate publishes its own display rows. Its journal records the same inputs with different UUIDs.
- const hasLiveTeammateTranscript=task.type==='in_process_teammate'&&task.status==='running'&&live.length>0;
- const saved=!hasLiveTeammateTranscript&&typeof binding.savedAgentMessages==='function'?await binding.savedAgentMessages(request.task_id):[];
- current();requireHistoryOwner();
- const liveIds=new Set(live.map(row=>row?.uuid));
- const unique=new Map();for(const row of [...(saved??[]).filter(row=>!liveIds.has(row?.uuid)),...live])if(row?.uuid)unique.set(row.uuid,row);
- const visibleHumanEnvelopes=new Set(live.filter(row=>row?.type==='user'&&row.origin?.kind==='human'&&row.isMeta!==true&&typeof row.message?.content==='string').map(row=>n.runtime.Ewe(row.message.content,{kind:'human'},{isMeta:true,wholeMessage:true})));
- const rows=[...unique.values()].filter(row=>!(row.type==='user'&&row.isMeta===true&&row.origin?.kind==='human'&&visibleHumanEnvelopes.has(row.message?.content)));
- if(rows.every(row=>typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp))))rows.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
+ const rows=await nativeAgentTranscript(n,binding,registry,task,request.task_id,()=>{current();requireHistoryOwner();});
+ const messagesByUuid=new Map(rows.map(row=>[row.uuid,row]));
  const pageEnd=history===undefined?rows.length:rows.findIndex(row=>row.uuid===history.before);
  if(pageEnd<0)throw Error('The earlier Agent messages are no longer available');
  let budget=131072,hasEarlier=false,textTruncated=false;const messages=[];
@@ -273,13 +292,15 @@ async function nativeTaskControl(n,binding,request,abort,current){
    else if(block.type==='tool_use')parts.push(String(block.name)+' '+JSON.stringify(block.input));
    else if(block.type==='tool_result')parts.push(typeof block.content==='string'?block.content:JSON.stringify(block.content));
   }
-  let text=parts.join('\n');if(!text)continue;
+  const readResult=nativeAgentReadResult(row,messagesByUuid);
+  let text=readResult?.text??parts.join('\n');if(!text)continue;
   if(messages.length===100||text.length>budget&&messages.length){hasEarlier=true;break;}
   const exactText=text.length<=budget;
   if(!exactText){text=text.slice(-budget);if(/^[\uDC00-\uDFFF]/.test(text))text=text.slice(1);textTruncated=true;}
   const renderable=row.isMeta!==true&&(typeof content==='string'||Array.isArray(content)&&content.every(block=>block.type==='text'))&&exactText;
   if(compactSummary)messages.push({uuid:row.uuid,role:'system',compaction:'summary',text});
-  else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{})});
+  else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{}),
+   ...(readResult&&exactText?{readResult:{toolUseId:readResult.toolUseId,assistantUuid:readResult.assistantUuid,isErrored:readResult.isErrored}}:{})});
   budget=exactText?budget-text.length:0;
  }
  messages.reverse();

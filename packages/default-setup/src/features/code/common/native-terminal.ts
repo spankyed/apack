@@ -148,7 +148,9 @@ export interface ClaudeNativeTaskDetails {
     errorTruncated: boolean
   }
   messages: (
-    | { uuid: string; role: 'user' | 'assistant'; text: string; renderText?: string; apiMessageId?: string; origin?: { kind: string; name?: string; asUser?: boolean; server?: string } }
+    | { uuid: string; role: 'user' | 'assistant'; text: string; renderText?: string; apiMessageId?: string; origin?: { kind: string; name?: string; asUser?: boolean; server?: string }
+        readResult?: { toolUseId: string; assistantUuid: string; isErrored: boolean }
+      }
     | { uuid: string; role: 'system'; text: string; compaction: 'boundary' | 'summary' }
   )[]
   truncated: boolean
