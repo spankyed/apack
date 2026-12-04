@@ -20,6 +20,7 @@ it('accepts the reviewed direct binary and refuses a different binary before lau
     mocks.expected.mockReturnValue(createHash('sha256').update(reviewed).digest('hex'))
     await writeFile(path, reviewed)
     await expect(assertReviewedClaudeNativeExecutable(path)).resolves.toBeUndefined()
+    expect(mocks.expected).toHaveBeenLastCalledWith(process.platform, process.arch)
     await writeFile(path, Buffer.concat([reviewed, Buffer.from('different')]))
     await expect(assertReviewedClaudeNativeExecutable(path)).rejects.toThrow('You can continue in the conversation.')
     await writeFile(path, '#!/bin/sh\nexec /owned/claude "$@"\n')
@@ -31,4 +32,9 @@ it('accepts the reviewed direct binary and refuses a different binary before lau
 
 it('honors cancellation before inspecting the executable', async () => {
   await expect(assertReviewedClaudeNativeExecutable('/unopened', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+it('refuses an unreviewed architecture before opening an executable', async () => {
+  mocks.expected.mockReturnValueOnce(undefined)
+  await expect(assertReviewedClaudeNativeExecutable('/unopened')).rejects.toThrow('You can continue in the conversation.')
 })
