@@ -14,7 +14,7 @@
         </template>
         <form v-else-if="authentication" class="space-y-3" @submit.prevent="finish">
           <h3 class="break-words font-medium">Sign in to {{ authentication.serverName }}</h3>
-          <button type="button" class="rounded-md bg-blue-600 px-3 py-2 text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-blue-400" @click="openSignIn">Open sign-in page</button>
+          <button type="button" :disabled="pending || browserOpening === authentication.attemptId" class="rounded-md bg-blue-600 px-3 py-2 text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-50" @click="openSignIn">Open sign-in page</button>
           <template v-if="authentication.callbackExpected">
             <label for="claude-mcp-callback" class="block">Redirect URL</label>
             <p id="claude-mcp-callback-help" class="text-xs text-neutral-400">If the browser doesn’t finish sign-in automatically, paste its full redirect URL here.</p>
@@ -77,6 +77,7 @@ const pendingOperation = ref<ClaudePrintMcpRequest['kind']>()
 const pending = computed(() => pendingOperation.value !== undefined)
 const lifetime = new AbortController()
 const browserAttempt = ref<string>()
+const browserOpening = ref<string>()
 let operationRevision = 0
 let checkingBrowser = false
 
@@ -143,15 +144,23 @@ function closePanel() {
   if (pendingOperation.value !== 'complete') emit('close')
 }
 
-function openSignIn() {
+async function openSignIn() {
   const shell = window.electronAPI?.shell
   const attempt = authentication.value
-  if (!shell || !attempt) { problem.value = 'Opening sign-in requires the desktop app'; return }
-  void shell.openExternal(attempt.authUrl).then(() => {
-    if (!lifetime.signal.aborted && authentication.value?.attemptId === attempt.attemptId) browserAttempt.value = attempt.attemptId
-  }).catch(() => {
-    if (!lifetime.signal.aborted) problem.value = 'Could not open the sign-in page'
-  })
+  if (lifetime.signal.aborted || pending.value || !attempt || browserOpening.value === attempt.attemptId) return
+  if (!shell) { problem.value = 'Opening sign-in requires the desktop app'; return }
+  const { attemptId, authUrl } = attempt
+  const current = () => !lifetime.signal.aborted && authentication.value?.attemptId === attemptId
+  browserOpening.value = attemptId
+  problem.value = ''
+  try {
+    await shell.openExternal(authUrl)
+    if (current()) browserAttempt.value = attemptId
+  } catch {
+    if (current()) problem.value = 'Could not open the sign-in page'
+  } finally {
+    if (browserOpening.value === attemptId) browserOpening.value = undefined
+  }
 }
 
 // Claude reconnects after its loopback callback. The print protocol reports that through status.

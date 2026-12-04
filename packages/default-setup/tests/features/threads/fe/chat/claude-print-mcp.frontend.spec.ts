@@ -121,3 +121,73 @@ it.each(['pasted redirect', 'browser return', 'retired browser attempt', 'lost C
   expect(requests.map(request => request.kind)).toEqual(['status', 'begin', ...signInOperations[method], 'close'])
   expect(new Set(requests.map(request => request.panelId)).size).toBe(1)
 })
+
+it.each(['connected', 'replaced', 'still current'] as const)('scopes a browser launch failure when sign-in is %s', async disposition => {
+  let rejectOpening!: (error: Error) => void
+  const opening = new Promise<void>((_resolve, reject) => { rejectOpening = reject })
+  const openExternal = vi.fn().mockReturnValueOnce(opening).mockResolvedValue(undefined)
+  vi.stubGlobal('electronAPI', { shell: { openExternal } })
+  const prototype = HTMLDialogElement.prototype
+  const originalShow = Object.getOwnPropertyDescriptor(prototype, 'showModal')
+  const originalClose = Object.getOwnPropertyDescriptor(prototype, 'close')
+  prototype.showModal = function () { this.open = true }
+  prototype.close = function () { this.open = false }
+
+  let attemptId = 'original'
+  const authorization = () => ({
+    attemptId, serverName: 'Workbench', authUrl: 'https://example.test/authorize?state=' + attemptId, callbackExpected: true,
+  })
+  ask.mockImplementation(async (_system, request: ClaudePrintMcpRequest) => request.kind === 'complete'
+    ? { ok: true, value: { servers: [{ name: 'Workbench', status: 'connected' }] } }
+    : { ok: true, value: { servers: [], authentication: authorization() } })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp(ClaudePrintMcp, { threadId: 'thread' })
+  const button = (text: string) => Array.from(root.querySelectorAll('button')).find(node => node.textContent?.trim() === text)
+  app.mount(root)
+
+  try {
+    await vi.waitFor(() => expect(button('Open sign-in page')).toBeDefined())
+    button('Open sign-in page')!.click()
+    button('Open sign-in page')!.click()
+    expect(openExternal).toHaveBeenCalledTimes(1)
+    await nextTick()
+    expect(button('Open sign-in page')?.disabled).toBe(true)
+    if (disposition === 'connected') {
+      const field = root.querySelector<HTMLInputElement>('input[type="url"]')!
+      field.value = 'http://localhost:4321/callback?state=original&code=owned'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+      button('Finish sign-in')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain('connected'))
+    } else if (disposition === 'replaced') {
+      attemptId = 'fresh'
+      button('Check connection')!.click()
+      // Await the status response before starting the replacement browser launch.
+      await vi.waitFor(() => expect(button('Open sign-in page')?.disabled).toBe(false))
+      button('Open sign-in page')!.click()
+      expect(openExternal).toHaveBeenLastCalledWith('https://example.test/authorize?state=fresh')
+    }
+
+    rejectOpening(new Error('Original browser launch failed'))
+    await Promise.resolve()
+    await Promise.resolve()
+    await nextTick()
+    if (disposition === 'still current') {
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not open the sign-in page')
+      expect(button('Open sign-in page')?.disabled).toBe(false)
+      button('Open sign-in page')!.click()
+      await nextTick()
+      expect(openExternal).toHaveBeenCalledTimes(2)
+    }
+    expect(root.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    app.unmount()
+    root.remove()
+    vi.unstubAllGlobals()
+    if (originalShow) Object.defineProperty(prototype, 'showModal', originalShow)
+    else Reflect.deleteProperty(prototype, 'showModal')
+    if (originalClose) Object.defineProperty(prototype, 'close', originalClose)
+    else Reflect.deleteProperty(prototype, 'close')
+  }
+})
