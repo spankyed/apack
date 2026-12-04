@@ -4631,6 +4631,11 @@ interface CliServiceType {
             env?: NodeJS.ProcessEnv;
         }): Promise<AuthStatus>;
         listSessions(opts?: SessionListOptions): Promise<SessionInfo[]>;
+        readSessionTitle(id: string, opts: {
+            cwd: string;
+            env?: NodeJS.ProcessEnv;
+            signal?: AbortSignal;
+        }): Promise<string | undefined>;
         /** List sessions across ALL project directories (not just the configured cwd). */
         listAllSessions(opts?: {
             limit?: number;
@@ -10002,6 +10007,15 @@ type ThreadsAsks = {
             dialog?: ClaudeMemoryDialog;
             saved?: boolean;
             path?: string;
+        };
+    };
+    READ_CLAUDE_SESSION_TITLE: {
+        args: {
+            threadId: string;
+            sessionId: string;
+        };
+        answer: {
+            title?: string;
         };
     };
     SET_CLAUDE_PERMISSION_MODE: {

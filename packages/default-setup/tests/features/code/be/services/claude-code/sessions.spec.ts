@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { list, listAll, find, view, remove } from '#features/code/be/services/claude-code/sessions.ts'
+import { list, listAll, find, view, remove, readTitle } from '#features/code/be/services/claude-code/sessions.ts'
 /**
  * Tests for `encodeProjectPath` — the cwd-to-bucket encoder used by
  * `claudeCode.sessions.list()`.
@@ -98,6 +98,8 @@ it('finds the latest native title anywhere in a large journal and decodes JSON e
    {type:'assistant',sessionId:id,message:{content:[{customTitle:'Embedded fake title'}]}}, {type:'assistant',message:{content:'T'.repeat(9000)}}]
   await writeFile(join(bucket,id+'.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n')+'\n{"type":"custom-title","customTitle":')
   expect((await list({cwd}))[0]?.title).toBe(title)
+  expect(await readTitle(id,cwd)).toBe(title)
+  expect(await readTitle('absent-session',cwd)).toBeUndefined()
   const all=await listAll();expect(all[0]?.title).toBe(title);expect(all[0]?.cwd).toBe(cwd)
  } finally {vi.unstubAllEnvs();await rm(directory,{recursive:true,force:true})}
 })

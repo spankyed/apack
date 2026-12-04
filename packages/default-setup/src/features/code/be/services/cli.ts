@@ -96,6 +96,7 @@ export interface CliServiceType {
     version(): Promise<string>
     authStatus(opts?: {env?: NodeJS.ProcessEnv}): Promise<AuthStatus>
     listSessions(opts?: SessionListOptions): Promise<SessionInfo[]>
+    readSessionTitle(id: string, opts: { cwd: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<string | undefined>
     /** List sessions across ALL project directories (not just the configured cwd). */
     listAllSessions(opts?: { limit?: number; env?: NodeJS.ProcessEnv }): Promise<SessionInfo[]>
     /**
@@ -314,6 +315,9 @@ function createCliService(): CliServiceType {
       },
       listAllSessions(opts) {
         return claudeCode.sessions.listAll({...opts, env: claudeEnvironment(opts?.env)})
+      },
+      readSessionTitle(id, {cwd, env, signal}) {
+        return claudeCode.sessions.readTitle(id, cwd, claudeEnvironment(env), signal)
       },
       viewSession(id, opts) {
         const cwd = opts?.cwd ?? resolveCwd()

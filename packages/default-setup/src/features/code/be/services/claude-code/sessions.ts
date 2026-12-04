@@ -100,8 +100,8 @@ export interface SessionViewOptions {
 // ─── Internals ────────────────────────────────────────────────────────────────
 
 /** Stream native metadata without retaining transcript rows or guessing from bucket names. */
-async function readSessionMetadata(file: string, sessionId: string): Promise<{ cwd?: string; title?: string }> {
-  const input = fs.createReadStream(file, { encoding: 'utf8' })
+async function readSessionMetadata(file: string, sessionId: string, signal?: AbortSignal): Promise<{ cwd?: string; title?: string }> {
+  const input = fs.createReadStream(file, { encoding: 'utf8', signal })
   const lines = readline.createInterface({ input, crlfDelay: Infinity })
   let cwd: string | undefined
   let customTitle: string | undefined
@@ -234,6 +234,14 @@ export async function find(
   const stat = await fs.promises.stat(file).catch(() => null)
   if (!stat) return null
   return { id, file, cwd, modifiedAt: stat.mtime, size: stat.size }
+}
+
+/** Read the native title from this session's own journal without retaining conversation rows. */
+export async function readTitle(id: string, cwd: string, env?: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | undefined> {
+  assertSafeId(id)
+  const file = path.join(projectBucket(cwd, env), `${id}.jsonl`)
+  try { return (await readSessionMetadata(file, id, signal)).title }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
 }
 
 /** Parse a session's JSONL into an in-memory array of entries. */

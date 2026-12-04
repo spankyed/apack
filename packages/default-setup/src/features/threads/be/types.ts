@@ -730,6 +730,7 @@ export type ThreadsAsks = {
     answer: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpReply;
   };
   CLAUDE_MEMORY: { args: ClaudeMemoryRequest; answer: { dialog?: import('#features/code/be/services/claude-code/host-controls.ts').ClaudeMemoryDialog; saved?: boolean; path?: string } };
+  READ_CLAUDE_SESSION_TITLE: { args: { threadId: string; sessionId: string }; answer: { title?: string } };
   SET_CLAUDE_PERMISSION_MODE: { args: { threadId: string; mode: PermissionMode } };
   CREATE_THREAD: { args: { topic: string; tags?: string[]; instructions: string; linkedThreads?: { id: string; relation: ThreadLinkRelation }[]; parentThreadId?: string }; answer: { id: EARS.EntityId } };
   UPDATE_THREAD_STATUS: { args: { threadId: string; status: string } };

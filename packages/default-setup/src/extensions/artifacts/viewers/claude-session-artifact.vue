@@ -76,7 +76,7 @@
       </div>
 
       <!-- Keep diagnostics available without dominating the conversation. -->
-      <details class="group border-t border-white/[0.06] text-xs">
+      <details class="group border-t border-white/[0.06] text-xs" @toggle="showSessionDetails">
         <summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-neutral-400 transition-colors hover:bg-white/[0.025] focus-visible:outline focus-visible:outline-blue-400 [&::-webkit-details-marker]:hidden">
           <span class="min-w-0 flex-1 truncate font-medium text-neutral-300">{{ content.model || 'Model unavailable' }}</span>
           <span class="tabular-nums">{{ content.turns ?? 0 }} {{ content.turns === 1 ? 'turn' : 'turns' }}</span>
@@ -103,6 +103,11 @@
               <Copy v-else :size="12" />
             </button>
           </div>
+
+          <template v-if="sessionTitle">
+            <span class="text-neutral-500">Session title</span>
+            <span class="break-words text-neutral-200" data-claude-session-title>{{ sessionTitle }}</span>
+          </template>
 
           <span class="text-neutral-500">Workspace</span>
           <span class="text-neutral-200 font-mono truncate" :title="content.cwd">
@@ -283,14 +288,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { describeClaudeUiProblem } from '#features/code/common/native-ui-problem.ts'
 import { Wrench, Copy, Check, MessageSquare, ChevronDown } from 'lucide-vue-next'
 import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
 import type { ArtifactItem } from '@apackdev/sdk/artifacts'
 import { useSurfaceState } from '#generated/fe.ts'
 import { openSurface } from '#generated/fe.ts'
-import { sendToSurface, tell } from '#generated/events.ts'
+import { ask, sendToSurface, tell } from '#generated/events.ts'
 
 
 type PermissionMode =
@@ -354,6 +359,23 @@ const currentThreadId = computed(() => currentThread.value?.id as string | undef
 const content = computed<SessionContent>(() =>
   (currentThread.value?.context?.claudeCode ?? {}) as SessionContent
 )
+
+const sessionDetailsOpen = ref(false)
+const sessionTitle = ref<string>()
+function showSessionDetails(event: Event) {
+  sessionDetailsOpen.value = (event.currentTarget as HTMLDetailsElement).open
+}
+watch([sessionDetailsOpen, currentThreadId, () => content.value.sessionId, () => content.value.turns,
+  () => content.value.chatState, () => currentThread.value?.topic], async ([open, threadId, sessionId], _previous, onCleanup) => {
+  sessionTitle.value = undefined
+  if (!open || !threadId || !sessionId) return
+  const lifetime = new AbortController()
+  onCleanup(() => lifetime.abort())
+  try {
+    const outcome = await ask('threads', { type: 'READ_CLAUDE_SESSION_TITLE', threadId, sessionId }, { signal: lifetime.signal })
+    if (outcome.ok && !lifetime.signal.aborted) sessionTitle.value = outcome.value.title
+  } catch { /* A missing or retired title does not prevent reading session details. */ }
+})
 
 const recentTools = computed(() => content.value?.recentTools ?? [])
 

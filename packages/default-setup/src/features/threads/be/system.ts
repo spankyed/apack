@@ -1,5 +1,5 @@
 import { operateClaudePrintMcp, retireClaudePrintMcpThread, retireClaudePrintMcpWindow } from './claude-print-mcp.ts';
-import { claudeProfileOptions } from '#features/code/common/native-profile.ts';
+import { claudeProfileOptions, sameClaudeProfile } from '#features/code/common/native-profile.ts';
 import { getNativeBackgroundStatus, subscribeNativeBackgroundStatus, restoreNativeBackgroundStatus, prepareNativeBackgroundDesktop, getNativeBackgroundDesktopOwner } from '#features/code/be/services/claude-code/handle-store.ts';
 import { parseClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts';
 import { copyClaudeChannelSelection } from '#features/code/common/native-channels.ts';
@@ -261,6 +261,16 @@ export const answers = threadsSpec.answers({
     args, client, client ? result => sendToWindow(client, 'threads', result) : undefined, signal),
   CLAUDE_PRINT_MCP: ({ args, client, signal }) => operateClaudePrintMcp(args, client, signal),
   CLAUDE_MEMORY: ({ args, client, signal }) => operateClaudeMemory(args, client, signal),
+  READ_CLAUDE_SESSION_TITLE: async ({ args: { threadId, sessionId }, signal }) => {
+    const thread = () => repository.threadQueries.byId(threadId as EARS.EntityId)?.context?.claudeCode;
+    const state = thread();
+    if (!state?.cwd || state.sessionId !== sessionId) return {};
+    const title = await services.cli.claudeCode.readSessionTitle(sessionId, { cwd: state.cwd, ...claudeProfileOptions(state), signal });
+    const current = thread();
+    if (signal.aborted || current?.sessionId !== sessionId || current.cwd !== state.cwd
+      || !sameClaudeProfile(current.profile ?? {}, state.profile ?? {})) return {};
+    return { title };
+  },
   SET_CLAUDE_PERMISSION_MODE: async ({ args: { threadId, mode }, client }) => {
     if (!client) throw new Error('A Claude permission change requires a requesting window');
     const result = await services.action.executeIfFound('CC: Update Permission Mode', { threadId, mode });
@@ -870,6 +880,7 @@ export const threadsSystem = setup({
           SET_CLAUDE_PERMISSION_MODE: answers.on.SET_CLAUDE_PERMISSION_MODE,
           EDIT_CLAUDE_QUEUED_PROMPT: answers.on.EDIT_CLAUDE_QUEUED_PROMPT,
           CLAUDE_MEMORY: answers.on.CLAUDE_MEMORY,
+          READ_CLAUDE_SESSION_TITLE: answers.on.READ_CLAUDE_SESSION_TITLE,
           CLAUDE_PRINT_MCP: answers.on.CLAUDE_PRINT_MCP,
           FORWARD_BRAIN_EVENT: {
             actions: 'forwardBrainEvent',

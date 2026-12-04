@@ -13,7 +13,8 @@ vi.mock('#generated/fe.ts', () => ({
   })),
   openSurface: vi.fn(),
 }))
-vi.mock('#generated/events.ts', () => ({ sendToSurface: vi.fn(), tell: vi.fn() }))
+const ask = vi.hoisted(() => vi.fn())
+vi.mock('#generated/events.ts', () => ({ ask, sendToSurface: vi.fn(), tell: vi.fn() }))
 
 it('shows a current authenticated terminal disconnect and clears it for a replacement', async () => {
   currentThread.value = { id: 'thread', context: { claudeCode: { sessionId: 'session', chatState: 'success' } } }
@@ -82,4 +83,29 @@ it('uses the singular label for one native session turn', async () => {
   } finally {
     app.unmount()
   }
+})
+
+
+it('displays the saved title only for the currently open session', async () => {
+  currentThread.value = { id: 'thread', context: { claudeCode: { sessionId: 'old', chatState: 'success' } } }
+  let settleOld!: (reply: unknown) => void
+  ask.mockReset().mockReturnValueOnce(new Promise(resolve => { settleOld = resolve }))
+    .mockResolvedValueOnce({ok:true,value:{title:'Current Claude title'}})
+  const root = document.createElement('div')
+  const app = createApp({ render: () => h(ClaudeSessionArtifact, { artifact: {} as never }) })
+  app.mount(root)
+  try {
+    const details = root.querySelector('details')!
+    const title = () => root.querySelector('[data-claude-session-title]')?.textContent
+    details.open = true
+    details.dispatchEvent(new Event('toggle'))
+    await nextTick()
+    expect(ask).toHaveBeenCalledWith('threads',{type:'READ_CLAUDE_SESSION_TITLE',threadId:'thread',sessionId:'old'},expect.anything())
+    currentThread.value.context.claudeCode.sessionId = 'current'
+    await vi.waitFor(() => expect(title()).toBe('Current Claude title'))
+    expect(ask.mock.calls[0][2].signal.aborted).toBe(true)
+    settleOld({ok:true,value:{title:'Retired Claude title'}})
+    await nextTick()
+    expect(title()).toBe('Current Claude title')
+  } finally { app.unmount() }
 })
