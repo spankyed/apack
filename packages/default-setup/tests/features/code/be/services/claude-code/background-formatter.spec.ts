@@ -59,6 +59,16 @@ it('preserves output above the observation bound and withdraws the displayed for
  const f=await fixture(),command='head -c 40000 /dev/zero',reply=f.formatter.configure(message(command))!,result=await f.run(reply.shellPrefix!,command)
  expect(result.code).toBe(0);expect(result.stdout).toHaveLength(40000);expect(f.exports).toHaveLength(1);expect(f.exports[0].body).toMatchObject({truncated:true,stdout:''})
 })
+it('preserves native bytes when their decoded caption exceeds the observation bound',async()=>{
+ const f=await fixture()
+ const command="node -e 'process.stdout.write(Buffer.alloc(32768, 128))'"
+ const reply=f.formatter.configure(message(command))!,result=await f.run(reply.shellPrefix!,command)
+ expect(result.code).toBe(0)
+ expect(result.stdout).toEqual(Buffer.alloc(32768, 128))
+ expect(f.exports).toHaveLength(1)
+ expect(f.exports[0].body.truncated).toBe(true)
+ expect(f.exports[0].body.stdout).toBe('')
+})
 it('refuses foreign-session helper output while preserving its bytes',async()=>{
  const f=await fixture(),reply=f.formatter.configure(message())!,foreign=Buffer.from(input.toString().replace(message().sessionId,'22222222-2222-4222-8222-222222222222'))
  const result=await f.run(reply.shellPrefix!,'cat',foreign)

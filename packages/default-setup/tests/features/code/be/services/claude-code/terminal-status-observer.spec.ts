@@ -79,15 +79,24 @@ it.skipIf(process.platform === 'win32')('uses the native caption to settle a sig
       await run(caption('Prior prefix'), 'main', ()=>{prefix='/new/prefix'});
       await run(caption('Fresh policy and prefix'));
       await run(caption('Fresh Agent command'), 'subagent');
+      const invalidUtf8 = "process.stdin.resume();process.stdin.on('end',()=>process.stdout.write(Buffer.alloc(32768,128)))";
+      await run(invalidUtf8);
+      await run(invalidUtf8, 'subagent');
+      await run("process.stdin.resume();process.stdin.on('end',()=>process.stdout.write('界'.repeat(10922)+'ok'))");
       observer.close();
     `
     await execFileWhileWorking(process.execPath, ['--input-type=module', '-e', script], { timeout: 10000 })
-    expect(events).toEqual([
+    expect(events.slice(0, 4)).toEqual([
       expect.objectContaining({ code: 0, signal: null, stdout: 'Fresh caption' }),
       expect.objectContaining({ code: null, signal: 'SIGTERM', stdout: '' }),
       expect.objectContaining({ kind: 'main', code: 0, stdout: 'Fresh policy and prefix' }),
       expect.objectContaining({ kind: 'subagent', code: 0, stdout: 'Fresh Agent command' }),
     ])
+    expect(events).toHaveLength(7)
+    expect(events.slice(4, 6).map(({ kind, code, truncated, stdout }) => [kind, code, truncated, (stdout as string).length]))
+      .toEqual([['main', 0, true, 0], ['subagent', 0, true, 0]])
+    expect(events[6]).toMatchObject({ kind: 'main', code: 0, truncated: false })
+    expect(events[6].stdout).toBe('界'.repeat(10922) + 'ok')
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
