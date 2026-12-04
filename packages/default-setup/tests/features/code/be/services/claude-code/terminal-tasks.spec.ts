@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import vm from 'node:vm'
 import { ClaudeNativeTaskResultSchema } from '#features/code/be/services/claude-code/terminal-tasks.ts'
 import { claudeTerminalTaskRuntime } from '#features/code/be/services/claude-code/terminal-task-runtime.ts'
+import { claudeTerminalUiRuntime } from '#features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { selectClaudeAgentTranscriptRows } from '#features/code/be/services/claude-code/ui-agent-transcript.ts'
 function fixture() {
   const tasks: { id: string; agentId: string; type: string; status: string; description: string; parentAgentId?: string; evictAfter?: number; forkWorker?: boolean; identity?: { agentName: string }; handbackReport?: { text: string; warning?: string } }[] = [{ id: 'registry-a', agentId: 'agent-a', type: 'local_agent', status: 'running', description: 'Worker' }]
@@ -168,6 +169,47 @@ it('retains exact Read result identity from the selected Agent transcript, inclu
     { role:'user',uuid:'denied-result',text:'Permission denied',
       readResult:{toolUseId:'agent_read_1',assistantUuid:'denied-request',isErrored:true} },
   ])
+  expect(selectClaudeAgentTranscriptRows(details, 'session').filter(row => row.component === 'ToolResult')).toMatchObject([
+    { uuid:'agent_read_0',messageId:'read-result',resultUuid:'read-result',assistantUuid:'read-request',tool:'Read',isErrored:false,agentRead:true },
+    { uuid:'agent_read_1',messageId:'denied-result',resultUuid:'denied-result',assistantUuid:'denied-request',tool:'Read',isErrored:true,agentRead:true },
+  ])
+})
+
+it('binds Read formatting and actions to the current Agent attachment and native result', async () => {
+  const f = fixture()
+  const call = { uuid: 'call', type: 'assistant', message: { content: [{ type: 'tool_use', id: 'read', name: 'Read' }] } }
+  const result = { uuid: 'result', type: 'user', sourceToolAssistantUUID: 'call', toolUseResult: 'Native output',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'read', content: 'Visible text' }] } }
+  f.saved.mockResolvedValue([call, result])
+  const getTranscript = vi.fn((): { messages: unknown[] } => ({ messages: [] }))
+  const binding = { toolContext: () => ({ taskRegistry: { ...f.registry, getTranscript } }), savedAgentMessages: f.saved }
+  let attachment = 'agent-a-view-1'
+  const clientViews = new Map([['desktop', attachment]])
+  const sandbox = {
+    originalContext: binding, clients: new Set(['desktop']), clientViews,
+    clientViewCurrent: (_native: unknown, id: string) => clientViews.get(id) === attachment,
+    nativeViewFacts: () => ({ sessionId: 'session', view: { kind: 'agent', registryId: 'registry-a', taskId: 'agent-a' } }),
+  }
+  const start = claudeTerminalUiRuntime.indexOf('const toolResultFrames=new Map()')
+  const end = claudeTerminalUiRuntime.indexOf('// ui-mount owns', start)
+  const runtime = vm.runInNewContext(claudeTerminalTaskRuntime + ';' + claudeTerminalUiRuntime.slice(start, end) +
+    ';({selectedAgentReadSource,currentToolResultAction,toolResultFrames})', sandbox)
+  const value = { instance_id: 'read', props: { session_id: 'session', source_uuid: 'result', assistant_uuid: 'call' } }
+  const request = { component: 'ToolResult', client_id: 'desktop', instance_id: 'read' }
+  const abort = new AbortController()
+  const source = await runtime.selectedAgentReadSource({}, 'desktop', value, abort)
+  expect(f.saved).toHaveBeenCalledExactlyOnceWith('agent-a')
+  expect(source()?.props).toEqual({ tool_use_id: 'read', tool: 'Read', output: 'Native output', isErrored: false })
+  runtime.toolResultFrames.set(JSON.stringify(['desktop', 'read']), { agentSource: source, fingerprint: source().fingerprint })
+  expect(() => runtime.currentToolResultAction({}, request)).not.toThrow()
+  getTranscript.mockReturnValue({ messages: [{ ...result, toolUseResult: 'Replacement output' }] })
+  expect(() => runtime.currentToolResultAction({}, request)).toThrow('changed or expired')
+  getTranscript.mockReturnValue({ messages: [] })
+  attachment = 'agent-a-view-2'
+  clientViews.set('desktop', attachment)
+  expect(source()).toBeUndefined()
+  expect(() => runtime.currentToolResultAction({}, request)).toThrow('changed or expired')
+  await expect(runtime.selectedAgentReadSource({}, 'desktop', { ...value, props: { ...value.props, session_id: 'different-session' } }, abort)).resolves.toBeUndefined()
 })
 
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {

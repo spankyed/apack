@@ -185,10 +185,36 @@ function toolResultFacts(n,id,resultUuid,assistantUuid){
  const binding=originalContext??n.runtime.ey();
  return nativeToolResultFacts(binding?.messages?.()??[],id,resultUuid,assistantUuid);
 }
+async function selectedAgentReadSource(n,clientId,value,abort){
+ const binding=originalContext??n.runtime.ey();
+ const {view,sessionId}=nativeViewFacts(n,binding,abort);
+ if(view.kind!=='agent'||!view.taskId||sessionId!==value.props?.session_id)return;
+ const {taskRegistry:registry}=binding.toolContext(abort),task=registry.get(view.registryId);
+ if(task?.type!=='local_agent')return;
+ const attachment=clientViews.get(clientId);
+ const current=()=>clients.has(clientId)&&clientViews.get(clientId)===attachment&&clientViewCurrent(n,clientId)&&registry.get(view.registryId)?.type==='local_agent';
+ const resultUuid=value.props.source_uuid,assistantUuid=value.props.assistant_uuid;
+ const saved=await binding.savedAgentMessages?.(view.taskId);
+ abort.signal.throwIfAborted();
+ if(!current())return;
+ const pair=rows=>rows?.filter(row=>row.uuid===resultUuid||row.uuid===assistantUuid)??[];
+ const journalPair=pair(saved);
+ return ()=>{
+  if(!current())return;
+  const live=pair(registry.getTranscript(view.registryId)?.messages);
+  const liveIds=new Set(live.map(row=>row.uuid));
+  const messages=[...journalPair.filter(row=>!liveIds.has(row.uuid)),...live];
+  const byUuid=new Map(messages.map(row=>[row.uuid,row]));
+  const row=byUuid.get(resultUuid);
+  if(!row||nativeAgentReadResult(row,byUuid)?.toolUseId!==value.instance_id)return;
+  return nativeToolResultFacts(messages,value.instance_id,resultUuid,assistantUuid);
+ };
+}
 function currentToolResultAction(n,request){
  if(request.component!=='ToolResult')return;
  const frame=toolResultFrames.get(JSON.stringify([request.client_id,request.instance_id]));
- if(!frame||toolResultFacts(n,request.instance_id,frame.resultUuid,frame.assistantUuid)?.fingerprint!==frame.fingerprint)throw Error('Native tool result changed or expired');
+ const facts=frame?.agentSource?frame.agentSource():frame&&toolResultFacts(n,request.instance_id,frame.resultUuid,frame.assistantUuid);
+ if(!frame||facts?.fingerprint!==frame.fingerprint)throw Error('Native tool result changed or expired');
 }
 // ui-mount owns a client-specific AbovePrompt instance; the terminal keeps its original singleton.
 function siteExists(n,component,id,clientId){return component==='AbovePrompt'&&(id===n.runtime.f4||typeof clientId==='string'&&id===clientId+':above-prompt')||component==='Pane'&&paneRoster(n).panes.some(pane=>pane.id===id);}
@@ -1887,7 +1913,7 @@ async function control(request,abort){
    return {...result,_apack_action_keys:actionKeys.snapshot(n,clientId)};
   }
   const question=boundQuestion;
-  let commandFacts,toolFacts,useFacts,progressFacts,groupFacts,composerFacts,engineOutput,idleTaskOutput;
+  let commandFacts,toolFacts,readToolFacts,agentReadSource,useFacts,progressFacts,groupFacts,composerFacts,engineOutput,idleTaskOutput;
   const props=question?{tool:question.payload.toolName,questions:question.payload.questions,...(question.payload.metadataSource?{metadataSource:question.payload.metadataSource}:{})}:{...value.props};
   if(value.component==='AbovePrompt'||value.component==='Pane'){
    const selected=nativeViewFacts(n,originalContext??n.runtime.ey(),abort).view;
@@ -1920,7 +1946,16 @@ async function control(request,abort){
    for(const key of Object.keys(props))delete props[key];Object.assign(props,useFacts.props);
   }
   if(value.component==='ToolResult'){
-   toolFacts=toolResultFacts(n,value.instance_id,value.props?.source_uuid,value.props?.assistant_uuid);
+   const binding=originalContext??n.runtime.ey();
+   const agentView=nativeViewFacts(n,binding,abort).view.kind==='agent';
+   if(agentView&&value.props?.agent_read===true){
+    agentReadSource=await selectedAgentReadSource(n,clientId,value,abort);
+    if(instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native Agent Read result expired before rendering');
+    readToolFacts=agentReadSource;
+   }else if(!agentView&&value.props?.agent_read!==true){
+    readToolFacts=()=>toolResultFacts(n,value.instance_id,value.props?.source_uuid,value.props?.assistant_uuid);
+   }
+   toolFacts=readToolFacts?.();
    if(!toolFacts){toolResultFrames.delete(JSON.stringify([clientId,value.instance_id]));return {tree:{type:'engine',ref:0},props:{},rewritten:false,hooked:false};}
    if(value.props.text!==toolFacts.text||value.props.tool!==toolFacts.props.tool||value.props.isErrored!==toolFacts.props.isErrored)throw Error('Native tool result does not match its mounted row');
    for(const key of Object.keys(props))delete props[key];Object.assign(props,toolFacts.props);
@@ -1936,17 +1971,17 @@ async function control(request,abort){
    const key=JSON.stringify([clientId,value.instance_id]);commandOutputFrames.delete(key);commandOutputFrames.set(key,{clientId,fingerprint:commandFacts.fingerprint});
    while(commandOutputFrames.size>256)commandOutputFrames.delete(commandOutputFrames.keys().next().value);
   }
-  const toolRaster=useFacts||toolFacts?nativeToolRasterSource(n,value):undefined;
+  const toolRaster=useFacts||toolFacts&&!agentReadSource?nativeToolRasterSource(n,value):undefined;
   if(toolFacts){
-   if(toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while rendering');
+   if(readToolFacts()?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while rendering');
    const key=JSON.stringify([clientId,value.instance_id]);
    if(nativeDrawingUsesEngine(result.tree)){
     const binding=originalContext??n.runtime.ey();
     engineOutput=await formatNativeToolResult(n,toolFacts,result.props.output,{tools:binding.tools(),columns:value.viewport?.columns,signal:abort.signal});
-    if(!clientViewCurrent(n,clientId)||toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while formatting');
+    if(!clientViewCurrent(n,clientId)||readToolFacts()?.fingerprint!==toolFacts.fingerprint)throw Error('Native tool result changed while formatting');
     if(instanceRevision!==undefined&&!instanceLifetimes.active(request,instanceRevision))throw Error('Native UI instance expired while formatting');
    }
-   toolResultFrames.delete(key);toolResultFrames.set(key,{clientId,resultUuid:value.props.source_uuid,assistantUuid:value.props.assistant_uuid,fingerprint:toolFacts.fingerprint,rasterObserved:toolRaster?.fingerprint});
+   toolResultFrames.delete(key);toolResultFrames.set(key,{clientId,resultUuid:value.props.source_uuid,assistantUuid:value.props.assistant_uuid,fingerprint:toolFacts.fingerprint,agentSource:agentReadSource,rasterObserved:toolRaster?.fingerprint});
    while(toolResultFrames.size>256)toolResultFrames.delete(toolResultFrames.keys().next().value);
   }
   if(groupFacts){
@@ -2006,7 +2041,7 @@ async function control(request,abort){
   if(composerFacts&&nativeComposerFacts(n,clientId,value.component,value.instance_id)?.fingerprint!==composerFacts.fingerprint)throw Error('Native composer source changed while formatting document');
   if(commandFacts&&commandOutputFacts(n,value.instance_id)?.fingerprint!==commandFacts.fingerprint)throw Error('Native command changed while formatting document');
   if(toolRaster&&nativeToolRasterSource(n,value)?.fingerprint!==toolRaster.fingerprint)throw Error('Native tool Raster changed while formatting document');
-  if(toolFacts&&toolResultFacts(n,value.instance_id,value.props.source_uuid,value.props.assistant_uuid)?.fingerprint!==toolFacts.fingerprint)throw Error('Native result changed while formatting document');
+  if(toolFacts&&readToolFacts()?.fingerprint!==toolFacts.fingerprint)throw Error('Native result changed while formatting document');
   if(useFacts&&toolUseFacts(n,value.instance_id,value.props.assistant_uuid,abort)?.fingerprint!==useFacts.fingerprint)throw Error('Native tool changed while formatting document');
   if(progressFacts&&toolProgressFacts(n,value.instance_id,value.props.assistant_uuid,abort)?.fingerprint!==progressFacts.fingerprint)throw Error('Native progress changed while formatting document');
   if(groupFacts&&nativeToolGroups(n).get(value.instance_id)?.revision!==groupFacts.revision)throw Error('Native group changed while formatting document');

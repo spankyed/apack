@@ -292,7 +292,7 @@ async function nativeTaskControl(n,binding,request,abort,current){
    else if(block.type==='tool_use')parts.push(String(block.name)+' '+JSON.stringify(block.input));
    else if(block.type==='tool_result')parts.push(typeof block.content==='string'?block.content:JSON.stringify(block.content));
   }
-  const readResult=nativeAgentReadResult(row,messagesByUuid);
+  const readResult=task.type==='local_agent'?nativeAgentReadResult(row,messagesByUuid):undefined;
   let text=readResult?.text??parts.join('\n');if(!text)continue;
   if(messages.length===100||text.length>budget&&messages.length){hasEarlier=true;break;}
   const exactText=text.length<=budget;

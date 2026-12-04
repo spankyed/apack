@@ -1,11 +1,18 @@
 import type { ClaudeNativeTaskDetails } from '../../../common/native-terminal.ts'
 import type { ClaudeUiTranscriptRow } from './ui-presentation.ts'
 
-/** Only exact native text rows enter text hooks; mixed tool/thinking previews keep their explicit scope. */
+/** Exact native text and paired Read results use their native renderers. */
 export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails | undefined, sessionId: string): ClaudeUiTranscriptRow[] {
   const rows: ClaudeUiTranscriptRow[] = [], replies = new Set<string>()
   for (const message of details?.messages ?? []) {
-    if (message.role === 'system' || message.renderText === undefined) continue
+    if (message.role === 'system') continue
+    if (message.role === 'user' && message.readResult) {
+      const { toolUseId, assistantUuid, isErrored } = message.readResult
+      rows.push({ component: 'ToolResult', messageId: message.uuid, uuid: toolUseId, resultUuid: message.uuid,
+        sessionId, text: message.text, start: 0, end: 0, blockIndex: 0, assistantUuid, tool: 'Read', isErrored, agentRead: true })
+      continue
+    }
+    if (message.renderText === undefined) continue
     const source = { messageId: message.uuid, uuid: message.uuid, sessionId, text: message.renderText, start: 0, end: message.renderText.length }
     if (message.role === 'user') rows.push({ ...source, component: 'UserMessage', origin: message.origin ?? { kind: 'unclassified' }, isExpanded: true })
     else {

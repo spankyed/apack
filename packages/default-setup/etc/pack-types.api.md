@@ -4349,6 +4349,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     isErrored: boolean;
     printMcp?: boolean;
     printTool?: true;
+    agentRead?: true;
 } | {
     component: 'CommandOutput';
     isErrored: boolean;
