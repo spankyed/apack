@@ -14,8 +14,9 @@ An [apack](https://github.com/spankyed/apack) pack.
 | `npm run facade:check` | Fail if `etc/pack-types.api.md` is stale. Needs no build: it bundles the facade itself |
 | `npm run facade:update` | Rewrite it, and commit the result |
 
-`apack pack add feature <name>` scaffolds a feature; `apack pack add --help` lists the rest (steps, artifacts,
-blocks, actions, prompts, flows, services, migrations).
+`apack pack add feature <name>` scaffolds a feature (pass `--system-only` for a headless backend system with no
+surface); `apack pack add --help` lists the rest (steps, artifacts, blocks, actions, prompts, flows, services,
+migrations).
 
 ## The facade report
 

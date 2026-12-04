@@ -1,36 +1,42 @@
 # Features — Systems & Surfaces
 
-A **feature** is the primary unit of pack functionality. It bundles a backend system (XState state machine), a frontend surface (sidebar tab with canvas/panel UI), settings, and services into a single declaration.
+A **feature** is the primary unit of pack functionality. A full feature bundles a backend system (`@apackdev/state` machine), a frontend surface (sidebar tab with canvas/panel UI), settings, and services into a single declaration. A feature can also omit `surface` to register a **headless system-only feature** for an independent backend domain, or omit `system` for a frontend-only surface.
 
 ## Scaffolding
 
 ```bash
+# Full feature (backend system + frontend surface + settings form)
 apack pack add feature bookmarks --description "Save and organize bookmarks." --label "Bookmarks" --icon "Bookmark"
+
+# Headless system-only feature (backend system + contract, no surface)
+apack pack add feature git --description "Git repository operations." --system-only
 ```
 
 | Flag | Default | Effect |
 |---|---|---|
 | `--description` | Required | Nonblank feature purpose |
-| `--label <Label>` | derived from the name | The surface's display label in the manifest |
-| `--icon <LucideIcon>` | `Box` | The Lucide icon declared in the manifest and imported by generated bindings |
+| `--system-only` | off | Scaffolds only `be/` (`system.ts`, `contract.ts`, `types.ts`, `repository/index.ts`) and its system spec, omitting `surface` and `settings` in `apack.json` |
+| `--label <Label>` | derived from the name | The surface's display label in the manifest (cannot combine with `--system-only`) |
+| `--icon <LucideIcon>` | `Box` | The Lucide icon declared in the manifest and imported by generated bindings (cannot combine with `--system-only`) |
 | `--designation <role>` | none | Writes `"designation"`: the role the feature plays, which need not be its name |
 
 The feature name is the feature id: it must match `^[a-z][a-zA-Z0-9]*$` (a lowercase letter, then letters and digits: `notes`, `calendarEvents`), because it becomes an identifier in generated code, and part of the feature's ref, `<packId>/<featureId>`.
 
-This creates:
+Without `--system-only`, this creates:
 
 ```
 src/features/bookmarks/
   be/
-    system.ts                    # Backend XState machine
+    contract.ts                  # Declared system contract (leaf module)
+    system.ts                    # Backend @apackdev/state machine
     types.ts                     # Shared types
     repository/
       index.ts                   # bookmarksQueries / bookmarksCommands (declared in apack.json repositories)
   fe/
-    surface.ts                    # Frontend surface definition
-    state.ts                     # Frontend XState machine
+    contract.ts                  # Declared surface contract (leaf module)
+    state.ts                     # Frontend @apackdev/state machine
     canvas/
-      list.vue                   # Main view component
+      list.vue                   # Main view component (uses useState('bookmarks'))
     settings.vue                 # Settings panel
 tests/features/bookmarks/be/
   system.spec.ts                 # System test on @apackdev/testing/harness — a spec's path
@@ -41,7 +47,7 @@ It also adds the feature to `apack.json` and regenerates `__generated__/`. A pac
 
 ## Backend system
 
-Every system is an XState state machine that communicates via a central event bus.
+Every system is a `@apackdev/state` machine defined with `state` from `#generated/state.ts` (bound to the pack's typed `PackNet`) that communicates over the host event bus.
 
 ### Defining a system
 
@@ -67,49 +73,39 @@ export type OutgoingBookmarksEvents =
 
 ```typescript
 // src/features/bookmarks/be/system.ts
-import { setup } from 'xstate';
-import { defineSystem } from '@apackdev/sdk/framework';
-// broadcast is typed with the events each of this pack's surfaces receives
-import { broadcast } from '#generated/events.ts';
+import { state } from '#generated/state.ts';
+import type { IncomingOnlyEventsOf } from '@apackdev/sdk/events';
+import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 import type { Contract } from './contract.ts';
 
-// The spec types the machine from the same contract. Its identity is its feature's, from apack.json
-export const bookmarksSpec = defineSystem<Contract>();
+type BookmarksEvent =
+  | IncomingOnlyEventsOf<Contract>
+  | Extract<HostLifecycleEvents, { type: 'SEND_STATE' }>;
 
-// Build the machine
-export const bookmarksSystem = setup({
-  types: bookmarksSpec.types,
-  actions: {
-    sendConnectedData: () => {
+export const bookmarksSystem = state<{}, BookmarksEvent>()({
+  on: {
+    SEND_STATE: (_, { broadcast }) => {
       broadcast('bookmarks', {
         type: 'BOOKMARKS_CONNECTED',
         data: [],
       });
     },
-  },
-}).createMachine({
-  id: 'bookmarks',
-  initial: 'idle',
-  states: {
-    idle: {
-      on: {
-        SEND_STATE: { actions: 'sendConnectedData' },
-      },
+    CREATE_BOOKMARK: ({ url, title }, { broadcast }) => {
+      const bookmark = createBookmark(url, title);
+      broadcast('bookmarks', { type: 'BOOKMARK_CREATED', bookmark });
     },
   },
 });
 
-// Default-export the entry — this is what the manifest loads. Nothing to annotate and nothing to
-// `satisfies`: the events come from the contract, which apack.json names
-const bookmarksEntry = {
-  spec: bookmarksSpec,
-  machine: bookmarksSystem,
-};
+const _contractMatches: StateMatchesContract<typeof bookmarksSystem, Contract> = true;
+void _contractMatches;
 
-export default bookmarksEntry;
+// Default-export the state — this is what the manifest loads. The generated pack entry checks that
+// this machine matches the contract apack.json names.
+export default bookmarksSystem;
 ```
 
-`defineSystem<Contract>()` returns the spec. It takes no id: the system is its feature's, which the manifest names it under, and runs at the feature's ref, `<packId>/<featureId>`; code names it by the feature id (see below).
+The system's identity is its feature's, which the manifest names it under, and runs at the feature's ref, `<packId>/<featureId>`; code names it by the feature id (see below). `StateMatchesContract<typeof bookmarksSystem, Contract>` verifies at compile time that the machine's events and asks match the contract `apack.json` declares.
 
 The build materializes each endpoint's event names into `eventContracts` in the snapshot. Systems record
 `incoming` and `outgoing`; surface `receives` combines its own system's outgoing events with its declared
@@ -123,19 +119,63 @@ The contract is a **declared type**, not a value, and it lives in a leaf module 
 
 | Field | What it is |
 |---|---|
-| `incoming` | what anything outside the system sends it: another system, a surface, a dependent pack. Required unless the system only broadcasts |
-| `internal` | what the system's own children send it (a `fromCallback` child telling its parent). These reach the machine's event union and nothing a dependent pack can see, so they can't be sent from outside. Optional |
-| `outgoing` | every event the system sends to surfaces, and the one place they're declared: the build types `broadcast` from it and lists what each surface receives. Required |
+| `incoming` | what anything outside the system sends it: another system, a surface, a dependent pack. Use `never` or omit when the system only answers `asks` or broadcasts |
+| `internal` | private child-report events that reach the machine's event union and nothing a dependent pack can see, so they can't be sent from outside. Optional |
+| `outgoing` | every event the system sends to its own surface, and the one place they're declared: the build types `broadcast` from it and lists what each surface receives. Required (`never` for a headless system-only feature) |
 | `asks` | what the system answers — a read, a write, a command — each with what it takes, what it answers with and how it may fail (see [Asks](#asks)). Optional |
-| `context` | the machine's context, `{}` when omitted |
+| `context` | optional context type metadata, `{}` when omitted |
 
-The spec it returns:
+`HostLifecycleEvents` (`@apackdev/sdk/framework`) holds the host-pushed lifecycle events a system may opt into handling: `SEND_STATE`, `CLIENT_CONNECTED`, `PACK_CHANGED`, `DATA_REPLACED`, `DATA_CHANGED_ELSEWHERE`, and `FEATURE_SETTINGS_UPDATED`. Extract only the ones your system handles into its event union; no contract declares them.
 
-| Member | What it is |
-|---|---|
-| `types` | `{ context; events }`, for `setup({ types })`: the events are `incoming \| internal \| SystemEvents`. `SystemEvents` is `SEND_STATE`, `CLIENT_CONNECTED`, `PACK_CHANGED { packId }`, `DATA_REPLACED` and `FEATURE_SETTINGS_UPDATED { settings, changes }`, so no contract lists them |
-| `typeOf` | `safeEvents` over the same events, to narrow an event by type in actions |
-| `answers` | the table that answers the contract's `asks` (see [Asks](#asks)) |
+### Headless system-only features (no `surface`)
+
+When a pack has a multi-panel surface (or several surfaces) backed by independent backend domains — such as git, file search, terminal sessions, or an external API client — register each independent backend domain as its own **headless system-only feature** in `apack.json` (with `system` + `contract` and no `surface`):
+
+```json
+{
+  "features": {
+    "workspace": {
+      "description": "Multi-panel workspace surface.",
+      "surface": {
+        "label": "Workspace",
+        "icon": "FolderCode",
+        "state": "src/features/workspace/fe/state.ts",
+        "canvas": "src/features/workspace/fe/canvas/main.vue",
+        "contract": "src/features/workspace/fe/contract.ts#Contract"
+      }
+    },
+    "git": {
+      "description": "Git status, diffs, and commits.",
+      "system": {
+        "entry": "src/features/git/be/system.ts",
+        "contract": "src/features/git/be/contract.ts#Contract"
+      },
+      "types": "src/features/git/be/types.ts"
+    },
+    "search": {
+      "description": "Full-text workspace search.",
+      "system": {
+        "entry": "src/features/search/be/system.ts",
+        "contract": "src/features/search/be/contract.ts#Contract"
+      },
+      "types": "src/features/search/be/types.ts"
+    }
+  }
+}
+```
+
+Scaffold one directly with:
+
+```bash
+apack pack add feature git --description "Git status, diffs, and commits." --system-only
+```
+
+Why split independent backend domains into headless features instead of nesting them behind one parent system:
+
+- **Direct `PackNet` addressing:** codegen adds every feature with a `system` to `PackNet['systems']` whether or not it has a `surface`. Any surface or child machine in the pack calls `load('git', 'GET_GIT_STATUS', ...)` or `call` / `ask('search', 'SEARCH_FILES', ...)` directly — no parent god-router forwarding dozens of asks through a delegation wrapper.
+- **No sidebar tab or frontend bundle overhead:** omitting `surface` registers no sidebar item and emits no frontend binding for that feature.
+- **Independent lifecycle and testing:** each domain owns its own contract, repositories, and `startApp({ systems: ['git'] })` unit specs without booting unrelated subsystems.
+- **Pushing news to a surface:** a headless system sets `outgoing: never` in its own contract. If it needs to notify a surface of external news (such as a repository watcher firing), declare that event in the target surface's `inbox` (`SurfaceInbox<{ pack: { type: 'REPOSITORY_CHANGED' } }>`) and send it from machine handlers with `scope.broadcast('workspace', { type: 'REPOSITORY_CHANGED' })` (or module-level `broadcast` from `#generated/events.ts` in non-machine backend services and callbacks).
 
 ### Key rules
 
@@ -143,7 +183,7 @@ The spec it returns:
 - **Always handle `SEND_STATE`, and usually nothing else** — the app asks every system for its state whenever anything could have changed what it holds: a frontend connected, a pack was installed, updated, enabled, disabled, uninstalled or rebuilt while the app runs, its content were imported from Settings, or the data was reset or restored from a backup. Answer by broadcasting the full state your surface starts from; the surface doesn't need to ask for it. Because the ask is the same whatever caused it, you write it once and stay correct as new causes are added — including ones that didn't exist when your pack was written. An installed pack with frontend code (an FE entry or surfaces) is asked once each window has tried loading that frontend, at startup, on activation and when the window reconnects, whether the load added surfaces or failed; every system of the pack is asked, those without a surface too. Every open window receives what you send, not only the one that asked.
 - **Derive rows with a projection, not a fact handler.** `defineProjections` (`features.<id>.projections`) runs in the write's own unit and catches up on what other processes commit, so it holds whoever wrote the row. `apply` and `rebuild` hold the write lock, so keep them quick.
 - **Handle a fact only for what publishing cannot fix** — `CLIENT_CONNECTED`, `PACK_CHANGED { packId }`, `DATA_REPLACED` and `DATA_CHANGED_ELSEWHERE` are delivered before the ask that follows them, for work that re-sending data cannot do: tearing down something held over rows that are gone, or tracking whether a client is attached. If your answer to one of them would be "send my data again", delete it and handle `SEND_STATE` instead.
-- **Use `broadcast()` to send to the frontend** — `broadcast(name, event)`, in a system's actions or anywhere else (services, callbacks), routes the event through the bus to the surface that name stands for, in **every** window showing it (a surface runs once per window). The renderer's own `sendToSurface(name, event)`, from the same module, goes to one window's actor instead. It's dropped while no client is connected, which is also why the app doesn't ask a system to publish until one is. It comes from `#generated/events` and accepts only the events that surface receives. Don't import it from `@apackdev/sdk/events`, whose untyped version accepts any event. Only features that have a `surface` are named there: a feature with a system and no surface has nothing to receive events, so it gets no key. A surface that should also take events from another feature or another pack declares them itself, in the `inbox` half of its `Contract` — the receiver says what it handles, so a pack widens only its own surfaces.
+- **Use `broadcast()` to send to the frontend** — inside machine handlers use step-atomic `scope.broadcast(name, event)`; in non-machine backend services and callbacks use module-level `broadcast(name, event)` from `#generated/events`. Both route the event through the bus to the surface that name stands for, in **every** window showing it (a surface runs once per window). The renderer's own `sendToSurface(name, event)`, from `#generated/events`, goes to one window's actor instead. It's dropped while no client is connected, which is also why the app doesn't ask a system to publish until one is. Both accept only the events that surface receives. Don't import `broadcast` from `@apackdev/sdk/events`, whose untyped version accepts any event. Only features that have a `surface` are named there: a feature with a system and no surface has nothing to receive events, so it gets no key. A surface that should also take events from another feature or another pack declares them itself, in the `inbox` half of its `Contract` — the receiver says what it handles, so a pack widens only its own surfaces.
 - **An event arrives exactly as you sent it** — where it goes travels beside it (`{ to, event }`), so any field name is yours to use, `surfaceId` included.
 
 ### Communication patterns
@@ -152,12 +192,12 @@ Your code names features: your own by id (`'bookmarks'`), and every other as `<p
 
 | To | Use |
 |---|---|
-| send to a surface from a system | `broadcast(name, event)` (`#generated/events`) — every window |
+| send to a surface from a system | `scope.broadcast(name, event)` in machine handlers (or `broadcast(name, event)` from `#generated/events` in non-machine services/callbacks) — every window |
 | send to a surface from the frontend | `sendToSurface(name, event)` (`#generated/events`) — this window |
 | send to a system, from a surface or from another system | `tell(name, event)` (`#generated/events`), typed with the events that system declares |
 | send to whichever system plays a role | `tell({ role }, event)`: `tell({ role: 'brain' }, { type: 'TRIGGER_BRAIN_EVENT', eventType })` fires a flow event |
-| reach your surface's actor from its components | `useSurface<MyActor>()` (`@apackdev/sdk/fe`): the app renders a surface's canvas, panel, chat and settings as part of it. Name your machine's actor type — which surface a component belongs to is where it is rendered, so nothing at the call site can infer it, and an unnamed one would read a context field your machine dropped and still compile |
-| read another surface's state | `useSurfaceState(name, selector)` from `#generated/fe` in a component's setup or an effect scope, and `readSurfaceState(name, selector)` once, outside one (a machine's action). The selector takes that surface's published state, not an XState snapshot. Your own pack's surfaces are always running, so the value is never `undefined`; a dependency's frontend may still be loading, so reading one of its surfaces gives `undefined` until it arrives, and fills in when it does. For a ref that arrives as data, `useUntypedSurfaceState`/`readUntypedSurfaceState` (`@apackdev/sdk/fe`) are the untyped escape hatch |
+| read and send to your surface (or its children) from Vue components | `useState('bookmarks')` (`#generated/state-fe.ts`): returns `{ state, send, child }`. For a child started via `starts`, bind directly with `useState(() => child('detail'))` and send to the child directly (see [Direct child addressing in Vue](#direct-child-addressing-in-vue)) |
+| read another surface's state | `useSurfaceState(name, selector)` from `#generated/fe` in a component's setup or an effect scope, and `readSurfaceState(name, selector)` once, outside one (a machine handler). The selector takes that surface's published state. Your own pack's surfaces are always running, so the value is never `undefined`; a dependency's frontend may still be loading, so reading one of its surfaces gives `undefined` until it arrives, and fills in when it does. For a ref that arrives as data, `useUntypedSurfaceState`/`readUntypedSurfaceState` (`@apackdev/sdk/fe`) are the untyped escape hatch |
 | declare what other surfaces may send yours | the `inbox` half of your surface's `Contract`, a declared type in a leaf module `apack.json` names at `features.<id>.surface.contract`: `export type Contract = { state: MyContext; inbox: SurfaceInbox<{ public: MyInbox }> }`. Your own feature's system needs no declaration — its outgoing events are already your surface's. The `public` half is what a pack that depends on yours may send, and what types `sendToSurface` and `openSurface`. The leaf imports no machine, so codegen can read the contract without resolving one |
 | offer another of your features your surface's state or events | put them in your surface's `Contract` — `state` is read through the generated readers, `inbox` types the sends. A feature imports nothing of another feature's frontend (`check:specifiers`), so the contract is the whole of what crosses |
 | open a surface, optionally handing it events | `openSurface(name, event?)` (`#generated/fe`), which takes only the names your pack can write: its own features' and its dependencies'. The events are that surface's inbox, the same `sendToSurface` takes — this hands them to its actor too |
@@ -211,87 +251,136 @@ export type Contract = {
 };
 ```
 
-The system answers them with a table, one handler per ask — the compiler refuses one that is missing. **A handler
-returns its answer and throws its refusal**; it is never handed the means to send either, so no path through it can
-leave the asker waiting:
+The system declares its asks type parameter (`NormalizeAsks<ContractAsks<Contract>>`) and answers them in `answers`
+(at the root or in substates) — `StateMatchesContract` verifies the state's declared `Asks` type parameter against
+`Contract['asks']`, while TypeScript checks each `answers` handler against those declared asks. **A handler returns
+its answer (or `answered(answer, next)` to update state atomically) and throws `scope.refuse(...)` for a declared
+refusal**; no path through it can leave the asker waiting:
 
 ```typescript
 // be/system.ts
-export const answers = bookmarksSpec.answers({
-  RENAME_BOOKMARK: ({ args, refuse }) => {
-    const existing = repository.bookmarkQueries.byName(args.name);
-    if (existing) throw refuse('name-taken', 'Another bookmark has that name', { existingId: existing.id });
-    repository.bookmarkCommands.rename(args.id, args.name);
-    return { name: args.name };
+import { state } from '#generated/state.ts';
+import type { ContractAsks, IncomingOnlyEventsOf, NormalizeAsks } from '@apackdev/sdk/events';
+import type { StateMatchesContract } from '@apackdev/sdk/framework';
+import { repository } from '#generated/repository.ts';
+import type { Contract } from './contract.ts';
+
+export const bookmarksSystem = state<
+  {},
+  IncomingOnlyEventsOf<Contract>,
+  NormalizeAsks<ContractAsks<Contract>>
+>()({
+  answers: {
+    RENAME_BOOKMARK: (args, { refuse }) => {
+      const existing = repository.bookmarkQueries.byName(args.name);
+      if (existing) throw refuse('name-taken', 'Another bookmark has that name', { existingId: existing.id });
+      repository.bookmarkCommands.rename(args.id, args.name);
+      return { name: args.name };
+    },
+    DELETE_BOOKMARK: (args) => {
+      repository.bookmarkCommands.delete(args.id);
+    },
   },
-  DELETE_BOOKMARK: ({ args }) => { repository.bookmarkCommands.delete(args.id); },
 });
 
-export const bookmarksSystem = setup({
-  types: bookmarksSpec.types,
-  actions: { ...answers.actions, ...bookmarksSpec.actions({ /* your other actions */ }) },
-}).createMachine({ on: { ...answers.on } });
+const _contractMatches: StateMatchesContract<typeof bookmarksSystem, Contract> = true;
+void _contractMatches;
+
+export default bookmarksSystem;
 ```
 
-`answers.on` goes where the asks are taken: at the root for a system that takes them in every state, or one by one
-under a state (`DELETE_BOOKMARK: answers.on.DELETE_BOOKMARK`) for one that takes them only there. A handler is handed
-`args`, `context`, `self`, `refuse`, `client` (the asking window's connection, absent for another system's ask),
-`progress`, which tells whoever asked something before the answer where the ask declares `progress`, and `signal`,
-which aborts when the window that asked goes or whoever asked stops waiting.
+`answers` goes at the root for a system that takes an ask in every state, or inside a substate for one taken only
+while active there. Each handler receives `(args, scope)` where `scope` provides `data`, `snapshot`, `refuse`,
+`progress` (for asks declaring `progress`), `signal` (aborts when the asking window goes or the caller cancels),
+`ask`, `tell`, `broadcast`, `sleep`, and `onExit` (registers cleanup for when the state exits).
 
-An ask ends with its answer or with a failure: `{ kind, message }` and whatever data its kind declares. Two kinds
-every ask may fail as, declared or not: `failed`, for anything the handler did not name, and `unavailable`, for an
-ask nothing took (the system is not running, or its current state does not take that ask), which the app answers
-itself. An error from the disk is `not-found` or `no-access` where the ask declares that kind. A failure nobody asked
-about is reported to the user; a success nobody asked about goes nowhere. An ask that was stopped is not answered.
+An ask ends with its answer or with a failure: `{ kind, message }` and whatever data its kind declares. Every ask
+may also fail as `failed` (an unhandled throw), `unavailable` (no active state handles it), `abandoned` (the
+responder left before answering), or `disconnected` (the link closed). A failure nobody asked about is reported to
+the user; a success nobody asked about goes nowhere. A cancelled ask is not answered.
 
 | To ask | Use |
 |---|---|
-| from a surface's machine, where the UI shows it under way or a newer one replaces it | a state with `invoke: { src: fromAsk('bookmarks', 'GET_BOOKMARK'), input, onDone }` (`#generated/events`). `event.output` is an `Outcome`. Leaving the state stops the ask. What the handler tells it on the way arrives as `GET_BOOKMARK.progress` (`ProgressEventOf`, `@apackdev/sdk/events`) |
-| from a surface's machine, on an event | declare it with `makes` and make it by name (`@apackdev/sdk/fe`, below) |
-| from a component | send the surface an event, and let its machine make the ask: the component reads `making` and what the machine kept of the answer through `useState` |
-| from backend code | `await ask(name, event, { signal?, heard? })` (`#generated/events`), resolving to an `Outcome` |
-
-A surface's machine does not handle an answer as an event: the ask it invoked or spawned takes it.
-
-A machine declares the asks it makes on events once, and makes each by name:
-
-```ts
-const made = makes(({ one, each }) => ({
-  rename: one(fromAsk('bookmarks', 'RENAME_BOOKMARK')),   // one under way at a time
-  open: each(fromAsk('bookmarks', 'GET_BOOKMARK')),       // one under way per key
-}))
-
-setup({
-  types: {} as { context: { making: Making<typeof made> }; events: MyEvent | MadeEvent<typeof made> },
-  actors: made.actors,
-}).createMachine({
-  context: { making: made.none() },
-  on: {
-    [made.done]: { actions: made.settle() },
-    RENAME: { actions: enqueueActions(({ enqueue, event }) => made.make(enqueue, 'rename', { id: event.id, name: event.name })) },
-    OPEN: { actions: enqueueActions(({ enqueue, event }) => made.make(enqueue, 'open', event.id, { id: event.id })) },
-    'made.rename': { actions: … },   // event.outcome is the Outcome
-    'made.open': { actions: … },     // event.key says which
-  },
-})
-```
-
-Which are under way is `making` in the context — `making.rename`, `making.open[id]` — which a guard, an action and a
-component read alike, so a spinner or a second click ignored names no id. Making one that is under way gives up the
-one before; `made.drop(enqueue, context, name, key?)` gives one up; `freshKey()` keys one of several that have
-nothing of their own to be told apart by. The `ask-ends` pack rule refuses a transition written on
-`xstate.done.actor.<id>`.
-
-`making` is the machine's own, typed from its `makes`. For another feature to read one of a surface's asks as under
-way, the surface's contract names it with its kind, as many as it means to publish:
-`making: MakingOf<{ export: 'one'; nodeDetails: 'each' }>` (`@apackdev/sdk/fe`). A state with a `'*'` transition of its
-own carries `[made.done]: { actions: made.settle() }` beside it, or that wildcard takes every ask's end
-(`swallowed-ask-ends`).
+| from a surface machine, for a standing read driven by data | `loads: (load) => ({ ... })` — re-runs when `from` fields change, cancels when `args` returns nothing or the state exits |
+| from a surface machine, for an imperative write or command | `calls: ({ one, each, many }) => ({ ... })`, triggered from handlers with `call(name, ...)` and tracked on `snapshot.pending` |
+| from a surface or system machine's `run` / `answers` | `await scope.ask('bookmarks', 'RENAME_BOOKMARK', { id, name })` — resolves to an `Outcome` and cancels automatically if the state exits |
+| from a component | send an event to the owning state (or child state via `useState(() => child(...))`) and read `state.pending` and `state.data` |
+| from backend code outside a machine | `await ask(name, event, { signal?, heard? })` (`#generated/events`), resolving to an `Outcome` |
 
 A spec driving the whole system asks with `app.ask(system, event, { client?, signal?, heard? })`, which resolves to
 the `Outcome`. The `ask-answers` pack rule refuses an `ASK_ANSWERED`, `ASK_FAILED` or `ASK_PROGRESS` written by hand
 in a pack's source: they are how an answer travels, and never a pack's to write.
+
+### Standing reads (`follows` / `loads`) and substate-scoped `calls`
+
+Keep reads, writes, and lifetimes declarative so `@apackdev/state` manages cancellation and subscriptions for you:
+
+- **Field-gating `follows` and `loads`:** return nothing (`if (!id) return; return { id };`, or `null` / `false`) from `args` when a required field is absent. Returning nothing stops any active view subscription or in-flight read, and starts it again automatically when a `from` field changes to a valid value:
+
+```typescript
+follows: (follow) => ({
+  detail: follow('bookmarks', 'detail', {
+    from: ['selectedId'],
+    args: ({ selectedId }) => {
+      if (!selectedId) return;
+      return { id: selectedId };
+    },
+    updated: (update) => (update.ok ? { data: { detail: update.value } } : undefined),
+  }),
+}),
+```
+
+- **Mode-gating `{}`-arg reads with substates:** when a `follow` or `load` takes `{}` (no per-record id, such as workspace status or a schema overview) and should run only while the feature is in a particular mode, declare it on a substate rather than gating `args: () => (isOpen ? {} : null)` with a boolean or counter flag in root `data`. Entering the substate starts the read or view automatically; leaving it stops and cancels it cleanly.
+- **Substate-scoped `calls` for grouped cancellation:** declare `calls` on the substate that owns them (such as `open` or `searching`). Leaving that substate automatically cancels every in-flight call declared on it — no manual `cancel(...)` loop across individual slots:
+
+```typescript
+type WorkspaceShape = {
+  data: { error: string | null };
+  states: {
+    closed: {};
+    open: {
+      data: { selectedId: string | null; status: Status | null };
+      calls: {
+        rename: { readonly one: { id: string; name: string } };
+        delete: { readonly each: { id: string } };
+      };
+    };
+  };
+};
+
+const workspaceState = state<WorkspaceShape, WorkspaceEvent>()({
+  initial: 'closed',
+  data: { error: null },
+  states: {
+    closed: {},
+    open: {
+      data: { selectedId: null, status: null },
+      // Starts on entering `open`, stops automatically when leaving `open`
+      loads: (load) => ({
+        status: load('git', 'GET_GIT_STATUS', {
+          done: (outcome) =>
+            outcome.ok ? { data: { status: outcome.value } } : { data: { error: outcome.failure.message } },
+        }),
+      }),
+      // Leaving `open` cancels any in-flight `rename` and every active `delete` key together
+      calls: ({ one, each }) => ({
+        rename: one('bookmarks', 'RENAME_BOOKMARK', {
+          done: (outcome) => (outcome.ok ? undefined : { data: { error: outcome.failure.message } }),
+        }),
+        delete: each('bookmarks', 'DELETE_BOOKMARK', {
+          args: (_id, input) => input,
+          done: (outcome) => (outcome.ok ? undefined : { data: { error: outcome.failure.message } }),
+        }),
+      }),
+      on: {
+        RENAME: ({ id, name }, { call }) => { call('rename', { id, name }); },
+        DELETE: ({ id }, { call }) => { call('delete', id, { id }); },
+        CLOSE: () => ({ at: 'closed' }),
+      },
+    },
+  },
+});
+```
 
 ### Logging and errors
 
@@ -343,25 +432,22 @@ Custom settings forms are declared independently at `features.<id>.settings.form
 
 ```typescript
 // src/features/bookmarks/fe/state.ts
-import { setup, type ActorRefFrom } from 'xstate';
+import { state } from '#generated/state.ts';
+import type { BookmarksContext, BookmarksInbox } from './contract.ts';
 
-// The feature's name: the machine's id, and how the pack's code sends to and looks up this surface
+// The feature's name, which this pack's code sends to and opens the surface by (`openSurface` from #generated/fe)
 export const id = 'bookmarks';
-export type BookmarksState = ActorRefFrom<typeof bookmarksState>;
 
-const bookmarksState = setup({
-  types: {
-    context: {} as { items: unknown[] },
-    events: {} as
-      | { type: 'BOOKMARKS_CONNECTED'; data: unknown[] }
-      | { type: 'BOOKMARK_CREATED'; bookmark: unknown },
-  },
-}).createMachine({
-  id,
-  initial: 'idle',
-  context: { items: [] },
-  states: {
-    idle: {},
+type BookmarksEvent =
+  | BookmarksInbox
+  | { type: 'BOOKMARKS_CONNECTED'; data: BookmarkDTO[] }
+  | { type: 'BOOKMARK_CREATED'; bookmark: BookmarkDTO };
+
+const bookmarksState = state<{ data: BookmarksContext }, BookmarksEvent>()({
+  data: { ready: false, items: [] },
+  on: {
+    BOOKMARKS_CONNECTED: ({ data }) => ({ data: { ready: true, items: data } }),
+    BOOKMARK_CREATED: ({ bookmark }, { data }) => ({ data: { items: [...data.items, bookmark] } }),
   },
 });
 
@@ -372,28 +458,84 @@ export default bookmarksState;
 
 ```vue
 <script setup lang="ts">
-import { useState } from '@apackdev/sdk/fe';
-import type { BookmarksState } from './state.ts';
+import { useState } from '#generated/state-fe.ts';
 
-// With no argument: the surface this component is drawn in. Or pass an actor, or a getter for one
-const { state: bookmarks, send } = useState<BookmarksState>();
+const { state: bookmarks, send } = useState('bookmarks');
 </script>
 
 <template>
-  <p v-if="bookmarks.at === 'idle'">{{ bookmarks.data.items.length }} bookmarks</p>
+  <p>{{ bookmarks.data.items.length }} bookmarks</p>
   <button @click="send({ type: 'BOOKMARK_CREATED', bookmark })">Add</button>
 </template>
 ```
 
-`state.data` is the machine's context and `state.at` is the state it is in, as a path (`'thread.sending'` for a state
-inside another). Whatever reads a field — a template, a `computed`, a `watch(() => bookmarks.value.data.items, …)` —
-runs again when the machine replaces that field, and for no other change. A field's value is the machine's own
-object, never a copy: sent back in an event, it is the one the machine compares with. The fields are read-only, so
-a field is shown with `:value` and changed by sending, not with `v-model`.
+`state.data` is the machine's frozen data, `state.at` is the active state path (`'open.editing'` for a nested state),
+and `state.pending` tracks in-flight `calls` (`boolean` for `one`, `Record<string, true>` for `each`, `number` for
+`many`). Whatever reads a field — a template, a `computed`, a `watch(() => bookmarks.value.data.items, …)` — runs
+again only when the machine replaces that field. The fields are read-only, so show values with `:value` and change
+them by calling `send(...)`, not `v-model`.
 
-Given a getter, `useState(() => maybeActor)` follows the actor as it is replaced, and `state` is `undefined` while
-there is none. A machine is followed once however many components read it. The `machine-selectors` pack rule refuses
-`@xstate/vue` in a pack's source: a `useSelector` is a subscription of its own that runs on every snapshot.
+### Direct child addressing in Vue
+
+When a surface machine decomposes panel or per-item state into child machines using `starts`, **bind components
+directly to each child actor and call `send(...)` on the child directly** — never forward child UI events through a
+parent surface trampoline:
+
+```typescript
+// src/features/workspace/fe/state.ts
+import type { Each } from '@apackdev/state';
+import { state } from '#generated/state.ts';
+import { composerState } from './composer.ts';
+import { itemState } from './item.ts';
+
+type WorkspaceShape = {
+  data: { openIds: string[] };
+  starts: {
+    composer: typeof composerState;
+    item: Each<typeof itemState>;
+  };
+};
+
+const workspaceState = state<WorkspaceShape, WorkspaceEvent>()({
+  data: { openIds: [] },
+  starts: (start) => ({
+    composer: composerState,
+    item: start(itemState, { each: 'openIds', given: (id) => ({ id }) }),
+  }),
+});
+
+export default workspaceState;
+```
+
+```vue
+<!-- src/features/workspace/fe/ComposerPanel.vue -->
+<script setup lang="ts">
+import { useState } from '#generated/state-fe.ts';
+
+const props = defineProps<{ itemId: string }>();
+
+const { child } = useState('workspace');
+// Fixed child: bind once and send directly to it
+const { state: composer, send: sendComposer } = useState(() => child('composer'));
+// Keyed `each` child: follows `props.itemId`; `state` is undefined while that key is not started
+const { state: item, send: sendItem } = useState(() => child('item', props.itemId));
+</script>
+
+<template>
+  <button v-if="composer" @click="sendComposer({ type: 'COMMIT', message })">Commit</button>
+  <button v-if="item" @click="sendItem({ type: 'REFRESH' })">Refresh item</button>
+</template>
+```
+
+Keep child interactions local to the child:
+
+- **Components talk directly to the child they render** via `useState(() => child('...'))` (or nested `useState(() => commitChild('history'))`) and call that child's `send(...)`.
+- **Never mirror a child's event union on the parent** just to re-dispatch `tell(child('...'), event)` — that creates a brittle forwarding trampoline.
+- **Use `report(...)` upward only** when a child needs to inform its parent of an outcome that affects sibling state or parent transitions.
+
+Given a getter, `useState(() => child(...))` follows the child handle automatically as props or active substates
+change, and `state` is `undefined` while that child is not running. A machine is mirrored once however many
+components read it.
 
 ### Useful SDK utilities
 
@@ -530,7 +672,7 @@ The host's raw `services.settings` and frontend settings port support migrations
 }
 ```
 
-A feature can omit `system` (frontend-only) or `surface` (backend-only). `services` and `repositories` are optional. Surface presentation, pane references and shortcut descriptors live in the manifest; codegen supplies the bound `SurfaceDefinition`. Each service entry names the service object a module exports, `"bookmarks": "src/features/bookmarks/be/services/bookmarks.ts#bookmarksService"` (see [Services](services-and-data.md#services)); repositories work the same way (see [Repository pattern](services-and-data.md#repository-pattern)).
+A feature can omit `system` (frontend-only) or `surface` (a [headless system-only feature](#headless-system-only-features-no-surface) for an independent backend domain). `services` and `repositories` are optional. Surface presentation, pane references and shortcut descriptors live in the manifest; codegen supplies the bound `SurfaceDefinition`. Each service entry names the service object a module exports, `"bookmarks": "src/features/bookmarks/be/services/bookmarks.ts#bookmarksService"` (see [Services](services-and-data.md#services)); repositories work the same way (see [Repository pattern](services-and-data.md#repository-pattern)).
 
 Other feature fields:
 
@@ -548,7 +690,7 @@ A feature that fills a role other packs look up (`getDesignated('<role>')`, or `
 `apack pack build` bundles the types of what a pack exposes (entity shapes, events, services, repositories) into `dist/types/pack-types.d.ts`. Packs depending on it compile against that file, so the build fails when the bundle:
 
 - doesn't type-check on its own, or
-- imports a package other than `@apackdev/*`, `@apackdev/sdk`'s peer dependencies (`vue`, `xstate`, `zod`, `ai`, ...) or a Node built-in. For example, a service whose methods return a `Page` from `playwright`: a dependent doesn't have your pack's other dependencies installed, and would read those types as `any`, or
+- imports a package other than `@apackdev/*`, `@apackdev/sdk`'s peer dependencies (`vue`, `zod`, `ai`, ...) or a Node built-in. For example, a service whose methods return a `Page` from `playwright`: a dependent doesn't have your pack's other dependencies installed, and would read those types as `any`, or
 - imports an `@apackdev/*` module the published package doesn't export (`@apackdev/sdk/utils/internals`, which resolves only in a linked apack checkout), or a private package (`@apackdev/host`), or
 - imports a relative or absolute path: a facade bundle imports only packages, or
 - imports a module that resolves to something without type declarations (a `.js` file), which dependents would read as `any`.

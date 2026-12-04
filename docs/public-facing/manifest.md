@@ -189,6 +189,27 @@ unrepresentable.
 
 A feature can have just a system (backend-only), just a surface (frontend-only), or both.
 
+#### Headless system-only features
+
+Register each independent backend domain that does not own its own sidebar tab as a **system-only feature** (`system` + `contract`, omitting `surface`):
+
+```json
+{
+  "features": {
+    "git": {
+      "description": "Git status, diffs, and commits.",
+      "system": {
+        "entry": "src/features/git/be/system.ts",
+        "contract": "src/features/git/be/contract.ts#Contract"
+      },
+      "types": "src/features/git/be/types.ts"
+    }
+  }
+}
+```
+
+Codegen adds every feature with a `system` to `PackNet['systems']` regardless of whether it declares a `surface`, so multi-panel surfaces and child states `load`, `call`, `ask`, and `tell` sibling backend domains directly instead of forwarding asks through one parent router system. Scaffold one with `apack pack add feature <name> --description "..." --system-only`; see [Headless system-only features](features.md#headless-system-only-features-no-surface).
+
 A pack may claim at most one default surface. The host selects from enabled declarations before
 loading frontends: native claims precede installed claims, then fully qualified feature refs sort
 lexically using the English locale. Authoring-source previews do not participate. Frontend delivery
