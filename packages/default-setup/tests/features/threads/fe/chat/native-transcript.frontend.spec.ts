@@ -35,7 +35,7 @@ it('paints the native formatted result when a transcript has no custom tool slot
   const result: ClaudeUiTranscriptFrame = {
     instanceRevision: 3, component: 'ToolResult', messageId: 'agent-result', uuid: 'read', sessionId: 'session',
     text: '<tool_use_error>Raw refusal</tool_use_error>', displayText: 'Stored refusal', start: 0, end: 0,
-    blockIndex: 0, resultUuid: 'agent-result', assistantUuid: 'agent-read', tool: 'Read', isErrored: true, agentRead: true,
+    blockIndex: 0, resultUuid: 'agent-result', assistantUuid: 'agent-read', tool: 'Read', isErrored: true, agentResult: true,
     engineOutput: '\x1b[31mPermission denied\x1b[0m', body: { status: 'live', tree: { kind: 'unsupported', component: 'engine' } },
   }
   const root = document.createElement('div'); document.body.append(root)

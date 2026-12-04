@@ -152,7 +152,7 @@ export interface ClaudeNativeTaskDetails {
   messages: (
     | { uuid: string; role: 'user' | 'assistant'; text: string; renderText?: string; apiMessageId?: string; origin?: { kind: string; name?: string; asUser?: boolean; server?: string }
         toolUse?: { id: string; running: boolean; resultUuid?: string }
-        readResult?: { toolUseId: string; assistantUuid: string; isErrored: boolean }
+        toolResult?: { toolUseId: string; assistantUuid: string; tool: string; isErrored: boolean }
       }
     | { uuid: string; role: 'system'; text: string; compaction: 'boundary' | 'summary' }
   )[]

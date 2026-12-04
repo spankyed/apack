@@ -3,15 +3,15 @@ import type { ClaudeUiTranscriptRow } from './ui-presentation.ts'
 import type { ClaudeUiToolGroup } from './ui-controls.ts'
 import { selectClaudeToolGroupRows, type ClaudeUiToolCandidate } from './ui-tool-group-rows.ts'
 
-/** Exact native text and paired Read results use their native renderers. */
+/** Exact native text and paired text tool results use their native renderers. */
 export function selectClaudeAgentTranscriptRows(details: ClaudeNativeTaskDetails | undefined, sessionId: string, groups: readonly ClaudeUiToolGroup[] = []): ClaudeUiTranscriptRow[] {
   const rows: ClaudeUiTranscriptRow[] = [], replies = new Set<string>()
   for (const message of details?.messages ?? []) {
     if (message.role === 'system') continue
-    if (message.role === 'user' && message.readResult) {
-      const { toolUseId, assistantUuid, isErrored } = message.readResult
+    if (message.role === 'user' && message.toolResult) {
+      const { toolUseId, assistantUuid, tool, isErrored } = message.toolResult
       rows.push({ component: 'ToolResult', messageId: message.uuid, uuid: toolUseId, resultUuid: message.uuid,
-        sessionId, text: message.text, start: 0, end: 0, blockIndex: 0, assistantUuid, tool: 'Read', isErrored, agentRead: true })
+        sessionId, text: message.text, start: 0, end: 0, blockIndex: 0, assistantUuid, tool, isErrored, agentResult: true })
       continue
     }
     if (message.role === 'assistant' && message.toolUse) {

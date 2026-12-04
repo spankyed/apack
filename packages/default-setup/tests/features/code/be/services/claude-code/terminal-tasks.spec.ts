@@ -141,7 +141,7 @@ it('keeps a full older row for its own page and distinguishes one oversized mess
   expect(older.textTruncated).toBe(true)
 })
 
-it('retains exact Read result identity from the selected Agent transcript, including refusals', async () => {
+it('retains exact text tool result identity from the selected Agent transcript', async () => {
   const f = fixture()
   const call = (uuid: string, id: string, tool = 'Read') => ({
     uuid, type: 'assistant', message: { content: [{ type: 'tool_use', id, name: tool, input: { file_path: '/owned/release.md' } }] },
@@ -163,11 +163,13 @@ it('retains exact Read result identity from the selected Agent transcript, inclu
   ])
 
   const details = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
-  expect(details.messages.filter(row => row.role === 'user' && row.readResult)).toEqual([
+  expect(details.messages.filter(row => row.role === 'user' && row.toolResult)).toEqual([
     { role:'user',uuid:'read-result',text:'1	Migration notes',
-      readResult:{toolUseId:'agent_read_0',assistantUuid:'read-request',isErrored:false} },
+      toolResult:{toolUseId:'agent_read_0',assistantUuid:'read-request',tool:'Read',isErrored:false} },
     { role:'user',uuid:'denied-result',text:'Permission denied',
-      readResult:{toolUseId:'agent_read_1',assistantUuid:'denied-request',isErrored:true} },
+      toolResult:{toolUseId:'agent_read_1',assistantUuid:'denied-request',tool:'Read',isErrored:true} },
+    { role:'user',uuid:'shell-result',text:'Shell output',
+      toolResult:{toolUseId:'agent_shell',assistantUuid:'shell-request',tool:'Bash',isErrored:false} },
   ])
   expect(details.messages.find(row => row.uuid === 'read-request')).toMatchObject({
     text: 'Read', toolUse: { id: 'agent_read_0', running: false, resultUuid: 'read-result' },
@@ -182,8 +184,9 @@ it('retains exact Read result identity from the selected Agent transcript, inclu
     { uuid:'agent_read_2',messageId:'image-request',assistantUuid:'image-request',text:'Read',agentTool:true,resultUuid:'image-result' },
   ])
   expect(selectClaudeAgentTranscriptRows(details, 'session').filter(row => row.component === 'ToolResult')).toMatchObject([
-    { uuid:'agent_read_0',messageId:'read-result',resultUuid:'read-result',assistantUuid:'read-request',tool:'Read',isErrored:false,agentRead:true },
-    { uuid:'agent_read_1',messageId:'denied-result',resultUuid:'denied-result',assistantUuid:'denied-request',tool:'Read',isErrored:true,agentRead:true },
+    { uuid:'agent_read_0',messageId:'read-result',resultUuid:'read-result',assistantUuid:'read-request',tool:'Read',isErrored:false,agentResult:true },
+    { uuid:'agent_read_1',messageId:'denied-result',resultUuid:'denied-result',assistantUuid:'denied-request',tool:'Read',isErrored:true,agentResult:true },
+    { uuid:'agent_shell',messageId:'shell-result',resultUuid:'shell-result',assistantUuid:'shell-request',tool:'Bash',isErrored:false,agentResult:true },
   ])
 })
 
@@ -205,11 +208,11 @@ it('binds Read formatting and actions to the current Agent attachment and native
   const start = claudeTerminalUiRuntime.indexOf('const toolResultFrames=new Map()')
   const end = claudeTerminalUiRuntime.indexOf('// ui-mount owns', start)
   const runtime = vm.runInNewContext(claudeTerminalTaskRuntime + ';' + claudeTerminalUiRuntime.slice(start, end) +
-    ';({selectedAgentReadSource,currentToolResultAction,toolResultFrames})', sandbox)
+    ';({selectedAgentResultSource,currentToolResultAction,toolResultFrames})', sandbox)
   const value = { instance_id: 'read', props: { session_id: 'session', source_uuid: 'result', assistant_uuid: 'call' } }
   const request = { component: 'ToolResult', client_id: 'desktop', instance_id: 'read' }
   const abort = new AbortController()
-  const source = await runtime.selectedAgentReadSource({}, 'desktop', value, abort)
+  const source = await runtime.selectedAgentResultSource({}, 'desktop', value, abort)
   expect(f.saved).toHaveBeenCalledExactlyOnceWith('agent-a')
   expect(source()?.props).toEqual({ tool_use_id: 'read', tool: 'Read', output: 'Native output', isErrored: false })
   runtime.toolResultFrames.set(JSON.stringify(['desktop', 'read']), { agentSource: source, fingerprint: source().fingerprint })
@@ -221,7 +224,7 @@ it('binds Read formatting and actions to the current Agent attachment and native
   clientViews.set('desktop', attachment)
   expect(source()).toBeUndefined()
   expect(() => runtime.currentToolResultAction({}, request)).toThrow('changed or expired')
-  await expect(runtime.selectedAgentReadSource({}, 'desktop', { ...value, props: { ...value.props, session_id: 'different-session' } }, abort)).resolves.toBeUndefined()
+  await expect(runtime.selectedAgentResultSource({}, 'desktop', { ...value, props: { ...value.props, session_id: 'different-session' } }, abort)).resolves.toBeUndefined()
 })
 
 it('anchors a selected Agent native group once and restores paired rows when expanded',()=>{
@@ -230,7 +233,7 @@ it('anchors a selected Agent native group once and restores paired rows when exp
     messages:[
       {uuid:'note',role:'assistant' as const,text:'Earlier note',renderText:'Earlier note'},
       {uuid:'call',role:'assistant' as const,text:'Read',toolUse:{id:'native-read',running:false,resultUuid:'result'}},
-      {uuid:'result',role:'user' as const,text:'Read 2 lines',readResult:{toolUseId:'native-read',assistantUuid:'call',isErrored:false}},
+      {uuid:'result',role:'user' as const,text:'Read 2 lines',toolResult:{toolUseId:'native-read',assistantUuid:'call',tool:'Read',isErrored:false}},
     ],
   }
   const group={id:'group',revision:'r1',anchorIds:[],members:[{toolUseId:'native-read',revision:'m1'}],

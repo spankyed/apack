@@ -43,7 +43,7 @@
           </details>
         </template>
         <template v-else>
-          <p class="mb-2 text-[10px] uppercase tracking-wider text-neutral-500">{{ message.readResult ? 'Read' : teammate?.sender ?? (message.role === 'user' ? 'You' : name) }}</p>
+          <p class="mb-2 text-[10px] uppercase tracking-wider text-neutral-500">{{ message.toolResult?.tool ?? teammate?.sender ?? (message.role === 'user' ? 'You' : name) }}</p>
           <time v-if="timestamps.has(message.uuid)" :datetime="timestamps.get(message.uuid)?.datetime" data-claude-message-timestamp
             class="mb-1 block break-words text-xs text-neutral-400">{{ timestamps.get(message.uuid)?.label }}</time>
           <NativeToolGroup v-if="groupAnchors.get(message.uuid)" :frame="groupAnchors.get(message.uuid)!" members-in-transcript @press="press" @field="field" />
@@ -145,7 +145,7 @@ const collapsedTools = computed(() => new Set(groupFrames.value.flatMap(frame =>
   frame.usesEngine && (frame.groupExpanded ?? frame.isExpanded) ? [] : frame.tools.map(tool => tool.id))))
 const transcript = computed(() => (state.value?.agent?.messages ?? []).filter(message => {
   if (message.role === 'system' || groupAnchors.value.has(message.uuid)) return true
-  const toolId = message.toolUse?.id ?? message.readResult?.toolUseId
+  const toolId = message.toolUse?.id ?? message.toolResult?.toolUseId
   return !toolId || !collapsedTools.value.has(toolId)
 }).map(message => {
   if (message.role !== 'user' || message.origin?.kind !== 'unclassified' || message.renderText !== message.text

@@ -128,7 +128,7 @@ function nativeAgentToolUse(row){
   typeof block.name!=='string'||!block.name||block.name.length>256)return;
  return block;
 }
-function nativeAgentReadResult(row,messagesByUuid){
+function nativeAgentTextToolResult(row,messagesByUuid){
  if(row.type!=='user'||row.isMeta===true||typeof row.sourceToolAssistantUUID!=='string'||
    !Array.isArray(row.message?.content)||row.message.content.length!==1)return;
  const [result]=row.message.content;
@@ -136,11 +136,13 @@ function nativeAgentReadResult(row,messagesByUuid){
  const assistant=messagesByUuid.get(row.sourceToolAssistantUUID);
  if(assistant?.type!=='assistant'||!Array.isArray(assistant.message?.content))return;
  const calls=assistant.message.content.filter(block=>block.type==='tool_use'&&block.id===result.tool_use_id);
- if(calls.length!==1||calls[0].name!=='Read')return;
+ if(calls.length!==1)return;
+ const tool=calls[0].name;
+ if(typeof tool!=='string'||!tool||tool.length>256)return;
  const text=typeof result.content==='string'?result.content:Array.isArray(result.content)&&result.content.every(block=>block.type==='text'&&typeof block.text==='string')
   ?result.content.map(block=>block.text).join('\n'):undefined;
  if(!text||text.length>65536)return;
- return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,isErrored:result.is_error===true};
+ return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,tool,isErrored:result.is_error===true};
 }
 async function nativeTaskControl(n,binding,request,abort,current){
  current();
@@ -309,8 +311,8 @@ async function nativeTaskControl(n,binding,request,abort,current){
    else if(block.type==='tool_use')parts.push(String(block.name)+' '+JSON.stringify(block.input));
    else if(block.type==='tool_result')parts.push(typeof block.content==='string'?block.content:JSON.stringify(block.content));
   }
-  const readResult=task.type==='local_agent'?nativeAgentReadResult(row,messagesByUuid):undefined;
-  let text=readResult?.text??parts.join('\n');if(!text)continue;
+  const toolResult=task.type==='local_agent'?nativeAgentTextToolResult(row,messagesByUuid):undefined;
+  let text=toolResult?.text??parts.join('\n');if(!text)continue;
   if(messages.length===100||text.length>budget&&messages.length){hasEarlier=true;break;}
   const exactText=text.length<=budget;
   if(!exactText){text=text.slice(-budget);if(/^[\uDC00-\uDFFF]/.test(text))text=text.slice(1);textTruncated=true;}
@@ -318,7 +320,7 @@ async function nativeTaskControl(n,binding,request,abort,current){
   if(compactSummary)messages.push({uuid:row.uuid,role:'system',compaction:'summary',text});
   else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{}),
    ...(toolUse?{toolUse:{id:toolUse.id,running:activeTools?.has(toolUse.id)===true,resultUuid:toolResultsByAssistant.get(row.uuid)}}:{}),
-   ...(readResult&&exactText?{readResult:{toolUseId:readResult.toolUseId,assistantUuid:readResult.assistantUuid,isErrored:readResult.isErrored}}:{})});
+   ...(toolResult&&exactText?{toolResult:{toolUseId:toolResult.toolUseId,assistantUuid:toolResult.assistantUuid,tool:toolResult.tool,isErrored:toolResult.isErrored}}:{})});
   budget=exactText?budget-text.length:0;
  }
  messages.reverse();

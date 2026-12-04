@@ -2053,9 +2053,10 @@ interface ClaudeNativeTaskDetails {
             running: boolean;
             resultUuid?: string;
         };
-        readResult?: {
+        toolResult?: {
             toolUseId: string;
             assistantUuid: string;
+            tool: string;
             isErrored: boolean;
         };
     } | {
@@ -4357,7 +4358,7 @@ type ClaudeUiTranscriptRow = ClaudeUiTranscriptRowSource & ({
     isErrored: boolean;
     printMcp?: boolean;
     printTool?: true;
-    agentRead?: true;
+    agentResult?: true;
 } | {
     component: 'CommandOutput';
     isErrored: boolean;
