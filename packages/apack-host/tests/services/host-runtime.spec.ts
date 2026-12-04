@@ -285,12 +285,12 @@ describe('createHostRuntime', () => {
   });
 
   it("offers counting both engines' calls only when asked, each engine counting its own", () => {
+    const base = { database: mockDatabase(), transport: { rootEvents: testRootEvents }, appVersion: '1.2.3', packs: createNativePackTestRegistry() };
+    expect(createHostRuntime({ ...base, engine: newEngine(), runHistory: _openTestRunHistory() }).diagnostics).toBeUndefined();
+
     const engine = newEngine();
     const runHistory = _openTestRunHistory();
-    const options = { runHistory, database: mockDatabase(), engine, transport: { rootEvents: testRootEvents }, appVersion: '1.2.3', packs: createNativePackTestRegistry() };
-    expect(createHostRuntime(options).diagnostics).toBeUndefined();
-
-    const calls = createHostRuntime({ ...options, countCalls: true }).diagnostics!.calls;
+    const calls = createHostRuntime({ ...base, engine, runHistory, countCalls: true }).diagnostics!.calls;
     calls.start();
     engine.query('Memo').ids();
     runHistory.engine.query.all().ids();

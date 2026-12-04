@@ -253,3 +253,97 @@ it('stops catching up silently when the database is closed mid-pass', async () =
     transactSpy.mockRestore();
   }
 });
+
+it('refuses installing projections twice on the same engine', () => {
+  const { database, engine: isolated } = _openTestDatabase({
+    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+  });
+  try {
+    _installProjections(isolated);
+    expect(() => _installProjections(isolated)).toThrow(/already installed/i);
+  } finally {
+    database.close();
+  }
+});
+
+it('immediately retries CURSOR_MOVED and WRITE_CONFLICT without logging an error', async () => {
+  const created = [aCollection(), aCollection()];
+  applied.length = 0;
+  engine().admin.transactWithoutHook(() => {
+    untypedWrite(created[0]!).set('name', 'retry-1');
+    untypedWrite(created[1]!).set('name', 'retry-2');
+  });
+
+  const admin = engine().admin as unknown as { transactWithoutHook: <T>(fn: () => T) => T };
+  const original = admin.transactWithoutHook.bind(admin);
+  const injected = ['CURSOR_MOVED', 'WRITE_CONFLICT'];
+  let attempts = 0;
+  admin.transactWithoutHook = <T>(fn: () => T): T => {
+    attempts++;
+    const code = injected.shift();
+    if (code) throw Object.assign(new Error(`simulated ${code}`), { code });
+    return original(fn);
+  };
+
+  const loggedErrors: string[] = [];
+  const offLog = onLog((event) => {
+    if (event.level === 'error') loggedErrors.push(event.message);
+  });
+  const consoleErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await catchUpTestProjections();
+    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(everyApplied()).toEqual(expect.arrayContaining(created));
+    expect(loggedErrors).toEqual([]);
+    expect(consoleErrors).not.toHaveBeenCalled();
+  } finally {
+    admin.transactWithoutHook = original;
+    offLog();
+    consoleErrors.mockRestore();
+  }
+});
+
+it('bounds consecutive conflict retries, logs once on exhaustion, and lets other projections catch up', async () => {
+  const otherApplied: string[] = [];
+  testPacks.projections.push({
+    name: 'test/feature/other',
+    projection: {
+      from: ['Collection'],
+      apply(ids) { otherApplied.push(...ids); },
+    },
+  });
+  const item = aCollection();
+  applied.length = 0;
+  otherApplied.length = 0;
+  engine().admin.transactWithoutHook(() => {
+    untypedWrite(item).set('name', 'starved');
+  });
+
+  const admin = engine().admin as unknown as { transactWithoutHook: <T>(fn: () => T) => T };
+  const original = admin.transactWithoutHook.bind(admin);
+  let firstProjectionAttempts = 0;
+  admin.transactWithoutHook = <T>(fn: () => T): T => {
+    if (firstProjectionAttempts < 9) {
+      firstProjectionAttempts++;
+      throw Object.assign(new Error('persistent CURSOR_MOVED'), { code: 'CURSOR_MOVED' });
+    }
+    return original(fn);
+  };
+
+  const loggedErrors: string[] = [];
+  const offLog = onLog((event) => {
+    if (event.level === 'error') loggedErrors.push(event.message);
+  });
+  const consoleErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await catchUpTestProjections();
+    // 1 initial attempt + 8 immediate retries = 9 attempts, then breaks and lets the next projection run
+    expect(firstProjectionAttempts).toBe(9);
+    expect(loggedErrors).toHaveLength(1);
+    expect(otherApplied).toContain(item);
+  } finally {
+    admin.transactWithoutHook = original;
+    offLog();
+    consoleErrors.mockRestore();
+  }
+});

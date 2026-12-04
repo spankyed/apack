@@ -3,7 +3,7 @@
  * `@apackdev/link` length-prefixed `stream()` framing, `muxTransport`, and the typed Host Control RPC client.
  */
 import type * as net from 'node:net';
-import { stream, type StreamOptions } from '@apackdev/link';
+import { accept, dial, join, stream, type Port, type StreamOptions } from '@apackdev/link';
 import {
   muxTransport,
   type ControlClient,
@@ -166,4 +166,109 @@ export async function connectToolClient(options: ConnectToolClientOptions): Prom
     },
     [Symbol.asyncDispose]: () => close(),
   };
+}
+
+/** A minimal `@apackdev/link` ask client over a `ToolClient`'s `mux.link` lane. */
+export interface ToolLinkClient {
+  ask<T = unknown>(to: string, name: string, args: unknown): Promise<T>;
+}
+
+/**
+ * Dials the `@apackdev/link` lane on an authenticated `ToolClient` so a local tool (such as `apack db`)
+ * can send typed asks (for example `EXECUTE_TRANSACTION`) to the running app's backend bus.
+ */
+export function createToolLinkClient(client: ToolClient): ToolLinkClient {
+  let closedReason: string | null = null;
+  const pending = new Set<(reason: string) => void>();
+  const failAll = (reason: string): void => {
+    if (closedReason !== null) return;
+    closedReason = reason;
+    for (const rejectPending of pending) rejectPending(reason);
+    pending.clear();
+  };
+
+  const localPort: Port = {
+    tell: () => {},
+    ask: (_to, _name, _args, _heard, ended) => {
+      ended({ ok: false, failure: { kind: 'UNSUPPORTED', message: 'Tool client does not serve asks' } });
+      return () => {};
+    },
+    follow: (_to, _view, _args, _shown, over) => {
+      over({ kind: 'UNSUPPORTED', message: 'Tool client does not serve views' });
+      return { stop: () => {}, change: () => {} };
+    },
+  };
+
+  const link = dial(client.link);
+  const remotePort = join(link, localPort);
+  link.onEnd((reason) => {
+    failAll(reason ? `connection to the running app closed (${reason})` : 'connection to the running app closed');
+  });
+  client.mux.control.onClose(() => {
+    failAll('connection to the running app closed');
+  });
+
+  return {
+    ask: <T = unknown>(to: string, name: string, args: unknown): Promise<T> => {
+      if (closedReason !== null) return Promise.reject(new Error(closedReason));
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const onClose = (reason: string): void => {
+          if (settled) return;
+          settled = true;
+          pending.delete(onClose);
+          reject(new Error(reason));
+        };
+        pending.add(onClose);
+        remotePort.ask(
+          to,
+          name,
+          args,
+          () => {},
+          (outcome) => {
+            if (settled) return;
+            settled = true;
+            pending.delete(onClose);
+            if (outcome.ok) {
+              resolve(outcome.value as T);
+            } else {
+              reject(new Error(outcome.failure.message || `The running app refused ${name} (${outcome.failure.kind})`));
+            }
+          },
+        );
+      });
+    },
+  };
+}
+
+/**
+ * Accepts a `@apackdev/link` client on `transport` and serves incoming `ask` calls with `onAsk`.
+ * Used by tool-socket integration tests without requiring callers outside `@apackdev/host` to depend on `@apackdev/link`.
+ */
+export function serveToolLinkAsks(
+  transport: RawTransport,
+  onAsk: (to: string, name: string, args: unknown) => Promise<unknown> | unknown,
+): void {
+  const accepting = accept<string>((link) => {
+    join(link, {
+      tell: () => {},
+      ask: (to, name, args, _heard, ended) => {
+        void Promise.resolve()
+          .then(() => onAsk(to, name, args))
+          .then(
+            (value) => ended({ ok: true, value }),
+            (error) => ended({
+              ok: false,
+              failure: { kind: 'failed', message: error instanceof Error ? error.message : String(error) },
+            }),
+          );
+        return () => {};
+      },
+      follow: (_to, _view, _args, _shown, over) => {
+        over({ kind: 'UNSUPPORTED', message: 'Test link server does not serve views' });
+        return { stop: () => {}, change: () => {} };
+      },
+    });
+  });
+  accepting.take(transport, 'tool');
 }

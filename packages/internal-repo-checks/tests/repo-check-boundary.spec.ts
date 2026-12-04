@@ -107,6 +107,9 @@ const LAYOUT_CHECKS: Record<string, string> = {
     + 'property of every tracked file, the repo\'s specs and its packs\' alike, read from git, with no scripts/ '
     + 'module behind it. Here for the same reason as identity-guard: the renderer\'s or @apackdev/testing\'s '
     + 'suite would not be re-run when a spec elsewhere starts calling the door',
+  'tests/projection-ownership.spec.ts': 'that only createHostRuntime installs projections in production — a '
+    + 'property of every tracked file across the repo, read from git, enforcing single-consumer cursor ownership '
+    + '(elmdb v3 §14) with no scripts/ module behind it',
   'tests/repo-files.spec.ts': 'what "the files this repo has" means for the checks above — the working tree '
     + 'rather than the index, which is a property of the repo read from git, and the one the six populations '
     + 'here are built from',

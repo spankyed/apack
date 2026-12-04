@@ -13,6 +13,15 @@ const logger = createLogger('projections');
 /** How many changed entities one unit applies */
 const CHUNK = 500;
 
+/** elmdb v3 conflict codes expected during catch-up chunks (re-read cursor and retry immediately). */
+const isRetryableConflict = (code: unknown): boolean => code === 'CURSOR_MOVED' || code === 'WRITE_CONFLICT';
+
+/** Maximum consecutive immediate retries per chunk on retryable conflicts before logging and yielding to the next trigger. */
+const MAX_CONFLICT_RETRIES = 8;
+
+/** Non-enumerable marker on an engine once projections are installed (single-consumer ownership, zero module state). */
+const PROJECTIONS_INSTALLED = Symbol('apack.projectionsInstalled');
+
 interface Declared { name: string; projection: ProjectionDefinition }
 /**
  * The sequences of a projection's own catch-up units since its cursor last reached the end. A projection may write the
@@ -151,6 +160,11 @@ export interface ProjectionRunner {
 
 /** @internal Runs the bound app's projections in the unit of every write that changes what they derive from */
 export function _installProjections(engine: EarsEngine): ProjectionRunner {
+  const marked = engine as EarsEngine & { [PROJECTIONS_INSTALLED]?: true };
+  if (marked[PROJECTIONS_INSTALLED]) {
+    throw new Error('Projections are already installed on this engine; only one consumer may own an engine\'s cursors');
+  }
+  Object.defineProperty(marked, PROJECTIONS_INSTALLED, { value: true });
   const owned = new Map<string, OwnUnits>();
   const ownOf = (name: string): OwnUnits => {
     let own = owned.get(name);
@@ -162,19 +176,26 @@ export function _installProjections(engine: EarsEngine): ProjectionRunner {
   const pass = async () => {
     for (const each of declared()) {
       const own = ownOf(each.name);
+      let conflictRetries = 0;
       for (;;) {
         let step: Step;
         try {
           step = engine.admin.transactWithoutHook(() => chunk(engine, each, own));
         } catch (error) {
+          const code = (error as { code?: unknown })?.code;
           // Database closed before a queued catch-up or between chunks: stop silently rather than logging a retry loop
-          if ((error as { code?: unknown })?.code === 'CLOSED') {
+          if (code === 'CLOSED') {
             again = false;
             return;
+          }
+          if (isRetryableConflict(code) && conflictRetries < MAX_CONFLICT_RETRIES) {
+            conflictRetries++;
+            continue;
           }
           logger.error(`Catching up the projection ${each.name} failed, and it will try again:`, error as Error);
           break;
         }
+        conflictRetries = 0;
         // Committed: what this unit wrote is the projection's own
         if (step.wrote !== undefined) own.add(step.wrote);
         if (!step.more) break;

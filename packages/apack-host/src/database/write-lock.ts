@@ -1,7 +1,7 @@
-// The lock a tool holds while it replaces what others are using in a data dir: its whole database (`apack db reset`,
-// `import`), its stored settings or its packs. An app that starts meanwhile refuses to open the database rather than
-// run on what is being replaced, and a check alone can't do that: the app could start in the moment between the check
-// and the write. A tool changing rows holds none, since LMDB orders its commits with everything else writing.
+// The lock a tool holds while it writes to a data dir offline (`apack db exec`, `repl --write`, `script`,
+// `reset`, `import`, `clear-settings`, `script --admin`) or mutates its packs. An app that starts meanwhile
+// refuses to open the database rather than race a writer, and a check alone can't do that: the app could start
+// in the moment between the check and the write. Only `--allow-running-app` skips this lock.
 //
 // The mechanism is `../exclusive-lock.ts`, shared with the CLI's code generation. What is this module's own is the
 // policy: where the file lives, what the refusal says, and that the app asserts on it before opening a store.

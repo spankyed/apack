@@ -7,13 +7,24 @@ import * as path from 'node:path';
 import { builtinModules, createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { AppDatabase } from '@apackdev/host/database';
-import { consoleScope, openTarget, parseDbArgs, TARGET_USAGE, withDatabase, withoutAdmin, type DbIo } from './target';
+import {
+  ALLOW_RUNNING_APP_OPTION,
+  ALLOW_RUNNING_APP_USAGE,
+  consoleScope,
+  openTarget,
+  parseDbArgs,
+  TARGET_USAGE,
+  withDatabase,
+  withoutAdmin,
+  type DbIo,
+} from './target';
 import { flushOutput, outputFormat, writeResult } from './output';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 
 const OPTIONS = {
   'read-only': { type: 'boolean', default: false },
   admin: { type: 'boolean', default: false },
+  ...ALLOW_RUNNING_APP_OPTION,
   output: { type: 'string', short: 'o' },
   out: { type: 'string' },
 } as const;
@@ -38,6 +49,7 @@ export const SCRIPT_USAGE = [
   'Options:',
   '  --read-only            Open the database without writing',
   '  --admin                Also db.admin and db.database, for schema changes and resets: holds the data dir\'s lock, and needs apack closed on it',
+  ALLOW_RUNNING_APP_USAGE,
   '  -o, --output <format>  pretty (default), json or csv, for what the script returns',
   '  --out <file>           Write that result to a file',
   TARGET_USAGE,
@@ -120,9 +132,13 @@ export async function dbScript(args: string[], io: DbIo): Promise<void> {
   const scriptFile = path.resolve(file);
   if (!fs.existsSync(scriptFile)) throw new Error(`No script at ${scriptFile}`);
 
+  const allowRunningApp = values['allow-running-app'] as boolean;
+  if (values.admin && allowRunningApp) {
+    throw new Error('--allow-running-app cannot be combined with --admin: quit apack first');
+  }
   // A script writes rows unless it says otherwise
   const changes = values['read-only'] ? 'nothing' : values.admin ? 'everything' : 'rows';
-  const db = await openTarget(target, { changes, command: 'script' }, io);
+  const db = await openTarget(target, { changes, command: 'script', allowRunningApp }, io);
   try {
     const result = await withDatabase(db, async () => {
       const module = await importScript(scriptFile).catch((error: unknown) => { throw scriptFailure(scriptFile, error); });

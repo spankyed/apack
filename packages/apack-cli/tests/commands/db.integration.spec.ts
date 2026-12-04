@@ -23,6 +23,9 @@ import { mintProfile, openProfile } from '../../src/app/profiles';
 import type { CliDirs } from '../../src/app/pack-host';
 import { _declarationRevision, PACK_SNAPSHOT_FORMAT } from '@apackdev/pack-format';
 import { sealPackBuild, PACK_LAYOUT } from '@apackdev/host/packs';
+import { muxTransport } from '@apackdev/host/transport/mux';
+import { serveToolLinkAsks, toolSocketTransport } from '@apackdev/host/transport/tool-client';
+import { startToolSocketServer, type ToolSocketServer } from '@apackdev/host/transport/tool-socket';
 import { execFileWhileWorking } from '@apackdev/sdk/progress';
 import { settles } from '@apackdev/sdk/testing/waiting';
 
@@ -38,7 +41,9 @@ vi.mock('../../src/app/pack-host', async (importOriginal) => ({
 const DEFAULT_SETUP_DIST = path.resolve(import.meta.dirname, '..', '..', '..', 'default-setup', 'dist');
 
 const dirs: string[] = [];
-afterEach(() => {
+const toolServers: ToolSocketServer[] = [];
+afterEach(async () => {
+  for (const server of toolServers.splice(0)) await server.close();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -417,11 +422,14 @@ describe('the lock a change holds', () => {
       .toEqual({ during: `apack db script (pid ${process.pid})`, after: null });
   });
 
-  it('is not held by a command changing rows, so an app can start beside it', async () => {
+  it('is held by an offline row writer and released after, while --allow-running-app skips the lock', async () => {
     const dir = await appDataDir();
     const script = path.join(dir, 'slow.mjs');
     fs.writeFileSync(script, `export default () => new Promise((resolve) => setTimeout(() => resolve(1), 60));`);
-    expect(await writerDuring(['script', script, '--data-dir', dir], dir)).toEqual({ during: null, after: null });
+    expect(await writerDuring(['script', script, '--data-dir', dir], dir))
+      .toEqual({ during: `apack db script (pid ${process.pid})`, after: null });
+    expect(await writerDuring(['script', script, '--allow-running-app', '--data-dir', dir], dir))
+      .toEqual({ during: null, after: null });
   });
 
   it('refuses a command changing rows while another tool is replacing the database', async () => {
@@ -429,8 +437,8 @@ describe('the lock a change holds', () => {
     const held = holdDatabaseWriteLock(dir, 'apack db import');
     try {
       const { error } = await run(['exec', "write('Note-a').set('title', 'Changed')", '--data-dir', dir]);
-      expect(error?.message).toContain(`being changed by apack db import (pid ${process.pid})`);
-      expect(error?.message).toContain('then try again');
+      expect(error?.message).toContain(`apack db import (pid ${process.pid})`);
+      expect(error?.message).toContain('try again');
     } finally {
       held.release();
     }
@@ -543,21 +551,113 @@ describe('apack db exec', () => {
       expect(refused()[0]).toMatch(/must be string/);
     });
 
-    it('gives a script rows and not the admin, whether or not an app is running', async () => {
+    /** A stand-in for a running app exposing a local tool socket serving `EXECUTE_TRANSACTION`. */
+    async function runningToolApp(
+      dir: string,
+      handler: (code: string) => unknown,
+    ): Promise<{ calls: Array<{ to: string; name: string; args: unknown }> }> {
+      const calls: Array<{ to: string; name: string; args: unknown }> = [];
+      const server = await startToolSocketServer({
+        appDir: _appDirOf(dir),
+        token: 'test-db-tool-token',
+        onConnection: (socket, initialBytes) => {
+          const mux = muxTransport(toolSocketTransport(socket, initialBytes));
+          serveToolLinkAsks(mux.link, (to, name, args) => {
+            calls.push({ to, name, args });
+            if (to !== 'default-setup/database' || name !== 'EXECUTE_TRANSACTION') {
+              throw new Error(`Unexpected ask ${to}/${name}`);
+            }
+            const code = (args as { code: string }).code;
+            return { result: handler(code), executionTime: 1 };
+          });
+        },
+      });
+      toolServers.push(server);
+      return { calls };
+    }
+
+    it('routes apack db exec through the running app tool socket when one is exposed', async () => {
+      const dir = await appDataDir();
+      const api = await runningToolApp(dir, (code) => ({ routed: code }));
+      const { out, err } = await ok(['exec', "return 'hi'", '--data-dir', dir, '-o', 'json']);
+      expect(JSON.parse(out)).toEqual({ routed: "return 'hi'" });
+      expect(err).toContain('(via running app)');
+      expect(api.calls).toEqual([
+        { to: 'default-setup/database', name: 'EXECUTE_TRANSACTION', args: { code: "return 'hi'" } },
+      ]);
+      // Did not open or modify the files directly
+      expect(await titleIn(dir)).toBe('Alpha');
+    });
+
+    it('refuses apack db exec while an app runs without a tool socket unless --allow-running-app is passed', async () => {
+      const dir = await appDataDir();
+      runningApp(dir);
+      const refused = await run(['exec', "write('Note-a').set('title', 'Direct')", '--data-dir', dir]);
+      expect(refused.error?.message).toMatch(/exposes no local tool socket/);
+      expect(refused.error?.message).toMatch(/--allow-running-app/);
+      expect(await titleIn(dir)).toBe('Alpha');
+
+      const direct = await ok(['exec', "write('Note-a').set('title', 'Direct')", '--allow-running-app', '--data-dir', dir]);
+      expect(direct.err).toMatch(/--allow-running-app/);
+      expect(await titleIn(dir)).toBe('Direct');
+    });
+
+    it('routes apack db repl --write through the running app tool socket, and refuses without one unless --allow-running-app', async () => {
+      const dir = await appDataDir();
+      const api = await runningToolApp(dir, (code) => {
+        if (code.includes('fail')) throw new Error('tx boom');
+        return `ok:${code}`;
+      });
+      const out: string[] = [];
+      const err: string[] = [];
+      await dbRepl(
+        ['--write', '--data-dir', dir],
+        { out: (l) => out.push(l), err: (l) => err.push(l) },
+        Readable.from(['return 1\n', 'fail()\n', 'return 2\n', '.exit\n']),
+      );
+      expect(out).toEqual(['ok:return 1', 'ok:return 2']);
+      expect(err.join('\n')).toContain('(via running app)');
+      expect(err).toContain('Error: tx boom');
+      expect(api.calls).toHaveLength(3);
+
+      const noSocket = await appDataDir();
+      runningApp(noSocket);
+      await expect(
+        dbRepl(['--write', '--data-dir', noSocket], { out: () => {}, err: () => {} }, Readable.from(['return 1\n'])),
+      ).rejects.toThrow(/--allow-running-app/);
+    });
+
+    it('refuses a writable script while an app runs, unless --read-only or --allow-running-app (still without admin)', async () => {
       const closed = await appDataDir();
       const open = await appDataDir();
       runningApp(open);
-      for (const dir of [closed, open]) {
+
+      const reads = path.join(open, 'reads.mjs');
+      fs.writeFileSync(reads, "export default ({ db }) => db.ears.getRow('Note-a')?.title;");
+      const refused = await run(['script', reads, '--data-dir', open]);
+      expect(refused.error?.message).toMatch(/apack is running/);
+      expect(refused.error?.message).toMatch(/--read-only/);
+      expect(refused.error?.message).toMatch(/--allow-running-app/);
+
+      // Read-only script still runs beside a running app
+      expect((await ok(['script', reads, '--read-only', '--data-dir', open])).out).toBe('Alpha');
+
+      // With --allow-running-app (or offline), script gets rows and never admin
+      for (const [dir, extra] of [[closed, []], [open, ['--allow-running-app']]] as const) {
         for (const reach of ['db.admin', 'db.database', 'db.ears.admin']) {
           const script = path.join(dir, `reach-${reach}.mjs`);
           fs.writeFileSync(script, `export default ({ db }) => ${reach};`);
-          const { error } = await run(['script', script, '--data-dir', dir]);
+          const { error } = await run(['script', script, ...extra, '--data-dir', dir]);
           expect(error?.message).toContain(`uses ${reach} only with --admin`);
         }
-        const reads = path.join(dir, 'reads.mjs');
-        fs.writeFileSync(reads, "export default ({ db }) => db.ears.getRow('Note-a')?.title;");
-        expect((await ok(['script', reads, '--data-dir', dir])).out).toBe('Alpha');
+        const check = path.join(dir, 'reads-direct.mjs');
+        fs.writeFileSync(check, "export default ({ db }) => db.ears.getRow('Note-a')?.title;");
+        expect((await ok(['script', check, ...extra, '--data-dir', dir])).out).toBe('Alpha');
       }
+
+      // --admin cannot be combined with --allow-running-app
+      const combo = await run(['script', reads, '--admin', '--allow-running-app', '--data-dir', open]);
+      expect(combo.error?.message).toMatch(/cannot be combined with --admin/);
     });
 
     it('gives a script the admin with --admin, which an app running there refuses', async () => {
