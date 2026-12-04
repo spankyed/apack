@@ -63,6 +63,11 @@ export function useClaudeAgentScroll(options: {
       capture()
     } else schedule()
   }
+  function keepReading() {
+    following.value = false
+    intentRevision++
+    capture()
+  }
   function latest(expectedIntent?: number) {
     if (expectedIntent !== undefined && expectedIntent !== intentRevision) return
     following.value = true; intentUntil = 0; pointer = false; schedule()
@@ -85,5 +90,5 @@ export function useClaudeAgentScroll(options: {
   }, { flush: 'post' })
   watch(options.active, active => { if (active) schedule() })
   onBeforeUnmount(() => { disconnect?.(); if (frame !== undefined) cancelAnimationFrame(frame) })
-  return { following, latest, intentRevision: () => intentRevision }
+  return { following, keepReading, latest, intentRevision: () => intentRevision }
 }

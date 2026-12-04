@@ -28,6 +28,12 @@
     <div ref="transcriptViewport" style="overflow-anchor: none" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3 pl-4 pr-1" role="region" tabindex="0" aria-label="Agent transcript">
       <div ref="transcriptContent">
       <p v-if="!state?.agent && state?.status !== 'error'" class="text-sm text-neutral-500">Loading Agent conversation…</p>
+      <div v-if="selectedOwner && state?.agent?.olderBefore" class="mb-4">
+        <button type="button" class="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-200 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:opacity-50"
+          :aria-disabled="state.agentHistory?.status === 'pending'" :aria-busy="state.agentHistory?.status === 'pending'"
+          @click="loadEarlierMessages">{{ state.agentHistory?.status === 'pending' ? 'Loading earlier messages…' : 'Load earlier messages' }}</button>
+        <p v-if="state.agentHistory?.problem" role="status" class="mt-2 text-xs text-amber-200">{{ state.agentHistory.problem }}</p>
+      </div>
       <article v-for="{ message, teammate } in transcript" :key="message.uuid" :data-native-agent-message="message.uuid" class="mb-5 min-w-0 last:mb-0">
         <template v-if="message.role === 'system'">
           <p v-if="message.compaction === 'boundary'" class="flex items-center gap-3 text-xs text-neutral-400 before:h-px before:flex-1 before:bg-white/10 after:h-px after:flex-1 after:bg-white/10">Conversation compacted</p>
@@ -47,7 +53,7 @@
         </template>
       </article>
       <NativeAgentHandback v-if="state?.agent?.handback" :report="state.agent.handback" />
-      <p v-if="state?.agent?.truncated" class="text-xs text-neutral-500">Conversation preview shortened.</p>
+      <p v-if="state?.agent?.textTruncated || state?.agent?.truncated && !state.agent.olderBefore" class="text-xs text-neutral-400">Some message text was shortened.</p>
       </div>
     </div>
     <div class="relative w-11 shrink-0">
@@ -190,6 +196,14 @@ function restoreComposerFocus() {
 }
 const dismissedOutput = ref<string>()
 const outputActive = computed(() => state.value?.agentInput?.status === 'command_output' && !!state.value.agentInput.output && state.value.agentInput.output.messageId !== dismissedOutput.value)
+function loadEarlierMessages() {
+  const before = state.value?.agent?.olderBefore
+  if (!props.active || !selectedOwner.value || !uiMount.value || !before || state.value?.agentHistory?.status === 'pending') return
+  const viewport = transcriptViewport.value
+  viewport?.focus({ preventScroll: true })
+  transcriptScroll.keepReading()
+  sendToThreads({ type: 'CLAUDE_UI_AGENT_HISTORY', ...identity(), before })
+}
 function jumpToLatest() {
   transcriptViewport.value?.focus({ preventScroll: true })
   transcriptScroll.latest()

@@ -91,6 +91,7 @@ export interface ClaudeNativeTerminalOwner {
   getFileDialogs(): Promise<ClaudeNativeFileDialog[]>
   answerFileDialog(response: ClaudeNativeFileDialogResponse): Promise<void>
   operateTask(taskId: string, operation: 'inspect' | 'stop' | 'send' | 'input' | 'foreground' | 'background' | 'skip_worker' | 'retry_worker' | 'pause_workflow' | 'resume_workflow', text?: string, worker?: import('../../../common/native-terminal.ts').ClaudeNativeWorkflowWorkerTarget, fromAgent?: import('../../../common/native-terminal.ts').ClaudeNativeAgentViewSource): Promise<{ paused?: boolean; resume?: { taskId: string; runId: string; requested: true }; worker?: import('../../../common/native-terminal.ts').ClaudeNativeWorkflowWorkerReceipt; view?: { taskId: string | null }; sent?: boolean; input?: import('../../../common/native-terminal.ts').ClaudeNativeTaskInputReceipt; stopped?: boolean; details?: import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails }>
+  readAgentHistory(target: import('../../../common/native-terminal.ts').ClaudeNativeAgentViewSource, before: string): Promise<import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails>
   /** A separately attached tmux client can outlive a parent killed outside the app. */
   readonly keepAttachedTeammatesAfterCrash?: boolean
   openTeammateTerminal?(taskId: string, signal: AbortSignal): Promise<ClaudeBackgroundAttachment & {
@@ -678,6 +679,23 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
           if (closed || bridge.projection.sessionId !== sessionId) throw new Error('Native task session changed')
           return ClaudeNativeTaskResultSchema.parse(result)
         } finally { if (viewChange) { changingView = false; changed() } }
+      },
+      async readAgentHistory(target, before) {
+        const { sessionId } = bridge.projection
+        const requireCurrent = () => {
+          if (closed || bridge.projection.sessionId !== sessionId || !matchesClaudeAgentView(bridge.view, target)) {
+            throw new Error('Native Agent history view changed')
+          }
+        }
+        requireCurrent()
+        const result = await bridge.uiTransport.request({
+          subtype: 'apack_task_control', operation: 'inspect', session_id: sessionId, task_id: target.taskId,
+          history: { before, viewRevision: target.revision },
+        })
+        requireCurrent()
+        const details = ClaudeNativeTaskResultSchema.parse(result).details
+        if (details?.taskId !== target.taskId) throw new Error('Native Agent history response did not match')
+        return details
       },
       async controlMcpServer(serverName, operation) {
         if (closed) throw new Error('Native terminal closed')

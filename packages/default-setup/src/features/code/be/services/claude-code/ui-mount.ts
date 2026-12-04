@@ -16,6 +16,7 @@ import type { ClaudeUiNode, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocu
 
 export interface ClaudeUiOwner {
   readAgent?(): Promise<import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails>
+  readAgentHistory?(before: string): Promise<import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
   readonly question?: { reject?(request: Omit<import('./terminal-dialogs.ts').ClaudeNativeQuestionDialogResponse, 'answer'>): Promise<void>; ownerId: string; render: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['renderQuestionDialog']; hold: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['holdQuestionDialog']; row?(): import('./ui-presentation.ts').ClaudeUiQuestionRow | undefined; subscribe?(listener: () => void): () => void; answer?: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['answerQuestionDialog'] }
@@ -72,6 +73,16 @@ export function mountClaudeUi(options: {
   let clientQueue: Promise<unknown> = Promise.resolve()
   let lastState: ClaudeUiMountState = { status: 'connecting' }
   let agent: import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails | undefined
+  let earlierAgentHistory: Pick<NonNullable<typeof agent>, 'olderBefore' | 'textTruncated'> | undefined
+  let agentHistory: ClaudeUiMountState['agentHistory']
+  function refreshAgentHistory(next: NonNullable<typeof agent>) {
+    if (!earlierAgentHistory || !agent) return next
+    const messages = new Map(agent.messages.map(message => [message.uuid, message]))
+    for (const message of next.messages) messages.set(message.uuid, message)
+    if (next.textTruncated) earlierAgentHistory.textTruncated = true
+    return { ...next, ...earlierAgentHistory, messages: [...messages.values()],
+      truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
+  }
   let gestureProblem: string | undefined
   let agentsGestureSequence = 0
   let agentProblem: string | undefined
@@ -86,7 +97,7 @@ export function mountClaudeUi(options: {
     try {
       const next = owner.readAgent ? await owner.readAgent() : undefined
       if (!current()) return
-      agent = next; agentProblem = undefined
+      agent = next && refreshAgentHistory(next); agentProblem = undefined
       const panelState = agentInput
       if (panelState?.status === 'panel' && panelState.panel) {
         const result = await owner.handle.ui.agentPanel({ client_id: client.client_id, panel_id: panelState.panel.id, operation: 'read' })
@@ -128,7 +139,7 @@ export function mountClaudeUi(options: {
     lastState = state
     const pane = panes?.state?.roster
     notices.setHeld(pane?.panes.find(value => value.id === pane.shown_id)?.hold_toasts === true)
-    try { options.publish({ ...state, ...(messages.timestamps.length ? { transcriptTimestamps: messages.timestamps } : {}), ...(current()&&ide?{ide}:{}), billing: current() ? owner.billing : undefined, ...(messages.managedSettingsRevision ? { managedSettingsRevision: messages.managedSettingsRevision } : {}), ...(messages.managedSettingsDiagnostics.length?{managedSettingsDiagnostics:messages.managedSettingsDiagnostics}:{}), ...(messages.diagnostics.length?{diagnostics:messages.diagnostics}:{}), ...(actionKeyState ? { actionKeys: actionKeyState } : {}), ...(promptPalette ? { promptPalette } : {}), ...(agent ? { agent } : {}), ...(agentProblem ? { agentProblem } : {}), ...(gestureProblem ? { gestureProblem } : {}), ...(agentInput ? { agentInput } : {}), ...(question.state ? { question: question.state } : {}), ...(approval.state ? {approval: approval.state} : {}), ...(messages.state.some(row=>!['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) ? { transcriptMessages: messages.state.filter(row=>!['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) } : {}), ...(messages.state.some(row=>['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) ? {composer:messages.state.filter(row=>['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component))} : {}), ...(notices.state ? { notices: notices.state } : {}), ...(panes?.state ? { panes: panes.state } : {}), ...(scroll.state ? { scroll: scroll.state } : {}) }) } catch { /* presentation is not process authority */ }
+    try { options.publish({ ...state, ...(messages.timestamps.length ? { transcriptTimestamps: messages.timestamps } : {}), ...(current()&&ide?{ide}:{}), billing: current() ? owner.billing : undefined, ...(messages.managedSettingsRevision ? { managedSettingsRevision: messages.managedSettingsRevision } : {}), ...(messages.managedSettingsDiagnostics.length?{managedSettingsDiagnostics:messages.managedSettingsDiagnostics}:{}), ...(messages.diagnostics.length?{diagnostics:messages.diagnostics}:{}), ...(actionKeyState ? { actionKeys: actionKeyState } : {}), ...(promptPalette ? { promptPalette } : {}), ...(agent ? { agent } : {}), ...(agentHistory ? { agentHistory } : {}), ...(agentProblem ? { agentProblem } : {}), ...(gestureProblem ? { gestureProblem } : {}), ...(agentInput ? { agentInput } : {}), ...(question.state ? { question: question.state } : {}), ...(approval.state ? {approval: approval.state} : {}), ...(messages.state.some(row=>!['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) ? { transcriptMessages: messages.state.filter(row=>!['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) } : {}), ...(messages.state.some(row=>['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component)) ? {composer:messages.state.filter(row=>['Spinner','SessionMode','PromptHint','InfoNotice'].includes(row.component))} : {}), ...(notices.state ? { notices: notices.state } : {}), ...(panes?.state ? { panes: panes.state } : {}), ...(scroll.state ? { scroll: scroll.state } : {}) }) } catch { /* presentation is not process authority */ }
   }
   function current(): boolean {
     if (disposed) return false
@@ -314,6 +325,26 @@ export function mountClaudeUi(options: {
 
   let promptHostRefresh = Promise.resolve()
   return {
+    async loadEarlierAgentMessages(before: string) {
+      const read = owner.readAgentHistory
+      if (!current() || !read || !agent || agent.olderBefore !== before || agentHistory?.status === 'pending') return
+      const baseline = agent
+      agentHistory = { status: 'pending' }; publish(lastState)
+      try {
+        const page = await read(before)
+        if (!current() || !agent) return
+        const pageMessages = new Map(page.messages.map(message => [message.uuid, message]))
+        for (const message of baseline.messages) pageMessages.set(message.uuid, message)
+        for (const message of agent.messages) pageMessages.set(message.uuid, message)
+        earlierAgentHistory = { olderBefore: page.olderBefore, textTruncated: page.textTruncated || agent.textTruncated }
+        agent = { ...agent, ...earlierAgentHistory, messages: [...pageMessages.values()],
+          truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
+        agentHistory = undefined
+        messages.refresh()
+      } catch (error) {
+        if (current()) agentHistory = { status: 'error', problem: error instanceof Error ? error.message : 'Earlier Agent messages could not load' }
+      } finally { if (current()) publish(lastState) }
+    },
     ready,
     refreshPromptHost() {
       const refresh = promptHostRefresh.then(async () => {

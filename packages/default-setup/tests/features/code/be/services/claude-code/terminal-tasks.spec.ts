@@ -33,7 +33,7 @@ function fixture() {
     xp: (task?: typeof tasks[number]) => task?.type === 'in_process_teammate',
   }
   const run = vm.runInNewContext(claudeTerminalTaskRuntime + ';nativeTaskControl', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
-  const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }) => run({ transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }, { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}) }, new AbortController(), current)
+  const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }, history?: { before: string; viewRevision: number }) => run({ transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }, { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}), history }, new AbortController(), current)
   return { pause, show, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
 }
 it('stops the exact native registry task through the original user-stop callback', async () => {
@@ -90,6 +90,54 @@ it('still bounds the Agent preview to the latest 100 readable rows', async () =>
   expect(result.messages[0]?.uuid).toBe('visible-1')
   expect(result.messages.at(-1)?.uuid).toBe('live')
   expect(result.truncated).toBe(true)
+})
+
+it('pages before the native UUID without returning duplicates or counting hidden Agent rows', async () => {
+  const f = fixture()
+  f.nativeState.viewingAgentTaskId = 'registry-a'
+  f.saved.mockResolvedValue([
+    { uuid: 'first', type: 'user', message: { content: 'First archived instruction' } },
+    { uuid: 'hidden', type: 'user', isMeta: true, message: { content: 'Hidden context' } },
+    ...Array.from({ length: 100 }, (_, index) => ({
+      uuid: `visible-${index}`, type: 'assistant', message: { content: `Progress ${index}` },
+    })),
+  ])
+  const latest = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(latest.olderBefore).toBe('visible-1')
+  const result = await f.request('inspect', 'agent-a', vi.fn(), '', undefined, { before: latest.olderBefore!, viewRevision: 3 })
+  const earlier = ClaudeNativeTaskResultSchema.parse(result).details!
+  expect(earlier.messages.map(row => row.uuid)).toEqual(['first', 'visible-0'])
+  expect(earlier.olderBefore).toBeUndefined()
+  expect(earlier.truncated).toBe(false)
+})
+
+it('rejects a stale cursor and rechecks Agent selection after reading history', async () => {
+  const f = fixture()
+  f.nativeState.viewingAgentTaskId = 'registry-a'
+  const history = { before: 'live', viewRevision: 3 }
+  await expect(f.request('inspect', 'agent-a', vi.fn(), '', undefined, { ...history, before: 'removed' })).rejects.toThrow('no longer available')
+  await expect(f.request('stop', 'agent-a', vi.fn(), '', undefined, history)).rejects.toThrow('history view changed')
+  expect(f.stop).not.toHaveBeenCalled()
+  f.saved.mockImplementationOnce(async () => {
+    f.changeSelectionRevision(4)
+    return []
+  })
+  await expect(f.request('inspect', 'agent-a', vi.fn(), '', undefined, history)).rejects.toThrow('history view changed')
+})
+
+it('keeps a full older row for its own page and distinguishes one oversized message', async () => {
+  const f = fixture()
+  f.nativeState.viewingAgentTaskId = 'registry-a'
+  f.saved.mockResolvedValue([{ uuid: 'archive', type: 'assistant', message: { content: 'a'.repeat(131071) + '😀' } }])
+  const latest = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(latest.messages.map(row => row.uuid)).toEqual(['live'])
+  expect(latest.olderBefore).toBe('live')
+  const page = await f.request('inspect', 'agent-a', vi.fn(), '', undefined, { before: 'live', viewRevision: 3 })
+  const older = ClaudeNativeTaskResultSchema.parse(page).details!
+  expect(older.messages[0]?.text).toHaveLength(131072)
+  expect(older.messages[0]?.text.endsWith('😀')).toBe(true)
+  expect(older.olderBefore).toBeUndefined()
+  expect(older.textTruncated).toBe(true)
 })
 
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {

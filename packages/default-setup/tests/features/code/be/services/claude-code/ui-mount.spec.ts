@@ -51,6 +51,46 @@ describe('native UI mounted lifecycle', () => {
     expect(f.states.at(-1)).toEqual({ status: 'disconnected' })
   })
 
+  it('prepends an earlier Agent page across live refresh and discards it after the mount retires', async () => {
+    const f = fixture()
+    type Details = import('#features/code/common/native-terminal.ts').ClaudeNativeTaskDetails
+    const details = (ids: string[], olderBefore?: string): Details => ({
+      taskId: 'agent', name: 'Worker', status: 'running', canMessage: false, canInput: true,
+      messages: ids.map(uuid => ({ uuid, text: uuid, role: 'assistant' })), truncated: !!olderBefore, olderBefore,
+    })
+    const firstPage = deferred<Details>(), stalePage = deferred<Details>()
+    const readAgent = vi.fn(async () => details(['baseline', 'current'], 'baseline'))
+    const readAgentHistory = vi.fn()
+      .mockReturnValueOnce(firstPage.promise)
+      .mockReturnValueOnce(stalePage.promise)
+    Object.assign(f.owner, { readAgent, readAgentHistory })
+    const view = f.mount()
+    await view.ready
+    await view.loadEarlierAgentMessages('not-current')
+    expect(readAgentHistory).not.toHaveBeenCalled()
+    const earlier = view.loadEarlierAgentMessages('baseline')
+    expect(f.states.at(-1)?.agentHistory?.status).toBe('pending')
+    await view.loadEarlierAgentMessages('baseline')
+    expect(readAgentHistory).toHaveBeenCalledExactlyOnceWith('baseline')
+
+    readAgent.mockResolvedValue(details(['current', 'fresh'], 'current'))
+    await vi.advanceTimersByTimeAsync(1000)
+    firstPage.resolve(details(['archived'], 'archived'))
+    await earlier
+    const messages = () => f.states.at(-1)?.agent?.messages.map(message => message.uuid)
+    expect(messages()).toEqual(['archived', 'baseline', 'current', 'fresh'])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(messages()).toEqual(['archived', 'baseline', 'current', 'fresh'])
+    expect(f.states.at(-1)?.agent?.olderBefore).toBe('archived')
+
+    const retired = view.loadEarlierAgentMessages('archived')
+    f.replace()
+    stalePage.resolve(details(['late']))
+    await retired
+    expect(f.states.some(state => state.agent?.messages.some(message => message.uuid === 'late'))).toBe(false)
+    await view.dispose()
+  })
+
   it('offers predictions only to the same mounted draft revision and retires an outstanding delivery on release', async () => {
     const f = fixture()
     let listener: ((event: ClaudePrintPrediction) => void) | undefined

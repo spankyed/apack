@@ -129,6 +129,15 @@ async function nativeTaskControl(n,binding,request,abort,current){
  const matches=Object.values(registry.all()).filter(task=>['local_workflow','local_bash','mcp_task',...${JSON.stringify(ClaudeNativeManagedTaskTypeSchema.options)}].includes(task.type)?task.id===request.task_id:n.runtime.flt(task)?.id===request.task_id);
  if(matches.length!==1)throw Error('Native task is no longer owned by this session');
  const task=matches[0];
+ const history=request.history;
+ const requireHistoryOwner=()=>{
+  if(history===undefined)return;
+  const {view,sequence}=nativeViewFacts(n,binding,abort);
+  if(request.operation!=='inspect'||typeof history?.before!=='string'||!history.before||history.before.length>256||
+    !Number.isSafeInteger(history.viewRevision)||sequence!==history.viewRevision||view.kind!=='agent'||view.registryId!==task.id)
+   throw Error('Native Agent history view changed');
+ };
+ requireHistoryOwner();
  if(request.from_agent!==undefined){
   const source=request.from_agent,facts=nativeViewFacts(n,binding,abort);
   const active=facts.view.kind==='agent'?registry.get(facts.view.registryId):undefined;
@@ -235,19 +244,21 @@ async function nativeTaskControl(n,binding,request,abort,current){
  // The running teammate publishes its own display rows. Its journal records the same inputs with different UUIDs.
  const hasLiveTeammateTranscript=task.type==='in_process_teammate'&&task.status==='running'&&live.length>0;
  const saved=!hasLiveTeammateTranscript&&typeof binding.savedAgentMessages==='function'?await binding.savedAgentMessages(request.task_id):[];
- current();
+ current();requireHistoryOwner();
  const liveIds=new Set(live.map(row=>row?.uuid));
  const unique=new Map();for(const row of [...(saved??[]).filter(row=>!liveIds.has(row?.uuid)),...live])if(row?.uuid)unique.set(row.uuid,row);
  const visibleHumanEnvelopes=new Set(live.filter(row=>row?.type==='user'&&row.origin?.kind==='human'&&row.isMeta!==true&&typeof row.message?.content==='string').map(row=>n.runtime.Ewe(row.message.content,{kind:'human'},{isMeta:true,wholeMessage:true})));
  const rows=[...unique.values()].filter(row=>!(row.type==='user'&&row.isMeta===true&&row.origin?.kind==='human'&&visibleHumanEnvelopes.has(row.message?.content)));
  if(rows.every(row=>typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp))))rows.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
- let budget=131072,truncated=false;const messages=[];
+ const pageEnd=history===undefined?rows.length:rows.findIndex(row=>row.uuid===history.before);
+ if(pageEnd<0)throw Error('The earlier Agent messages are no longer available');
+ let budget=131072,hasEarlier=false,textTruncated=false;const messages=[];
  // Hidden rows do not spend the preview's row allowance.
- for(let index=rows.length-1;index>=0;index--){
+ for(let index=pageEnd-1;index>=0;index--){
   const row=rows[index];
   if(row.isVirtual===true)continue;
   if(row.type==='system'&&row.subtype==='compact_boundary'){
-   if(messages.length===100){truncated=true;break;}
+   if(messages.length===100){hasEarlier=true;break;}
    messages.push({uuid:row.uuid,role:'system',compaction:'boundary',text:''});
    continue;
   }
@@ -263,15 +274,16 @@ async function nativeTaskControl(n,binding,request,abort,current){
    else if(block.type==='tool_result')parts.push(typeof block.content==='string'?block.content:JSON.stringify(block.content));
   }
   let text=parts.join('\n');if(!text)continue;
-  if(messages.length===100||!budget){truncated=true;break;}
+  if(messages.length===100||text.length>budget&&messages.length){hasEarlier=true;break;}
   const exactText=text.length<=budget;
-  if(!exactText){text=text.slice(-budget);truncated=true;}
+  if(!exactText){text=text.slice(-budget);if(/^[\uDC00-\uDFFF]/.test(text))text=text.slice(1);textTruncated=true;}
   const renderable=row.isMeta!==true&&(typeof content==='string'||Array.isArray(content)&&content.every(block=>block.type==='text'))&&exactText;
   if(compactSummary)messages.push({uuid:row.uuid,role:'system',compaction:'summary',text});
   else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{})});
-  budget-=text.length;
+  budget=exactText?budget-text.length:0;
  }
  messages.reverse();
+ const olderBefore=hasEarlier?messages[0]?.uuid:undefined;
  const numeric=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:undefined;
  const prompt=typeof task.prompt==='string'?task.prompt:undefined,error=typeof task.error==='string'?task.error:undefined;
  const start=numeric(task.startTime),end=numeric(task.endTime),paused=numeric(task.totalPausedMs)??0;
@@ -284,5 +296,5 @@ async function nativeTaskControl(n,binding,request,abort,current){
  const teammateName=nativeTeammateName(task);
  const canAttach=!!nativeExternalTmuxPane(context,task);
  const ancestors=context.getAppState().viewingAgentTaskId===task.id?nativeAgentAncestors(n,registry,task):[];
- return {details:{...(ancestors.length?{ancestors}:{}),...(handback?{handback}:{}),...(teammateName?{teammateName}:{}),taskId:request.task_id,name:task.description??task.agentType??request.task_id,status:task.status,canMessage,canInput:canUseLocalInput,...(canFocusInput===undefined?{}:{canFocusInput}),...(externalPane?{externalPane:true}:{}),...(canAttach?{canAttach:true}:{}),metadata,messages,truncated}};
+ return {details:{...(ancestors.length?{ancestors}:{}),...(handback?{handback}:{}),...(teammateName?{teammateName}:{}),taskId:request.task_id,name:task.description??task.agentType??request.task_id,status:task.status,canMessage,canInput:canUseLocalInput,...(canFocusInput===undefined?{}:{canFocusInput}),...(externalPane?{externalPane:true}:{}),...(canAttach?{canAttach:true}:{}),metadata,messages,truncated:hasEarlier||textTruncated,...(olderBefore?{olderBefore}:{}),...(textTruncated?{textTruncated:true}:{})}};
 }`

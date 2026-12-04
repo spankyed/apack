@@ -318,6 +318,12 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     bind(view); void view.mount?.answerAgentCommand(event.revision, event.commandId, event.decision)
     return
   }
+  if (event.type === 'CLAUDE_UI_AGENT_HISTORY') {
+    if (!view?.nativeView || typeof event.before !== 'string' || !event.before || event.before.length > 256) return
+    bind(view)
+    void view.mount?.loadEarlierAgentMessages(event.before)
+    return
+  }
   if (event.type === 'CLAUDE_UI_AGENT_INPUT') {
     if (!view?.nativeView || typeof event.text !== 'string') return
     bind(view)

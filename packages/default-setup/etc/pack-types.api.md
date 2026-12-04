@@ -2055,6 +2055,8 @@ interface ClaudeNativeTaskDetails {
         compaction: 'boundary' | 'summary';
     })[];
     truncated: boolean;
+    olderBefore?: string;
+    textTruncated?: true;
 }
 
 interface ClaudeNativeTaskInputReceipt {
@@ -2160,6 +2162,7 @@ interface ClaudeNativeTerminalOwner {
         stopped?: boolean;
         details?: ClaudeNativeTaskDetails;
     }>;
+    readAgentHistory(target: ClaudeNativeAgentViewSource, before: string): Promise<ClaudeNativeTaskDetails>;
     /** A separately attached tmux client can outlive a parent killed outside the app. */
     readonly keepAttachedTeammatesAfterCrash?: boolean;
     openTeammateTerminal?(taskId: string, signal: AbortSignal): Promise<ClaudeBackgroundAttachment & {
@@ -3758,6 +3761,10 @@ type ClaudeUiMountState = ({
     actionKeys?: ClaudeUiActionKeyState;
     promptPalette?: Record<string, string>;
     agent?: ClaudeNativeTaskDetails;
+    agentHistory?: {
+        status: 'error' | 'pending';
+        problem?: string;
+    };
     agentProblem?: string;
     gestureProblem?: string;
     agentInput?: {
@@ -4408,6 +4415,11 @@ type ClaudeUiViewRequest = ({
     revision: number;
     commandId: string;
     decision: 'cancel' | 'confirm';
+} | {
+    type: 'CLAUDE_UI_AGENT_HISTORY';
+    threadId: string;
+    mountId: string;
+    before: string;
 } | {
     type: 'CLAUDE_UI_AGENT_INPUT';
     threadId: string;

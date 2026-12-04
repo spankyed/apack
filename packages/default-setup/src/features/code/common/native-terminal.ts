@@ -152,6 +152,8 @@ export interface ClaudeNativeTaskDetails {
     | { uuid: string; role: 'system'; text: string; compaction: 'boundary' | 'summary' }
   )[]
   truncated: boolean
+  olderBefore?: string
+  textTruncated?: true
 }
 
 export interface ClaudeNativeTaskInputReceipt { messageId: string; mode: 'queued' | 'resumed' }

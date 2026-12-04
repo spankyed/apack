@@ -2,15 +2,15 @@ import { createApp, h, nextTick, reactive, ref, type App } from 'vue'
 import NativeAgentView from '#features/threads/fe/chat/NativeAgentView.vue'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import type { ClaudeNativeTaskDetails, ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
-const send = vi.fn(), latest = vi.fn(), following = ref(true)
-let context: { nativeUiViews: Record<string, { state: { agent: ClaudeNativeTaskDetails; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
+const send = vi.fn(), latest = vi.fn(), keepReading = vi.fn(), following = ref(true)
+let context: { nativeUiViews: Record<string, { state: { agent: ClaudeNativeTaskDetails; agentHistory?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentHistory']; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
 vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ fit: () => ({ columns: 80, rows: 24 }), write: () => {},setInputBlocked:vi.fn(), focus: () => {}, detach: () => {} }) }))
 vi.mock('@apackdev/sdk/fe', async () => { const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }),  useSurface: () => ({ send, getSnapshot: () => ({ context, status: 'active' }) }) }) })
-vi.mock('#features/threads/fe/chat/native-agent-scroll.ts', () => ({ useClaudeAgentScroll: () => ({ following, latest, intentRevision: () => 0 }) }))
+vi.mock('#features/threads/fe/chat/native-agent-scroll.ts', () => ({ useClaudeAgentScroll: () => ({ following, keepReading, latest, intentRevision: () => 0 }) }))
 vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue', () => ({ default: { props: ['disabled', 'focus', 'openSettings'], setup(_props: unknown, { expose }: { expose(value: unknown): void }) { expose({ focus: () => document.querySelector<HTMLInputElement>('[aria-label="Agent draft"]')?.focus() }) }, template: '<div><input aria-label="Agent draft" :disabled="disabled" /><button @click="openSettings">Claude settings</button></div>' } }))
 vi.mock('#features/threads/fe/chat/NativeTranscriptMessage.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', () => ({ default: { props: ['modelValue'], template: '<div>{{ modelValue }}</div>' } }))
-beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); send.mockClear(); latest.mockClear(); following.value = true; context = reactive({ nativeUiViews: {}, nativeTerminalViews: {} }) })
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); send.mockClear(); latest.mockClear(); keepReading.mockClear(); following.value = true; context = reactive({ nativeUiViews: {}, nativeTerminalViews: {} }) })
 afterEach(() => { app?.unmount(); vi.unstubAllGlobals(); document.body.replaceChildren() })
 async function mount(draft = 'Keep this draft') {
   const root = document.createElement('div'); document.body.append(root)
@@ -24,6 +24,27 @@ async function mount(draft = 'Keep this draft') {
   const button = (text: string) => [...root.querySelectorAll('button')].find(element => element.textContent === text)!
   return { root, ui, terminal, owner, pending, returned, draftChange, approvalPending, button }
 }
+it('loads earlier transcript text through the selected mount without moving the draft', async () => {
+  const f = await mount()
+  const view = context.nativeUiViews[f.ui].state
+  view.agent.olderBefore = 'first-visible'
+  await nextTick()
+
+  f.button('Load earlier messages').click()
+  expect(send).toHaveBeenCalledWith({ type: 'CLAUDE_UI_AGENT_HISTORY', threadId: 'thread', mountId: f.ui, before: 'first-visible' })
+  expect(keepReading).toHaveBeenCalledOnce()
+  expect(f.draftChange).not.toHaveBeenCalled()
+
+  view.agentHistory = { status: 'pending' }
+  await nextTick()
+  f.button('Loading earlier messages…').click()
+  expect(keepReading).toHaveBeenCalledOnce()
+
+  context.nativeTerminalViews[f.terminal].state!.view = { kind: 'main', revision: 4 }
+  await nextTick()
+  expect(f.button('Loading earlier messages…')).toBeUndefined()
+})
+
 it('uses a matching teammate name while retaining the label for ordinary or stale views', async () => {
   const f = await mount(), heading = f.root.querySelector('h2')!
   const details = context.nativeUiViews[f.ui].state.agent
