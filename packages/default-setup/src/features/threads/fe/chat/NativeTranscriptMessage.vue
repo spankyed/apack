@@ -4,7 +4,7 @@
     @click="controlClick" @keydown="key" @pointerover="hover.point" @pointermove="hover.point" @pointerleave="hover.leave">
     <span v-if="reportLayout && ['ToolUse', 'ToolResult', 'ToolProgress', 'ToolGroup'].includes(frame.component)" ref="layoutCell" aria-hidden="true" class="pointer-events-none invisible absolute font-mono text-xs">0</span>
     <NativeUiNode v-if="frame.body.status === 'live'" :node="frame.body.tree" @press="(id, href) => emit('press', id, href)" @field="emit('field', $event)">
-      <template #engine><slot name="engine"><pre v-if="frame.component === 'CommandOutput'" class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed" :class="frame.isErrored ? 'text-red-300' : 'text-neutral-300'">{{ frame.displayText }}</pre><pre v-else-if="frame.component === 'AssistantMessage' && frame.isSummary" class="m-0 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-neutral-400">{{ frame.displayText }}</pre><TiptapEditor v-else mode="viewer" variant="chat" :render-math="frame.component === 'AssistantMessage'" :model-value="frame.displayText" /></slot></template>
+      <template #engine><slot name="engine"><NativeStatusText v-if="frame.component === 'ToolResult' && frame.engineOutput !== undefined" as="pre" data-native-tool-format class="m-0 min-w-0 text-xs" :text="frame.engineOutput" /><pre v-else-if="frame.component === 'CommandOutput'" class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed" :class="frame.isErrored ? 'text-red-300' : 'text-neutral-300'">{{ frame.displayText }}</pre><pre v-else-if="frame.component === 'AssistantMessage' && frame.isSummary" class="m-0 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-neutral-400">{{ frame.displayText }}</pre><TiptapEditor v-else mode="viewer" variant="chat" :render-math="frame.component === 'AssistantMessage'" :model-value="frame.displayText" /></slot></template>
     </NativeUiNode>
     <template v-else><slot name="engine">
       <pre v-if="frame.component === 'CommandOutput'" class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed" :class="frame.isErrored ? 'text-red-300' : 'text-neutral-300'">{{ frame.displayText }}</pre><pre v-else-if="frame.component === 'AssistantMessage' && frame.isSummary" class="m-0 whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-neutral-400">{{ frame.displayText }}</pre><TiptapEditor v-else mode="viewer" variant="chat" :render-math="frame.component === 'AssistantMessage'" :model-value="frame.displayText" />
@@ -19,6 +19,7 @@
 import { computed, ref, provide, inject, watch, onBeforeUnmount } from 'vue'
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 import type { ClaudeUiTranscriptFrame, ClaudeUiFieldEvent } from '#features/code/be/services/claude-code/ui-presentation.ts'
+import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import NativeUiNode from './NativeUiNode.vue'
 import { claudeTranscriptLayout, openClaudeTranscriptMcpApp } from './native-transcript-layout.ts'
 import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'

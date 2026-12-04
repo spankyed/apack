@@ -31,6 +31,18 @@ it('forwards the engine slot through nested native boxes and keeps native text l
   expect(press).toHaveBeenCalledTimes(2)
   await nextTick()
 })
+it('paints the native formatted result when a transcript has no custom tool slot', () => {
+  const result: ClaudeUiTranscriptFrame = {
+    instanceRevision: 3, component: 'ToolResult', messageId: 'agent-result', uuid: 'read', sessionId: 'session',
+    text: '<tool_use_error>Raw refusal</tool_use_error>', displayText: 'Stored refusal', start: 0, end: 0,
+    blockIndex: 0, resultUuid: 'agent-result', assistantUuid: 'agent-read', tool: 'Read', isErrored: true, agentRead: true,
+    engineOutput: '\x1b[31mPermission denied\x1b[0m', body: { status: 'live', tree: { kind: 'unsupported', component: 'engine' } },
+  }
+  const root = document.createElement('div'); document.body.append(root)
+  app = createApp({ render: () => h(NativeTranscriptMessage, { frame: result }) }); app.mount(root)
+  expect(root.querySelector('pre[data-native-tool-format]')?.textContent).toBe('Permission denied')
+  expect(root.querySelector('[data-engine-text]')).toBeNull()
+})
 it('preserves unmatched text and a live stream tail and rejects stale/overlapping frames', () => {
   const first = frame('a', 0, 'First'), second = frame('b', 6, 'Second')
   const parts = claudeNativeMessageParts('app', 'First\nSecond\nStill streaming', [second, first])
