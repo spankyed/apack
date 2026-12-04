@@ -69,3 +69,36 @@ it('isolates guests and cancels private calls when the window or connection reti
     retireClaudeMcpApp({ client: 'window-a' })
   }
 })
+
+it('retires a guest that is still discovering tools when its window closes', async () => {
+  const uri = 'ui://release/review'
+  const connection = new AbortController()
+  const discovered = Promise.withResolvers<{
+    mcpServers: Array<{ name: string; status: string; tools: Array<{ name: string; _meta: { ui: { resourceUri: string } } }> }>
+  }>()
+  const owner = {
+    sessionId: 'session',
+    handle: {
+      getMcpStatus: vi.fn(() => discovered.promise),
+      mcpAppConnectionSignal: () => connection.signal,
+      readMcpAppResource: vi.fn(async () => ({
+        contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>Release review</p>' }],
+      })),
+    },
+  } as unknown as ClaudeConversation
+  const open = { threadId: 'thread', panelId: 'panel', kind: 'openApp' as const, serverName: 'release', toolName: 'review' }
+
+  try {
+    const opening = operateClaudeMcpApp(open, owner, 'closed-window', vi.fn())
+    await vi.waitFor(() => expect(owner.handle.getMcpStatus).toHaveBeenCalledOnce())
+    retireClaudeMcpApp({ client: 'closed-window' })
+    discovered.resolve({ mcpServers: [{
+      name: 'release', status: 'connected', tools: [{ name: 'review', _meta: { ui: { resourceUri: uri } } }],
+    }] })
+
+    await expect(opening).rejects.toThrow('The MCP App closed')
+    expect(owner.handle.readMcpAppResource).not.toHaveBeenCalled()
+  } finally {
+    retireClaudeMcpApp({ client: 'closed-window' })
+  }
+})
