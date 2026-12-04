@@ -1,21 +1,27 @@
+import { claudeNativeLinuxX64Bindings } from './native-platform-bindings-x64.ts'
 import { claudeNativeLinuxBindings } from './native-platform-bindings.ts'
 
 const macBinary = '5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37'
 
-export function reviewedClaudeNativeBinary(platform: string): string | undefined {
-  if (platform === 'darwin') return macBinary
-  if (platform === claudeNativeLinuxBindings.platform) return claudeNativeLinuxBindings.binarySha256
+const linuxBindings = { arm64: claudeNativeLinuxBindings, x64: claudeNativeLinuxX64Bindings }
+
+export function reviewedClaudeNativeBinary(platform: string, arch: string): string | undefined {
+  if (platform === 'darwin' && arch === 'arm64') return macBinary
+  if (platform === 'linux' && (arch === 'arm64' || arch === 'x64')) return linuxBindings[arch].binarySha256
 }
 
 /** Runs inside the original CLI; platform admission is by exact executable bytes, never env flags. */
-export const claudeNativePlatformRuntime = `const nativeDarwinBinary='${macBinary}';\nconst nativeLinuxBindings=${JSON.stringify(claudeNativeLinuxBindings)};\n` + String.raw`
+export const claudeNativePlatformRuntime = `const nativeDarwinBinary='${macBinary}';\nconst nativeLinuxBindings=${JSON.stringify(linuxBindings)};\n` + String.raw`
 let nativePlatformChecked=false,nativeRuntimePlatform;
 const nativeModulePromises=new Map();
 function readClaudeNativePlatform(){
  if(!nativePlatformChecked){
   const binary=createHash('sha256').update(readFileSync(process.execPath)).digest('hex');
-  if(process.platform==='darwin'&&binary===nativeDarwinBinary)nativeRuntimePlatform={platform:'darwin',binarySha256:binary};
-  else if(process.platform===nativeLinuxBindings.platform&&binary===nativeLinuxBindings.binarySha256)nativeRuntimePlatform=nativeLinuxBindings;
+  if(process.platform==='darwin'&&process.arch==='arm64'&&binary===nativeDarwinBinary)nativeRuntimePlatform={platform:'darwin',binarySha256:binary};
+  else if(process.platform==='linux'&&Object.hasOwn(nativeLinuxBindings,process.arch)){
+   const bindings=nativeLinuxBindings[process.arch];
+   if(binary===bindings.binarySha256)nativeRuntimePlatform=bindings;
+  }
   nativePlatformChecked=true;
  }
  return nativeRuntimePlatform;

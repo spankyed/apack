@@ -3,7 +3,8 @@ import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
 import { claudeNativeLinuxBindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings.ts'
-import { claudeNativePlatformRuntime } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
+import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings-x64.ts'
+import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { createClaudePrintClientRuntime } from '../../../../../../src/features/code/be/services/claude-code/print-client-runtime.ts'
@@ -11,16 +12,21 @@ import { createClaudePrintClientRuntime } from '../../../../../../src/features/c
 import { canRecheckLinuxManagedSettings, linuxManagedSettingsRecheckFile } from '../../../../../../src/features/code/common/native-managed-settings-diagnostic.ts'
 
 const mac = '5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37'
-function fixture(platform = 'linux', binary = claudeNativeLinuxBindings.binarySha256) {
+function fixture(platform = 'linux', binary = claudeNativeLinuxBindings.binarySha256, arch = 'arm64') {
   const read = vi.fn(() => 'synthetic binary'), digest = vi.fn(() => binary)
-  const context = { process: { platform, execPath: '/synthetic/claude', env: { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' } }, readFileSync: read, createHash: () => ({ update() { return this }, digest }) }
+  const context = { process: { platform, arch, execPath: '/synthetic/claude', env: { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' } }, readFileSync: read, createHash: () => ({ update() { return this }, digest }) }
   const api = vm.runInNewContext(claudeNativePlatformRuntime + ';({requireClaudeNativePlatform,hasClaudeNativePlatform,nativeFunctionName,nativeFunctionHash,importClaudeNativeModule})', context)
   return { api, read, digest, context }
 }
 
 it('requires exact platform and binary before importing anything, regardless of hosted flags', async () => {
-  for (const [platform, binary] of [['linux', mac], ['darwin', claudeNativeLinuxBindings.binarySha256], ['linux', 'changed']]) {
-    const f = fixture(platform, binary), load = vi.fn()
+  const arm = claudeNativeLinuxBindings.binarySha256
+  const x64 = claudeNativeLinuxX64Bindings.binarySha256
+  for (const [platform, binary, arch] of [
+    ['linux', mac, 'arm64'], ['darwin', arm, 'arm64'], ['linux', 'changed', 'x64'],
+    ['linux', arm, 'x64'], ['linux', x64, 'arm64'], ['linux', x64, 'mips64'], ['darwin', mac, 'x64'],
+  ]) {
+    const f = fixture(platform, binary, arch), load = vi.fn()
     expect(f.api.hasClaudeNativePlatform()).toBe(false)
     await expect(f.api.importClaudeNativeModule('chunk-c7wcn77x.js', load)).rejects.toThrow('exact reviewed')
     expect(load).not.toHaveBeenCalled()
@@ -49,6 +55,32 @@ it('keeps original Linux objects, functions and live bindings across reviewed al
   expect(load).toHaveBeenCalledTimes(1); expect(load).toHaveBeenCalledWith('/$bunfs/root/' + spec.module)
   expect(Reflect.set(module, 'r5', {})).toBe(false); expect(module.r5).toBe(current)
   expect(f.read).toHaveBeenCalledTimes(1)
+})
+
+it('uses the x64 native module identities and the same reviewed API surface', async () => {
+  const x64 = claudeNativeLinuxX64Bindings, arm = claudeNativeLinuxBindings
+  expect(reviewedClaudeNativeBinary('linux', 'x64')).toBe(x64.binarySha256)
+  expect(reviewedClaudeNativeBinary('linux', 'arm64')).toBe(arm.binarySha256)
+  expect(reviewedClaudeNativeBinary('darwin', 'arm64')).toBe(mac)
+  expect(reviewedClaudeNativeBinary('linux', 'mips64')).toBeUndefined()
+  expect(reviewedClaudeNativeBinary('darwin', 'x64')).toBeUndefined()
+
+  const f = fixture('linux', x64.binarySha256, 'x64')
+  const moduleName = 'chunk-c7wcn77x.js', spec = x64.modules[moduleName]
+  const callback = vi.fn(), load = vi.fn(async () => ({ [spec.exports.FPe]: callback }))
+  expect(spec.module).not.toBe(arm.modules[moduleName].module)
+  expect((await f.api.importClaudeNativeModule(moduleName, load)).FPe).toBe(callback)
+  expect(load).toHaveBeenCalledExactlyOnceWith('/$bunfs/root/' + spec.module)
+
+  expect(Object.keys(x64.modules)).toEqual(Object.keys(arm.modules))
+  for (const [name, module] of Object.entries(x64.modules)) {
+    expect(Object.keys(module.exports), name).toEqual(Object.keys(arm.modules[name].exports))
+  }
+  expect(Object.keys(x64.functionNames)).toEqual(Object.keys(arm.functionNames))
+  expect(Object.keys(x64.functionHashes)).toEqual(Object.keys(arm.functionHashes))
+  expect(f.api.nativeFunctionName('nvt')).toBe(x64.functionNames.nvt)
+  const hash = Object.keys(arm.functionHashes)[0]
+  expect(f.api.nativeFunctionHash(hash)).toBe(x64.functionHashes[hash])
 })
 
 it('refuses unreviewed modules, fields, absent original exports and unknown producers', async () => {

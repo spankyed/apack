@@ -2,13 +2,15 @@
  * Provenance: claude-code-research/docs/reviews/native-platform-bindings-2.1.302-linux-arm64.json.
  * Keep original module objects, callbacks and eligibility; these aliases grant no app capability.
  */
-export const claudeNativeLinuxBindings: {
+export interface ClaudeNativeLinuxPlatformBindings {
   binarySha256: string
-  platform: string
+  platform: 'linux'
   modules: Record<string, { module: string; exports: Record<string, string> }>
   functionNames: Record<string, string>
   functionHashes: Record<string, string>
-} = {
+}
+
+export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
   "binarySha256": "2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10",
   "platform": "linux",
   "modules": {
