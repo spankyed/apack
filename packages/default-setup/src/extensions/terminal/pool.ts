@@ -828,6 +828,7 @@ type NativeEntry = {
   sent?: string
   inputBlocked?: boolean
   nativeClipboardImages?: boolean
+  copyOnSelect?: boolean
   fitOnMount?: boolean
   timer?: ReturnType<typeof setTimeout>
 }
@@ -1065,6 +1066,7 @@ function createNativeDrawing(created: NativeEntry): TerminalView {
     {
       font: { family: 'Menlo, Monaco, monospace', size: 13 },
       theme: nativeTheme,
+      copyOnSelect: created.copyOnSelect,
       onFit: (fit) => {
         if (created.drawing !== drawing) return
         created.view.element.dataset.nativeTerminalColumns = String(
@@ -1188,6 +1190,11 @@ export function mountNativeTerminal(
   return {
     focus() {
       if (target.lease === lease) target.view.focus()
+    },
+    setCopyOnSelect(enabled: boolean) {
+      if (target.lease !== lease || target.copyOnSelect === enabled) return
+      target.copyOnSelect = enabled
+      target.view.setCopyOnSelect(enabled)
     },
     setInputBlocked(blocked: boolean) {
       if (target.lease === lease) target.inputBlocked = blocked

@@ -32,7 +32,7 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-kmv3514c.js": {"module": "chunk-8kp0kg9v.js", "exports": {"xr": "xr"}},
     "chunk-zpkky5k1.js": {"module": "chunk-fz045fa0.js", "exports": {"Kwn": "Iwn"}},
     "chunk-p22r2x2e.js": {"module": "chunk-a070t274.js", "exports": {"AM": "kH"}},
-    "chunk-2jyw98bz.js": {"module": "chunk-mam1wjsh.js", "exports": {"tp": "tp"}},
+    "chunk-2jyw98bz.js": {"module": "chunk-mam1wjsh.js", "exports": {"tp": "tp", "ue": "ue"}},
     "chunk-002p0hd2.js": {"module": "chunk-6bfrnm9r.js", "exports": {"d_": "l_"}},
     "chunk-c20dx22n.js": {"module": "chunk-3zz6wrfn.js", "exports": {"o$": "Q$"}},
     "chunk-sv68ryxf.js": {"module": "chunk-argn6wjg.js", "exports": {"RP": "kP"}},

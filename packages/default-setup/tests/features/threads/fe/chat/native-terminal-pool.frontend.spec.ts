@@ -52,6 +52,7 @@ vi.mock('@apackdev/terminal-view', async (importOriginal) => ({
     element = document.createElement('div')
     dispose = vi.fn(() => this.element.remove())
     focus = vi.fn()
+    setCopyOnSelect = vi.fn()
     unmount = vi.fn(() => this.element.remove())
     mount = vi.fn((host: HTMLElement) => {
       host.append(this.element)
@@ -90,6 +91,18 @@ const root = () => {
   document.body.append(element)
   return element
 }
+it('only lets the current drawing lease change Copy on select', () => {
+  const session = { id: 'selection-session', target: null }
+  const first = mountNativeTerminal('selection-owner', session, root(), vi.fn())
+  const drawn = f.views.at(-1)!
+  first.setCopyOnSelect(true)
+  const second = mountNativeTerminal('selection-owner', session, root(), vi.fn())
+  first.setCopyOnSelect(false)
+  expect(drawn.setCopyOnSelect.mock.calls).toEqual([[true]])
+  second.setCopyOnSelect(false)
+  expect(drawn.setCopyOnSelect.mock.calls).toEqual([[true], [false]])
+  second.detach()
+})
 it('retains the broker drawing across mounts and refuses an old host release', () => {
   const firstHost = root(),
     secondHost = root(),

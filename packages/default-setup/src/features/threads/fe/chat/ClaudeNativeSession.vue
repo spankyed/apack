@@ -463,6 +463,7 @@ watch([view, active], async ([value, showing]) => {
     terminal = mountNativeTerminal(ownerId, session, viewport.value, size => send({ type: 'CLAUDE_TERMINAL_RESIZE', ...identity(), ownerId, ...size }), value?.state?.inputBlocked===true)
     if (expanded.value) terminal.focus()
   }
+  terminal?.setCopyOnSelect(value?.state?.copyOnSelect===true)
   terminal?.setInputBlocked(value?.state?.inputBlocked===true)
 }, { flush: 'post' })
 defineExpose({ openTeammateTerminal, open, showConnectionError })

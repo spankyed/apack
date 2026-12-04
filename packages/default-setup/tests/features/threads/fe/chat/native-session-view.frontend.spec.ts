@@ -9,7 +9,7 @@ const settingsStatus = ref<'ready' | 'disconnected'>('ready')
 const activeSurface = ref({ id: 'default-setup/threads' })
 const state = ref({ context: { nativeTerminalViews: {} as Record<string, ClaudeTerminalViewSnapshot> } })
 vi.mock('@apackdev/sdk/fe', async () => { const { computed } = await import('vue'); return ({ useSettingsStatus: () => settingsStatus, useState: () => ({ state: computed(() => ({ data: state.value.context })), send: actor.send }),  useSurface: () => actor, useShell: () => ({ activeSurface }), openLink: links.open }) })
-vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ detach: vi.fn(), focus: drawing.focus,setInputBlocked:vi.fn(), fit: () => ({ columns: 100, rows: 30 }), write: vi.fn() }) }))
+vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ detach: vi.fn(), focus: drawing.focus,setInputBlocked:vi.fn(),setCopyOnSelect:vi.fn(), fit: () => ({ columns: 100, rows: 30 }), write: vi.fn() }) }))
 let app: App | undefined
 beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); links.open.mockClear(); drawing.focus.mockClear(); activeSurface.value = { id: 'default-setup/threads' }; state.value = { context: { nativeTerminalViews: {} } }; vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); vi.unstubAllGlobals() })

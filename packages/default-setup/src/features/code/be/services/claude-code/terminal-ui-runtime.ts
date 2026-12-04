@@ -425,7 +425,7 @@ async function initialize(){
   const themePreferences=await import('/$bunfs/root/chunk-gnpc8ecg.js');
   const themeStore=await import('/$bunfs/root/chunk-5feck2gp.js'),themeStorageKeys=await import('/$bunfs/root/chunk-r1ydygv8.js'),themeStorageGate=await import('/$bunfs/root/chunk-gc95262s.js');
   const rename=await import('/$bunfs/root/chunk-swjk3jdr.js');
-  const renameTiming=await import('/$bunfs/root/chunk-2jyw98bz.js');
+  const globalConfig=await import('/$bunfs/root/chunk-2jyw98bz.js');
   const taskControls=await import('/$bunfs/root/chunk-nmzacz4p.js'),privateTasks=await import('/$bunfs/root/chunk-s5erk9wy.js'),privateTaskDrawing=await import('/$bunfs/root/chunk-w5063paj.js');
   const taskOutput=await import('/$bunfs/root/chunk-nbvvw59m.js');
   const taskOutputText=await import('node:util');
@@ -477,7 +477,7 @@ async function initialize(){
   runtime.k7t().subscribe(()=>{for(const site of sites.values())refreshSite(modules,site);});
   roster.Ui().subscribe(()=>{synchronizePanes(modules);const current=paneRoster(modules),encoded=JSON.stringify(current);if(encoded===previousRoster)return;previousRoster=encoded;publish({type:'system',subtype:'ui_panes',...current});});
   observeNativeManagedSettings(settingsDetector.Ta);
-  return native={hookPresence,mcpInputTiming,renameTiming,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
+  return native={hookPresence,mcpInputTiming,globalConfig,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
  })();
  return initializing;
 }
@@ -1285,7 +1285,7 @@ ${claudeTerminalBackgroundReplyRuntime}
 // Claude's immediate /rename persists the title now but holds its meta row until the turn ends.
 async function appendNativeRenameReminder(n,binding,context,sessionId,message){
  const activity=context.turnActivity;
- if(!activity.getSnapshot()||!n.renameTiming.tp()){
+ if(!activity.getSnapshot()||!n.globalConfig.tp()){
   await context.appendSystemMessage(message);
   return;
  }
@@ -1383,7 +1383,7 @@ async function control(request,abort){
   const billing=limits.xme()?{info:limits.ha(),observedAt:limits.HFs()}:null;
   // The native footer derives its active indicator from the goal start timestamp.
   const goalActive=Number.isSafeInteger(activityContext.getAppState().activeGoal?.setAt);
-  if(request.policy_only===true)return {...facts,privateHooksSuppressed,preview,billing,goalActive,promptQueue:view.kind==='main'?nativeMainPromptQueue(n,queuedCommands):null,activeTurnId:activeTurn&&!activeTurn.cancelled()?activeTurn.turnId:null,endingTurnId:activeTurn?.cancelled()?activeTurn.turnId:null,transcriptPath:n.runtime.Cf(sessionId),activity,teammates:nativeTeammateTasks(n,activityContext.taskRegistry),managedTasks:nativeManagedTasks(activityContext.taskRegistry),mcpTasks:nativeMcpTasks(n,activityContext.taskRegistry),shells:nativeShellTasks(activityContext.taskRegistry),workflows:nativeWorkflowTasks(n,activityContext.taskRegistry),focus:nativeFocusProjection(n,facts)??null,...helperState};
+  if(request.policy_only===true)return {...facts,privateHooksSuppressed,copyOnSelect:Boolean(n.globalConfig.ue().copyOnSelect??true),preview,billing,goalActive,promptQueue:view.kind==='main'?nativeMainPromptQueue(n,queuedCommands):null,activeTurnId:activeTurn&&!activeTurn.cancelled()?activeTurn.turnId:null,endingTurnId:activeTurn?.cancelled()?activeTurn.turnId:null,transcriptPath:n.runtime.Cf(sessionId),activity,teammates:nativeTeammateTasks(n,activityContext.taskRegistry),managedTasks:nativeManagedTasks(activityContext.taskRegistry),mcpTasks:nativeMcpTasks(n,activityContext.taskRegistry),shells:nativeShellTasks(activityContext.taskRegistry),workflows:nativeWorkflowTasks(n,activityContext.taskRegistry),focus:nativeFocusProjection(n,facts)??null,...helperState};
   const context=binding.toolContext(abort),messages=binding.messages(),usage=await n.runtime.Hco({},'apack native owner');
   // Frozen native $.session.turns/her semantics include interruption envelopes, unlike person-message history.
   const turns=messages.filter(row=>row.type==='user'&&row.isMeta!==true&&row.isVirtual!==true&&!(Array.isArray(row.message?.content)&&row.message.content.some(block=>block.type==='tool_result'))).length;
@@ -2098,12 +2098,12 @@ const ownerTimer=setInterval(async()=>{
   const gate=await control({subtype:'apack_owner_snapshot',policy_only:true,follow_native_session:true,include_main_status_cache:signalledMain!==undefined},new AbortController());
   await followNativeOwnerSession(gate);
   if(signalledMain!==undefined)nativeMainStatusReconciliation.reconcile(signalledMain,gate);
-  const viewKey=JSON.stringify([gate.sessionId,gate.view,gate.sequence]);
+  const viewKey=JSON.stringify([gate.sessionId,gate.view,gate.sequence,gate.copyOnSelect]);
   // Reaffirm unchanged observations after a broker-side session handoff withdraws its view.
   const refreshView=viewKey!==reportedView||++viewHeartbeat>=4;
   let bootstrapOwner=false;
   if(refreshView){
-   const response=await ownerPost('/native-view',{sessionId:gate.sessionId,pid:process.pid,view:gate.view,sequence:gate.sequence,heartbeat:true,promptQueue:gate.promptQueue});
+   const response=await ownerPost('/native-view',{sessionId:gate.sessionId,pid:process.pid,view:gate.view,sequence:gate.sequence,heartbeat:true,promptQueue:gate.promptQueue,copyOnSelect:gate.copyOnSelect});
    reportedView=viewKey;viewHeartbeat=0;
    bootstrapOwner=response?.bootstrapOwner===true;
    const command=response?.prepareQueuedPrompt;

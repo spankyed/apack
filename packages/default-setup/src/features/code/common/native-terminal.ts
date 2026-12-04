@@ -76,6 +76,8 @@ export interface ClaudeNativeTerminalState {
   terminalSession?: ClaudeNativeTerminalSession
   /** View/parent transition: ordinary terminal input waits; cancellation remains available. */
   inputBlocked?: boolean
+  /** Effective Copy on select preference reported by the original terminal owner. */
+  copyOnSelect?: boolean
 
   /** Original background gesture is reviewing, deferring or forking; independent of process exit. */
   handoffPending?: boolean
