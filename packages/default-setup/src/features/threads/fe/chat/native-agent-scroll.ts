@@ -17,6 +17,7 @@ export function useClaudeAgentScroll(options: {
   let position: ClaudeAgentScrollPosition = options.initial ?? { following: true, top: 0 }
   const following = ref(position.following)
   let frame: number | undefined, intentUntil = 0, pointer = false, intentRevision = 0
+  let focusedControl: HTMLElement | undefined
   let disconnect: (() => void) | undefined
   function capture() {
     const element = options.viewport.value
@@ -32,6 +33,16 @@ export function useClaudeAgentScroll(options: {
     frame = undefined
     const element = options.viewport.value
     if (!element || !options.active() || !element.clientHeight || !element.querySelector('[data-native-agent-message]')) return
+    if (focusedControl && element.contains(focusedControl) && element.ownerDocument.activeElement === focusedControl) {
+      const target = focusedControl.getBoundingClientRect()
+      const top = element.getBoundingClientRect().top + element.clientTop + 4
+      const bottom = top + element.clientHeight - 8
+      const offset = target.top < top || target.height > bottom - top ? target.top - top : Math.max(0, target.bottom - bottom)
+      if (offset) element.scrollTop += offset
+      if (position.top !== element.scrollTop) capture()
+      return
+    }
+    focusedControl = undefined
     if (following.value) element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight)
     else {
       const anchor = [...element.querySelectorAll<HTMLElement>('[data-native-agent-message]')]
@@ -46,7 +57,8 @@ export function useClaudeAgentScroll(options: {
   }
   function schedule() { if (frame === undefined) frame = requestAnimationFrame(reconcile) }
   function intent(event: Event) {
-    if (event instanceof KeyboardEvent && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return
+    if (event instanceof KeyboardEvent && (event.target === focusedControl || !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key))) return
+    focusedControl = undefined
     intentUntil = performance.now() + 500; intentRevision++
     if (event.type === 'pointerdown') pointer = true
     // Release the tail before the browser applies an upward gesture.
@@ -54,22 +66,35 @@ export function useClaudeAgentScroll(options: {
       following.value = false; capture()
     }
   }
+  function focusControl(event: FocusEvent) {
+    const target = event.target
+    if (!options.active() || !(target instanceof HTMLElement) || !target.closest('[data-native-agent-message]') ||
+      !target.matches('a[href],button,input,textarea,select,[role=combobox]')) return
+    focusedControl = target
+    following.value = false
+    intentRevision++
+    capture()
+    schedule()
+  }
   function released() { pointer = false }
   function scrolled() {
     const element = options.viewport.value
     if (!element || !options.active() || !element.clientHeight) return
+    if (focusedControl && element.ownerDocument.activeElement === focusedControl) { schedule(); return }
     if (pointer || performance.now() < intentUntil) {
       following.value = element.scrollHeight - element.clientHeight - element.scrollTop <= 1
       capture()
     } else schedule()
   }
   function keepReading() {
+    focusedControl = undefined
     following.value = false
     intentRevision++
     capture()
   }
   function latest(expectedIntent?: number) {
     if (expectedIntent !== undefined && expectedIntent !== intentRevision) return
+    focusedControl = undefined
     following.value = true; intentUntil = 0; pointer = false; schedule()
   }
   watch([options.viewport, options.content], ([viewport, content]) => {
@@ -79,10 +104,12 @@ export function useClaudeAgentScroll(options: {
     resize.observe(viewport); resize.observe(content)
     mutation.observe(content, { childList: true, subtree: true, characterData: true })
     viewport.addEventListener('scroll', scrolled, { passive: true })
+    viewport.addEventListener('focusin', focusControl)
     for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown']) viewport.addEventListener(name, intent, { passive: true })
     window.addEventListener('pointerup', released); window.addEventListener('pointercancel', released)
     disconnect = () => {
       resize.disconnect(); mutation.disconnect(); viewport.removeEventListener('scroll', scrolled)
+      viewport.removeEventListener('focusin', focusControl)
       for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown']) viewport.removeEventListener(name, intent)
       window.removeEventListener('pointerup', released); window.removeEventListener('pointercancel', released)
     }

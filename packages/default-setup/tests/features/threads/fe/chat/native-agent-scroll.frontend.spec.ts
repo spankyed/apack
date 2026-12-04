@@ -73,3 +73,45 @@ it('restores a saved native message anchor without changing keyboard focus', asy
     expect(document.activeElement).toBe(editor)
   } finally { app.unmount(); root.remove(); editor.remove(); vi.unstubAllGlobals() }
 })
+
+it('reveals a focused Agent control after reflow and lets a reader scroll away',async()=>{
+  let queued: FrameRequestCallback | undefined
+  let resized!: ResizeObserverCallback
+  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{queued=callback;return 1})
+  vi.stubGlobal('cancelAnimationFrame',()=>{queued=undefined})
+  vi.stubGlobal('ResizeObserver',class {constructor(callback:ResizeObserverCallback){resized=callback} observe(){} disconnect(){}})
+  const flush=()=>{const callback=queued;queued=undefined;callback?.(0)}
+  const viewport=ref<HTMLElement>(),content=ref<HTMLElement>(),field=ref<HTMLButtonElement>()
+  let height=100,fieldTop=306
+  const save=vi.fn()
+  const root=document.createElement('div');document.body.append(root)
+  const app=createApp({setup(){
+    useClaudeAgentScroll({viewport,content,active:()=>true,initial:{following:false,top:230},save})
+    return ()=>h('div',{ref:viewport},h('div',{ref:content},h('article',{'data-native-agent-message':'result'},h('button',{ref:field,role:'combobox'},'Format'))))
+  }})
+  app.mount(root)
+  try{
+    await nextTick()
+    const container=viewport.value!,select=field.value!,article=content.value!.firstElementChild!
+    Object.defineProperties(container,{clientHeight:{get:()=>height},scrollHeight:{value:700}})
+    container.getBoundingClientRect=()=>({top:0,bottom:height,height}) as DOMRect
+    article.getBoundingClientRect=()=>({top:90-container.scrollTop,bottom:550-container.scrollTop}) as DOMRect
+    select.getBoundingClientRect=()=>({top:fieldTop-container.scrollTop,bottom:fieldTop+36-container.scrollTop,height:36}) as DOMRect
+    flush()
+    select.focus({preventScroll:true});flush()
+    expect(container.scrollTop).toBe(246)
+    expect(document.activeElement).toBe(select)
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({top:246,following:false}))
+    height=75
+    resized([],{} as ResizeObserver);flush()
+    expect(container.scrollTop).toBe(271)
+    container.dispatchEvent(new WheelEvent('wheel',{deltaY:-35}))
+    container.scrollTop=236;container.dispatchEvent(new Event('scroll'))
+    fieldTop+=20
+    resized([],{} as ResizeObserver);flush()
+    expect(container.scrollTop).toBe(236)
+    expect(document.activeElement).toBe(select)
+  }finally{
+    app.unmount();root.remove();vi.unstubAllGlobals()
+  }
+})
