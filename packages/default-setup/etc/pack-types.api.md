@@ -8964,6 +8964,8 @@ interface QueryHandle {
     cancelQueuedMessage(messageUuid: string): Promise<boolean>;
     /** Request process-wide prediction pause or resume; acknowledgement does not establish native eligibility. */
     setPromptSuggestionsPaused(paused: boolean): Promise<void>;
+    /** Ask Claude to suggest a title without persisting it or appending a user turn. */
+    suggestSessionTitle(description: string): Promise<string | null>;
     /** Rename the native session; an explicit ID protects against renaming a different session. */
     renameSession(title: string, sessionId?: string): Promise<void>;
     /** Read the current native plan without a model turn. */
@@ -11294,6 +11296,7 @@ declare function createClaudeBackgroundControls(options: {
 
 /** A read-only original runtime owns identity checks independently of the parent's UI socket. */
 declare function createClaudeBackgroundStatusAuthority(parentSessionId: string, options: SpawnStreamOptions): {
+    prepare(): Promise<void>;
     identify(sessionId: string, pid: number, cwd: string): Promise<ClaudeBackgroundStatusIdentity>;
     close: () => Promise<void>;
 };
@@ -11326,6 +11329,7 @@ declare function createClaudeBackgroundStatusObserver(options: {
     readonly parentSessionId: string;
     readonly value: ClaudeBackgroundStatus | undefined;
     readonly available: boolean;
+    prepareWorkerLookup(): void;
     resetParent(sessionId: string): Promise<void>;
     adoptParent(nextTarget: typeof options.target, changed: () => void): void;
     subscribe(listener: () => void): () => void;

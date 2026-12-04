@@ -125,6 +125,8 @@ export interface QueryHandle {
   cancelQueuedMessage(messageUuid: string): Promise<boolean>
   /** Request process-wide prediction pause or resume; acknowledgement does not establish native eligibility. */
   setPromptSuggestionsPaused(paused: boolean): Promise<void>
+  /** Ask Claude to suggest a title without persisting it or appending a user turn. */
+  suggestSessionTitle(description: string): Promise<string | null>
   /** Rename the native session; an explicit ID protects against renaming a different session. */
   renameSession(title: string, sessionId?: string): Promise<void>
   /** Read the current native plan without a model turn. */
@@ -383,6 +385,13 @@ export async function query(opts: QueryOptions, { promptSuggestions = false, mcp
       const valid = z.boolean().parse(paused)
       await initialized
       await hostControls.request({ subtype: 'set_prompt_suggestions_paused', paused: valid })
+    },
+
+    async suggestSessionTitle(description: string): Promise<string | null> {
+      const text = z.string().trim().min(1).parse(description)
+      await initialized
+      const response = await hostControls.request({ subtype: 'generate_session_title', description: text, persist: false })
+      return z.object({ title: z.string().nullable() }).parse(response).title
     },
 
     async renameSession(title: string, sessionId?: string): Promise<void> {

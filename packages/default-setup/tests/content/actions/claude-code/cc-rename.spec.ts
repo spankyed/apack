@@ -31,3 +31,44 @@ it('uses the existing print handle instead of spawning another session writer',a
  mockService<Services,'cli'>('cli',{claudeCode:{getNativeTerminal:vi.fn(),getConversation:vi.fn(()=>conversation),renameSession:f.fallback} as never})
  await f.run();expect(repository.threadQueries.byId(f.id)?.topic).toBe('Requested title');expect(rename).toHaveBeenCalledWith('Requested title','native-session');expect(f.fallback).not.toHaveBeenCalled()
 })
+
+function suggestionFixture(live: boolean) {
+ const f=fixture();
+ repository.chatCommands.addMessage({threadId:f.id,sender:'user',text:'Review migration notes'});
+ const handle={suggestSessionTitle:vi.fn(async (): Promise<string | null> =>'Native release review'),renameSession:vi.fn(async()=>{}),close:vi.fn(async()=>{})};
+ const query=vi.fn(async()=>handle), conversation=live?{owner:{sessionId:'native-session',handle}}:undefined;
+ mockService<Services,'cli'>('cli',{claudeCode:{getNativeTerminal:vi.fn(),getConversation:vi.fn(()=>conversation),query} as never});
+ return {...f,handle,query,suggest:()=>action({command:'cc-rename',threadId:f.id,text:''},services)};
+}
+
+it('asks the current print session for a title and renames only after it replies', async () => {
+ const f=suggestionFixture(true);
+ expect((await f.suggest()).text).toBe('Renamed to: Native release review');
+ expect(f.handle.suggestSessionTitle).toHaveBeenCalledWith('[User] Review migration notes');
+ expect(f.handle.renameSession).toHaveBeenCalledWith('Native release review','native-session');
+ expect(f.query).not.toHaveBeenCalled();expect(f.handle.close).not.toHaveBeenCalled();
+ expect(repository.threadQueries.byId(f.id)?.topic).toBe('Native release review');
+ expect(repository.chatQueries.threadData(f.id)?.messages).toHaveLength(1);
+});
+
+it('reuses and closes one resumed process for a dormant session', async () => {
+ const f=suggestionFixture(false);
+ await f.suggest();
+ expect(f.query).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({cwd:'/fixture',resume:'native-session',keepStdinOpen:true}));
+ expect(f.handle.renameSession).toHaveBeenCalledWith('Native release review','native-session');
+ expect(f.handle.close).toHaveBeenCalledOnce();
+});
+
+it('keeps a concurrent manual name and declines an empty native suggestion', async () => {
+ const f=suggestionFixture(true);
+ f.handle.suggestSessionTitle.mockImplementationOnce(async()=>{
+  repository.threadCommands.update(f.id,{topic:'New manual name'});
+  return 'Late generated name';
+ });
+ expect((await f.suggest()).text).toContain('thread name changed');
+ expect(repository.threadQueries.byId(f.id)?.topic).toBe('New manual name');
+ f.handle.suggestSessionTitle.mockResolvedValueOnce(null);
+ expect((await f.suggest()).text).toContain('did not suggest a usable title');
+ expect(repository.threadQueries.byId(f.id)?.topic).toBe('New manual name');
+ expect(f.handle.renameSession).not.toHaveBeenCalled();
+});

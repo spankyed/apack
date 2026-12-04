@@ -400,7 +400,8 @@ async function handleRename(
       return { text: 'The native conversation changed before rename could be reflected in this thread.' };
     newTitle = result.title; nativeNotice = result.message;
   } else {
-    newTitle = args.length > 0 ? args.join(' ') : await generateTitle(services, threadId);
+    if (!args.length) return await renameFromClaudeSuggestion(services, threadId as EntityId, sessionId);
+    newTitle = args.join(' ');
     const conversation = services.cli.claudeCode.getConversation(threadId);
     if (conversation) {
       await conversation.owner.handle.renameSession(newTitle, sessionId);
@@ -417,40 +418,44 @@ async function handleRename(
   return { text: nativeNotice ?? `Renamed to: ${newTitle}` };
 }
 
-async function generateTitle(services: Services, threadId: string): Promise<string> {
-  const threadData = services.repository.chatQueries.threadData(threadId as any);
-  const messages = threadData?.messages ?? [];
-
-  if (messages.length === 0) return 'Untitled';
-
-  const serialized = messages
-    .filter((m: any) => !m.compacted && m.status !== 'cancelled' && m.text
+async function renameFromClaudeSuggestion(services: Services, threadId: EntityId, sessionId: string): Promise<{ text: string }> {
+  const thread = services.repository.chatQueries.threadData(threadId);
+  const topic = services.repository.threadQueries.byId(threadId)?.topic;
+  const description = (thread?.messages ?? [])
+    .filter(m => !m.compacted && m.status !== 'cancelled' && m.text
       && !(m.sender === 'user' && /^\/\S+/.test(m.text)))
     .slice(-10)
-    .map((m: any) => {
-      const role = m.sender === 'user' ? 'User' : 'Assistant';
-      return `[${role}] ${m.text}`;
-    })
+    .map(m => `[${m.sender === 'user' ? 'User' : 'Assistant'}] ${m.text}`)
     .join('\n');
+  if (!description) return { text: 'There is no conversation text to name. Enter a title after /cc-rename.' };
 
-  if (!serialized) return 'Untitled';
-
-  const handle = await services.cli.claudeCode.query({
-    ...claudeProfileOptions(getClaudeState(services, threadId)),
-    prompt: `Generate a short, descriptive title (3-6 words, no quotes) for this conversation. Respond with ONLY the title text, nothing else.\n\n${serialized}`,
-    permissionMode: 'plan',
-    allowedTools: [],
-    noSessionPersistence: true,
-    maxTurns: 1,
+  const cli = services.cli.claudeCode;
+  const conversation = cli.getConversation(threadId);
+  const owner = conversation?.owner;
+  const state = getClaudeState(services, threadId);
+  const isCurrent = () => !cli.getNativeTerminal(threadId) && cli.getConversation(threadId) === conversation
+    && (!conversation || conversation.owner === owner && owner?.sessionId === sessionId)
+    && getClaudeState(services, threadId)?.sessionId === sessionId
+    && services.repository.threadQueries.byId(threadId)?.topic === topic;
+  const changed = { text: 'The conversation or thread name changed while Claude was suggesting a title. Retry rename if needed.' };
+  if (!isCurrent()) return changed;
+  const handle = owner?.handle ?? await cli.query({ ...claudeProfileOptions(state),
+    ...(state?.cwd && { cwd: state.cwd }), resume: sessionId, keepStdinOpen: true,
   });
-
-  for await (const _ev of handle.events) { /* drain */ }
-  const result = await handle.result;
-  const title = result.text?.trim().replace(/^["']|["']$/g, '') || '';
-
-  // Reject obviously bad titles (too long or LLM went off-script)
-  if (!title || title.length > 60 || title.includes('\n')) return 'Untitled';
-  return title;
+  try {
+    if (!isCurrent()) return changed;
+    const title = (await handle.suggestSessionTitle(description))?.trim();
+    if (!isCurrent()) return changed;
+    if (!title || title.length > 60 || /[\r\n]/.test(title)) {
+      return { text: 'Claude did not suggest a usable title. Enter a title after /cc-rename.' };
+    }
+    await handle.renameSession(title, sessionId);
+    if (!isCurrent()) return changed;
+    services.repository.threadCommands.update(threadId, { topic: title });
+    return { text: `Renamed to: ${title}` };
+  } finally {
+    if (!conversation) await handle.close();
+  }
 }
 
 async function handleBypass(

@@ -1271,6 +1271,24 @@ it('requests and validates native catalog metadata without dropping unknown capa
   await rejected; await handle.close();
 });
 
+it('requests a native title without persistence or a user turn', async () => {
+  const mock = makeMockStream()
+  vi.spyOn(runner, 'spawnStream').mockResolvedValue(mock.handle)
+  const handle = await query({ keepStdinOpen: true })
+  try {
+    const init = mock.writes[0] as { request_id: string }
+    mock.pushEvent({ type: 'control_response', response: { subtype: 'success', request_id: init.request_id, response: { commands: [], agents: [], models: [] } } })
+    await handle.initialized
+    const suggestion = handle.suggestSessionTitle('Review migration notes')
+    await Promise.resolve()
+    expect(mock.writes).toHaveLength(2)
+    const {request,request_id} = mock.writes[1] as { request: unknown; request_id: string }
+    expect(request).toEqual({ subtype:'generate_session_title', description:'Review migration notes', persist:false })
+    mock.pushEvent({ type:'control_response', response:{subtype:'success',request_id,response:{title:'Native release review'}} })
+    await expect(suggestion).resolves.toBe('Native release review')
+  } finally { await handle.close() }
+})
+
 it('correlates empty native model acknowledgements and preserves custom names and refusal', async () => {
   const mock = makeMockStream()
   vi.spyOn(runner, 'spawnStream').mockResolvedValue(mock.handle)
