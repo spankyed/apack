@@ -241,11 +241,14 @@ async function nativeTaskControl(n,binding,request,abort,current){
  const visibleHumanEnvelopes=new Set(live.filter(row=>row?.type==='user'&&row.origin?.kind==='human'&&row.isMeta!==true&&typeof row.message?.content==='string').map(row=>n.runtime.Ewe(row.message.content,{kind:'human'},{isMeta:true,wholeMessage:true})));
  const rows=[...unique.values()].filter(row=>!(row.type==='user'&&row.isMeta===true&&row.origin?.kind==='human'&&visibleHumanEnvelopes.has(row.message?.content)));
  if(rows.every(row=>typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp))))rows.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
- let budget=131072,truncated=rows.length>100;const messages=[];
- for(const row of rows.slice(-100).reverse()){
+ let budget=131072,truncated=false;const messages=[];
+ // Hidden rows do not spend the preview's row allowance.
+ for(let index=rows.length-1;index>=0;index--){
+  const row=rows[index];
   if(row.isVirtual===true)continue;
   if(row.type==='system'&&row.subtype==='compact_boundary'){
-   messages.unshift({uuid:row.uuid,role:'system',compaction:'boundary',text:''});
+   if(messages.length===100){truncated=true;break;}
+   messages.push({uuid:row.uuid,role:'system',compaction:'boundary',text:''});
    continue;
   }
   const compactSummary=row.type==='user'&&row.isCompactSummary===true;
@@ -260,13 +263,15 @@ async function nativeTaskControl(n,binding,request,abort,current){
    else if(block.type==='tool_result')parts.push(typeof block.content==='string'?block.content:JSON.stringify(block.content));
   }
   let text=parts.join('\n');if(!text)continue;
+  if(messages.length===100||!budget){truncated=true;break;}
   const exactText=text.length<=budget;
   if(!exactText){text=text.slice(-budget);truncated=true;}
   const renderable=row.isMeta!==true&&(typeof content==='string'||Array.isArray(content)&&content.every(block=>block.type==='text'))&&exactText;
-  if(compactSummary)messages.unshift({uuid:row.uuid,role:'system',compaction:'summary',text});
-  else messages.unshift({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{})});
-  budget-=text.length;if(!budget)break;
+  if(compactSummary)messages.push({uuid:row.uuid,role:'system',compaction:'summary',text});
+  else messages.push({uuid:row.uuid,role:row.type,text,...(renderable?{renderText:text,origin:n.runtime.Jgr(row.origin),...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{})}:{})});
+  budget-=text.length;
  }
+ messages.reverse();
  const numeric=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:undefined;
  const prompt=typeof task.prompt==='string'?task.prompt:undefined,error=typeof task.error==='string'?task.error:undefined;
  const start=numeric(task.startTime),end=numeric(task.endTime),paused=numeric(task.totalPausedMs)??0;

@@ -56,6 +56,42 @@ it('reads original saved and live Agent messages without exposing hidden context
   expect(result.details.messages).toEqual([{ uuid: 'saved', role: 'user', text: 'Task instruction', renderText: 'Task instruction', origin: { kind: 'unclassified' } }, { uuid: 'live', role: 'assistant', text: 'Live progress', renderText: 'Live progress', origin: { kind: 'unclassified' } }])
   expect(f.registry.getTranscript).toHaveBeenCalledWith('registry-a'); expect(f.saved).toHaveBeenCalledWith('agent-a'); expect(f.stop).not.toHaveBeenCalled()
 })
+it('keeps readable Agent rows when hidden native records fill the newest part of the transcript', async () => {
+  const f = fixture()
+  f.saved.mockResolvedValue([
+    { uuid: 'first', type: 'user', message: { content: 'Keep the original instruction' } },
+    ...Array.from({ length: 110 }, (_, index) => ({
+      uuid: `hidden-${index}`, type: 'user', isMeta: true, message: { content: 'Unrelated context' },
+    })),
+  ])
+  const result = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(result.messages.map(row => row.uuid)).toEqual(['first', 'live'])
+  expect(result.truncated).toBe(false)
+})
+
+it('reports older Agent messages omitted when newer messages use the exact text budget', async () => {
+  const f = fixture()
+  f.saved.mockResolvedValue([{ uuid: 'first', type: 'user', message: { content: 'An earlier instruction' } }])
+  f.registry.getTranscript.mockReturnValue({
+    messages: [{ uuid: 'last', type: 'assistant', message: { content: 'x'.repeat(131072) } }],
+  } as ReturnType<typeof f.registry.getTranscript>)
+  const result = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(result.messages.map(row => row.uuid)).toEqual(['last'])
+  expect(result.truncated).toBe(true)
+})
+
+it('still bounds the Agent preview to the latest 100 readable rows', async () => {
+  const f = fixture()
+  f.saved.mockResolvedValue(Array.from({ length: 100 }, (_, index) => ({
+    uuid: `visible-${index}`, type: 'assistant', message: { content: `Progress ${index}` },
+  })))
+  const result = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
+  expect(result.messages).toHaveLength(100)
+  expect(result.messages[0]?.uuid).toBe('visible-1')
+  expect(result.messages.at(-1)?.uuid).toBe('live')
+  expect(result.truncated).toBe(true)
+})
+
 it('projects the original worker compact boundary and summary without person-message hooks', async () => {
   const f = fixture()
   f.saved.mockResolvedValue([
