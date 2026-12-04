@@ -13,7 +13,7 @@ vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ d
 let app: App | undefined
 beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); links.open.mockClear(); drawing.focus.mockClear(); activeSurface.value = { id: 'default-setup/threads' }; state.value = { context: { nativeTerminalViews: {} } }; vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); vi.unstubAllGlobals() })
-async function fixture(continuation?:import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeContinuation, canPresentIdleComposerNotice?: () => boolean) {
+async function fixture(continuation?:import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeContinuation, canPresentIdleComposerNotice?: () => boolean, activate = true) {
   const active = vi.fn(), root = document.createElement('div'); document.body.append(root)
   const flags = ref({ busy: false, inputPending: false, mcpInputPending: false })
   app = createApp({ render: () => h(ClaudeNativeSession, { threadId: 'thread', continuation, canPresentIdleComposerNotice, ...flags.value, onActive: active }) }); app.mount(root)
@@ -21,7 +21,9 @@ async function fixture(continuation?:import('#features/code/be/services/claude-c
   const snapshot: ClaudeTerminalViewSnapshot = { opening: false, output: [], state: { ownerId: 'owner', sessionId: 'session', cwd: '/fixture', status: 'live', busy: false, tasks: [{ id: 'agent-a', name: 'Worker', status: 'running' }], view: { kind: 'agent', revision: 2, registryId: 'registry-a', taskId: 'agent-a' } } }
   function publish(value: ClaudeTerminalViewSnapshot) { state.value = { context: { nativeTerminalViews: { [mount.mountId]: { ...value, threadId: 'thread' } as ClaudeTerminalViewSnapshot } } } }
   publish(snapshot); await nextTick()
-  Array.from(root.querySelectorAll('button')).find(button => button.getAttribute('aria-label') === 'Use native interface' || button.textContent?.includes('Use native interface'))!.click(); await nextTick()
+  if (activate) {
+    Array.from(root.querySelectorAll('button')).find(button => button.getAttribute('aria-label') === 'Use native interface' || button.textContent?.includes('Use native interface'))!.click(); await nextTick()
+  }
   const back = Array.from(root.querySelectorAll('button')).find(button => button.textContent?.includes('Back to conversation'))!
   return { root, active, snapshot, publish, back, mount, flags }
 }
@@ -955,4 +957,14 @@ it('keeps the full Claude plugin publish file list and stale approval isolated',
   expect(actor.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'CLAUDE_TERMINAL_NOTICE', notice: {
     id: notice.id, revision: 'replacement', sessionId: notice.sessionId, decision: 'publish_plugin_decline',
   } }))
+})
+
+it('takes the visible permission queue to its current native Agent without sending a decision', async () => {
+  const f=await fixture(undefined,undefined,false)
+  f.publish({...f.snapshot,state:{...f.snapshot.state!,pendingDialogCount:2}}); await nextTick()
+  expect(f.root.querySelector('[role="status"]')?.textContent).toContain('2 Claude requests need review')
+  const review=[...f.root.querySelectorAll('button')].find(button=>button.textContent==='Review in native interface')!
+  review.click(); await nextTick()
+  expect(actor.send.mock.calls.map(([event])=>event)).toContainEqual(expect.objectContaining({type:'CLAUDE_TERMINAL_OPEN',expectedOwner:{ownerId:'owner',sessionId:'session',agent:{taskId:'agent-a',revision:2}}}))
+  expect(f.root.textContent).not.toContain('2 Claude requests need review')
 })

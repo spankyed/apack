@@ -103,7 +103,9 @@
       <slot name="conversation-navigation" />
       <span v-if="launchProblem" role="status" class="native-problem" :class="{ 'native-problem--expected': managedPolicyDeclined }">{{ launchProblem }}</span>
       <span v-if="continuation && view?.opening" role="status">{{ view.cancelling ? 'Cancelling native startup…' : 'Opening native interface…' }}</span>
-      <button v-if="!continuation" type="button" class="native-button native-button--launch" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" @click="open()">
+      <span v-if="pendingDialogCount" role="status" class="text-xs text-neutral-300">{{ pendingDialogCount }} Claude requests need review</span>
+      <button v-if="pendingDialogCount" type="button" class="native-button native-button--launch" :disabled="view?.opening || inputBlocksLaunch" @click="openPendingDialogs">Review in native interface</button>
+      <button v-else-if="!continuation" type="button" class="native-button native-button--launch" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" @click="open()">
         <span aria-hidden="true" class="native-command">›_</span>
         {{ view?.opening ? view.cancelling ? 'Cancelling native startup…' : 'Opening native interface…' : 'Use native interface' }}
       </button>
@@ -259,6 +261,7 @@ const stateLabel = computed(() => {
   if (state?.status === 'live') return state.busy ? 'Working' : 'Connected'
   return state?.status === 'starting' ? 'Connecting' : state?.status === 'error' ? 'Connection error' : 'Session ended'
 })
+const pendingDialogCount = computed(() => view.value?.state?.status === 'live' && !props.continuation ? view.value.state.pendingDialogCount : undefined)
 const selectedAgent = computed(() => { const state = view.value?.state; return state?.view?.kind === 'agent' ? state.tasks.find(task => task.id === (state.view?.kind === 'agent' ? state.view.taskId : undefined))?.name ?? state.view.taskId ?? 'Unavailable Agent' : undefined })
 const returning = ref<{ ownerId: string; sessionId: string; revision: number }>(), returnProblem = ref<string>()
 const agentHandoff = ref<ClaudeNativeTerminalOpenTarget>()
@@ -435,6 +438,12 @@ function open(expectedOwner?: ClaudeNativeTerminalOpenTarget) {
   agentHandoff.value = expectedOwner?.agent ? expectedOwner : undefined
   expanded.value = true; returnProblem.value = undefined; returning.value = undefined; requested.value = true; dismissed.value = false
   if (expectedOwner || !props.inputPending) send({ type: 'CLAUDE_TERMINAL_OPEN', ...identity(), ...(expectedOwner ? { expectedOwner } : {}) })
+}
+function openPendingDialogs() {
+  const state = view.value?.state, selected = state?.view
+  if (!state || !pendingDialogCount.value) return
+  open({ ownerId: state.ownerId, sessionId: state.sessionId,
+    ...(selected?.kind === 'agent' ? { agent: { taskId: selected.taskId ?? selected.registryId, revision: selected.revision } } : {}) })
 }
 function cancelOpen() {
   const openingId = view.value?.openingId

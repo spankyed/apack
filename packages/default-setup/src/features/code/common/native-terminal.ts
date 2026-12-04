@@ -87,6 +87,8 @@ export interface ClaudeNativeTerminalState {
   mcpUrl?: import('./native-mcp-url.ts').ClaudeNativeMcpUrl
   mcpForm?: import('./native-mcp-form.ts').ClaudeNativeMcpForm
   notice?: import('./native-notice.ts').ClaudeNativeNotice
+  /** Two or more requests must be reviewed in Claude's original dialog queue. */
+  pendingDialogCount?: number
   /** Original native selected view, independent of the app thread. Undefined until observed. */
   view?: ClaudeNativeTerminalView
   ownerId: string

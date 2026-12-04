@@ -154,6 +154,7 @@ export async function createClaudeTerminalBridge(options: {
   }
   const pendingControlSchema = z.object({
     control: ClaudeBackgroundControlSchema.nullable(),
+    pendingDialogCount: z.number().int().min(2).optional(),
     turn: z.object({ id: z.string().min(1).max(256), cancelled: z.boolean() }).nullable(),
   })
   function submissionTimer(hasImages = !!pending?.images.length) {
@@ -178,7 +179,7 @@ export async function createClaudeTerminalBridge(options: {
         if (closed || pending !== current || projection.sessionId !== current.sessionId) return
         if (state.turn?.cancelled || state.control && state.control.dialog.sessionId !== current.sessionId) throw new Error('Native interaction owner changed')
         // A native question, approval or Chrome setup can delay the stored prompt.
-        if (state.control || waitingForChromeSetup) {
+        if (state.control || state.pendingDialogCount || waitingForChromeSetup) {
           current.waitingForInteraction = true
           current.timer = submissionTimer()
           return

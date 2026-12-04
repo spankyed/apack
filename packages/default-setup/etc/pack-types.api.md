@@ -2238,6 +2238,8 @@ interface ClaudeNativeTerminalState {
     mcpUrl?: ClaudeNativeMcpUrl;
     mcpForm?: ClaudeNativeMcpForm;
     notice?: ClaudeNativeNotice;
+    /** Two or more requests must be reviewed in Claude's original dialog queue. */
+    pendingDialogCount?: number;
     /** Original native selected view, independent of the app thread. Undefined until observed. */
     view?: ClaudeNativeTerminalView;
     ownerId: string;

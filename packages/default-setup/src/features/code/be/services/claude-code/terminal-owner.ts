@@ -342,6 +342,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
     let operatingMcpForm = false, mcpFormEpoch = 0, cancellingMcpForm = false
     let mcpFormIdle = Promise.resolve()
     let notice: ClaudeNativeNotice | undefined
+    let pendingDialogs: { sessionId: string; count: number } | undefined
     let messageRetirements: ClaudeNativeMessageRetirements | undefined
     let changingView = false, preparingParent = false, planRestorationChecked = false
     async function applyMcpInput(request: ClaudeNativeMcpFormRequest | ClaudeNativeMcpUrlRequest, kind: 'form' | 'url', retiring = false) {
@@ -365,7 +366,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       } finally { operatingMcpForm = false; finish() }
     }
     let backgroundState: ClaudeNativeTerminalState | undefined
-    const currentState = (): ClaudeNativeTerminalState => ({ handoffPending: !closed && handoffPending, messageRetirements, mcpForm: closed ? undefined : mcpForm, mcpUrl: closed ? undefined : mcpUrl, notice: closed ? undefined : notice, preview: closed ? undefined : bridge.preview, promptQueue: bridge.promptQueue, view: bridge.view, copyOnSelect: bridge.copyOnSelect, ownerId, sessionId: bridge.projection.sessionId, continuation: continuation?.sessionId === bridge.projection.sessionId ? continuation : undefined, cwd: options.cwd, status: status === 'starting' && bridge.ready ? 'live' : status, terminalSession: terminal ? {id: terminal.id, target: terminal.target} : undefined, inputBlocked:closed||changingView||preparingParent, pid: terminal?.pid ?? undefined, nativePid: bridge.nativePid, exitCode, busy: bridge.busy || changingModel || changingPermission || changingView || preparingParent, activity: bridge.activity, goalActive: bridge.goalActive || undefined, focus: bridge.focus, lastTurn: bridge.lastTurn, activeTurnId: bridge.activeTurnId, endingTurnId: closed ? undefined : bridge.endingTurnId, session: bridge.session.metadata, mainStatus: bridge.projection.mainStatus, billing: closed ? undefined : bridge.billing, problem: bridge.problem, startupPolicyProblem, tasks: bridge.projection.tasks })
+    const currentState = (): ClaudeNativeTerminalState => ({ handoffPending: !closed && handoffPending, messageRetirements, mcpForm: closed ? undefined : mcpForm, mcpUrl: closed ? undefined : mcpUrl, notice: closed ? undefined : notice, pendingDialogCount: !closed && pendingDialogs?.sessionId === bridge.projection.sessionId ? pendingDialogs.count : undefined, preview: closed ? undefined : bridge.preview, promptQueue: bridge.promptQueue, view: bridge.view, copyOnSelect: bridge.copyOnSelect, ownerId, sessionId: bridge.projection.sessionId, continuation: continuation?.sessionId === bridge.projection.sessionId ? continuation : undefined, cwd: options.cwd, status: status === 'starting' && bridge.ready ? 'live' : status, terminalSession: terminal ? {id: terminal.id, target: terminal.target} : undefined, inputBlocked:closed||changingView||preparingParent, pid: terminal?.pid ?? undefined, nativePid: bridge.nativePid, exitCode, busy: bridge.busy || changingModel || changingPermission || changingView || preparingParent, activity: bridge.activity, goalActive: bridge.goalActive || undefined, focus: bridge.focus, lastTurn: bridge.lastTurn, activeTurnId: bridge.activeTurnId, endingTurnId: closed ? undefined : bridge.endingTurnId, session: bridge.session.metadata, mainStatus: bridge.projection.mainStatus, billing: closed ? undefined : bridge.billing, problem: bridge.problem, startupPolicyProblem, tasks: bridge.projection.tasks })
     const readState = (): ClaudeNativeTerminalState => backgroundState
       ? { ...backgroundState, status: closed ? status : backgroundState.status, exitCode }
       : currentState()
@@ -421,9 +422,15 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       async refreshNotice() {
         if (closed || restartingFullscreen || continuation || !bridge.ready && !bridge.nativePid) return
         const sessionId = bridge.projection.sessionId
-        const result = await bridge.uiTransport.request({ subtype: 'apack_native_notice' }) as { notice?: unknown; retirements?: unknown; handoffPending?: unknown }
+        const result = await bridge.uiTransport.request({ subtype: 'apack_native_notice' }) as { notice?: unknown; retirements?: unknown; handoffPending?: unknown; pendingDialogCount?: unknown }
         if (closed || sessionId !== bridge.projection.sessionId) return
         if (typeof result.handoffPending !== 'boolean') throw new Error('Native agents progress was not observed')
+        const count = result.pendingDialogCount
+        if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 2)) throw new Error('Invalid native dialog queue size')
+        if (pendingDialogs?.sessionId !== sessionId || pendingDialogs?.count !== count) {
+          const next = count === undefined ? undefined : { sessionId, count }
+          if (pendingDialogs || next) { pendingDialogs = next; changed() }
+        }
         if (handoffPending !== result.handoffPending) { handoffPending = result.handoffPending; changed() }
         const retired = ClaudeNativeMessageRetirementsSchema.parse(result.retirements)
         if (retired.some(item => item.sessionId !== sessionId && !bridge.transcripts.some(transcript => transcript.sessionId === item.sessionId))) throw new Error('Native retirement session is not owned')

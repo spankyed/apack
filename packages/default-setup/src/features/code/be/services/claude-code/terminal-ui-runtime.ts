@@ -1451,7 +1451,11 @@ async function control(request,abort){
  if(request.subtype==='apack_main_queue_edit')return editNativeQueuedPrompt(n,request,abort);
  if(request.subtype==='apack_main_queue_cancel')return cancelNativeQueuedPrompt(n,request,abort);
  if(request.subtype==='apack_native_agents_gesture')return await dispatchNativeAgentsGesture(n,request);
- if(request.subtype==='apack_native_notice')return {...await readNativeNoticeSnapshot(n,abort.signal),handoffPending:nativeAgentsParkState(n)};
+ if(request.subtype==='apack_native_notice'){
+  const snapshot=await readNativeNoticeSnapshot(n,abort.signal),binding=originalContext??n.runtime.ey();
+  const count=binding?.surface==='terminal'?binding.toolContext(abort).dialogStore.getState().open.length:0;
+  return {...snapshot,handoffPending:nativeAgentsParkState(n),...(count>1?{pendingDialogCount:count}:{})};
+ }
  if(request.subtype==='apack_answer_native_notice'){
   abort.signal.throwIfAborted();
   if(request.decision==='credit')return operateNativeCreditDialog(n,request,abort);
@@ -1575,7 +1579,7 @@ async function control(request,abort){
   const binding=originalContext??n.runtime.ey();
   if(binding?.surface!=='terminal'||typeof binding.toolContext!=='function')throw Error('Native dialogs are not ready');
   const store=binding.toolContext(abort).dialogStore,open=store.getState().open;
-  if(open.length!==1)return {control:null,turn};
+  if(open.length!==1)return {control:null,turn,...(open.length>1?{pendingDialogCount:open.length}:{})};
   const item=open[0],routes={permission_ask_user_question:['question','apack_question_dialogs'],permission_bash:['bash','apack_bash_dialogs'],permission_file:['file','apack_file_dialogs'],permission_workflow:['workflow','apack_workflow_dialogs'],permission_prompt:['generic','apack_generic_tool_permission_dialogs'],permission_powershell:['generic','apack_generic_tool_permission_dialogs'],permission_monitor:['generic','apack_generic_tool_permission_dialogs'],permission_webfetch:['tool','apack_tool_permission_dialogs'],permission_skill:['tool','apack_tool_permission_dialogs'],permission_enter_plan_mode:['plan','apack_plan_dialogs'],permission_exit_plan_mode_v2:['plan','apack_plan_dialogs']};
   const route=Object.hasOwn(routes,item.kind)?routes[item.kind]:undefined;if(!route)return {control:null,turn};
   const result=await control({subtype:route[1]},abort),dialog=result.dialogs?.length===1?result.dialogs[0]:undefined;
