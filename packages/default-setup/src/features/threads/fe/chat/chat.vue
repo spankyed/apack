@@ -855,9 +855,13 @@ function canPresentIdleComposerNotice() {
     && mainComposer.value?.canPresentIdleComposerNotice?.() === true
 }
 watch(nativeBackgroundReplyActive, (active, previous) => {
-  if (active || !previous) return
+  if (active || !previous || document.activeElement?.hasAttribute('data-background-status-focus')) return
   const editor = mainComposer.value, threadId = currentThread.value?.id
-  void nextTick(() => { if (!nativeBackgroundReplyActive.value && !nativeTerminalActive.value && !focusedAgent.value && currentThread.value?.id === threadId && mainComposer.value === editor) editor?.focus() })
+  void nextTick(() => {
+    if (!document.activeElement?.hasAttribute('data-background-status-focus')
+      && !nativeBackgroundReplyActive.value && !nativeTerminalActive.value && !focusedAgent.value
+      && currentThread.value?.id === threadId && mainComposer.value === editor) editor?.focus()
+  })
 })
 function returnFromAgent() {
   focusedAgent.value = undefined

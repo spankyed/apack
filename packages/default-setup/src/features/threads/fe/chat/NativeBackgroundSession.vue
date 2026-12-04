@@ -1,5 +1,5 @@
 <template>
-  <section v-for="panel in panels" :key="panel.key" ref="panelElements" tabindex="-1" aria-label="Background Claude session" :aria-busy="panel.pending" class="background-session" :class="{ 'background-session--composing': replyComposing }">
+  <section v-for="panel in panels" :key="panel.key" ref="panelElements" tabindex="-1" aria-label="Background Claude session" data-background-status-focus :aria-busy="panel.pending" class="background-session" :class="{ 'background-session--composing': replyComposing }">
     <header class="background-session__heading">
       <div class="background-session__body">
         <h3 :title="panel.session?.name || 'Background session'">{{ panel.session?.name || 'Background session' }}</h3>
@@ -9,13 +9,13 @@
         <button v-if="canReply && !attached && panel.session?.pid && ['working','blocked'].includes(panel.session.state)" type="button" :aria-label="requestLabel" :title="requestLabel" :aria-expanded="replyOpen" :disabled="panel.pending" @click="replyOpen = !replyOpen"><MessageSquare aria-hidden="true" /><span class="background-session__control-label">{{ requestLabel }}</span></button>
         <button v-if="panel.desktop && panel.turn && !panel.turn.cancelled" type="button" aria-label="Interrupt response" title="Interrupt response" :disabled="panel.pending" @click="operate(panel.target, {operation: 'interrupt', target: panel.desktop, turnId: panel.turn.id})"><Pause aria-hidden="true" /><span class="background-session__control-label">Interrupt response</span></button>
         <button v-if="panel.session" type="button" aria-label="Open session" title="Open session" :disabled="panel.pending || attached" @click="openSession(panel.target, panel.session.id)"><Terminal aria-hidden="true" /><span class="background-session__control-label">Open session</span></button>
-        <button type="button" aria-label="Refresh status" title="Refresh status" :disabled="panel.pending" @click="operate(panel.target, { operation: 'refresh' })"><RefreshCw aria-hidden="true" /><span class="background-session__control-label">{{ panel.pending && panel.operation === 'refresh' ? 'Checking…' : 'Refresh status' }}</span></button>
+        <button type="button" aria-label="Refresh status" data-background-status-focus title="Refresh status" :disabled="panel.pending" @click="operate(panel.target, { operation: 'refresh' })"><RefreshCw aria-hidden="true" /><span class="background-session__control-label">{{ panel.pending && panel.operation === 'refresh' ? 'Checking…' : 'Refresh status' }}</span></button>
         <button v-if="panel.session?.pid && ['working', 'blocked'].includes(panel.session.state)" type="button" class="background-session__stop" aria-label="Stop background session" title="Stop background session" :disabled="panel.pending" @click="operate(panel.target, { operation: 'stop', id: panel.session.id, pid: panel.session.pid })"><Square aria-hidden="true" /><span class="background-session__control-label">Stop background session</span></button>
         <slot name="parent-interface" />
       </div>
     </header>
     <p v-if="panel.info && !(replyOpen && hasRequest)" aria-label="Background session usage" class="background-session__detail">{{ panel.info.model }} · {{ panel.info.turns }} {{ panel.info.turns === 1 ? 'turn' : 'turns' }}<template v-if="panel.info.context"> · {{ panel.info.context.percent }}% context</template><template v-if="panel.info.totalCostUsd !== undefined"> · Session total ${{ panel.info.totalCostUsd.toFixed(6) }}</template></p>
-    <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText :text="caption.text" /></div>
+    <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText :text="caption.text" /></div>
     <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. Open Answer question to continue.</p>
     <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. Open Review request to continue.</p>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>
@@ -37,7 +37,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
 import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-next'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
@@ -169,16 +169,29 @@ const panels = computed(() => {
   }
   return [{ key: JSON.stringify([target.sessionId, target.continuedInSessionId, session?.id, session?.pid]), target, session, info, captions, desktop: state?.desktop, turn: state?.turn, pending, operation: state?.operation, problem: state?.problem, label }]
 })
-watch(panels, ([next], [previous]) => {
+watch(panels, async ([next], [previous]) => {
   const panel = panelElements.value[0], focused = document.activeElement
-  if (!panel || !next || next.key !== previous?.key || !document.hasFocus()
-    || !(focused instanceof HTMLElement) || !panel.contains(focused)) return
+  if (!panel || !next || !previous || !document.hasFocus()
+    || !(focused instanceof HTMLElement) || !panel.contains(focused)
+    || next.target.sessionId !== previous.target.sessionId
+    || next.target.continuedInSessionId !== previous.target.continuedInSessionId) return
   const id = focused.dataset.backgroundCaption
-  if (!id || next.captions.some(caption => caption.id === id)) return
-  // Before removing a focused caption, move to the current session's available control.
-  const refresh = panel.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
-  if (!next.pending && refresh && !refresh.disabled) refresh.focus()
-  else panel.focus()
+  const remount = next.key !== previous.key
+  const statusFocus = focused.hasAttribute('data-background-status-focus')
+  if (!id && !(remount && statusFocus)) return
+
+  if (remount) {
+    // The caption and its fallback controls leave with the old panel. Focus the current one.
+    await nextTick()
+    if (!document.hasFocus() || document.activeElement !== document.body) return
+  } else if (next.captions.some(caption => caption.id === id)) return
+
+  const currentPanel = panelElements.value[0], current = panels.value[0]
+  if (!currentPanel || !current || current.target.sessionId !== next.target.sessionId
+    || current.target.continuedInSessionId !== next.target.continuedInSessionId) return
+  const refresh = currentPanel.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
+  if (!current.pending && refresh && !refresh.disabled) refresh.focus()
+  else currentPanel.focus()
 })
 </script>
 <style scoped>
