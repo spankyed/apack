@@ -85,13 +85,19 @@ describe('apack pack init → add feature → build → tsc → pack', () => {
   });
 
   it('adds a feature, builds, typechecks and packs a verified archive', { meta: cpuBudget(5 * 60_000 + (180_000 + 120_000) + 20_000) }, async () => {
-    // produces: the feature the build below compiles
+    // produces: the features (full surface + headless system-only) the build below compiles
     expect((await callCli(pack, 'add', ['feature', 'notes', '--description', 'Manage notes.', '--label', 'Notes', '--designation', 'notebook'])).code).toBe(0);
+    expect((await callCli(pack, 'add', ['feature', 'git', '--description', 'Git repository operations.', '--system-only'])).code).toBe(0);
     const manifest = JSON.parse(fs.readFileSync(path.join(pack, 'apack.json'), 'utf-8'));
     expect(manifest.features.notes.types).toBe('src/features/notes/be/types.ts');
     expect(manifest.features.notes.description).toBe('Manage notes.');
     expect(manifest.features.notes.settings.form).toBe('src/features/notes/fe/settings.vue');
     expect(manifest.features.notes.designation).toBe('notebook');
+    expect(manifest.features.git.system).toEqual({
+      entry: 'src/features/git/be/system.ts',
+      contract: 'src/features/git/be/contract.ts#Contract',
+    });
+    expect(manifest.features.git.surface).toBeUndefined();
     for (const command of ['validate', 'doctor']) {
       const result = await run(process.execPath, [CLI, 'pack', command], pack);
       expect(result.code, result.output).toBe(0);
@@ -285,8 +291,9 @@ describe('apack pack init → add feature → build → tsc → pack', () => {
     const unit = await run(path.join(REPO_ROOT, 'node_modules', '.bin', 'vitest'), ['run', '--reporter=verbose'], pack);
     expect(unit.code, unit.output).toBe(0);
     expect(unit.output).toMatch(/tests\/demo-pack\.spec\.ts/);
-    // The scaffold's content test and the added feature's system test run through the harness
+    // The scaffold's content test and both features' system tests run through the harness
     expect(unit.output).toMatch(/tests\/features\/notes\/be\/system\.spec\.ts/);
+    expect(unit.output).toMatch(/tests\/features\/git\/be\/system\.spec\.ts/);
     // Matching the control character is the job: this strips ANSI colour from captured output.
     // eslint-disable-next-line no-control-regex
     const unitOutput = unit.output.replace(/\x1b\[[0-9;]*m/g, '');

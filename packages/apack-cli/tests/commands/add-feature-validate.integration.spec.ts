@@ -125,6 +125,30 @@ describe('apack pack add feature', () => {
     expect(readManifest().features).toEqual({ memos: expect.objectContaining({ designation: 'inbox' }) });
     expect((await runValidate()).exitCode).toBeUndefined();
   });
+
+  it('scaffolds a headless system-only feature without a surface when --system-only is passed', async () => {
+    installDependencies();
+    await addFeature(['git', '--description', 'Git operations.', '--system-only'], pack);
+
+    const feature = path.join(pack, 'src', 'features', 'git');
+    expect(fs.existsSync(path.join(feature, 'be', 'system.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(feature, 'be', 'contract.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(feature, 'fe'))).toBe(false);
+    expect(readManifest().features.git).toMatchObject({
+      description: 'Git operations.',
+      system: { entry: 'src/features/git/be/system.ts', contract: 'src/features/git/be/contract.ts#Contract' },
+      types: 'src/features/git/be/types.ts',
+    });
+    expect(readManifest().features.git.surface).toBeUndefined();
+    expect(readManifest().features.git.settings).toBeUndefined();
+    expect((await runValidate()).exitCode).toBeUndefined();
+  });
+
+  it('refuses --label or --icon with --system-only', async () => {
+    await expect(addFeature(['git', '--description', 'Git operations.', '--system-only', '--label', 'Git'], pack))
+      .rejects.toThrow('--label and --icon cannot be used with --system-only');
+    expect(fs.existsSync(path.join(pack, 'src', 'features', 'git'))).toBe(false);
+  });
 });
 
 describe('apack pack validate', () => {
