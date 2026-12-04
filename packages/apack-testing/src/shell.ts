@@ -150,7 +150,10 @@ export async function startShell(packId: string, options: StartShellOptions, bac
     loadedPacks: async () => [],
     entityExists: async (id, signal) => { signal.throwIfAborted(); return boundEars().query.ids(id).exists(); },
     // The test file's views, which a test app's watchView shares: a component's useView is one more subscriber
-    watchView: (request, observer) => testViews().watch(request, observer),
+    watchView: (request, observer) => {
+      const sub = testViews().watch(request, observer);
+      return () => sub.stop();
+    },
     describeConnection: async () => 'A unit test\'s shell: its client is the harness\'s in-memory bus',
   };
 

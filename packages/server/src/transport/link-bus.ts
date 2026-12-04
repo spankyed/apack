@@ -263,18 +263,26 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
       follow: (feature, view, args, shown, _over, how) => {
         const diagnostics = decodeDiagnosticCause(how?.cause);
         const observation = createViewSubscriptionDiagnostics(diagnostics);
-        const stop = observation.within(() =>
+        return observation.within(() =>
           deps.views().watch({ ref: feature, view, ...(args !== undefined ? { args } : {}) }, (update) => {
             const observed = observation.update(update);
             const sending: Sending | undefined = encodeDiagnosticSending(observed.diagnostics?.carrier);
             shown(observed, sending);
           }),
         );
-        return { stop };
       },
     };
 
     const remotePort = join(link, serverPort, {
+      onStall: (stall) => {
+        logger.warn('Link view hold stalled; evicted stalled view(s)', {
+          connectionId,
+          views: stall.views,
+          heldFrames: stall.held.frames,
+          heldBytes: stall.held.size,
+          rounds: stall.rounds,
+        });
+      },
       thrown: (error) => {
         logger.error('Link peer callback failed', { error, connectionId });
       },

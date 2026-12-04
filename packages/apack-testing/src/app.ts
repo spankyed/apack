@@ -221,7 +221,7 @@ let registry: AppPacks | undefined;
 let packId: string | undefined;
 /** What the harness uses of the host's view host, in published types: the declarations can't name `@apackdev/host` */
 interface TestViews {
-  watch(request: ViewRequest, observer: (update: ViewUpdate) => void): () => void;
+  watch(request: ViewRequest, observer: (update: ViewUpdate) => void): { stop(): void; caughtUp(then: () => void, soon: boolean): void };
   stats(): { views: number; subscriptions: number };
   close(): void;
 }
@@ -654,7 +654,7 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
       if (stopped) throw stoppedError();
       const updates: Array<ViewUpdate<Result>> = [];
       let read = 0;
-      const unsubscribe = testViews().watch({ ref: resolveName(feature, packId), view, ...(args === undefined ? {} : { args }) }, (update) => {
+      const sub = testViews().watch({ ref: resolveName(feature, packId), view, ...(args === undefined ? {} : { args }) }, (update) => {
         updates.push(update as ViewUpdate<Result>);
         wakeWaits();
       });
@@ -666,7 +666,7 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
           () => `No update from view "${view}" of "${feature}" after the ${read} already read; it delivered: ${JSON.stringify(updates)}`,
         )),
         stop: () => {
-          unsubscribe();
+          sub.stop();
           watched.delete(subscription);
         },
       };

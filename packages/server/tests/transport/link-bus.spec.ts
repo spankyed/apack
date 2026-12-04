@@ -12,10 +12,12 @@ import {
   encodeDiagnosticSending,
   LINK_CLAIM_CONFLICT,
 } from '@apackdev/host/transport/link-protocol';
-import type { ViewHost } from '@apackdev/host/views';
+import { createViewHost, type ViewHost } from '@apackdev/host/views';
+import { createNativePackTestRegistry } from '@apackdev/host/testing';
 import { currentClient, type Message } from '@apackdev/sdk/events';
-import type { ViewUpdate } from '@apackdev/sdk/framework';
+import { defineViews, type ViewUpdate } from '@apackdev/sdk/framework';
 import { bindHost } from '@apackdev/sdk/runtime';
+import { _createTestEngine } from '@apackdev/sdk/testing';
 import { RootEventEmitter } from '../../src/transport/emitter.ts';
 import { createLinkBus, type LinkBusPacks } from '../../src/transport/link-bus.ts';
 
@@ -70,7 +72,7 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
       askKinds: (ref, type) => (ref === HOST.application && type === 'ENTITY_EXISTS' ? [] : undefined),
     };
     const views: ViewHost = options.views ?? {
-      watch: () => () => {},
+      watch: () => ({ stop: () => {}, caughtUp: (then) => then() }),
       stats: () => ({ views: 0, subscriptions: 0 }),
       close: () => {},
     };
@@ -297,7 +299,10 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
         const entry = { emit: observer, stopped: false };
         watchers.set(`${request.ref}:${request.view}`, entry);
         queueMicrotask(() => observer({ ok: true, value: ['v1'], commit: 1 }));
-        return () => { entry.stopped = true; };
+        return {
+          stop: () => { entry.stopped = true; },
+          caughtUp: (then) => then(),
+        };
       },
       stats: () => ({ views: watchers.size, subscriptions: watchers.size }),
       close: () => {},
@@ -326,5 +331,93 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
     await vi.waitFor(() => expect(watchers.has('memo-pack/memos:detail')).toBe(true));
     acceptor.gone('window:40:1');
     await vi.waitFor(() => expect(watchers.get('memo-pack/memos:detail')!.stopped).toBe(true));
+  });
+
+  it('holds outgoing tell events and ask answers behind dirty elmdb view updates via caughtUp', async () => {
+    const engine = _createTestEngine({ entityTypes: ['Memo'] });
+    const registry = createNativePackTestRegistry();
+    registry.registerPack({
+      id: 'memo-pack',
+      features: {
+        memos: {
+          views: defineViews({
+            titles: () => engine.query('Memo').ids().map((id) => String(engine.getAttr(id, 'title'))),
+          }),
+        },
+      },
+    });
+    const views = createViewHost({ ears: () => engine, packs: registry });
+    cleanups.push(() => views.close());
+
+    const sys = createStateSystem({ side: 'backend' });
+    cleanups.push(() => sys.stop());
+    const memoMachine = state<{}, never, { CREATE: { args: { title: string }; answer: { created: string } } }>()({
+      answers: {
+        CREATE: ({ title }) => {
+          engine.create('Memo', { title });
+          return { created: title };
+        },
+      },
+    });
+    sys.start('memo-pack/memos', memoMachine);
+
+    const packs: LinkBusPacks = {
+      getEventValidationMap: () => new Map([['memo-pack/memos', new Set(['CREATE'])]]),
+      getSurfaceEventValidationMap: () => new Map([['memo-pack/memos', new Set(['MEMO_CREATED'])]]),
+      askKinds: (ref, type) => (ref === 'memo-pack/memos' && type === 'CREATE' ? [] : undefined),
+    };
+    const fakeBus = {
+      port: sys.port,
+      getSystem: (ref: string) => (ref === 'memo-pack/memos' ? {} : undefined),
+    } as unknown as BackendBus;
+
+    const { acceptor, emitter } = setup({ views, packs, bus: fakeBus });
+    const [clientTransport, serverTransport] = memoryPair();
+    const link = dial(clientTransport);
+    cleanups.push(() => link.close());
+
+    const arrivalOrder: string[] = [];
+    let latestTitles: string[] = [];
+    let titlesAtTell: string[] | undefined;
+
+    const remote = join(link, createNoopPort((to, payload, cause) => {
+      const msg = decodeBusEnvelope(to, payload, decodeDiagnosticCause(cause));
+      if (msg?.event.type === 'MEMO_CREATED') {
+        titlesAtTell = [...latestTitles];
+        arrivalOrder.push(`tell:${String((msg.event as { title?: string }).title)}`);
+      }
+    }));
+    acceptor.take(serverTransport, 'window:50:1');
+
+    remote.follow(
+      'memo-pack/memos',
+      'titles',
+      undefined,
+      (update) => {
+        const u = update as ViewUpdate<string[]>;
+        if (u.ok) {
+          latestTitles = u.value;
+          arrivalOrder.push(`view:${u.value.join(',')}`);
+        }
+      },
+      () => {},
+    );
+    await vi.waitFor(() => expect(arrivalOrder).toEqual(['view:']));
+
+    // 1. Native ask commits to elmdb -> view update must arrive BEFORE ask answer.
+    const answer = await askPromise(remote, 'memo-pack/memos', 'CREATE', { title: 'alpha' });
+    expect(answer).toEqual({ ok: true, value: { created: 'alpha' } });
+    expect(latestTitles).toEqual(['alpha']);
+    expect(arrivalOrder).toEqual(['view:', 'view:alpha']);
+
+    // 2. Outgoing tell emitted right after an elmdb commit -> view update must arrive BEFORE tell.
+    engine.create('Memo', { title: 'beta' });
+    emitter.emitOutgoing({
+      to: 'memo-pack/memos',
+      event: { type: 'MEMO_CREATED', title: 'beta' },
+    });
+    await vi.waitFor(() => expect(titlesAtTell).toBeDefined());
+    expect(titlesAtTell).toEqual(['alpha', 'beta']);
+    expect(arrivalOrder).toEqual(['view:', 'view:alpha', 'view:alpha,beta', 'tell:beta']);
   });
 });

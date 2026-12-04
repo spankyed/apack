@@ -38,8 +38,13 @@ const notesPack = (prefix = ''): PackRegistration => ({
 /** A window's subscription: what it heard, and how to leave */
 function subscribe(view: string, args?: unknown, diagnostics?: ViewRequest['diagnostics']) {
   const heard: ViewUpdate[] = [];
-  const stop = views.watch({ ref: 'notes/notes', view, diagnostics, ...(args === undefined ? {} : { args }) }, (update) => heard.push(update));
-  return { heard, last: () => heard.at(-1), stop };
+  const sub = views.watch({ ref: 'notes/notes', view, diagnostics, ...(args === undefined ? {} : { args }) }, (update) => heard.push(update));
+  return {
+    heard,
+    last: () => heard.at(-1),
+    stop: () => sub.stop(),
+    caughtUp: (soon = false) => new Promise<void>((resolve) => sub.caughtUp(resolve, soon)),
+  };
 }
 
 /** Every commit before the call delivered, and the deliveries' own microtasks run */
@@ -128,7 +133,44 @@ describe('views', () => {
     expect(broken.last()).toMatchObject({ ok: false, error: 'the view threw' });
     expect(missing.last()).toMatchObject({ ok: false, error: expect.stringContaining('"titles", "byId", "broken"') });
     expect(views.stats().views).toBe(3);
-    unaddressed();
+    unaddressed.stop();
+  });
+
+  it('exposes caughtUp(then, soon) backed by elmdb watches, late-join delivery, reload, and stop', async () => {
+    packs.registerPack(notesPack());
+    engine.create('Note', { title: 'one' });
+    const list = subscribe('titles');
+    await list.caughtUp(true);
+    expect(list.last()).toMatchObject({ ok: true, value: ['one'] });
+
+    // A write followed immediately by caughtUp(true) delivers the updated view before caughtUp resolves.
+    engine.create('Note', { title: 'two' });
+    await list.caughtUp(true);
+    expect(list.last()).toMatchObject({ ok: true, value: ['one', 'two'] });
+
+    // A late joiner receives its initial cached update before caughtUp resolves.
+    const late = subscribe('titles');
+    await late.caughtUp(false);
+    expect(late.last()).toMatchObject({ ok: true, value: ['one', 'two'] });
+
+    // Pack reload rewires caughtUp to the new watch.
+    packs.replacePack(notesPack('v2: '));
+    await list.caughtUp(true);
+    expect(list.last()).toMatchObject({ ok: true, value: ['v2: one', 'v2: two'] });
+
+    // Stopped subscriptions and error views resolve caughtUp cleanly without hanging.
+    let stoppedSync = false;
+    late.stop();
+    const rawStopped = views.watch({ ref: 'notes/notes', view: 'titles' }, () => {});
+    rawStopped.stop();
+    rawStopped.caughtUp(() => { stoppedSync = true; }, true);
+    expect(stoppedSync).toBe(true);
+
+    const missing = subscribe('does-not-exist');
+    await missing.caughtUp(true);
+    expect(missing.last()).toMatchObject({ ok: false, error: expect.stringContaining('its views are') });
+    missing.stop();
+    list.stop();
   });
 });
 
