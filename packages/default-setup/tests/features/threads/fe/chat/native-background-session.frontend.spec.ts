@@ -45,6 +45,26 @@ it('gives a plain reply the composing space and keeps its selection across discl
     editor.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick()
     editor.setSelectionRange(3, 12, 'backward')
+    const feedback = () => editor.closest('form')?.querySelector('[role="status"]')?.textContent
+    const transferImage = (type: 'paste' | 'drop', text = '') => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: {
+        items: [{ kind: 'file', type: 'image/png' }], files: [], getData: () => text,
+      } })
+      editor.dispatchEvent(event)
+      return event
+    }
+    for (const type of ['paste', 'drop'] as const) {
+      expect(transferImage(type).defaultPrevented).toBe(true)
+      await nextTick()
+      expect(feedback()).toBe('Background messages send text only.')
+      expect([editor.value, editor.selectionStart, editor.selectionEnd, editor.selectionDirection])
+        .toEqual(['Keep the child draft.', 3, 12, 'backward'])
+    }
+    expect(transferImage('paste', 'Text portion').defaultPrevented).toBe(false)
+    editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }))
+    await nextTick()
+    expect(feedback()).toBe('Background messages send text only.')
     expect(composing).toHaveBeenLastCalledWith(true)
     toggle.click()
     await nextTick()
@@ -54,6 +74,7 @@ it('gives a plain reply the composing space and keeps its selection across discl
     await nextTick()
     expect(composing).toHaveBeenLastCalledWith(true)
     expect(root.querySelector('textarea')).toBe(editor)
+    expect(feedback()).toBeUndefined()
     expect([editor.value, editor.selectionStart, editor.selectionEnd, editor.selectionDirection])
       .toEqual(['Keep the child draft.', 3, 12, 'backward'])
   } finally {
