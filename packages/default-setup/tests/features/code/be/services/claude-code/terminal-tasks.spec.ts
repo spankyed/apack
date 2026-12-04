@@ -73,8 +73,8 @@ it('reports older Agent messages omitted when newer messages use the exact text 
   const f = fixture()
   f.saved.mockResolvedValue([{ uuid: 'first', type: 'user', message: { content: 'An earlier instruction' } }])
   f.registry.getTranscript.mockReturnValue({
-    messages: [{ uuid: 'last', type: 'assistant', message: { content: 'x'.repeat(131072) } }],
-  } as ReturnType<typeof f.registry.getTranscript>)
+    messages: [{ uuid: 'last', type: 'assistant', message: { content: [{ type: 'text', text: 'x'.repeat(131072) }] } }],
+  })
   const result = ClaudeNativeTaskResultSchema.parse(await f.request('inspect')).details!
   expect(result.messages.map(row => row.uuid)).toEqual(['last'])
   expect(result.truncated).toBe(true)
