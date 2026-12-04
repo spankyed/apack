@@ -31,7 +31,7 @@ Usage: apack pack add feature <name> --description <purpose> [options]
 
 Options:
   --description <purpose> Required feature purpose
-  --system-only            Scaffold a headless backend system (no surface or settings form)
+  --system-only            Scaffold a headless backend system (omits surface and settings)
   --label <Label>          Display label (default: derived from name; not with --system-only)
   --icon <LucideIcon>      Lucide icon name (default: Box; not with --system-only)
   --designation <role>     The role this feature plays, for getDesignated(role); need not be the feature name
@@ -60,15 +60,16 @@ export async function addFeature(args: string[], root: string) {
   }
 
   const systemOnly = hasFlag(args, '--system-only');
-  const explicitLabel = parseFlag(args, '--label');
-  const explicitIcon = parseFlag(args, '--icon');
-  if (systemOnly && (explicitLabel !== undefined || explicitIcon !== undefined)) {
+  if (systemOnly && (hasFlag(args, '--label') || hasFlag(args, '--icon'))) {
     throw new Error('--label and --icon cannot be used with --system-only (a system-only feature has no surface)');
   }
 
-  const label = explicitLabel || toLabel(name);
-  const icon = explicitIcon || 'Box';
+  const label = parseFlag(args, '--label') || toLabel(name);
+  const icon = parseFlag(args, '--icon') || 'Box';
   const designation = parseFlag(args, '--designation');
+  if (hasFlag(args, '--designation') && (!designation?.trim() || designation.startsWith('--'))) {
+    throw new Error('--designation <role> must not be blank');
+  }
   const camel = toCamelCase(name);
   const pascal = toPascalCase(name);
   const v = featureValues(name);

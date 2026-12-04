@@ -15,7 +15,7 @@ apack pack add feature git --description "Git repository operations." --system-o
 | Flag | Default | Effect |
 |---|---|---|
 | `--description` | Required | Nonblank feature purpose |
-| `--system-only` | off | Scaffolds only `be/` (`system.ts`, `contract.ts`, `types.ts`, `repository/index.ts`) and its system spec, omitting `surface` and `settings.form` in `apack.json` |
+| `--system-only` | off | Scaffolds only `be/` (`system.ts`, `contract.ts`, `types.ts`, `repository/index.ts`) and its system spec, omitting `surface` and `settings` in `apack.json` |
 | `--label <Label>` | derived from the name | The surface's display label in the manifest (cannot combine with `--system-only`) |
 | `--icon <LucideIcon>` | `Box` | The Lucide icon declared in the manifest and imported by generated bindings (cannot combine with `--system-only`) |
 | `--designation <role>` | none | Writes `"designation"`: the role the feature plays, which need not be its name |
@@ -74,8 +74,6 @@ export type OutgoingBookmarksEvents =
 ```typescript
 // src/features/bookmarks/be/system.ts
 import { state } from '#generated/state.ts';
-// broadcast is typed with the events each of this pack's surfaces receives
-import { broadcast } from '#generated/events.ts';
 import type { IncomingOnlyEventsOf } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 import type { Contract } from './contract.ts';
@@ -86,13 +84,13 @@ type BookmarksEvent =
 
 export const bookmarksSystem = state<{}, BookmarksEvent>()({
   on: {
-    SEND_STATE: () => {
+    SEND_STATE: (_, { broadcast }) => {
       broadcast('bookmarks', {
         type: 'BOOKMARKS_CONNECTED',
         data: [],
       });
     },
-    CREATE_BOOKMARK: ({ url, title }) => {
+    CREATE_BOOKMARK: ({ url, title }, { broadcast }) => {
       const bookmark = createBookmark(url, title);
       broadcast('bookmarks', { type: 'BOOKMARK_CREATED', bookmark });
     },
@@ -177,7 +175,7 @@ Why split independent backend domains into headless features instead of nesting 
 - **Direct `PackNet` addressing:** codegen adds every feature with a `system` to `PackNet['systems']` whether or not it has a `surface`. Any surface or child machine in the pack calls `load('git', 'GET_GIT_STATUS', ...)` or `call` / `ask('search', 'SEARCH_FILES', ...)` directly — no parent god-router forwarding dozens of asks through a delegation wrapper.
 - **No sidebar tab or frontend bundle overhead:** omitting `surface` registers no sidebar item and emits no frontend binding for that feature.
 - **Independent lifecycle and testing:** each domain owns its own contract, repositories, and `startApp({ systems: ['git'] })` unit specs without booting unrelated subsystems.
-- **Pushing news to a surface:** a headless system sets `outgoing: never` in its own contract. If it needs to notify a surface of external news (such as a repository watcher firing), declare that event in the target surface's `inbox` (`SurfaceInbox<{ pack: { type: 'REPOSITORY_CHANGED' } }>`) and send it with `broadcast('workspace', { type: 'REPOSITORY_CHANGED' })` (or `scope.broadcast('workspace', ...)`).
+- **Pushing news to a surface:** a headless system sets `outgoing: never` in its own contract. If it needs to notify a surface of external news (such as a repository watcher firing), declare that event in the target surface's `inbox` (`SurfaceInbox<{ pack: { type: 'REPOSITORY_CHANGED' } }>`) and send it from machine handlers with `scope.broadcast('workspace', { type: 'REPOSITORY_CHANGED' })` (or module-level `broadcast` from `#generated/events.ts` in non-machine backend services and callbacks).
 
 ### Key rules
 
@@ -185,7 +183,7 @@ Why split independent backend domains into headless features instead of nesting 
 - **Always handle `SEND_STATE`, and usually nothing else** — the app asks every system for its state whenever anything could have changed what it holds: a frontend connected, a pack was installed, updated, enabled, disabled, uninstalled or rebuilt while the app runs, its content were imported from Settings, or the data was reset or restored from a backup. Answer by broadcasting the full state your surface starts from; the surface doesn't need to ask for it. Because the ask is the same whatever caused it, you write it once and stay correct as new causes are added — including ones that didn't exist when your pack was written. An installed pack with frontend code (an FE entry or surfaces) is asked once each window has tried loading that frontend, at startup, on activation and when the window reconnects, whether the load added surfaces or failed; every system of the pack is asked, those without a surface too. Every open window receives what you send, not only the one that asked.
 - **Derive rows with a projection, not a fact handler.** `defineProjections` (`features.<id>.projections`) runs in the write's own unit and catches up on what other processes commit, so it holds whoever wrote the row. `apply` and `rebuild` hold the write lock, so keep them quick.
 - **Handle a fact only for what publishing cannot fix** — `CLIENT_CONNECTED`, `PACK_CHANGED { packId }`, `DATA_REPLACED` and `DATA_CHANGED_ELSEWHERE` are delivered before the ask that follows them, for work that re-sending data cannot do: tearing down something held over rows that are gone, or tracking whether a client is attached. If your answer to one of them would be "send my data again", delete it and handle `SEND_STATE` instead.
-- **Use `broadcast()` to send to the frontend** — `broadcast(name, event)`, in a system's actions or anywhere else (services, callbacks), routes the event through the bus to the surface that name stands for, in **every** window showing it (a surface runs once per window). The renderer's own `sendToSurface(name, event)`, from the same module, goes to one window's actor instead. It's dropped while no client is connected, which is also why the app doesn't ask a system to publish until one is. It comes from `#generated/events` and accepts only the events that surface receives. Don't import it from `@apackdev/sdk/events`, whose untyped version accepts any event. Only features that have a `surface` are named there: a feature with a system and no surface has nothing to receive events, so it gets no key. A surface that should also take events from another feature or another pack declares them itself, in the `inbox` half of its `Contract` — the receiver says what it handles, so a pack widens only its own surfaces.
+- **Use `broadcast()` to send to the frontend** — inside machine handlers use step-atomic `scope.broadcast(name, event)`; in non-machine backend services and callbacks use module-level `broadcast(name, event)` from `#generated/events`. Both route the event through the bus to the surface that name stands for, in **every** window showing it (a surface runs once per window). The renderer's own `sendToSurface(name, event)`, from `#generated/events`, goes to one window's actor instead. It's dropped while no client is connected, which is also why the app doesn't ask a system to publish until one is. Both accept only the events that surface receives. Don't import `broadcast` from `@apackdev/sdk/events`, whose untyped version accepts any event. Only features that have a `surface` are named there: a feature with a system and no surface has nothing to receive events, so it gets no key. A surface that should also take events from another feature or another pack declares them itself, in the `inbox` half of its `Contract` — the receiver says what it handles, so a pack widens only its own surfaces.
 - **An event arrives exactly as you sent it** — where it goes travels beside it (`{ to, event }`), so any field name is yours to use, `surfaceId` included.
 
 ### Communication patterns
@@ -194,7 +192,7 @@ Your code names features: your own by id (`'bookmarks'`), and every other as `<p
 
 | To | Use |
 |---|---|
-| send to a surface from a system | `broadcast(name, event)` (`#generated/events`) — every window |
+| send to a surface from a system | `scope.broadcast(name, event)` in machine handlers (or `broadcast(name, event)` from `#generated/events` in non-machine services/callbacks) — every window |
 | send to a surface from the frontend | `sendToSurface(name, event)` (`#generated/events`) — this window |
 | send to a system, from a surface or from another system | `tell(name, event)` (`#generated/events`), typed with the events that system declares |
 | send to whichever system plays a role | `tell({ role }, event)`: `tell({ role: 'brain' }, { type: 'TRIGGER_BRAIN_EVENT', eventType })` fires a flow event |
@@ -253,9 +251,11 @@ export type Contract = {
 };
 ```
 
-The system answers them directly in `answers` — one handler per ask, verified against `Contract['asks']` by
-`StateMatchesContract`. **A handler returns its answer (or `answered(answer, next)` to update state atomically)
-and throws `scope.refuse(...)` for a declared refusal**; no path through it can leave the asker waiting:
+The system declares its asks type parameter (`NormalizeAsks<ContractAsks<Contract>>`) and answers them in `answers`
+(at the root or in substates) — `StateMatchesContract` verifies the state's declared `Asks` type parameter against
+`Contract['asks']`, while TypeScript checks each `answers` handler against those declared asks. **A handler returns
+its answer (or `answered(answer, next)` to update state atomically) and throws `scope.refuse(...)` for a declared
+refusal**; no path through it can leave the asker waiting:
 
 ```typescript
 // be/system.ts
@@ -292,7 +292,7 @@ export default bookmarksSystem;
 `answers` goes at the root for a system that takes an ask in every state, or inside a substate for one taken only
 while active there. Each handler receives `(args, scope)` where `scope` provides `data`, `snapshot`, `refuse`,
 `progress` (for asks declaring `progress`), `signal` (aborts when the asking window goes or the caller cancels),
-`ask`, `tell`, `broadcast`, `sleep`, `outside`, and `defer`.
+`ask`, `tell`, `broadcast`, `sleep`, and `onExit` (registers cleanup for when the state exits).
 
 An ask ends with its answer or with a failure: `{ kind, message }` and whatever data its kind declares. Every ask
 may also fail as `failed` (an unhandled throw), `unavailable` (no active state handles it), `abandoned` (the
@@ -475,7 +475,7 @@ and `state.pending` tracks in-flight `calls` (`boolean` for `one`, `Record<strin
 again only when the machine replaces that field. The fields are read-only, so show values with `:value` and change
 them by calling `send(...)`, not `v-model`.
 
-### Direct child addressing in Vue (`useState(() => child(...))`)
+### Direct child addressing in Vue
 
 When a surface machine decomposes panel or per-item state into child machines using `starts`, **bind components
 directly to each child actor and call `send(...)` on the child directly** — never forward child UI events through a

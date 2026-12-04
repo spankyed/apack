@@ -144,10 +144,27 @@ describe('apack pack add feature', () => {
     expect((await runValidate()).exitCode).toBeUndefined();
   });
 
-  it('refuses --label or --icon with --system-only', async () => {
-    await expect(addFeature(['git', '--description', 'Git operations.', '--system-only', '--label', 'Git'], pack))
+  it.each([
+    { options: ['--system-only', '--label', 'Git'] },
+    { options: ['--system-only', '--icon', 'GitBranch'] },
+    { options: ['--system-only', '--label'] },
+    { options: ['--system-only', '--icon'] },
+  ])('refuses --label or --icon with --system-only ($options)', async ({ options }) => {
+    await expect(addFeature(['git', '--description', 'Git operations.', ...options], pack))
       .rejects.toThrow('--label and --icon cannot be used with --system-only');
     expect(fs.existsSync(path.join(pack, 'src', 'features', 'git'))).toBe(false);
+    expect(readManifest().features).toEqual({});
+  });
+
+  it.each([
+    { options: ['--designation', '--system-only'] },
+    { options: ['--designation', ''] },
+    { options: ['--designation'] },
+  ])('rejects a missing or flag-like --designation value ($options)', async ({ options }) => {
+    await expect(addFeature(['git', '--description', 'Git operations.', ...options], pack))
+      .rejects.toThrow('--designation <role> must not be blank');
+    expect(fs.existsSync(path.join(pack, 'src', 'features', 'git'))).toBe(false);
+    expect(readManifest().features).toEqual({});
   });
 });
 
