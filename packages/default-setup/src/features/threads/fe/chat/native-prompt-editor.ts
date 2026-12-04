@@ -9,7 +9,7 @@ import type { ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest
 import { captureClaudePromptDocument, findClaudePromptPosition, retainClaudePromptSelectionAnchor, rewriteClaudePromptDocument, type ClaudePromptDocument, type ClaudePromptRewrite } from './native-prompt-document.ts'
 
 /** A mounted view owns its revisions and listeners; it never owns the editor's lifetime. */
-export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }) {
+export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; available?(): boolean; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }) {
   const serialize = (doc: import('@tiptap/pm/model').Node): string =>
     (editor.storage as unknown as { markdown: { serializer: { serialize(doc: import('@tiptap/pm/model').Node): string } } }).markdown.serializer.serialize(doc)
   const parse = (text: string) => parseClaudePromptMarkdown(editor, text)
@@ -26,7 +26,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     return element instanceof Element && (dom.contains(element) || completion?.ownsMenuFocus?.(element) === true)
   }
   function hasCompletionFocus(): boolean {
-    return dom.ownerDocument.hasFocus() && ownsCompletionFocus(dom.ownerDocument.activeElement)
+    return completion?.available?.() !== false && dom.ownerDocument.hasFocus() && ownsCompletionFocus(dom.ownerDocument.activeElement)
   }
   function askCompletions(templateOfferId?: string) {
     if (!completion || disposed || editor.isDestroyed || editor.view.composing || !hasCompletionFocus()) return
@@ -105,7 +105,8 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
   }
   function currentCompletion(offerId: string) {
     const offer = completionOffer
-    if (!offer || offer.id !== offerId || disposed || editor.isDestroyed || editor.view.composing || !hasCompletionFocus() || editor.state.doc !== offer.snapshot.doc || !editor.state.selection.eq(offer.selection)) return
+    if (!offer || offer.id !== offerId || disposed || editor.isDestroyed || editor.view.composing || editor.state.doc !== offer.snapshot.doc || !editor.state.selection.eq(offer.selection)) return
+    if (!hasCompletionFocus()) { retireCompletions(); return }
     // Accepting the browser's newer caret retires the offer before focus or text can move.
     synchronizeSelection()
     if (completionOffer === offer) return offer

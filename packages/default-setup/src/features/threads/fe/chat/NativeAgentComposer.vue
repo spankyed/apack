@@ -75,6 +75,7 @@ const agentDraftTooLong = computed(() => !props.audience && (props.draft.length 
 const promptThemeStyle = computed(() => claudePromptThemeStyle(props.ui?.promptPalette))
 let bridge: ReturnType<typeof bindClaudePromptEditor> | undefined, alive = true, adoptedEditor: Editor | undefined
 let committedState: Editor['state'] | undefined
+watch(submissionBlocked, blocked => { if (blocked) bridge?.dismissCompletions() }, { flush: 'sync' })
 watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmentId], ([editor, mountId], _old, cleanup) => {
   bridge?.dispose(); bridge = undefined; offers.value = []; nativeProblem.value = undefined
   imageTransferRefused.value = false
@@ -152,7 +153,7 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
 
   if (!mountId) return
   bridge = bindClaudePromptEditor(editor, value => emit('edit', value), value => { nativeProblem.value = value }, props.promptRevision, {
-    initialRevision: props.completionRevision, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: value => emit('complete', value), update: (rows, id) => {
+    initialRevision: props.completionRevision, available: () => !submissionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: value => emit('complete', value), update: (rows, id) => {
       offers.value = id ? rows.map(row => ({ ...row, offerId: id })) : []
       const owner = bridge
       setEditorCompletionOffer(editor, id && rows.length ? { id, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, id) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)

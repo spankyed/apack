@@ -127,7 +127,7 @@
           />
         </div>
 
-        <NativePromptCompletions ref="nativeCompletionMenu" :anchor-el="inputCardRef" :editor="tiptapRef?.editor" :rows="nativeCompletions" :disabled="disabled || nativeDecisionPending || submitting" :can-focus="id => promptEditor?.canFocusCompletion(id) ?? false" @select="(index, id) => promptEditor?.selectCompletion(index, id)" @dismiss="promptEditor?.dismissCompletions()" />
+        <NativePromptCompletions ref="nativeCompletionMenu" :anchor-el="inputCardRef" :editor="tiptapRef?.editor" :rows="nativeCompletions" :disabled="nativeCompletionBlocked" :can-focus="id => promptEditor?.canFocusCompletion(id) ?? false" @select="(index, id) => promptEditor?.selectCompletion(index, id)" @dismiss="promptEditor?.dismissCompletions()" />
 
         <div v-if="nativeUi?.composer?.length" class="flex min-w-0 items-end gap-2 px-5">
           <NativeComposerPlacements class="min-w-0 flex-1" :frames="nativeUi.composer" location="hint" @height="nativeHintHeight = $event" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" />
@@ -569,11 +569,12 @@ watch([() => tiptapRef.value?.editor, () => props.currentThread?.id, () => props
   }
 }, { flush: 'post' })
 let promptEditor: ReturnType<typeof bindClaudePromptEditor> | undefined
-watch(() => props.nativeDecisionPending, pending => { if (pending) { promptEditor?.dismissSuggestion(); promptEditor?.dismissCompletions() } })
+const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value)
+watch(nativeCompletionBlocked, blocked => { if (blocked) promptEditor?.dismissCompletions() }, { flush: 'sync' })
+watch(() => props.nativeDecisionPending, pending => { if (pending) promptEditor?.dismissSuggestion() })
 watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId], ([editor, mountId]) => {
   promptEditor?.dispose(); promptEditor = undefined; nativePromptProblem.value = undefined
-  if (editor && mountId) promptEditor = bindClaudePromptEditor(editor, edit => emit('native-prompt-edit', edit), message => { nativePromptProblem.value = message }, props.nativePrompt?.revision, { initialRevision: props.nativePrompt?.completionRevision, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: request => emit('native-prompt-autocomplete', request), update: (rows, offerId) => {
-    if (props.nativeDecisionPending) { nativeCompletions.value = []; setEditorCompletionOffer(editor, undefined); return }
+  if (editor && mountId) promptEditor = bindClaudePromptEditor(editor, edit => emit('native-prompt-edit', edit), message => { nativePromptProblem.value = message }, props.nativePrompt?.revision, { initialRevision: props.nativePrompt?.completionRevision, available: () => !nativeCompletionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: request => emit('native-prompt-autocomplete', request), update: (rows, offerId) => {
     nativeCompletions.value = offerId ? rows.map(row => ({ ...row, offerId })) : []
     const owner = promptEditor
     setEditorCompletionOffer(editor, offerId && rows.length ? { id: offerId, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, offerId) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)

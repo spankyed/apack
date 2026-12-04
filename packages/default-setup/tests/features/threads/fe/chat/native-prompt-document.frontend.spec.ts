@@ -1361,6 +1361,48 @@ it.each([false, true])('keeps completion keyboard ownership in its own portal (t
   } finally { bridge.dispose(); row.remove(); editor.view.dom.remove() }
 })
 
+it.each(['pending', 'offered'] as const)('withdraws %s completions when the focused composer is blocked', state => {
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  let available = true
+  editor.commands.setContent('#rel')
+  editor.commands.setTextSelection(5)
+  document.body.append(editor.view.dom)
+  editor.view.focus()
+  const send = vi.fn(), request = vi.fn(), update = vi.fn()
+  const options = { request, update, available: () => available }
+  const bridge = bindClaudePromptEditor(editor, send, vi.fn(), 0, options)
+  const acknowledge = () => {
+    const edit = send.mock.lastCall![0]
+    bridge.receive({ revision: edit.revision, status: 'applied', frame: { text: edit.text, cursor: edit.cursor } })
+  }
+  try {
+    acknowledge()
+    const revision = request.mock.lastCall![0].revision
+    const reply = { revision, status: 'ready' as const, result: { start: 0, suggestions: [{ text: '#release' }] } }
+    if (state === 'offered') bridge.receiveCompletions(reply)
+    const offer = state === 'offered' ? update.mock.lastCall![1] : undefined
+    const doc = editor.state.doc, selection = editor.state.selection
+
+    available = false
+    if (state === 'pending') bridge.receiveCompletions(reply)
+    else expect(bridge.selectCompletion(0, offer)).toBe(false)
+    expect(update).toHaveBeenLastCalledWith([])
+    expect(editor.state.doc).toBe(doc)
+    expect(editor.state.selection.eq(selection)).toBe(true)
+
+    available = true
+    bridge.receiveCompletions(reply)
+    if (offer) expect(bridge.selectCompletion(0, offer)).toBe(false)
+    expect(update).toHaveBeenLastCalledWith([])
+    expect(document.activeElement).toBe(editor.view.dom)
+    editor.commands.insertContent('e')
+    acknowledge()
+    bridge.receiveCompletions({ ...reply, revision: request.mock.lastCall![0].revision })
+    expect(bridge.selectCompletion(0, update.mock.lastCall![1])).toBe(true)
+    expect(serialize(editor.state.doc)).toBe('#release')
+  } finally { bridge.dispose(); editor.view.dom.remove(); focused.mockRestore() }
+})
+
 it('applies a native file replacement past the caret and preserves following text', () => {
   const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   const before = 'Review @docs/old-file.txt next'
