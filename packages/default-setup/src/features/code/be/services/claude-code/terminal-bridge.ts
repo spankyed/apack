@@ -697,6 +697,8 @@ export async function createClaudeTerminalBridge(options: {
           && !/^[!/]/.test(text.trimStart())
         if (pending || busy && !queue || nativeEditor?.active) return Promise.reject(new Error(CLAUDE_BUSY_DRAFT_MESSAGE))
         if (images.some(image => !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mediaType) || !image.data || image.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data))) return Promise.reject(new Error('Native image content is invalid'))
+        // The first native caption can finish before a cold worker identity reader is ready.
+        if (/^\/background(?:\s|$)/.test(text.trimStart())) backgroundObserver?.prepareWorkerLookup()
         return new Promise((resolve, reject) => {
           const timer = submissionTimer(images.length > 0)
           const queueImageScope = queue && images.length && activeTurnId && nativeView

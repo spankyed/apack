@@ -76,14 +76,19 @@ await requests;process.exit(0);`
       if (directory) await rm(directory, { recursive: true, force: true })
     }
   }
+  function ensureOpen() {
+    if (closed) throw new Error('Background status authority unavailable')
+    return opening ??= open().catch(async error => {
+      closed = true; abort.abort(); rejectPending(new Error('Background status authority unavailable'))
+      if (directory) await rm(directory, { recursive: true, force: true })
+      throw error
+    })
+  }
   return {
+    async prepare() { await ensureOpen() },
     async identify(sessionId: string, pid: number, cwd: string): Promise<ClaudeBackgroundStatusIdentity> {
-      if (closed || pending.size >= 16) throw new Error('Background status authority unavailable')
-      const current = await (opening ??= open().catch(async error => {
-        closed = true; abort.abort(); rejectPending(new Error('Background status authority unavailable'))
-        if (directory) await rm(directory, { recursive: true, force: true })
-        throw error
-      }))
+      if (pending.size >= 16) throw new Error('Background status authority unavailable')
+      const current = await ensureOpen()
       if (closed || pending.size >= 16) throw new Error('Background status authority unavailable')
       return new Promise((resolve, reject) => {
         const id = randomUUID()

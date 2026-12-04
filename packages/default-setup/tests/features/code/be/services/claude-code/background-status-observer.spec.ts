@@ -13,14 +13,28 @@ const parent='24be904a-3c35-4981-9793-cbe7a6c19d46',child='05ff1d31-597d-4537-87
 const original={jobId:'05ff1d31',sessionId:child,activeSessionId:child,pid:119,start:'worker-start',hostPid:100,hostStart:'host-start',cwd:'/owned'}
 async function fixture(target:()=>{sessionId:string;cwd:string}|undefined=()=>({sessionId:child,cwd:'/owned'})){
  let identity={...original}
- const authorities:{identify:ReturnType<typeof vi.fn>;close:ReturnType<typeof vi.fn>}[]=[],changed=vi.fn()
- const observer=await createClaudeBackgroundStatusObserver({parentSessionId:parent,target,changed,authority:()=>{const authority={identify:vi.fn(async()=>({...identity})),close:vi.fn(async()=>{})};authorities.push(authority);return authority}})
+ const authorities:{prepare:ReturnType<typeof vi.fn>;identify:ReturnType<typeof vi.fn>;close:ReturnType<typeof vi.fn>}[]=[],changed=vi.fn()
+ const observer=await createClaudeBackgroundStatusObserver({parentSessionId:parent,target,changed,authority:()=>{const authority={prepare:vi.fn(async()=>{}),identify:vi.fn(async()=>({...identity})),close:vi.fn(async()=>{})};authorities.push(authority);return authority}})
  const post=(path:string,value:unknown,token=observer.token)=>new Promise<{code:number;value:any}>((resolve,reject)=>{
   const req=request({socketPath:observer.socketPath,path,method:'POST',headers:{'x-apack-native-token':token,'content-type':'application/json'}},response=>{let text='';response.setEncoding('utf8');response.on('data',value=>text+=value);response.on('end',()=>resolve({code:response.statusCode!,value:JSON.parse(text)}))});req.on('error',reject);req.end(JSON.stringify(value))
  })
  const message=(token:string,sequence=1)=>({sessionId:child,pid:identity.pid,token,sequence,metadata:{model:'sonnet',turns:2},usage:{startedAt:1,cost:{usd:0.001}}})
  return{observer,authorities,changed,post,message,replace:()=>{identity={...identity,pid:120,start:'new-worker-start'}}}
 }
+it('prepares once and retires a reader when no background worker becomes linked', async () => {
+ vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
+ const f = await fixture(() => undefined)
+ try {
+  f.observer.prepareWorkerLookup()
+  f.observer.prepareWorkerLookup()
+  expect(f.authorities[0].prepare).toHaveBeenCalledOnce()
+  expect(f.authorities[0].identify).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(f.authorities[0].close).toHaveBeenCalledOnce()
+  expect(f.authorities).toHaveLength(2)
+  expect(f.authorities[1].prepare).not.toHaveBeenCalled()
+ }finally{await f.observer.close();vi.useRealTimers()}
+})
 it('keeps the independently addressed child listener and plugin files after parent release',async()=>{
  const f=await fixture();const plugin=join(f.observer.directory,'owned-plugin');await writeFile(plugin,'fixture')
  try{
@@ -96,7 +110,7 @@ it('keeps formatter output independent of the parent and refuses retired policy/
 
 it.skipIf(process.platform==='win32')('recovers the same private endpoint after its actual API owner dies without admitting cached status or old formatter output',async()=>{
  const profile='/owned-recovery-test/'+randomUUID(),module=new URL('../../../../../../src/features/code/be/services/claude-code/background-status-observer.ts',import.meta.url).href
- const script='const {createClaudeBackgroundStatusObserver}=await import('+JSON.stringify(module)+');const observer=await createClaudeBackgroundStatusObserver({parentSessionId:'+JSON.stringify(parent)+',profile:'+JSON.stringify(profile)+',target:()=>('+JSON.stringify({sessionId:child,cwd:'/owned'})+'),changed(){},authority:()=>({identify:async()=>('+JSON.stringify(original)+'),close:async()=>{}})});console.log(JSON.stringify({directory:observer.directory,socketPath:observer.socketPath,token:observer.token}));'
+ const script='const {createClaudeBackgroundStatusObserver}=await import('+JSON.stringify(module)+');const observer=await createClaudeBackgroundStatusObserver({parentSessionId:'+JSON.stringify(parent)+',profile:'+JSON.stringify(profile)+',target:()=>('+JSON.stringify({sessionId:child,cwd:'/owned'})+'),changed(){},authority:()=>({prepare:async()=>{}, identify:async()=>('+JSON.stringify(original)+'),close:async()=>{}})});console.log(JSON.stringify({directory:observer.directory,socketPath:observer.socketPath,token:observer.token}));'
  const processOwner=spawn(process.execPath,['--experimental-strip-types','--input-type=module','-e',script],{stdio:['ignore','pipe','pipe']})
  let recovered:Awaited<ReturnType<typeof createClaudeBackgroundStatusObserver>>|undefined,endpoint:any
  const index=join(process.platform==='darwin'?'/private/tmp':tmpdir(),'apack-claude-background-'+process.getuid?.(),createHash('sha256').update(JSON.stringify([profile,parent])).digest('hex'))
@@ -112,7 +126,7 @@ it.skipIf(process.platform==='win32')('recovers the same private endpoint after 
   const plugin=join(endpoint.directory,'original-module');await writeFile(plugin,'retained original plugin')
   const exited=once(processOwner,'exit');processOwner.kill('SIGKILL');await exited
   const checkpoint=await claimClaudeBackgroundCheckpoint({profile,parentSessionId:parent});expect(checkpoint).toBeDefined()
-  recovered=await createClaudeBackgroundStatusObserver({parentSessionId:parent,profile,checkpoint,target:()=>({sessionId:child,cwd:'/owned'}),changed(){},authority:()=>({identify:async()=>({...original}),close:async()=>{}})})
+  recovered=await createClaudeBackgroundStatusObserver({parentSessionId:parent,profile,checkpoint,target:()=>({sessionId:child,cwd:'/owned'}),changed(){},authority:()=>({prepare:async()=>{}, identify:async()=>({...original}),close:async()=>{}})})
   expect(recovered.socketPath).toBe(endpoint.socketPath);expect(recovered.value).toBeUndefined();await access(plugin)
   expect((await post('/background-status',message(registered.token))).code).toBe(409)
   expect((await post('/background-formatter',{...captured,startedAt:'2'})).code).toBe(409)
@@ -180,7 +194,7 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
  const {mkdtemp,mkdir,readFile}=await import('node:fs/promises'),{createServer}=await import('node:http')
  const profile=await mkdtemp(join(process.platform==='darwin'?'/private/tmp':tmpdir(),'cc-ui-profile-'))
  let identity={...original}
- const observer=await createClaudeBackgroundStatusObserver({profile,parentSessionId:parent,childUiLaunch:{configDir:join(profile,'claude-code-profile','config'),executable:process.execPath,cwd:'/owned',searchPath:process.env.PATH},target:()=>({sessionId:child,cwd:'/owned'}),changed(){},authority:()=>({identify:async()=>({...identity}),close:async()=>{}})})
+ const observer=await createClaudeBackgroundStatusObserver({profile,parentSessionId:parent,childUiLaunch:{configDir:join(profile,'claude-code-profile','config'),executable:process.execPath,cwd:'/owned',searchPath:process.env.PATH},target:()=>({sessionId:child,cwd:'/owned'}),changed(){},authority:()=>({prepare:async()=>{}, identify:async()=>({...identity}),close:async()=>{}})})
  const token='b'.repeat(64),worker=join(observer.directory,'workers','w-119-abcdef'),socketPath=join(worker,'ui.sock')
  const post=(path:string,value:unknown,auth=observer.token)=>new Promise<{code:number;value:any}>((resolve,reject)=>{
   const req=request({socketPath:observer.socketPath,path,method:'POST',headers:{'x-apack-native-token':auth}},res=>{let text='';res.on('data',chunk=>text+=chunk);res.on('end',()=>resolve({code:res.statusCode!,value:JSON.parse(text)}))});req.on('error',reject);req.end(JSON.stringify(value))

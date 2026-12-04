@@ -50,6 +50,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
   let parentSessionId = options.parentSessionId
   let authority = options.authority(parentSessionId), closed = false, released = false, checking = false, releaseTimer: ReturnType<typeof setTimeout> | undefined
   let monitor: ReturnType<typeof setInterval> | undefined, closing: Promise<void> | undefined
+  let workerLookupTimeout: ReturnType<typeof setTimeout> | undefined
   let statusUpdates = 0, lastPluginReport = -Infinity
   let nativeStatusTimer: ReturnType<typeof setInterval> | undefined
   const changed = (force = false): void => {
@@ -293,6 +294,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       }
       if (request.url === '/background-register') {
         const lease = await status.register(value.sessionId, value.pid)
+        clearTimeout(workerLookupTimeout); workerLookupTimeout = undefined
         retireChildUi(); formatter?.reset(); changed(true)
         if (releaseTimer) clearTimeout(releaseTimer); releaseTimer = undefined
         reply(200, lease); return
@@ -346,6 +348,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
   const close = () => closing ??= (async () => {
     closed = true; if (releaseTimer) clearTimeout(releaseTimer); if (monitor) clearInterval(monitor)
     if (nativeStatusTimer) clearInterval(nativeStatusTimer)
+    clearTimeout(workerLookupTimeout)
     recovery = undefined; retireChildUi(); status.close(); formatter?.reset(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
     await authority.close(); await checkpoint?.retire(); await rm(directory, { recursive: true, force: true }); changed(); listeners.clear()
   })()
@@ -393,8 +396,25 @@ export async function createClaudeBackgroundStatusObserver(options: {
         ...(current ? {agents: current.helper.tasks.filter(task => task.statusText !== undefined)} : {})}
     },
     get available() { return !closed },
+    prepareWorkerLookup() {
+      if (closed || released || status.identity || workerLookupTimeout) return
+      const preparing = authority
+      // A refused or cancelled launch must not leave an idle identity reader on the parent.
+      workerLookupTimeout = setTimeout(() => {
+        workerLookupTimeout = undefined
+        if (closed || status.identity || target() || authority !== preparing) return
+        authority = options.authority(parentSessionId)
+        void preparing.close().catch(() => {})
+      }, 30000)
+      workerLookupTimeout.unref()
+      void preparing.prepare().catch(() => {
+        if (closed || status.identity || authority !== preparing) return
+        authority = options.authority(parentSessionId)
+      })
+    },
     async resetParent(sessionId: string) {
       if (closed || sessionId === parentSessionId) return
+      clearTimeout(workerLookupTimeout); workerLookupTimeout = undefined
       await checkpoint?.retire()
       checkpoint = options.profile ? await claimClaudeBackgroundCheckpoint({profile:options.profile,parentSessionId:sessionId,endpoint:{directory,token}}) : undefined
       recovery = undefined; retireChildUi(); parentSessionId = sessionId; status.reset(); formatter?.reset()

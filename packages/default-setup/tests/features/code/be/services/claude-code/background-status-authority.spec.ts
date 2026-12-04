@@ -27,6 +27,16 @@ it('opens one read-only original authority lazily and reuses it without a parent
  }finally{await f.authority.close()}
  await expect(f.authority.identify(child,119,'/owned')).rejects.toThrow('unavailable')
 })
+it('prepares one identity reader before the worker registers without accepting an identity', async () => {
+ const f = fixture()
+ try {
+  await Promise.all([f.authority.prepare(), f.authority.prepare()])
+  expect(spawnStream).toHaveBeenCalledOnce()
+  expect(f.write).not.toHaveBeenCalled()
+  await expect(f.authority.identify(child, 119, '/owned')).resolves.toEqual(identity)
+  expect(spawnStream).toHaveBeenCalledOnce()
+ }finally{await f.authority.close()}
+})
 it('preserves original refusal without retiring another fresh request',async()=>{
  const f=fixture();f.write.mockImplementationOnce(request=>{f.push({ok:true,value:{id:request.id,error:'native refusal'}});return true})
  try{

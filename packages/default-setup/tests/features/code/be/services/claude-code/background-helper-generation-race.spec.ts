@@ -12,7 +12,7 @@ it.each(['newer status', 'new registration'] as const)('does not rewrite helper 
  const parent = '24be904a-3c35-4981-9793-cbe7a6c19d46', child = '05ff1d31-597d-4537-8737-4407191add6e'
  const identity = {jobId: '05ff1d31', sessionId: child, activeSessionId: child, pid: 119, start: 'worker-start', hostPid: 100, hostStart: 'host-start', cwd: '/owned'}
  const profile = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'cc-generation-'))
- const observer = await createClaudeBackgroundStatusObserver({profile, parentSessionId: parent, childUiLaunch: {configDir: join(profile, 'claude-code-profile', 'config'), executable: process.execPath, cwd: '/owned', searchPath: process.env.PATH}, target: () => ({sessionId: child, cwd: '/owned'}), changed() {}, authority: () => ({identify: async () => ({...identity}), close: async () => {}})})
+ const observer = await createClaudeBackgroundStatusObserver({profile, parentSessionId: parent, childUiLaunch: {configDir: join(profile, 'claude-code-profile', 'config'), executable: process.execPath, cwd: '/owned', searchPath: process.env.PATH}, target: () => ({sessionId: child, cwd: '/owned'}), changed() {}, authority: () => ({prepare:async()=>{}, identify: async () => ({...identity}), close: async () => {}})})
  const worker = join(observer.directory, 'workers', 'w-119-abcdef'), configPath = join(worker, 'observer.json')
  const post = (path: string, value: unknown) => new Promise<{code: number; value: {token: string}}>((resolve, reject) => {
   const req = request({socketPath: observer.socketPath, path, method: 'POST', headers: {'x-apack-native-token': observer.token}}, response => {
