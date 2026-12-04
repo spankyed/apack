@@ -36,7 +36,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
 import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-next'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
@@ -151,16 +151,29 @@ const panels = computed(() => {
   }
   return [{ key: JSON.stringify([target.sessionId, target.continuedInSessionId, session?.id, session?.pid]), target, session, info, captions, desktop: state?.desktop, turn: state?.turn, pending, operation: state?.operation, problem: state?.problem, label }]
 })
-watch(panels, ([next], [previous]) => {
+watch(panels, async ([next], [previous]) => {
   const panel = panelElements.value[0], focused = document.activeElement
-  if (!panel || !next || next.key !== previous?.key || !document.hasFocus()
-    || !(focused instanceof HTMLElement) || !panel.contains(focused)) return
+  if (!panel || !next || !previous || !document.hasFocus()
+    || !(focused instanceof HTMLElement) || !panel.contains(focused)
+    || next.target.sessionId !== previous.target.sessionId
+    || next.target.continuedInSessionId !== previous.target.continuedInSessionId) return
   const id = focused.dataset.backgroundCaption
-  if (!id || next.captions.some(caption => caption.id === id)) return
-  // Before removing a focused caption, move to the current session's available control.
-  const refresh = panel.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
-  if (!next.pending && refresh && !refresh.disabled) refresh.focus()
-  else panel.focus()
+  const remount = next.key !== previous.key
+  const statusFocus = focused === panel || focused.matches('button[aria-label="Refresh status"]')
+  if (!id && !(remount && statusFocus)) return
+
+  if (remount) {
+    // The caption and its fallback controls leave with the old panel. Focus the current one.
+    await nextTick()
+    if (!document.hasFocus() || document.activeElement !== document.body) return
+  } else if (next.captions.some(caption => caption.id === id)) return
+
+  const currentPanel = panelElements.value[0], current = panels.value[0]
+  if (!currentPanel || !current || current.target.sessionId !== next.target.sessionId
+    || current.target.continuedInSessionId !== next.target.continuedInSessionId) return
+  const refresh = currentPanel.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
+  if (!current.pending && refresh && !refresh.disabled) refresh.focus()
+  else currentPanel.focus()
 })
 </script>
 <style scoped>

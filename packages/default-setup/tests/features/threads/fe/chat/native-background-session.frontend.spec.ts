@@ -127,3 +127,54 @@ it.each([
     root.remove()
   }
 })
+
+it.each(['ready', 'pending'] as const)('hands off focused status when the replacement worker is %s', async status => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const state = reactive<ClaudeBackgroundSessionState>({
+    ...continuation, revision: 1, operation: 'refresh', status: 'done',
+    session: { id: '11111111', sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
+  })
+  const info = ref({
+    jobId: '11111111', sessionId: 'root', pid: 119, model: 'sonnet',
+    turns: 1, observedAt: 0, startedAt: 0, statusLine: 'Reviewing the migration',
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, info: info.value }) })
+  const focusedWindow = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    app.mount(root)
+    const previousPanel = root.querySelector('section')
+    const caption = root.querySelector<HTMLElement>('[data-background-caption="main"]')!
+    caption.focus()
+    expect(document.activeElement).toBe(caption)
+
+    if (status === 'pending') {
+      state.session = { ...state.session!, pid: undefined }
+      state.status = 'pending'
+      await nextTick()
+      await nextTick()
+      expect(document.activeElement).toBe(root.querySelector('section'))
+    }
+
+    state.session = { ...state.session!, pid: 120 }
+    state.status = status === 'pending' ? 'pending' : 'done'
+    await nextTick()
+    await nextTick()
+
+    const replacement = root.querySelector('section')!
+    expect(replacement).not.toBe(previousPanel)
+    expect(replacement.querySelector('[data-background-caption]')).toBeNull()
+    const expectedFocus = status === 'ready' ? replacement.querySelector('button[aria-label="Refresh status"]') : replacement
+    expect(document.activeElement).toBe(expectedFocus)
+
+    info.value = { ...info.value, pid: 120, statusLine: 'Replacement worker ready' }
+    await nextTick()
+    expect(replacement.querySelector('[data-background-caption="main"]')?.textContent).toBe('Replacement worker ready')
+    expect(document.activeElement).toBe(expectedFocus)
+  } finally {
+    focusedWindow.mockRestore()
+    app.unmount()
+    root.remove()
+  }
+})
