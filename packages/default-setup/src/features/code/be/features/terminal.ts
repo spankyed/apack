@@ -207,7 +207,7 @@ type TerminalInternalEvent =
   | { type: 'CLIENT_DISCONNECTED'; client: string }
   | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
   | { type: 'BROKER_EXITED'; terminalId: string; opening: number; code: number | null }
-  | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null; failedSessionId?: string }
+  | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null; failedSessionId?: string; unreached?: boolean }
   | { type: 'ALLOCATE_OPENING'; done: (opening: number) => void }
   | {
       type: 'COMMIT_CREATED';
@@ -228,7 +228,7 @@ type TerminalInternalEvent =
       terminalId: string;
       sessionId: string;
       pid: number | null;
-      target?: { readonly id: string; readonly label: string };
+      target?: TerminalInfo['target'];
       recorded: boolean;
       resumedKept?: boolean;
       resumes?: string;
@@ -537,16 +537,23 @@ async function restoreAllTerminals(
 
 /** Ends kept broker sessions on this machine that no restored terminal in this instance claimed. */
 async function endUnclaimedKeptSessions(
+  runtime: TerminalRuntime,
   readTerminals: () => Read<Record<string, TerminalRecord>>,
+  signal: AbortSignal,
 ): Promise<void> {
+  if (!runtime.isActive() || signal.aborted) return;
   const claimed = new Set<string>();
   for (const terminal of Object.values(readTerminals())) {
     if (terminal.state.kind !== 'exited') claimed.add(terminal.state.sessionId);
   }
-  for (const [session, { kept }] of await runningBrokerSessions()) {
+  const sessions = await runningBrokerSessions();
+  if (!runtime.isActive() || signal.aborted) return;
+  for (const [session, { kept }] of sessions) {
+    if (!runtime.isActive() || signal.aborted) return;
     if (!kept || claimed.has(session)) continue;
     try {
       const unclaimed = await services.terminal.adopt(session, { onEvent() {}, onExit() {} });
+      if (!runtime.isActive() || signal.aborted) return;
       await unclaimed.terminate();
       logger.info(`Ended session ${session}, which was left running and belongs to no terminal`);
     } catch (error) {
@@ -612,7 +619,7 @@ async function restartTerminalOnce(runtime: TerminalRuntime, terminalId: string)
     }));
     if (!attached || attached.removed) {
       runtime.sessions.delete(session.id);
-      if (!resumed) await session.terminate().catch(() => {});
+      if (!resumed || attached?.removed) await session.terminate().catch(() => {});
       return null;
     }
     attachedSessionId = session.id;
@@ -669,6 +676,7 @@ async function restartTerminalOnce(runtime: TerminalRuntime, terminalId: string)
         terminalId,
         code: null,
         ...(attachedSessionId !== undefined ? { failedSessionId: attachedSessionId } : {}),
+        ...(attachedSessionId !== undefined && attachedWasResumed ? { unreached: true } : {}),
       });
     }
     throw error;
@@ -877,7 +885,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
     BEGIN_RESTART: ({ terminalId, done }, { data }) => {
       const terminal = data.terminals[terminalId];
-      if (!terminal) {
+      if (!terminal || terminal.state.kind === 'closing') {
         done({ missing: true });
         return;
       }
@@ -902,7 +910,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
     ATTACH_RESTARTED: ({ terminalId, sessionId, opening, done }, { data }) => {
       const terminal = data.terminals[terminalId];
-      if (!terminal) {
+      if (!terminal || terminal.state.kind === 'closing') {
         done({ removed: true });
         return;
       }
@@ -1247,7 +1255,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           break;
       }
     },
-    BROKER_CRASHED: ({ terminalId, code, failedSessionId }, { data, broadcast }) => {
+    BROKER_CRASHED: ({ terminalId, code, failedSessionId, unreached }, { data, broadcast }) => {
       try {
         broadcast(surfaceId, { type: 'terminal.CRASHED', data: { terminalId, code } });
       } catch (error) {
@@ -1258,7 +1266,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       if (!terminal || terminal.state.kind !== 'live' || terminal.state.sessionId !== failedSessionId) return;
       const updated: TerminalRecord = {
         ...(terminal as TerminalRecord),
-        state: { kind: 'exited', code },
+        state: { kind: 'exited', code, ...(unreached ? { unreached: true } : {}) },
       };
       return {
         data: {
@@ -1523,6 +1531,10 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           if (meta.client === client) await closeRewindHandle(runtime, session).catch(() => {});
         }
       }
+      if (!runtime.isActive() || scope.signal.aborted) {
+        void rewind.close().catch(() => {});
+        throw scope.refuse('not-found', `No terminal ${terminalId}`);
+      }
       runtime.rewinds.set(rewind.id, rewind);
       runtime.dispatch({ type: 'ADD_REWIND', session: rewind.id, ...(client !== undefined ? { client } : {}) });
       const opened: OpenedRewind = { terminalId, session: rewind.id, first: rewind.first, last: rewind.last };
@@ -1559,11 +1571,13 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           await scope.outside(() => restoreAllTerminals(runtime, () => scope.data.terminals));
           logger.info('Terminal restoration complete');
         }
-        await scope.outside(() =>
-          endUnclaimedKeptSessions(() => scope.data.terminals).catch((error) => {
-            logger.warn('Could not end unclaimed kept terminal sessions', { error });
-          }),
-        );
+        if (runtime) {
+          await scope.outside((signal) =>
+            endUnclaimedKeptSessions(runtime, () => scope.data.terminals, signal).catch((error) => {
+              logger.warn('Could not end unclaimed kept terminal sessions', { error });
+            }),
+          );
+        }
         return { at: 'idle' };
       },
       failed: (error) => {
