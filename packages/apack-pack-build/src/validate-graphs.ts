@@ -122,7 +122,7 @@ function resolveLocalModule(
 
 /**
  * Walks local TypeScript imports reachable from declared system/surface entry files within `realPackRoot`
- * (enforcing symlink containment and excluding `src/__generated__` and `node_modules`) so orthogonal child
+ * (enforcing canonical path containment and excluding `src/__generated__` and `node_modules`) so orthogonal child
  * state files are analysed and composed alongside their parent entries.
  */
 function discoverReachableStateFiles(
