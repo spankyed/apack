@@ -3,7 +3,7 @@ export const claudeTerminalStatusObserverRuntime = String.raw`import { ChildProc
 import { readFileSync,writeFileSync,renameSync,unlinkSync } from 'node:fs';
 import http from 'node:http';
 /** Resolve once, after a claimed spare has its real argv and environment. Never start a helper. */
-export function installNativeHelperObserver({resolveConfig,readPolicy,readCommands,onReady,reconcileSignalledMain}){
+export function installNativeHelperObserver({resolveConfig,readPolicy,readCommands,isFilePolicyCurrent,onReady,reconcileSignalledMain}){
  let signalledMain;
  let heldConfig,activation,retainedMainStartedAt=-1n,latestMainStartedAt=-1n,latestMainObservation,mainObservationPending=false,closed=false,warned=false;
  const warn=()=>{if(!warned){warned=true;process.stderr.write('apack: native helper observation could not initialize\n')}};
@@ -50,9 +50,11 @@ const installed=function(...args){
  function scopeCurrent(){
   try{
    if(policyKey!==undefined&&readPolicy?.()!==policyKey)return false;
-   if(!commands)return true;
-   const current=readCommands();
-   return !!current&&current[kind]===commands[kind]&&(current.prefix??null)===(commands.prefix??null);
+   if(commands){
+    const current=readCommands();
+    if(!current||current[kind]!==commands[kind]||(current.prefix??null)!==(commands.prefix??null))return false;
+   }
+   return isFilePolicyCurrent?.(kind)!==false;
   }catch{return false}
  }
  if(!scopeCurrent())return;

@@ -32,12 +32,13 @@ it.skipIf(process.platform === 'win32')('uses the native caption to settle a sig
       import { spawn } from 'node:child_process';
       import { once } from 'node:events';
       import { installNativeHelperObserver } from ${JSON.stringify(pathToFileURL(observer).href)};
-      let policy='[false,false,false]', subagent='fixture-agent', prefix;
+      let policy='[false,false,false]', subagent='fixture-agent', prefix, deniedKind;
       const observer = installNativeHelperObserver({
         resolveConfig:()=>${JSON.stringify(config)},
         reconcileSignalledMain:()=>true,
         readPolicy:()=>policy,
         readCommands:()=>({main:${JSON.stringify(command)},subagent,prefix}),
+        isFilePolicyCurrent:kind=>kind!==deniedKind,
       });
       await observer.activate();
       const payload = {session_id:${JSON.stringify(sessionId)},version:'2.1.302',cost:{},context_window:{}};
@@ -79,6 +80,16 @@ it.skipIf(process.platform === 'win32')('uses the native caption to settle a sig
       await run(caption('Prior prefix'), 'main', ()=>{prefix='/new/prefix'});
       await run(caption('Fresh policy and prefix'));
       await run(caption('Fresh Agent command'), 'subagent');
+      await run(caption('Unpublished stale main'), 'main', ()=>{deniedKind='main'});
+      await run(caption('Unpublished stale Agent'), 'subagent', ()=>{deniedKind='subagent'});
+      deniedKind=undefined;
+      await signal();
+      const pendingFilePolicy=observer.signalledMainStartedAt;
+      assert.ok(pendingFilePolicy);
+      deniedKind='main';
+      reconcile(pendingFilePolicy,null);
+      assert.equal(observer.signalledMainStartedAt,undefined);
+      deniedKind=undefined;
       const invalidUtf8 = "process.stdin.resume();process.stdin.on('end',()=>process.stdout.write(Buffer.alloc(32768,128)))";
       await run(invalidUtf8);
       await run(invalidUtf8, 'subagent');
