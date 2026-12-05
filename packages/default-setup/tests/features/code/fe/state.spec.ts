@@ -439,15 +439,20 @@ describe('closing a terminal tab without blocking confirm()', () => {
 
   it('short-circuits CONFIRM_CLOSE_TERMINAL when the pending tab is no longer open', () => {
     const h = started();
-    h.send({ type: 'ADD_TAB', tab: terminalTab('term-stale') });
-    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-stale' });
-    // Remove tab via CLOSE_ALL_TABS, then simulate a stale CONFIRM_CLOSE_TERMINAL if still set
-    h.send({ type: 'TERMINAL_CLOSED_REPORT', terminalId: 'term-stale', remainingTerminals: [] });
-    expect(dataOf(h).pendingTerminalClose).toBeNull();
-    // Confirming when nothing is pending is a no-op with no side effects
+    // Reach a state where pendingTerminalClose is non-null while its path is absent from openFiles
+    h.send({
+      type: 'ADD_TAB',
+      tab: { path: '/src/other.ts', content: '', modified: false },
+      extraUpdates: { pendingTerminalClose: { path: 'terminal:term-stale', name: 'stale' } },
+    });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-stale', name: 'stale' });
+    expect(dataOf(h).openFiles.some((f) => f.path === 'terminal:term-stale')).toBe(false);
+
     h.reset();
     h.send({ type: 'CONFIRM_CLOSE_TERMINAL' });
     expect(dataOf(h).pendingTerminalClose).toBeNull();
-    expect(h.asksOf('explorer.CLOSE_FILE')).toHaveLength(0);
+    expect(h.tellsOf('explorer.CLOSE_FILE')).toHaveLength(0);
+    expect(h.asksOf('terminal.CLOSE_TERMINAL')).toHaveLength(0);
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['/src/other.ts']);
   });
 });

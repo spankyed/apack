@@ -291,7 +291,8 @@ function stateWallClock(node: ts.Node): string[] | undefined {
     ) {
       return ["Date['now']()"];
     }
-    if (node.arguments.length === 0 && isDateGlobal(callee)) {
+    // Calling Date(...) without `new` ignores all arguments and always reads the wall clock (ECMA-262 §21.4.2.1).
+    if (isDateGlobal(callee)) {
       return ['Date()'];
     }
     return undefined;
