@@ -456,12 +456,16 @@ when another caller wins the spawn race. `--with-secrets` refuses an existing pr
 
 #### `apack pack validate [--json]`
 
-Read-only authoring checks. Exit codes are `0` for valid, `1` for invalid and `2` for incomplete
-validation (for example, unresolved dependencies prevent codegen checks). An incomplete report names
-the skipped checks and never claims the pack is valid. Build and installation remain strict gates.
-`--json` prints one report with `status`, `diagnostics` and `skippedChecks`; diagnostics carry a stable
-code, severity, manifest path, message and owner/source/suggestion when available. Text output renders
-the same report.
+Read-only authoring checks, including static state-graph analysis and whole-pack composition across
+declared feature systems, surfaces, and their imported child states (`@apackdev/state/graph`). Proven
+graph defects (such as unreachable states, unhandled events, or cross-system ask mismatches/cycles)
+invalidate the pack (`state-graph.defect`, severity `error`); structural advisories (`state-graph.advisory`)
+and statically uncertain readings (`state-graph.uncertain`) surface as warnings without failing validation.
+Exit codes are `0` for valid, `1` for invalid and `2` for incomplete validation (for example, unresolved
+dependencies prevent codegen checks). An incomplete report names the skipped checks and never claims the
+pack is valid. Build and installation remain strict gates. `--json` prints one report with `status`,
+`diagnostics` and `skippedChecks`; diagnostics carry a stable code, severity, manifest path, message and
+owner/source/suggestion when available. Text output renders the same report.
 
 Checks:
 - Manifest structure validation

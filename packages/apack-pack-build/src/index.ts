@@ -47,4 +47,5 @@ export type { GenerateEntriesOptions } from './generate-entries.ts';
 
 // Pack validation & settings codegen
 export { validateManifest, validatePackSources } from './validate.ts';
+export { validatePackGraphs } from './validate-graphs.ts';
 export { generateSettingsTypes } from './settings-types.ts';

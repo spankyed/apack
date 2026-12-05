@@ -2,7 +2,7 @@ import { _packServiceSelection } from '@apackdev/pack-format';
 import { _parseServiceReference } from '@apackdev/sdk/framework';
 import { HOST_PACK_ID } from '@apackdev/sdk/ids';
 import * as path from 'node:path';
-import { generatePackFiles, validateManifest, validatePackSources } from '@apackdev/pack-build';
+import { generatePackFiles, validateManifest, validatePackGraphs, validatePackSources } from '@apackdev/pack-build';
 import { packValidation, type PackDiagnostic, type PackValidation, type SkippedPackCheck } from '@apackdev/pack-format';
 import { compileSettingsDefinition, settingsDeclarationDiagnostics } from '@apackdev/host/packs';
 import { dependencyTypes, type ResolvedDeps } from './generate';
@@ -74,6 +74,9 @@ export async function validatePack(root: string): Promise<PackValidation & { dep
           depSnapshots: resolved.depSnapshots,
           validateSettings: compileSettingsDefinition,
         });
+        const graphs = validatePackGraphs(root, manifest);
+        diagnostics.push(...graphs.diagnostics);
+        skippedChecks.push(...graphs.skippedChecks);
       } catch (err) {
         diagnostics.push({ code: 'codegen.failed', severity: 'error', packId, path: [], message: errorMessage(err) });
         skippedChecks.push({ check: 'remaining-codegen', reason: 'Code generation stopped at its first error.' });

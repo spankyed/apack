@@ -79,7 +79,7 @@ export async function addFeature(args: string[], root: string) {
     [path.join(root, layout.systemContract), renderTemplate('pack/src/features/feature/be/contract.ts', { PASCAL: pascal })],
     [path.join(root, layout.repositories), renderTemplate('pack/src/features/feature/be/repository/index.ts', { CAMEL: camel })],
     [path.join(root, layout.surfaceContract), renderTemplate('pack/src/features/feature/fe/contract.ts', { PASCAL: pascal })],
-    [path.join(root, layout.state), renderTemplate('pack/src/features/feature/fe/state.ts', { NAME: v.NAME, CAMEL: v.CAMEL, PASCAL: v.PASCAL })],
+    [path.join(root, layout.state), renderTemplate('pack/src/features/feature/fe/state.ts', { NAME: v.NAME, CAMEL: v.CAMEL, PASCAL: v.PASCAL, CONNECTED_EVENT: v.CONNECTED_EVENT })],
     [path.join(root, layout.canvas), renderTemplate('pack/src/features/feature/fe/canvas/list.vue', { LABEL: label })],
     [path.join(root, layout.settingsForm), renderTemplate('pack/src/features/feature/fe/settings.vue')],
     [path.join(root, 'tests', 'features', name, 'be', 'system.spec.ts'), renderTemplate('pack/tests/features/feature/be/system.spec.ts', { NAME: v.NAME, CONNECTED_EVENT: v.CONNECTED_EVENT })],
