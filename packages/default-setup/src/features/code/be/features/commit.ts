@@ -496,13 +496,22 @@ export type Event =
   | { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED'; reconcile?: boolean; byWindow?: boolean }
   | { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange; from?: string };
 
+/** Synchronous commit child that records trusted repository settings inside a step transaction. */
+const trustWriterState = state<{}, never, { TRUST: { args: { repository: string }; answer: void } }>()({
+  answers: {
+    TRUST: ({ repository }) => {
+      trustRepository(repository);
+    },
+  },
+});
+
 type CommitShape = {
   data: CodeCommitSystemContext;
   internal:
     | { type: 'INIT'; gitRepository: AppGitRepository | null; fetchCoordinator: FetchCoordinator }
     | { type: 'ANNOUNCE_REPOSITORY_CHANGED'; changed: RepositoryChange };
   reports: CommitReport;
-  starts: { statusRefresh: typeof statusRefreshState };
+  starts: { statusRefresh: typeof statusRefreshState; trustWriter: typeof trustWriterState };
 };
 
 export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>()({
@@ -515,6 +524,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     statusRefresh: start(statusRefreshState, {
       given: (data) => ({ repository: data.gitRepository }),
     }),
+    trustWriter: trustWriterState,
   }),
   setup: ({ data, raise }) => {
     const repo = (data.gitRepository as AppGitRepository | null) ?? (data.baseDirectory ? openGitRepository(data.baseDirectory) : null);
@@ -1012,12 +1022,13 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * Remembers that the user trusts this repository, after which git runs there as it does anywhere. Only the
      * repository the panel is over: the path arrives from a window, and trust is not handed out by name
      */
-    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, tell, child, report, refuse }) =>
+    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, ask, tell, child, report, refuse }) =>
       git(refuse, async () => {
         const repo = repositoryIn(data.gitRepository);
         const { repository } = await repo.readTrust();
         if (!repository || repository !== named) throw new Error('That is not the repository this panel is showing');
-        trustRepository(repository);
+        const outcome = await ask(child('trustWriter'), 'TRUST', { repository });
+        if (!outcome.ok) throw new Error(outcome.failure.message);
         // Its watches were not opened while it was refused, and the status was never read
         tell(child('statusRefresh'), { type: 'REFRESH', repository: repo });
         report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });

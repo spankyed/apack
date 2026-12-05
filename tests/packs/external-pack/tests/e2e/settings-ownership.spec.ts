@@ -248,10 +248,8 @@ shared.set({ path: ['name'], value: 2 });
     await promisify(execFile)(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', dependent], {
       cwd: dependent,
     });
-    const outcome = nextEvent(event => (event.type === 'PACK_INSTALL_COMPLETE' || event.type === 'PACK_INSTALL_FAILED')
-      && event.packSlug === dependent);
-    await app.send('host/packs', { type: 'INSTALL_PACK', packSlug: dependent, sourceKind: 'local' });
-    expect(await outcome).toMatchObject({ type: 'PACK_INSTALL_COMPLETE', packId: id });
+    const outcome = await app.ask('host/packs', { type: 'INSTALL_PACK', packSlug: dependent, sourceKind: 'local' });
+    expect(outcome).toMatchObject({ type: 'ASK_ANSWERED', answer: { packId: id } });
     expect((await loaded()).map(pack => pack.id)).toContain(id);
     installed = true;
     const owner = await credential('bundled-ui-fixture');

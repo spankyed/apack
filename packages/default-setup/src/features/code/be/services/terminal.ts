@@ -191,6 +191,34 @@ export type TerminalClose =
   /** There is no such terminal */
   | 'unknown'
 
+export type TerminalDbWrite =
+  | { readonly kind: 'create'; readonly args: Parameters<typeof repository.terminalCommands.create>[0] }
+  | { readonly kind: 'recordSession'; readonly id: EARS.EntityId; readonly session: string }
+  | { readonly kind: 'markClosed'; readonly id: EARS.EntityId };
+
+/** Applies a deferred terminal persistence write inside a `@apackdev/state` step transaction. */
+export function applyTerminalDbWrite(write: TerminalDbWrite): void {
+  switch (write.kind) {
+    case 'create':
+      repository.terminalCommands.create(write.args);
+      break;
+    case 'recordSession':
+      repository.terminalCommands.recordSession(write.id, write.session);
+      break;
+    case 'markClosed':
+      try {
+        repository.terminalCommands.markClosed(write.id);
+      } catch (error) {
+        logger.error(`Could not close ${write.id}`, { error });
+      }
+      break;
+  }
+}
+
+export function applyTerminalDbWrites(writes: readonly TerminalDbWrite[]): void {
+  for (const write of writes) applyTerminalDbWrite(write);
+}
+
 export interface TerminalHandlers {
   /**
    * The terminal's program did something that is not on its screen: set a title, rang the bell, finished
@@ -208,6 +236,12 @@ export interface TerminalHandlers {
    * as `number | null`.
    */
   onExit(terminalId: string): void
+  /**
+   * Optional system-owned removal hook: when supplied (by `terminalSystem`), `removed()` delegates both
+   * `markClosed` persistence and `terminal.CLOSED` broadcast to the system's `BROKER_EXITED` step instead
+   * of writing to the database directly inside a broker push callback.
+   */
+  onRemoved?(terminalId: string): void
   /**
    * The shell ended badly and the terminal was **kept**, so the user can see what it said and start it
    * again where it was.
@@ -291,9 +325,9 @@ class TerminalService {
   /** Hands out `Terminal.opening` tokens; monotonic per process, and only ever compared for equality */
   private openings = 0
   /** The restarts on their way, by terminal */
-  private restarting = new Map<string, Promise<TerminalInfo | null>>()
+  private restarting = new Map<string, Promise<{ info: TerminalInfo | null; write?: TerminalDbWrite }>>()
 
-  async create(options: TerminalCreate, handlers: TerminalHandlers): Promise<TerminalInfo> {
+  async create(options: TerminalCreate, handlers: TerminalHandlers, writes?: TerminalDbWrite[]): Promise<TerminalInfo> {
     // Check terminal limit (0 = no limit)
     const codeSettings = featureSettings.forFeature('code').get()
     const maxTerminals = codeSettings?.maxTerminals ?? 0
@@ -336,7 +370,12 @@ class TerminalService {
       ...(target && { resumes: session.id }),
     }
     this.terminals.set(id, terminal)
-    repository.terminalCommands.create({ id, title, shell, cwd, cols, rows, session: session.id, ...(target && { target: target.id }) })
+    const createWrite: TerminalDbWrite = {
+      kind: 'create',
+      args: { id, title, shell, cwd, cols, rows, session: session.id, ...(target && { target: target.id }) },
+    }
+    if (writes) writes.push(createWrite)
+    else applyTerminalDbWrite(createWrite)
 
     return published(terminal)
   }
@@ -389,11 +428,19 @@ class TerminalService {
    * already trashed, so the next boot restores a terminal that was closed. Every close comes through here,
    * which is what makes *closed* mean one thing.
    */
-  private removed(id: string, handlers: TerminalHandlers): void {
+  private removed(id: string, handlers: TerminalHandlers, writes?: TerminalDbWrite[]): void {
     this.terminals.delete(id)
-    try { repository.terminalCommands.markClosed(id as EARS.EntityId) } catch (error) { logger.error(`Could not close ${id}`, { error }) }
     // What it printed goes with it: a recording of a terminal nobody can open again is only a record
     void Promise.resolve().then(() => services.filesystem.remove(recordingFor(id))).catch(() => {})
+    if (writes) {
+      writes.push({ kind: 'markClosed', id: id as EARS.EntityId })
+      return
+    }
+    if (handlers.onRemoved) {
+      handlers.onRemoved(id)
+      return
+    }
+    try { repository.terminalCommands.markClosed(id as EARS.EntityId) } catch (error) { logger.error(`Could not close ${id}`, { error }) }
     handlers.onExit(id)
   }
 
@@ -406,21 +453,28 @@ class TerminalService {
    * position go with the old id, and the output of the shell that just failed goes with it too, which is
    * usually the thing the user restarted it to read.
    */
-  async restart(id: string, handlers: TerminalHandlers): Promise<TerminalInfo | null> {
+  async restart(id: string, handlers: TerminalHandlers, writes?: TerminalDbWrite[]): Promise<TerminalInfo | null> {
     // **One restart of a terminal at a time.** Starting a shell is a round trip — seconds, on a target —
     // and a second ask that arrived inside it would start a second shell under the same terminal, the
     // first one's left running with nothing naming it. Whoever asks meanwhile is answered by the one
     // already on its way
-    const underway = this.restarting.get(id)
-    if (underway) return underway
-    const restarting = this.restartOnce(id, handlers).finally(() => { this.restarting.delete(id) })
-    this.restarting.set(id, restarting)
-    return restarting
+    let underway = this.restarting.get(id)
+    if (!underway) {
+      const started = this.restartOnce(id, handlers, writes !== undefined).finally(() => { this.restarting.delete(id) })
+      this.restarting.set(id, started)
+      underway = started
+    }
+    const result = await underway
+    if (result.write) {
+      if (writes) writes.push(result.write)
+      else applyTerminalDbWrite(result.write)
+    }
+    return result.info
   }
 
-  private async restartOnce(id: string, handlers: TerminalHandlers): Promise<TerminalInfo | null> {
+  private async restartOnce(id: string, handlers: TerminalHandlers, deferWrite: boolean): Promise<{ info: TerminalInfo | null; write?: TerminalDbWrite }> {
     const terminal = this.terminals.get(id)
-    if (!terminal) return null
+    if (!terminal) return { info: null }
 
     // **Ended first, and recorded as ended before anything can fail.** Two things follow from that order.
     // The old shell's own exit must not be read as this terminal dying, the session being replaced below —
@@ -460,7 +514,7 @@ class TerminalService {
       // is ended rather than left under nothing
       if (this.terminals.get(id) !== terminal) {
         await session.terminate().catch(() => {})
-        return null
+        return { info: null }
       }
       // **Live before anything else is awaited**, in the same turn the session was handed over: its exit
       // is delivered a turn after that, and one that found the terminal still marked as having no shell
@@ -487,8 +541,9 @@ class TerminalService {
       // The row must name the session that is running now. A stored id pointing at the shell this just
       // replaced is the one case offering it cannot survive: the broker would answer for it, and a restart
       // of this process would take up a session no terminal is showing
-      repository.terminalCommands.recordSession(id as EARS.EntityId, session.id)
-      return published(terminal)
+      const recordWrite: TerminalDbWrite = { kind: 'recordSession', id: id as EARS.EntityId, session: session.id }
+      if (!deferWrite) applyTerminalDbWrite(recordWrite)
+      return { info: published(terminal), ...(deferWrite && { write: recordWrite }) }
     } catch (error) {
       // The state is already right — this terminal has no shell — but a rejection alone tells no window.
       // The feature replies `terminal.ERROR` to whoever asked and broadcasts nothing, so every other window
@@ -909,7 +964,7 @@ class TerminalService {
    * the shell died. What this replaced reached for a pid and a process group, which is F7, and could not do
    * it at all on Windows, which is X1.
    */
-  async kill(id: string, handlers: TerminalHandlers): Promise<TerminalClose> {
+  async kill(id: string, handlers: TerminalHandlers, writes?: TerminalDbWrite[]): Promise<TerminalClose> {
     const terminal = this.terminals.get(id)
     if (!terminal) return 'unknown'
 
@@ -933,7 +988,7 @@ class TerminalService {
           logger.warn(`Could not end session ${session} on ${terminal.info.target.label}; it may still be running there`, { error })
         }
       }
-      this.removed(id, handlers)
+      this.removed(id, handlers, writes)
       return 'closed'
     }
 
@@ -948,7 +1003,7 @@ class TerminalService {
       // The session is gone whatever the broker answered; a row left active would outlive it (L2), and a
       // window that was never told would go on drawing a terminal this process has forgotten. The broker
       // answered nothing, so there is no status to carry.
-      this.removed(id, handlers)
+      this.removed(id, handlers, writes)
       return 'refused'
     }
   }
@@ -1083,7 +1138,7 @@ class TerminalService {
    * with its group, which is **F7** — and which could name a process the OS had since given to something
    * else. The broker owns the processes a run leaves behind.
    */
-  async restoreAll(handlers: TerminalHandlers): Promise<void> {
+  async restoreAll(handlers: TerminalHandlers, writes?: TerminalDbWrite[]): Promise<void> {
     const persisted = repository.terminalQueries.all()
     // One read for the restore: every row asks the same question of the same document
     const codeSettings = featureSettings.forFeature('code').get()
@@ -1154,12 +1209,16 @@ class TerminalService {
         // the one this replaced, the next restart of this process offers a stale id, is refused, and starts
         // a second shell beside one the app's hold is still keeping alive — the accumulation taking a
         // session up again exists to prevent, once per API restart for the life of the app.
-        repository.terminalCommands.recordSession(row.id, session.id)
+        const recordWrite: TerminalDbWrite = { kind: 'recordSession', id: row.id, session: session.id }
+        if (writes) writes.push(recordWrite)
+        else applyTerminalDbWrite(recordWrite)
 
         logger.info(`Restored terminal ${row.title} (${row.id}) as a new shell (pid ${session.pid}); the previous process is gone`)
       } catch (error) {
         logger.error(`Failed to restore terminal ${row.id}`, { error })
-        repository.terminalCommands.markClosed(row.id)
+        const closeWrite: TerminalDbWrite = { kind: 'markClosed', id: row.id }
+        if (writes) writes.push(closeWrite)
+        else applyTerminalDbWrite(closeWrite)
       }
     }
   }

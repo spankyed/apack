@@ -8,9 +8,10 @@ import { repository } from '#generated/repository.ts';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs/promises';
-import { libraryService } from './services/library.ts';
+import { libraryService, moveSymlinkItems, removeSymlinkItems } from './services/library.ts';
 import * as symlink from './repository/symlink.ts';
 import { toMap, toIdentifierSet, mapArray } from '@apackdev/sdk/utils';
+import type { EARS } from '@apackdev/sdk/types';
 import { exportLibrary } from './export-library.ts';
 import { importLibrary } from './import-library.ts';
 
@@ -72,6 +73,34 @@ function resolveHomePath(inputPath: string): string {
   return trimmed;
 }
 
+type LibraryCommitAsks = {
+  DELETE_ITEMS: { args: { regularIds: EARS.EntityId[]; notifyDisk: boolean }; answer: void };
+  MOVE_ITEMS: { args: { regularIds: EARS.EntityId[]; targetFolderId: EARS.EntityId | null; notifyDisk: boolean }; answer: void };
+  UPDATE_SYMLINK_PATH: { args: { collectionId: EARS.EntityId; resolvedPath: string }; answer: void };
+};
+
+/**
+ * Synchronous commit child for async library asks that perform filesystem/symlink I/O first.
+ * Running the DB mutation and `diskChanged` broadcast inside a synchronous child step guarantees
+ * both execute inside the system's transaction and `FOLDER_CHANGED` broadcasts only after commit.
+ */
+const libraryCommitState = state<{}, never, LibraryCommitAsks>()({
+  answers: {
+    DELETE_ITEMS: ({ regularIds, notifyDisk }, { broadcast }) => {
+      if (regularIds.length > 0) repository.libraryCommands.deleteItems(regularIds);
+      if (notifyDisk) diskChanged(broadcast, null);
+    },
+    MOVE_ITEMS: ({ regularIds, targetFolderId, notifyDisk }, { broadcast }) => {
+      if (regularIds.length > 0) repository.libraryCommands.moveItems(regularIds, targetFolderId);
+      if (notifyDisk) diskChanged(broadcast, null);
+    },
+    UPDATE_SYMLINK_PATH: ({ collectionId, resolvedPath }, { broadcast }) => {
+      repository.libraryCommands.updateSymlinkPath(collectionId, resolvedPath);
+      diskChanged(broadcast, collectionId);
+    },
+  },
+});
+
 /**
  * A window's writes to the library, its fetches of what is on disk and its imports and exports, each answered to
  * whoever asked: with what it made, read, imported or exported, or why it could not be done. The surface holds its views behind its own unanswered writes and shows
@@ -79,10 +108,11 @@ function resolveHomePath(inputPath: string): string {
  * under a symlinked folder is answered as the kind it is (`not-found`, `no-access`) where the ask declares it.
  */
 export const librarySystem = state<
-  {},
+  { starts: { commit: typeof libraryCommitState } },
   IncomingOnlyEventsOf<Contract> | Extract<HostLifecycleEvents, { type: 'FEATURE_SETTINGS_UPDATED' }>,
   NormalizeAsks<ContractAsks<Contract>>
 >()({
+  starts: () => ({ commit: libraryCommitState }),
   on: {
     FEATURE_SETTINGS_UPDATED: ({ changes }) => {
       const tagChanges = changes?.tags;
@@ -149,19 +179,40 @@ export const librarySystem = state<
       }
       repository.libraryCommands.renameItem(args.id, args.name, args.itemType);
     }),
-    DELETE_ITEMS: (args, { broadcast, refuse }) => withDiskRefusal(refuse, async () => {
-      await libraryService.remove(args.ids);
-      if (args.ids.some(symlink.isSymlinkId)) diskChanged(broadcast, null);
-    }),
-    MOVE_ITEMS: (args, { broadcast, refuse }) => withDiskRefusal(refuse, async () => {
-      await libraryService.move(args.ids, args.targetFolderId);
-      if (args.ids.some(symlink.isSymlinkId) || repository.libraryQueries.isDiskFolder(args.targetFolderId)) diskChanged(broadcast, null);
-    }),
+    DELETE_ITEMS: (args, { ask, child, refuse }) => {
+      const symlinkIds = args.ids.filter(symlink.isSymlinkId);
+      const regularIds = args.ids.filter((id) => !symlink.isSymlinkId(id)) as EARS.EntityId[];
+      if (symlinkIds.length === 0) {
+        if (regularIds.length > 0) repository.libraryCommands.deleteItems(regularIds);
+        return;
+      }
+      return withDiskRefusal(refuse, async () => {
+        await removeSymlinkItems(symlinkIds);
+        const outcome = await ask(child('commit'), 'DELETE_ITEMS', { regularIds, notifyDisk: true });
+        if (!outcome.ok) throw new Error(outcome.failure.message);
+      });
+    },
+    MOVE_ITEMS: (args, { ask, child, broadcast, refuse }) => {
+      const symlinkIds = args.ids.filter(symlink.isSymlinkId);
+      const regularIds = args.ids.filter((id) => !symlink.isSymlinkId(id)) as EARS.EntityId[];
+      const targetFolderId = args.targetFolderId ? (args.targetFolderId as EARS.EntityId) : null;
+      const notifyDisk = symlinkIds.length > 0 || repository.libraryQueries.isDiskFolder(args.targetFolderId);
+      if (symlinkIds.length === 0) {
+        if (regularIds.length > 0) repository.libraryCommands.moveItems(regularIds, targetFolderId);
+        if (notifyDisk) diskChanged(broadcast, null);
+        return;
+      }
+      return withDiskRefusal(refuse, async () => {
+        await moveSymlinkItems(symlinkIds, args.targetFolderId);
+        const outcome = await ask(child('commit'), 'MOVE_ITEMS', { regularIds, targetFolderId, notifyDisk });
+        if (!outcome.ok) throw new Error(outcome.failure.message);
+      });
+    },
     // Symlinked folders
     CREATE_SYMLINK_COLLECTION: (args) => ({
       collection: repository.libraryCommands.createSymlinkCollection(args.name, resolveHomePath(args.symlinkPath), args.parentId),
     }),
-    UPDATE_SYMLINK_PATH: async (args, { broadcast, refuse }) => {
+    UPDATE_SYMLINK_PATH: async (args, { ask, child, refuse }) => {
       const resolvedPath = resolveHomePath(args.newPath);
       // A folder to link has to be one: missing, or a file, is refused
       let isDirectory = false;
@@ -171,8 +222,8 @@ export const librarySystem = state<
         // Missing: refused below
       }
       if (!isDirectory) throw refuse('not-found', `Path does not exist: ${resolvedPath}`);
-      repository.libraryCommands.updateSymlinkPath(args.collectionId, resolvedPath);
-      diskChanged(broadcast, args.collectionId);
+      const outcome = await ask(child('commit'), 'UPDATE_SYMLINK_PATH', { collectionId: args.collectionId, resolvedPath });
+      if (!outcome.ok) throw new Error(outcome.failure.message);
     },
     EXPORT_LIBRARY: ({ directory, format }) => exportLibrary(directory, format),
     // What an import stored reaches every window through the library's views, a part way import's included

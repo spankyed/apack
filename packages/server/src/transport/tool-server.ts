@@ -12,8 +12,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { port as wrapMessagePort, type Accepting } from '@apackdev/link';
 import { HOST, receiveClientEvent, UnknownClientEventError, type ParticipantClaims } from '@apackdev/host/bus';
+import { authorizeDevPackRequest } from '@apackdev/host/features';
 import type { PackRegistry } from '@apackdev/host/packs';
-import { installDevPack, reloadPackById } from '@apackdev/host/packs/runtime';
 import { secretsSnapshot, secretsStore } from '@apackdev/host/secrets';
 import { bindSettingsRequest, SETTINGS_MUTATIONS, type createSettingsAccess } from '@apackdev/host/settings';
 import {
@@ -132,59 +132,98 @@ export function createRuntimeSettingsControlDeps(deps: {
 }
 
 /**
+ * Builds the `dev` Control RPC deps (`dev.reload` / `dev.install`), routing both operations through
+ * the host `packs` system asks so pack reload/install DB writes run inside a `@apackdev/state` step
+ * transaction (mirroring `createRuntimeSettingsControlDeps`).
+ */
+export function createRuntimeDevControlDeps(deps: {
+  readonly bus: Pick<typeof backendActor, 'ask'>;
+  readonly connectionId: string;
+}): HostControlDevDeps {
+  const askPacksDev = <T>(name: 'DEV_RELOAD' | 'DEV_INSTALL', args: Record<string, unknown>): Promise<T> => (
+    new Promise<T>((resolve, reject) => {
+      deps.bus.ask({
+        to: HOST.packs,
+        name,
+        args: authorizeDevPackRequest(args),
+        client: deps.connectionId,
+        onProgress: () => {},
+        onDone: (outcome) => {
+          if (outcome.ok) {
+            resolve(outcome.value as T);
+            return;
+          }
+          if (outcome.failure.kind === 'busy') {
+            reject(new ControlRpcError('CONFLICT', outcome.failure.message));
+            return;
+          }
+          if (outcome.failure.kind === 'forbidden') {
+            reject(new ControlRpcError('FORBIDDEN', outcome.failure.message));
+            return;
+          }
+          reject(new Error(outcome.failure.message));
+        },
+      });
+    })
+  );
+
+  return {
+    async reload(packId) {
+      await askPacksDev<{ ok: true }>('DEV_RELOAD', { packId });
+    },
+    async install(root) {
+      return await askPacksDev<{ packId: string }>('DEV_INSTALL', { root });
+    },
+  };
+}
+
+/**
  * Builds the process-live `HostControlDepsFactory` wired directly to the booted server runtime
- * (`secretsStore`, `appSettingsAccess`, `appPacks`, `appPerformance`, `reloadPackById`, `installDevPack`).
+ * (`secretsStore`, `appSettingsAccess`, `appPacks`, `appPerformance`, and `HOST.packs` dev asks).
  */
 export function createRuntimeControlDepsFactory(appEnv: AppEnv): HostControlDepsFactory {
   const performance: HostControlPerformanceDeps | undefined = appPerformance
     ? createHostPerformanceControl(appPerformance, appStartupPerformance)
     : undefined;
 
-  const dev: HostControlDevDeps | undefined = appEnv === 'development' || appEnv === 'test'
-    ? {
-        async reload(packId) {
-          using claim = appPacks.claimPackOperation(packId);
-          if (!claim) {
-            throw new ControlRpcError('CONFLICT', 'another operation on this pack is in progress');
-          }
-          await reloadPackById(appPacks, packId, backendActor);
-        },
-        async install(root) {
-          const installed = await installDevPack(appPacks, root, backendActor);
-          return { packId: installed.id };
-        },
-      }
-    : undefined;
+  const devFor = (connectionId: string): HostControlDevDeps | undefined => (
+    appEnv === 'development' || appEnv === 'test'
+      ? createRuntimeDevControlDeps({ bus: backendActor, connectionId })
+      : undefined
+  );
 
-  return (connectionId) => ({
-    connectionId,
-    secrets: {
-      snapshot: () => secretsSnapshot(),
-      add: (provider, label, value) => secretsStore.add(provider, label, value),
-      replaceValue: (id, value) => secretsStore.replaceValue(id, value),
-      select: (id) => secretsStore.select(id),
-      rename: (id, label) => secretsStore.rename(id, label),
-      delete: (id) => secretsStore.delete(id),
-      allowUnprotected: () => secretsStore.allowUnprotected(),
-    },
-    settings: createRuntimeSettingsControlDeps({
-      packs: appPacks,
-      claims: appClaims,
-      access: appSettingsAccess,
-    }),
-    packs: {
-      getCatalogFrame: () => getPackCatalogFrame(),
-      onCatalogChanged: (listener) => appPacks.catalog.onChanged(listener),
-      loaded: () => getLoadedPacks(),
-      getRegistrationId: (packId) => appPacks.getPackRuntime(packId)?.registrationId,
-      onClientReady: (packId) => {
-        logger.info(`→ Pack client ready: "${packId}"`, { packId });
-        rootEvents.emitPackClientConnected(packId);
+  return (connectionId) => {
+    const dev = devFor(connectionId);
+    return {
+      connectionId,
+      secrets: {
+        snapshot: () => secretsSnapshot(),
+        add: (provider, label, value) => secretsStore.add(provider, label, value),
+        replaceValue: (id, value) => secretsStore.replaceValue(id, value),
+        select: (id) => secretsStore.select(id),
+        rename: (id, label) => secretsStore.rename(id, label),
+        delete: (id) => secretsStore.delete(id),
+        allowUnprotected: () => secretsStore.allowUnprotected(),
       },
-    },
-    ...(performance ? { performance } : {}),
-    ...(dev ? { dev } : {}),
-  });
+      settings: createRuntimeSettingsControlDeps({
+        packs: appPacks,
+        claims: appClaims,
+        access: appSettingsAccess,
+      }),
+      packs: {
+        getCatalogFrame: () => getPackCatalogFrame(),
+        onCatalogChanged: (listener) => appPacks.catalog.onChanged(listener),
+        loaded: () => getLoadedPacks(),
+        getRegistrationId: (packId) => appPacks.getPackRuntime(packId)?.registrationId,
+        onClientReady: (packId) => {
+          logger.info(`→ Pack client ready: "${packId}"`, { packId });
+          rootEvents.emitPackClientConnected(packId);
+        },
+      },
+      ...(performance ? { performance } : {}),
+      ...(dev ? { dev } : {}),
+    };
+  };
 }
 
 function createRuntimeLinkBus(): Accepting<string> {

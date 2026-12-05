@@ -228,16 +228,7 @@ export class LibraryService {
     const symlinkIds = ids.filter(id => symlink.isSymlinkId(id))
     const regularIds = ids.filter(id => !symlink.isSymlinkId(id))
 
-    if (symlinkIds.length > 0) {
-      const paths: string[] = []
-      for (const id of symlinkIds) {
-        const resolved = symlink.resolveSymlinkPath(id)
-        if (resolved) paths.push(resolved.absolutePath)
-      }
-      if (paths.length > 0) {
-        await symlink.deleteItems(paths)
-      }
-    }
+    await removeSymlinkItems(symlinkIds)
 
     if (regularIds.length > 0) {
       repository.libraryCommands.deleteItems(regularIds.map(id => id as EARS.EntityId))
@@ -248,17 +239,7 @@ export class LibraryService {
     const symlinkIds = ids.filter(id => symlink.isSymlinkId(id))
     const regularIds = ids.filter(id => !symlink.isSymlinkId(id))
 
-    if (symlinkIds.length > 0 && targetFolderId) {
-      const targetResolved = symlink.resolveSymlinkPath(targetFolderId)
-      if (targetResolved) {
-        for (const id of symlinkIds) {
-          const sourceResolved = symlink.resolveSymlinkPath(id)
-          if (sourceResolved) {
-            await symlink.moveItem(sourceResolved.absolutePath, targetResolved.absolutePath)
-          }
-        }
-      }
-    }
+    await moveSymlinkItems(symlinkIds, targetFolderId)
 
     if (regularIds.length > 0) {
       repository.libraryCommands.moveItems(
@@ -299,6 +280,32 @@ export class LibraryService {
         newName,
         collection.description
       )
+    }
+  }
+}
+
+/** Disk-only removal for symlink library ids (kept outside `LibraryService`'s public facade). */
+export async function removeSymlinkItems(symlinkIds: string[]): Promise<void> {
+  if (symlinkIds.length === 0) return
+  const paths: string[] = []
+  for (const id of symlinkIds) {
+    const resolved = symlink.resolveSymlinkPath(id)
+    if (resolved) paths.push(resolved.absolutePath)
+  }
+  if (paths.length > 0) {
+    await symlink.deleteItems(paths)
+  }
+}
+
+/** Disk-only move for symlink library ids (kept outside `LibraryService`'s public facade). */
+export async function moveSymlinkItems(symlinkIds: string[], targetFolderId: string | null): Promise<void> {
+  if (symlinkIds.length === 0 || !targetFolderId) return
+  const targetResolved = symlink.resolveSymlinkPath(targetFolderId)
+  if (!targetResolved) return
+  for (const id of symlinkIds) {
+    const sourceResolved = symlink.resolveSymlinkPath(id)
+    if (sourceResolved) {
+      await symlink.moveItem(sourceResolved.absolutePath, targetResolved.absolutePath)
     }
   }
 }

@@ -21,7 +21,12 @@ import {
 } from '../../src/boot/lifecycle.ts';
 import type { HostControlServerDeps } from '../../src/transport/control-rpc.ts';
 import { RootEventEmitter } from '../../src/transport/emitter.ts';
-import { createRuntimeSettingsControlDeps, startHostTransport, type HostTransport } from '../../src/transport/tool-server.ts';
+import {
+  createRuntimeDevControlDeps,
+  createRuntimeSettingsControlDeps,
+  startHostTransport,
+  type HostTransport,
+} from '../../src/transport/tool-server.ts';
 
 const isPosix = process.platform !== 'win32';
 const cleanupDirs: string[] = [];
@@ -627,6 +632,83 @@ describe('startHostTransport end-to-end wiring', () => {
     });
     await expect(client.control.call('dev.install', { root: appDir })).rejects.toMatchObject({
       code: 'FORBIDDEN',
+    });
+  });
+
+  it('routes dev.reload and dev.install through HOST.packs asks and maps busy/forbidden outcomes', async () => {
+    const appDir = makeTempDir('live-dev-packs-');
+    const shortTmp = makeShortTmpDir();
+    const { bridge } = createFakeLifecycle();
+    const harness = createHarnessDeps({ enableDev: false });
+
+    const asked: Array<{ to: string; name: string; args: unknown; client?: string }> = [];
+    let nextOutcome:
+      | { ok: true; value: unknown }
+      | { ok: false; failure: { kind: string; message: string } } = { ok: true, value: { ok: true } };
+
+    const fakeBus = {
+      ask(opts: {
+        to: string;
+        name: string;
+        args: unknown;
+        client?: string;
+        onDone: (outcome: { ok: true; value: unknown } | { ok: false; failure: { kind: string; message: string } }) => void;
+      }) {
+        asked.push({ to: opts.to, name: opts.name, args: opts.args, client: opts.client });
+        opts.onDone(nextOutcome);
+        return () => {};
+      },
+    };
+
+    trackTransport(await startHostTransport({
+      appDir,
+      appEnv: 'development',
+      env: {},
+      tmpDir: shortTmp,
+      token: 'dev-packs-token',
+      lifecycle: bridge,
+      createControlDeps: (connectionId) => ({
+        ...harness.factory(connectionId),
+        dev: createRuntimeDevControlDeps({ bus: fakeBus as never, connectionId }),
+      }),
+    }));
+
+    await using client = await connectToolClient({ appDir });
+
+    // dev.reload routes to HOST.packs DEV_RELOAD
+    nextOutcome = { ok: true, value: { ok: true } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).resolves.toEqual({ ok: true });
+    expect(asked.at(-1)).toMatchObject({
+      to: HOST.packs,
+      name: 'DEV_RELOAD',
+      args: { packId: 'my-pack' },
+    });
+    expect(asked.at(-1)!.client).toMatch(/^tool:/);
+
+    // dev.install routes to HOST.packs DEV_INSTALL and returns { ok: true, packId }
+    nextOutcome = { ok: true, value: { packId: 'installed-pack' } };
+    await expect(client.control.call('dev.install', { root: '/tmp/my-pack' })).resolves.toEqual({
+      ok: true,
+      packId: 'installed-pack',
+    });
+    expect(asked.at(-1)).toMatchObject({
+      to: HOST.packs,
+      name: 'DEV_INSTALL',
+      args: { root: '/tmp/my-pack' },
+    });
+
+    // busy maps to CONFLICT
+    nextOutcome = { ok: false, failure: { kind: 'busy', message: 'pack is busy' } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'pack is busy',
+    });
+
+    // forbidden maps to FORBIDDEN
+    nextOutcome = { ok: false, failure: { kind: 'forbidden', message: 'dev only' } };
+    await expect(client.control.call('dev.install', { root: '/tmp/my-pack' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'dev only',
     });
   });
 });
