@@ -68,8 +68,10 @@ export async function prepareDevPackInstall(
         claims.use(claim);
       },
       accept: candidate => {
-        hadPrevious = registry.getPackRegistration(candidate.id) !== null;
-        if (recordUserInstall(installedPacksFile, candidate.id)) start = acceptInstalledPack(registry, candidate.id, deferredBus);
+        if (recordUserInstall(installedPacksFile, candidate.id)) {
+          hadPrevious = registry.getPackRegistration(candidate.id) !== null;
+          start = acceptInstalledPack(registry, candidate.id, deferredBus);
+        }
       },
     });
     const held = claims.move();
@@ -95,9 +97,10 @@ export async function prepareDevPackInstall(
         if (committed) return;
         committed = true;
         drainPendingDisposers();
+        if (!start) return;
         if (hadPrevious) {
           registry.runShutdownHooksForKey(result.id);
-        } else if (start && registry.getPackRegistration(result.id)) {
+        } else if (registry.getPackRegistration(result.id)) {
           registry.unregisterPack(result.id);
         }
       },

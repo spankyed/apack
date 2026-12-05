@@ -114,7 +114,7 @@ If the event has `targetFlowId`, the brain looks up that specific flow actor and
 
 If the event has no `targetFlowId`, the brain broadcasts it to every registered flow actor. This is global routing.
 
-The frontend also gets an `EVENT_PULSE` for routed events. Ad-hoc listeners are notified after normal flow routing.
+The frontend also gets an `EVENT_PULSE` for routed events.
 
 ## Event Track Execution
 

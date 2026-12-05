@@ -59,6 +59,7 @@ export async function preparePackReload(
   // Acceptance couples filesystem/record rollback with registration before post-publication startup.
   const shippedDir = process.env.SHIPPED_PACKS_DIR;
   let startInstalled: (() => boolean) | undefined;
+  let shippedHadPrevious = false;
   if (shippedDir) {
     for (const result of await installShippedPacks(shippedDir, packsDir, {
       installedPacksFile: resolveAppEnvironment().installedPacksFile,
@@ -67,7 +68,10 @@ export async function preparePackReload(
       hostVersion: getAppVersion(),
       packFormat: PACK_SNAPSHOT_FORMAT,
       accept: candidate => {
-        if (!disabledPackIds().has(candidate.id)) startInstalled = acceptInstalledPack(registry, candidate.id, deferredBus);
+        if (!disabledPackIds().has(candidate.id)) {
+          shippedHadPrevious = registry.getPackRegistration(candidate.id) !== null;
+          startInstalled = acceptInstalledPack(registry, candidate.id, deferredBus);
+        }
       },
     })) {
       // The author's edit is the point of the reload, so a refresh that failed is the answer rather than a
@@ -89,7 +93,9 @@ export async function preparePackReload(
         return { ok: true };
       },
       abort() {
-        if (!committed) drainPendingDisposers();
+        if (committed) return;
+        committed = true;
+        drainPendingDisposers();
       },
     };
   }
@@ -106,7 +112,14 @@ export async function preparePackReload(
         return { ok: true };
       },
       abort() {
-        if (!committed) drainPendingDisposers();
+        if (committed) return;
+        committed = true;
+        drainPendingDisposers();
+        if (shippedHadPrevious) {
+          registry.runShutdownHooksForKey(packId);
+        } else if (registry.getPackRegistration(packId)) {
+          registry.unregisterPack(packId);
+        }
       },
     };
   }
