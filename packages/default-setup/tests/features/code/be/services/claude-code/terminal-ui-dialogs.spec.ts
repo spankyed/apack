@@ -28,7 +28,7 @@ function fixture() {
   const binding = { surface: 'terminal', toolContext: () => context }
   let disabled = false
   const reconnect = vi.fn(async (_name: string) => ({client:{type:'connected'}})), toggle = vi.fn(async (name: string) => {disabled = !disabled;const result={name,type:disabled?'disabled':'connected'};appState.mcp.clients=[result];return result}), isDisabled = vi.fn(() => disabled)
-  const native = { mcpControls: {Mot: () => reconnect, urs: () => toggle, Z_e: () => isDisabled}, mcp: { Q_n: vi.fn((_input: unknown) => [{name:'research',status:'connected'}]) }, renameTiming: { tp: vi.fn(() => true) }, rename: { Qar: vi.fn(async () => ({ newName: 'Native title', requestedName: 'Requested', isGenerated: false, message: 'Renamed' })), G8s: vi.fn(() => 'Original native reminder') }, questionOptions: { q: () => nativeSessionId, Sye: vi.fn(), x$: vi.fn(), s3: vi.fn(), EN: vi.fn() }, paths: { ce: () => '/workspace', Ar: () => null }, questionText: { VL: (value: string) => value.includes('UNSAFE') }, runtime: { lpe: () => null as {turnId:string;cancelled():boolean} | null, ty: () => true, Cf: () => '/private/original.jsonl', Ae: vi.fn((value: unknown) => value) }, planConsent: { kTe: (mode: string) => ({ applies: [{ type: 'setMode', mode, destination: 'session' }] }), Y_n: () => ({ applies: [] }), hv: () => true }, planAuto: { yp: () => false, Fx: vi.fn() }, planNormalize: { nV: (value: unknown) => value, vSe: (value: unknown) => value }, planTool: { Cxn: () => '' }, planTeams: { is: () => false }, planProactivity: { BG: () => false } }
+  const native = { mcpControls: {Mot: () => reconnect, urs: () => toggle, Z_e: () => isDisabled}, mcp: { Q_n: vi.fn((_input: unknown) => [{name:'research',status:'connected'}]) }, globalConfig: { tp: vi.fn(() => true) }, rename: { Qar: vi.fn(async () => ({ newName: 'Native title', requestedName: 'Requested', isGenerated: false, message: 'Renamed' })), G8s: vi.fn(() => 'Original native reminder') }, questionOptions: { q: () => nativeSessionId, Sye: vi.fn(), x$: vi.fn(), s3: vi.fn(), EN: vi.fn() }, paths: { ce: () => '/workspace', Ar: () => null }, questionText: { VL: (value: string) => value.includes('UNSAFE') }, runtime: { lpe: () => null as {turnId:string;cancelled():boolean} | null, ty: () => true, Cf: () => '/private/original.jsonl', Ae: vi.fn((value: unknown) => value) }, planConsent: { kTe: (mode: string) => ({ applies: [{ type: 'setMode', mode, destination: 'session' }] }), Y_n: () => ({ applies: [] }), hv: () => true }, planAuto: { yp: () => false, Fx: vi.fn() }, planNormalize: { nV: (value: unknown) => value, vSe: (value: unknown) => value }, planTool: { Cxn: () => '' }, planTeams: { is: () => false }, planProactivity: { BG: () => false } }
 
   let feedback = ''
   const setter = (value: string) => { feedback = value; fileFiber.memoizedState.memoizedState = value }
@@ -274,7 +274,7 @@ it('runs original native rename only for the current native and observer session
 it.each(['same session', 'replaced session', 'defer gate off'])('uses native busy rename reminder timing with %s', async scenario => {
   const f = fixture()
   f.setTurnBusy(true)
-  if (scenario === 'defer gate off') f.native.renameTiming.tp.mockReturnValue(false)
+  if (scenario === 'defer gate off') f.native.globalConfig.tp.mockReturnValue(false)
   const response = await f.control({
     subtype: 'apack_rename_session', session_id: '11111111-1111-4111-8111-111111111111', title: 'Requested',
   }, new AbortController())
@@ -358,7 +358,7 @@ it('reads only one supported original pending control without creating desktop c
  expect(result.control.kind).toBe('file')
  expect(result.control.dialog).toMatchObject({id:'dialog-1',toolName:'Read',input:{file_path:'/original'}})
  f.state.open.push({...f.item,id:'second'})
- expect(await f.control({subtype:'apack_pending_control'}, new AbortController())).toEqual({control:null,turn:null})
+ expect(await f.control({subtype:'apack_pending_control'}, new AbortController())).toEqual({control:null,turn:null,pendingDialogCount:2})
  f.state.open=[f.item];f.item.kind='__proto__'
  expect(await f.control({subtype:'apack_pending_control'}, new AbortController())).toEqual({control:null,turn:null})
  expect(f.answer).not.toHaveBeenCalled()

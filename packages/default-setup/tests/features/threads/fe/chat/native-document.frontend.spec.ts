@@ -5,20 +5,8 @@ import NativeUiDocument from '#features/threads/fe/chat/NativeUiDocument.vue'
 vi.mock('@apackdev/sdk/fe', async importOriginal => ({
   ...await importOriginal<typeof import('@apackdev/sdk/fe')>(),
   openLink: vi.fn(),
+  textEditorExtensionsRegistry: { getAll: () => [], onChanged: () => () => {} },
 }))
-vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', async () => {
-  const { h } = await import('vue')
-  return { default: {
-    props: ['openViewerLink'],
-    setup(props: { openViewerLink: (href: string) => void }) {
-      const href = 'https://example.com/native'
-      return () => h('a', { href, onClick: (event: MouseEvent) => {
-        event.preventDefault()
-        props.openViewerLink(href)
-      } }, h('span', 'Open the release notes'))
-    },
-  } }
-})
 afterEach(() => vi.clearAllMocks())
 it('draws original Code ANSI as inert spans while keeping original source separate', () => {
   const root = document.createElement('div'); document.body.append(root)
@@ -49,7 +37,7 @@ it('keeps native Markdown links scoped to the original callback and rejects unsa
   } finally { app.unmount(); root.remove() }
 })
 
-it.each(['original', 'source'])('routes Markdown middle-click to the app browser in the %s renderer', drawing => {
+it.each(['original', 'source'])('routes Markdown middle-click to the app browser in the %s renderer', async drawing => {
   const root = document.createElement('div')
   document.body.append(root)
   const press = vi.fn()
@@ -62,7 +50,11 @@ it.each(['original', 'source'])('routes Markdown middle-click to the app browser
   }) })
   app.mount(root)
   try {
-    const anchor = root.querySelector('a')!
+    const anchor = await vi.waitFor(() => {
+      const link = root.querySelector('a')
+      expect(link?.getAttribute('href')).toBe(href)
+      return link!
+    })
     const middleClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
     anchor.dispatchEvent(middleClick)
     expect(middleClick.defaultPrevented).toBe(true)
@@ -74,7 +66,9 @@ it.each(['original', 'source'])('routes Markdown middle-click to the app browser
     expect(rightClick.defaultPrevented).toBe(false)
     expect(openLink).toHaveBeenCalledTimes(1)
 
-    anchor.click()
+    const primaryClick = new MouseEvent('click', { button: 0, bubbles: true, cancelable: true })
+    anchor.dispatchEvent(primaryClick)
+    expect(primaryClick.defaultPrevented).toBe(true)
     expect(press).toHaveBeenCalledExactlyOnceWith('original-action', href)
   } finally {
     app.unmount()
