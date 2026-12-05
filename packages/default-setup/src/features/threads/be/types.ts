@@ -717,7 +717,7 @@ export type ClaudeMemoryRequest = {
   attachmentId: string;
   ownerId: string;
   sessionId: string;
-  action: { kind: 'read' } | { kind: 'setAutoMemory'; enabled: boolean } | import('#features/code/be/services/claude-code/memory-files.ts').ClaudeMemoryFileAction;
+  action: { kind: 'read' } | { kind: 'setAutoMemory' | 'setAutoDream'; enabled: boolean } | import('#features/code/be/services/claude-code/memory-files.ts').ClaudeMemoryFileAction;
 };
 
 /**

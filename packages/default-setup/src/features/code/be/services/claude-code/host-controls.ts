@@ -119,7 +119,7 @@ export const ClaudeMemoryDialogSchema = z.object({
   folders: z.array(z.object({ path: z.string(), label: z.string() })),
   memories: z.array(z.object({ name: z.string(), path: z.string(), type: z.string().nullable() })).optional(),
   auto_memory: z.object({ enabled: z.boolean(), toggleable: z.boolean(), status: z.string() }),
-  auto_dream: z.object({ shown: z.boolean(), status: z.string(), detail: z.string() }),
+  auto_dream: z.object({ shown: z.boolean(), enabled: z.boolean().optional(), toggleable: z.boolean().optional(), status: z.string(), detail: z.string() }),
 }) satisfies z.ZodType<ClaudeMemoryDialog>
 export type ClaudeMemoryDialog = {
   files: {
@@ -139,6 +139,8 @@ export type ClaudeMemoryDialog = {
   }
   auto_dream: {
     shown: boolean
+    enabled?: boolean
+    toggleable?: boolean
     status: string
     detail: string
   }

@@ -19,11 +19,24 @@
                 <h3 class="text-sm font-medium">Auto-memory</h3>
                 <p role="status" class="mt-1 text-xs text-neutral-400">{{ dialog.auto_memory.status }}</p>
               </div>
-              <button type="button" :aria-label="dialog.auto_memory.enabled ? 'Turn Auto-memory off' : 'Turn Auto-memory on'" :disabled="pending || !dialog.auto_memory.toggleable || busy || managedSettingsStale || !!problem" class="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-40" @click="load(!dialog.auto_memory.enabled)">
+              <button type="button" :aria-label="dialog.auto_memory.enabled ? 'Turn Auto-memory off' : 'Turn Auto-memory on'" :disabled="preferenceDisabled || !dialog.auto_memory.toggleable" class="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-40" @click="load(!dialog.auto_memory.enabled)">
                 {{ pendingAction === 'setAutoMemory' ? 'Saving…' : dialog.auto_memory.enabled ? 'Turn off' : 'Turn on' }}
               </button>
             </div>
-            <p v-if="dialog.auto_dream.shown" class="border-b border-white/10 py-3 text-sm">Auto-dream <span class="text-neutral-400">{{ dialog.auto_dream.status }}</span></p>
+            <div v-if="dialog.auto_dream.shown" class="flex items-center justify-between gap-3 border-b border-white/10 py-4">
+              <div>
+                <h3 class="text-sm font-medium">Auto-dream</h3>
+                <p role="status" class="mt-1 text-xs text-neutral-400">{{ dialog.auto_dream.status }}</p>
+                <p v-if="dialog.auto_dream.detail" class="mt-1 text-xs text-neutral-400">{{ dialog.auto_dream.detail }}</p>
+              </div>
+              <button v-if="dialog.auto_dream.enabled !== undefined" type="button"
+                :aria-label="dialog.auto_dream.enabled ? 'Turn Auto-dream off' : 'Turn Auto-dream on'"
+                :disabled="preferenceDisabled || !dialog.auto_dream.toggleable"
+                class="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium hover:bg-white/10 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-40"
+                @click="operate({ kind: 'setAutoDream', enabled: !dialog.auto_dream.enabled })">
+                {{ pendingAction === 'setAutoDream' ? 'Saving…' : dialog.auto_dream.enabled ? 'Turn off' : 'Turn on' }}
+              </button>
+            </div>
             <h3 class="mb-1 mt-4 text-xs font-medium text-neutral-300">Instruction files</h3>
             <p v-if="!dialog.files.length" class="py-2 text-sm text-neutral-400">No instruction files reported.</p>
             <ul class="divide-y divide-white/10">
@@ -87,6 +100,7 @@ const pending = computed(() => pendingAction.value !== undefined)
 const lifetime = new AbortController()
 const readPolicyRevision = ref(props.managedSettingsRevision)
 const managedSettingsStale = computed(() => readPolicyRevision.value !== props.managedSettingsRevision)
+const preferenceDisabled = computed(() => pending.value || props.busy || managedSettingsStale.value || !!problem.value)
 watch([managedSettingsStale, pending], ([stale, inFlight]) => {
   if (stale && !inFlight) void load()
 }, { flush: 'post' })
@@ -98,7 +112,8 @@ function load(enabled?: boolean) {
 }
 
 async function operate(action: ClaudeMemoryRequest['action']) {
-  if (pending.value || lifetime.signal.aborted || (action.kind === 'setAutoMemory' && managedSettingsStale.value)) return
+  if (pending.value || lifetime.signal.aborted) return
+  if ((action.kind === 'setAutoMemory' || action.kind === 'setAutoDream') && preferenceDisabled.value) return
   if (action.kind === 'read') readPolicyRevision.value = props.managedSettingsRevision
   pendingAction.value = action.kind
   problem.value = undefined

@@ -103,6 +103,7 @@ export interface ClaudeNativeTerminalOwner {
   getMcpStatus(): Promise<ClaudeMcpStatus>
   getMemoryDialog(): Promise<ClaudeMemoryDialog>
   setAutoMemory(enabled: boolean): Promise<void>
+  setAutoDream(enabled: boolean): Promise<void>
   controlMcpServer(serverName: string, operation: 'reconnect' | 'enable' | 'disable'): Promise<ClaudeMcpStatus>
   getModels(options?: { includeUnsupportedModels?: boolean }): Promise<ClaudeModelCatalog>
   renameSession(title: string): Promise<{ title: string; message: string }>
@@ -370,6 +371,19 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
     const readState = (): ClaudeNativeTerminalState => backgroundState
       ? { ...backgroundState, status: closed ? status : backgroundState.status, exitCode }
       : currentState()
+    async function setMemoryPreference(preference: 'autoMemory' | 'autoDream', enabled: boolean): Promise<void> {
+      const label = preference === 'autoDream' ? 'Auto-dream' : 'Auto-memory'
+      if (closed || currentState().busy) throw new Error('Wait for the native conversation to become idle before changing ' + label)
+      const sessionId = bridge.projection.sessionId
+      const result = await bridge.uiTransport.request({
+        subtype: 'apack_memory_edit', preference, enabled, session_id: sessionId,
+      })
+      if (closed || bridge.projection.sessionId !== sessionId) throw new Error('Native session changed while saving memory')
+      if (!result || typeof result !== 'object' || !('enabled' in result) || result.enabled !== enabled) {
+        throw new Error('Native ' + label + ' write was not acknowledged')
+      }
+    }
+
     const owner: ClaudeNativeTerminalOwner = {
       get state() { return readState() },
       get backgroundObserver() { return bridge.backgroundObserver },
@@ -718,15 +732,8 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
         if (closed || bridge.projection.sessionId !== sessionId) throw new Error('Native session changed while reading memory')
         return ClaudeMemoryDialogSchema.parse(result)
       },
-      async setAutoMemory(enabled) {
-        if (closed || currentState().busy) throw new Error('Wait for the native conversation to become idle before changing Auto-memory')
-        const result = await bridge.uiTransport.request({
-          subtype: 'apack_memory_edit', enabled, session_id: bridge.projection.sessionId,
-        })
-        if (!result || typeof result !== 'object' || !('enabled' in result) || result.enabled !== enabled) {
-          throw new Error('Native Auto-memory write was not acknowledged')
-        }
-      },
+      setAutoMemory: enabled => setMemoryPreference('autoMemory', enabled),
+      setAutoDream: enabled => setMemoryPreference('autoDream', enabled),
       async getMcpAppStatus() {
         const result = await bridge.uiTransport.request({
           subtype: 'apack_mcp_app', operation: 'status', session_id: bridge.projection.sessionId,

@@ -1282,6 +1282,8 @@ type ClaudeMemoryDialog = {
     };
     auto_dream: {
         shown: boolean;
+        enabled?: boolean;
+        toggleable?: boolean;
         status: string;
         detail: string;
     };
@@ -1306,7 +1308,7 @@ type ClaudeMemoryRequest = {
     action: {
         kind: 'read';
     } | {
-        kind: 'setAutoMemory';
+        kind: 'setAutoDream' | 'setAutoMemory';
         enabled: boolean;
     } | ClaudeMemoryFileAction;
 };
@@ -2199,6 +2201,7 @@ interface ClaudeNativeTerminalOwner {
     getMcpStatus(): Promise<ClaudeMcpStatus>;
     getMemoryDialog(): Promise<ClaudeMemoryDialog>;
     setAutoMemory(enabled: boolean): Promise<void>;
+    setAutoDream(enabled: boolean): Promise<void>;
     controlMcpServer(serverName: string, operation: 'disable' | 'enable' | 'reconnect'): Promise<ClaudeMcpStatus>;
     getModels(options?: {
         includeUnsupportedModels?: boolean;

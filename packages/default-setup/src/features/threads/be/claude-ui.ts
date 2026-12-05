@@ -222,9 +222,10 @@ export async function operateClaudeMemory(request: ClaudeMemoryRequest, client: 
     current()
     return { path }
   }
-  if (action.kind !== 'setAutoMemory' || typeof action.enabled !== 'boolean') throw new Error('Invalid Claude memory operation')
+  if ((action.kind !== 'setAutoMemory' && action.kind !== 'setAutoDream') || typeof action.enabled !== 'boolean') throw new Error('Invalid Claude memory operation')
   const { enabled } = action
-  await owner.setAutoMemory(enabled)
+  if (action.kind === 'setAutoDream') await owner.setAutoDream(enabled)
+  else await owner.setAutoMemory(enabled)
   try {
     current()
     const dialog = await owner.getMemoryDialog()

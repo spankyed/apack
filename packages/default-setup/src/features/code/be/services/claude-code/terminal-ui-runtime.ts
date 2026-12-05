@@ -1729,7 +1729,9 @@ async function control(request,abort){
  }
  if(request.subtype==='apack_memory_dialog'||request.subtype==='apack_memory_edit'){
   const editing=request.subtype==='apack_memory_edit';
-  if(editing&&typeof request.enabled!=='boolean')throw Error('Invalid Auto-memory preference');
+  const preference=request.preference??'autoMemory';
+  if(editing&&(typeof request.enabled!=='boolean'||!['autoMemory','autoDream'].includes(preference)))throw Error('Invalid native memory preference');
+  const dream=preference==='autoDream',label=dream?'Auto-dream':'Auto-memory';
   const binding=originalContext??n.runtime.ey();
   if(binding?.surface!=='terminal'||typeof binding.toolContext!=='function')throw Error('Native memory controls are not ready');
   const context=binding.toolContext(abort),initial=nativeViewFacts(n,binding,abort);
@@ -1753,13 +1755,16 @@ async function control(request,abort){
     credentials:context.credentials,activeAgents,dreamRunning:Object.values(state.tasks).some(task=>task.type==='dream'&&task.status==='running')});
    current();
    if(!editing)return dialog;
-   if(!dialog.auto_memory.toggleable)throw Error('Auto-memory cannot be changed in this session: '+dialog.auto_memory.status);
+   const setting=dream?dialog.auto_dream:dialog.auto_memory;
+   if(!setting.toggleable||dream&&!dialog.auto_dream.shown)throw Error(label+' cannot be changed in this session: '+setting.status);
    const writer=await import('/$bunfs/root/chunk-sfa1w2rp.js');
    current();
-   if(n.runtime.lpe())throw Error('Wait for the native conversation to become idle before changing Auto-memory');
-   const receipt=await writer.runMemorySettingsEdit({autoMemoryEnabled:request.enabled},{json:true});
-   if(!receipt.ok||receipt.written?.autoMemoryEnabled!==request.enabled)throw Error(receipt.error??'Native Auto-memory write was not acknowledged');
-   return {enabled:receipt.written.autoMemoryEnabled};
+   if(n.runtime.lpe())throw Error('Wait for the native conversation to become idle before changing '+label);
+   const key=dream?'autoDreamEnabled':'autoMemoryEnabled';
+   const receipt=await writer.runMemorySettingsEdit({[key]:request.enabled},{json:true});
+   current();
+   if(!receipt.ok||receipt.written?.[key]!==request.enabled)throw Error(receipt.error??'Native '+label+' write was not acknowledged');
+   return {enabled:receipt.written[key]};
   });
  }
  if(request.subtype==='apack_mcp_app')return nativeMcpAppControl(n,request,abort);
