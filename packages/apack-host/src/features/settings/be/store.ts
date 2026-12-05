@@ -29,7 +29,6 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
   const listeners = new Set<(change: SettingsChange) => void>();
   let replacingData = 0;
   let recovering = false;
-  let recoveringWrite = false;
   const replacement = new AsyncLocalStorage<{ active: boolean }>();
   let replacementSnapshot: Pick<SettingsSnapshot, 'values' | 'catalog'> | undefined;
   const runId = randomUUID();
@@ -166,13 +165,10 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
         if (!affected.has(JSON.stringify(settingsTargetPath(target)))) throw new SettingsRefusedError(['Only affected settings groups can be reset during recovery.']);
         next = removeIn(next, settingsTargetPath(target));
       }
-      recoveringWrite = true;
-      try { write(next); }
-      finally { recoveringWrite = false; }
+      write(next);
     },
     /** Validates the pending `Settings-app` row before commit so raw console/tool transactions cannot corrupt settings. */
     assertValidStoredRow(): void {
-      if (recoveringWrite) return;
       declarations();
       const problems = validation.inspect(rawStored());
       if (problems.length > 0) throw new SettingsRefusedError(problems.map(problem => problem.message));

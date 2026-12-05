@@ -26,6 +26,9 @@ export const APP_UNBRIDGED: Readonly<Record<string, string>> = {
   '@apackdev/state/vue': 'frontend Vue binding only, served to pack frontends through the import map',
   // Unit-test helpers (e.g. defectGuard): loaded by unit tests, never by a pack runtime in the app
   '@apackdev/state/testing': 'unit-test runtime only',
+  '@apackdev/state/testing/core': 'unit-test runtime only',
+  // Runtime causal inspector: host diagnostics and unit tests only, never pack runtime code
+  '@apackdev/state/inspect': 'host diagnostics and test tooling only, never pack runtime code',
   // Static graph extractor (pulls TypeScript): build and analysis tooling only, never pack runtime code
   '@apackdev/state/graph': 'static analysis tooling only, pulls TypeScript',
 };

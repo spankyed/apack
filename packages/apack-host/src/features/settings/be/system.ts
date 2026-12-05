@@ -250,8 +250,8 @@ export const settingsSystem = hostState<
       // run, whether it finished or not, since a reset that failed partway changed some of the data and settings
       // already. One that never began (AppDataBusyError) changed nothing, and only reconciles pack changes that arrived
       // while resetting.
-      run: async ({ broadcast, tell }) => {
-        await hostService('appData').reset();
+      run: async ({ outside, broadcast, tell }) => {
+        await outside(() => hostService('appData').reset());
         broadcastSettings('SETTINGS_UPDATED', broadcast);
         const applied = tellEveryFeature();
         // The commands aren't told: a reset replaces every row, and the bus follows that fact with `SEND_STATE`,

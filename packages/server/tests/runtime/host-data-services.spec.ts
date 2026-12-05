@@ -149,11 +149,12 @@ describe('services.appData', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-data-invalid-settings-'));
     dirs.push(dir);
     const settingsId = 'Settings-app';
-    untypedUpsert('Settings', { id: settingsId, data });
+    // Bypass live beforeCommit settings validation to create a corrupted backup fixture on disk.
+    engine.admin.bulkLoadAttr(settingsId as never, 'data' as never, data);
     await new Promise(resolve => setTimeout(resolve, 0));
     const backup = await services.appData.exportBackup(dir, 'invalid', ['lmdb']);
-    // The fixture wrote an invalid row directly to create the candidate; seed valid live data independently.
-    untypedWrite(settingsId).set('data', {});
+    // Seed valid live data independently before testing import refusal.
+    engine.admin.bulkLoadAttr(settingsId as never, 'data' as never, {});
     settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Keep live');
     const before = settingsAdmin().getSnapshot();
     const heard: string[] = [];

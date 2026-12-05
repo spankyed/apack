@@ -347,3 +347,34 @@ it('bounds consecutive conflict retries, logs once on exhaustion, and lets other
     consoleErrors.mockRestore();
   }
 });
+
+it('runs a composed beforeCommit guard before projections and rolls back on refusal', () => {
+  const { database, engine: isolated } = _openTestDatabase({
+    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+  });
+  const seen: string[] = [];
+  let shouldRefuse = true;
+  try {
+    _installProjections(isolated, {
+      wants: (type) => type === 'Collection',
+      run: () => {
+        seen.push('guard');
+        if (shouldRefuse) throw new Error('guard refused');
+      },
+    });
+    applied.length = 0;
+    expect(() => {
+      isolated.create('Collection', { id: 'Collection-blocked' as never, name: 'bad' });
+    }).toThrow('guard refused');
+    expect(seen).toEqual(['guard']);
+    expect(applied).toEqual([]);
+    expect(isolated.getRow('Collection-blocked' as never)).toBeUndefined();
+
+    shouldRefuse = false;
+    isolated.create('Collection', { id: 'Collection-ok' as never, name: 'good' });
+    expect(seen).toEqual(['guard', 'guard']);
+    expect(isolated.getRow('Collection-ok' as never)).toBeDefined();
+  } finally {
+    database.close();
+  }
+});

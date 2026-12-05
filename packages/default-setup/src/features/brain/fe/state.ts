@@ -40,9 +40,7 @@ type UIEvent =
   | { type: 'KILL_BRAIN' }
   | { type: 'PAUSE_BRAIN' }
   | { type: 'RESUME_BRAIN' }
-  | { type: 'DISMISS_RUNTIME_ERROR' }
-  // The event pulse's animation ended
-  | { type: 'CLEAR_PULSE'; seq?: number };
+  | { type: 'DISMISS_RUNTIME_ERROR' };
 
 export type BrainEvents = UIEvent | SystemEvent | SurfaceLifecycleEvent | TrailClickEvent;
 
@@ -330,10 +328,6 @@ const brainState = state<BrainShape, BrainEvents>()({
               runNodeTree: denormalizeRunNodeTree(newTree),
             },
           };
-        },
-        CLEAR_PULSE: (_event, { disarm }) => {
-          disarm('pulse');
-          return { data: { pulsingEventType: undefined } };
         },
         FEATURE_SETTINGS_UPDATED: (event) => ({ data: { settings: event.settings } }),
         RESTART_BRAIN: (_event, { data, tell }) => {

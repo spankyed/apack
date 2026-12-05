@@ -332,6 +332,26 @@ describe('createHostRuntime', () => {
     ]);
     expect(engine.getRow(id)?.title).toBeUndefined();
   });
+
+  it('refuses invalid raw Settings-app writes via beforeCommit while allowing valid writes', () => {
+    const { database, engine } = _openTestDatabase({ entityTypes: [...entityTypes] });
+    const packs = createNativePackTestRegistry();
+    createHostRuntime({
+      runHistory: _openTestRunHistory(),
+      database,
+      engine,
+      transport: { rootEvents: testRootEvents },
+      appVersion: '1.2.3',
+      packs,
+    });
+    expect(() => {
+      engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: 'not settings' });
+    }).toThrow(/JSON object/i);
+    expect(engine.getRow('Settings-app' as EARS.EntityId)).toBeUndefined();
+
+    engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { app: { personal: { name: 'Ada' } } } });
+    expect(engine.getRow('Settings-app' as EARS.EntityId)?.data).toEqual({ app: { personal: { name: 'Ada' } } });
+  });
 });
 
 describe('startPacks', () => {

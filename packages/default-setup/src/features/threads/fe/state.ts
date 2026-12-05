@@ -248,7 +248,6 @@ type UIEvent =
     value: ThreadEditFields[keyof ThreadEditFields];
     state: 'create' | 'view';
   }
-  | { type: 'CLEAR_NEW_THREAD_FLAG'; id: string }
   | { type: 'TOGGLE_TAGS_SECTION'; show: boolean }
   | { type: 'TOGGLE_LINKED_SECTION'; show: boolean }
   | { type: 'TOGGLE_FILTER_STATUS'; status: string }
@@ -271,7 +270,6 @@ type UIEvent =
   | { type: 'NEW_THREAD_IN_PROJECT'; directory: string }
   | { type: 'NEW_THREAD_NO_PROJECT' }
   | { type: 'CREATE_CHILD_THREAD'; parentThreadId: string }
-  | { type: 'CLEAR_CHAT_STATE_OVERRIDE'; threadId: string }
   | { type: 'SELECT_TAB'; tabId: string }
   | { type: 'CLOSE_TAB'; tabId: string }
   | { type: 'CLOSE_ACTIVE_TAB' }
@@ -1431,15 +1429,6 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       at: 'dashboard',
       data: { ...leaveDetailData(data), navHistory: pushNavHistory(data.navHistory, 'dashboard') },
     }),
-    CLEAR_NEW_THREAD_FLAG: (event, { data, disarm }) => {
-      disarm('newThreadFlag', event.id);
-      return {
-        data: {
-          ...patchThread(data, event.id, { isNew: false }),
-          freshThreadIds: data.freshThreadIds.filter(fresh => fresh !== event.id),
-        },
-      };
-    },
     RENAME_THREAD: (event, { data, call }) => {
       const write = freshKey();
       call('fieldWrite', write, { threadId: event.threadId, key: 'topic', value: event.topic });
@@ -1710,15 +1699,6 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       return {
         data: {
           chatStateOverrides: { ...data.chatStateOverrides, [event.threadId]: { id: event.stateId, expiresAt } },
-        },
-      };
-    },
-    CLEAR_CHAT_STATE_OVERRIDE: (event, { data, disarm }) => {
-      disarm('chatStateOverride', event.threadId);
-      const { [event.threadId]: _, ...rest } = data.chatStateOverrides;
-      return {
-        data: {
-          chatStateOverrides: rest,
         },
       };
     },

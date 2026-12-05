@@ -93,6 +93,24 @@ describe('settling a restore that did not finish', () => {
     h.send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
 
     expect(dataOf(h).tabGroups.map((group) => group.id)).toEqual(['g-1']);
+    expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+  });
+
+  it('arms the restore settle timer in setup and settles automatically after 2500 ms', async () => {
+    vi.useFakeTimers();
+    try {
+      seedTwoTabs();
+      const h = started();
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(true);
+      expect(dataOf(h).pendingTabOrder).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(2500);
+
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+      expect(dataOf(h).pendingTabOrder).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('persists nothing while the restore is still arriving, so a partial list is never written', () => {
