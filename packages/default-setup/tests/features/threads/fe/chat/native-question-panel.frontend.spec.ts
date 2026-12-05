@@ -28,15 +28,17 @@ it('retains custom/multi/annotation drafts across navigation and identical owner
   } finally { f.close() }
 })
 it('reads the local folder label while keeping the exact native question as the answer key', async () => {
-  const question = "Enable hot reloading? Mods in [this session's folder](file:///private/dev-mods/this-session) run with your permissions."
+  const question = "Enable hot reloading?\n\nMods in [this session's folder](file:///private/dev-mods/this-session) run with your permissions."
   const f = mount({ questions: [{ question, header: 'Mods', options: [option('Enable'), option('Not now')] }] })
   try {
     const details = f.root.querySelector('[aria-label="Question details"]')
-    const heading = details?.querySelector('h2')
+    const heading = f.root.querySelector('header h2')
+    expect(heading?.textContent).toBe('Enable hot reloading?')
+    expect(details?.contains(heading)).toBe(false)
     expect(details?.contains(f.root.querySelector('input[type=radio]'))).toBe(true)
     expect(details?.contains(f.button('Submit answers'))).toBe(false)
-    expect(heading?.textContent).toBe("Enable hot reloading? Mods in this session's folder run with your permissions.")
-    expect(heading?.querySelector('a')).toBeNull()
+    expect(details?.querySelector('.question-detail')?.textContent).toBe("Mods in this session's folder run with your permissions.")
+    expect(details?.querySelector('a')).toBeNull()
     f.root.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click()
     await nextTick()
     f.button('Submit answers').click()
