@@ -1,13 +1,21 @@
 <template>
   <component :is="as ?? 'span'" class="native-status-text whitespace-pre-wrap font-mono" :class="as === 'pre' ? 'break-words' : '[overflow-wrap:anywhere]'">
-    <span v-for="(span, index) in spans" :key="index" :style="span.style">{{ span.text }}</span>
+    <template v-for="(span, index) in spans" :key="(span.href ?? '') + ':' + index">
+      <a v-if="span.href" :href="span.href" :style="span.style" @click.prevent="open($event, span.href)"
+        @auxclick.prevent="open($event, span.href)">{{ span.text }}</a>
+      <span v-else :style="span.style">{{ span.text }}</span>
+    </template>
   </component>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
 import { parseClaudeStatus } from './native-status-text.ts'
-const props = defineProps<{ text: string; as?: 'pre' }>()
-const spans = computed(() => parseClaudeStatus(props.text))
+import { openProgramLink } from '#extensions/terminal/pool.ts'
+const props = defineProps<{ text: string; as?: 'pre'; terminalLinks?: boolean }>()
+const spans = computed(() => parseClaudeStatus(props.text, props.terminalLinks))
+function open(event: MouseEvent, href: string) {
+  if (event.button === 0 || event.button === 1) openProgramLink(href)
+}
 </script>
 
 
@@ -23,4 +31,6 @@ const spans = computed(() => parseClaudeStatus(props.text))
 .native-status-text {
   font-family: 'Apack Terminal Branch', var(--font-mono, monospace);
 }
+a { color: inherit; text-decoration: underline; }
+a:focus-visible { outline: 1px solid currentColor; }
 </style>

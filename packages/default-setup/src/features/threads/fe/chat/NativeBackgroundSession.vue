@@ -15,7 +15,7 @@
       </div>
     </header>
     <p v-if="panel.info && !(replyOpen && hasRequest)" aria-label="Background session usage" class="background-session__detail">{{ panel.info.model }} · {{ panel.info.turns }} {{ panel.info.turns === 1 ? 'turn' : 'turns' }}<template v-if="panel.info.context"> · {{ panel.info.context.percent }}% context</template><template v-if="panel.info.totalCostUsd !== undefined"> · Session total ${{ panel.info.totalCostUsd.toFixed(6) }}</template></p>
-    <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText :text="caption.text" /></div>
+    <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText terminal-links :text="caption.text" /></div>
     <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. Open Answer question to continue.</p>
     <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. Open Review request to continue.</p>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>

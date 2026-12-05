@@ -139,14 +139,14 @@
       <footer v-if="view?.state?.mainStatus || view?.state?.tasks.length || view?.problem || view?.state?.problem" class="native-activity">
         <div v-if="view?.state?.mainStatus" class="native-summary">
           <span class="native-section-label">Session status</span>
-          <NativeStatusText data-testid="native-main-status" class="native-summary__text" :text="view.state.mainStatus" />
+          <NativeStatusText terminal-links data-testid="native-main-status" class="native-summary__text" :text="view.state.mainStatus" />
         </div>
         <div v-if="view?.state?.tasks.length" class="native-agents">
           <div class="native-section-label">Tasks <span class="native-count">{{ view.state.tasks.length }}</span></div>
           <ul aria-label="Native Claude tasks" class="native-agent-list">
             <li v-for="task in view.state.tasks" :key="(task.kind ?? 'agent') + ':' + task.id" :data-native-task-id="task.id" class="native-agent">
               <div class="native-agent__heading"><span class="native-agent__name">{{ task.kind === 'workflow' ? 'Workflow · ' : '' }}{{ task.name }}</span><span class="native-agent__state">{{ task.status }}</span></div>
-              <NativeStatusText v-if="task.statusText" class="native-agent__detail" :text="task.statusText" />
+              <NativeStatusText v-if="task.statusText" terminal-links class="native-agent__detail" :text="task.statusText" />
               <span v-if="task.kind === 'managed'" class="native-agent__detail">Manage with /tasks</span>
               <NativeTaskControls v-if="task.kind !== 'managed'" :task="{ ...task, ownerId: view.state.ownerId, sessionId: view.state.sessionId }" />
             </li>

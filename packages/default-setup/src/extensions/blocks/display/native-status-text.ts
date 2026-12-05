@@ -7,15 +7,16 @@ function indexed(value: number): string | undefined {
   const levels = [0, 95, 135, 175, 215, 255], n = value - 16
   return `rgb(${levels[Math.floor(n / 36)]}, ${levels[Math.floor(n / 6) % 6]}, ${levels[n % 6]})`
 }
-/** Whitelisted SGR presentation only. OSC links, terminal commands and HTML never become DOM markup. */
-export function parseClaudeStatus(text: string): ClaudeStatusSpan[] {
-  return parseNativeText(text, false)
+const webLinkProtocols = ['https:', 'http:']
+/** Whitelisted SGR, with optional web links for the terminal status surfaces. */
+export function parseClaudeStatus(text: string, terminalLinks = false): ClaudeStatusSpan[] {
+  return parseNativeText(text, terminalLinks ? webLinkProtocols : undefined)
 }
 /** Native document links remain inert data until the document view applies its callback policy. */
 export function parseClaudeDocument(text: string): ClaudeStatusSpan[] {
-  return parseNativeText(text, true)
+  return parseNativeText(text, [...webLinkProtocols, 'file:'])
 }
-function parseNativeText(text: string, links: boolean): ClaudeStatusSpan[] {
+function parseNativeText(text: string, linkProtocols?: readonly string[]): ClaudeStatusSpan[] {
   const spans: ClaudeStatusSpan[] = []
   let href: string | undefined
   let style: Record<string, string> = {}, foreground: string | undefined, background: string | undefined, inverse = false
@@ -35,12 +36,12 @@ function parseNativeText(text: string, links: boolean): ClaudeStatusSpan[] {
   let cursor = 0
   for (const match of text.matchAll(controls)) {
     append(text.slice(cursor, match.index)); cursor = match.index! + match[0].length
-    if (links && match[0].startsWith('\x1b]8;')) {
+    if (linkProtocols && match[0].startsWith('\x1b]8;')) {
       href = undefined
       // eslint-disable-next-line no-control-regex -- Match or reject native terminal control sequences explicitly.
       const link = /^\x1b\]8;[^;]*;([^\x00-\x20\x7f]*)(?:\x07|\x1b\\)$/.exec(match[0])?.[1]
       if (link && link.length <= 2048) {
-        try { if (['https:', 'http:', 'file:'].includes(new URL(link).protocol)) href = link } catch { /* invalid URL stays plain text */ }
+        try { if (linkProtocols.includes(new URL(link).protocol)) href = link } catch { /* invalid URL stays plain text */ }
       }
       continue
     }
