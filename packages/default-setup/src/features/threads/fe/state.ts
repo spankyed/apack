@@ -182,7 +182,7 @@ type ChatFollowupEvent =
 
 type RecentViewArgs = { limit: number; sortOrder: RecentThreadsSortOrder };
 
-/** Private pending-write hold tracker for threads' optimistic edits (retired in PR 13 when `viewRefresh` is eliminated). */
+/** Private pending-write hold tracker for threads' optimistic edits. */
 interface PendingWrites {
   readonly pending: Readonly<Record<string, true>>;
   readonly stale: boolean;

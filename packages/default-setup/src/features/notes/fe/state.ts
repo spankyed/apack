@@ -232,7 +232,10 @@ function reconcileContentsAfterWrites(
   data: Read<NotesData>,
   refusedContentIds: readonly string[],
 ): Record<string, string> | undefined {
-  const ids = new Set([...data.heldContentIds, ...refusedContentIds]);
+  const ids = new Set<string>(refusedContentIds);
+  for (const noteId of data.heldContentIds) {
+    if (noteId === data.currentNoteId || noteId === data.selectedTaskId) ids.add(noteId);
+  }
   if (ids.size === 0) return undefined;
   let changed = false;
   const next = { ...data.contents };
@@ -523,21 +526,22 @@ const notesState = state<NotesShape, NotesEvents>()({
           };
         }
 
-        // In editor state: if a held server tree deleted the open note, return to welcome
-        if (reconciledFromServer && data.currentNoteId !== null && !updatedNotes.some(n => n.id === data.currentNoteId)) {
-          const applied = applyServerTree(data, updatedNotes);
-          return {
-            ...('at' in applied ? { at: applied.at } : {}),
-            data: {
-              ...applied.data,
-              ...writePatch,
-              ...finalizeServerContents(null, null),
-              ...(matchesPendingInsert ? { pendingSubDocumentInsert: null, lastSubDocumentInsertChildId: null } : {}),
-            },
-          };
-        }
-
+        // In editor state
         if (matchesPendingInsert) {
+          // If a held server tree deleted the open note while inserting a sub-document, return to welcome
+          if (reconciledFromServer && data.currentNoteId !== null && !updatedNotes.some(n => n.id === data.currentNoteId)) {
+            const applied = applyServerTree(data, updatedNotes);
+            return {
+              ...('at' in applied ? { at: applied.at } : {}),
+              data: {
+                ...applied.data,
+                ...writePatch,
+                ...finalizeServerContents(null, null),
+                pendingSubDocumentInsert: null,
+                lastSubDocumentInsertChildId: null,
+              },
+            };
+          }
           const pending = data.pendingSubDocumentInsert!;
           const validParentId = data.selectedTaskId ?? data.currentNoteId;
           const synced = reconciledFromServer ? followed(data, updatedNotes) : { notes: updatedNotes };

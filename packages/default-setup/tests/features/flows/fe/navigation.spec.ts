@@ -411,6 +411,25 @@ it('keeps following the open flow when opening another deleted flow fails, and r
     // External update to Flow-first still arrives because `follows.graph` never stopped
     ctx.pushNodes('Flow-first', node('Node-first', 'updated externally'));
     expect(ctx.labels()).toEqual(['updated externally']);
+
+    // Returning to list keeps Flow-first previewed; double-clicking a deleted flow returns to list
+    ctx.send({ type: 'GO.BACK' });
+    expect(ctx.read().at).toBe('list');
+    ctx.send({ type: 'FLOW.SELECT', flowId: 'Flow-gone-2' as EARS.EntityId });
+    expect(ctx.read().at).toBe('view');
+    ctx.pushGraph('Flow-gone-2', null);
+    expect(ctx.read().at).toBe('list');
+    expect(ctx.data().canvasError).toContain('Flow-gone-2');
+
+    // Deleting the old open flow while navigating to a new pending flow does not abort the navigation
+    ctx.send({ type: 'FLOW.SELECT', flowId: 'Flow-first' as EARS.EntityId });
+    ctx.send({ type: 'FLOW.SELECT', flowId: 'Flow-second' as EARS.EntityId });
+    ctx.pushGraph('Flow-first', null);
+    expect(ctx.read().at).toBe('view');
+    expect(ctx.data().pendingFlow?.flowId).toBe('Flow-second');
+    ctx.pushNodes('Flow-second', node('Node-second', 'arrived'));
+    expect(ctx.data().selectedFlowId).toBe('Flow-second');
+    expect(ctx.labels()).toEqual(['arrived']);
   } finally {
     ctx.cleanup();
   }

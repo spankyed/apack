@@ -397,6 +397,11 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
           return;
         }
         const folder = update.value;
+        if (folderId === data.currentFolderId) {
+          // `currentFolder` owns disk fetches and symlink checks for the open folder; only keep expanded children synced here.
+          if (folder.onDisk) return;
+          return { data: folderShown(data, folder.contents) };
+        }
         if (folder.onDisk) {
           const cKey = contentsKey(folderId);
           cancel('contents', cKey);

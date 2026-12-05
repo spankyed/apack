@@ -264,6 +264,15 @@ it('syncs currentNote and returns to welcome if a held server tree renamed or de
     expect(ctx.read().at).toBe('welcome');
     expect(ctx.data().currentNoteId).toBeNull();
     expect(ctx.data().pendingSubDocumentInsert).toBeNull();
+
+    // Regular NOTE.CREATE while the previously open note is deleted still opens the new note
+    ctx.pushTree([summary('Note-old', 'Old')]);
+    ctx.send({ type: 'NOTE.SELECT', noteId: 'Note-old' });
+    ctx.send({ type: 'NOTE.CREATE', title: 'Brand New' });
+    ctx.pushTree([]);
+    await ctx.end('CREATE_NOTE', { ok: true, value: { note: summary('Note-new', 'Brand New') } }, 2);
+    expect(ctx.read().at).toBe('editor');
+    expect(ctx.data().currentNoteId).toBe('Note-new');
   } finally {
     ctx.cleanup();
   }

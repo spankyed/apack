@@ -572,11 +572,13 @@ again, and `null` or `undefined` leaves the view idle. The subscription ends wit
 **A surface follows state-driving views directly from its machine (`follows`).** A component's `useView` lives as long
 as the component, so a surface whose canvas routes and panels come and go — or whose machine owns the data — declares
 its views in `follows` instead of bouncing `useView` updates through synthetic events. The runtime subscribes whenever
-`args` returns a non-null value, re-subscribes when `args` changes, and calls `updated` with a `ViewUpdate<T>`
-(`{ ok: true, value }` or `{ ok: false, failure }`) inside a normal machine step:
+`args` returns a non-null value, re-evaluates and re-subscribes when any field named in `from` changes, and calls
+`updated` with a `ViewUpdate<T>` (`{ ok: true, value }` or `{ ok: false, failure }`) inside a normal machine step:
 
 ```typescript
-const surface = state<BookmarksData, BookmarksEvent>()({
+import { state } from '#generated/state.ts';
+
+const surface = state<{ data: BookmarksData }, BookmarksEvent>()({
   follows: (follow) => ({
     page: follow('bookmarks', 'page', {
       from: ['page'],

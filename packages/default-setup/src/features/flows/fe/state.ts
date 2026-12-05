@@ -156,6 +156,8 @@ type FlowsData = Omit<
   'pendingFlow' | 'selectedNodeId' | 'editingNodeId' | 'selectedFlowId' | 'selectedHandle' | 'rootFlowId' | 'showEditLabelDialog' | 'showDeleteFlowDialog' | 'canvasError'
 > & {
   pendingFlow: FlowsContext['pendingFlow'];
+  /** True when `pendingFlow` was started from `list`, so a deleted target returns to `list` even if a preview flow is selected. */
+  pendingFlowFromList: boolean;
   /** Latest `flows/list` rows followed by the machine. */
   flows: FlowListEntry[];
   /** Optimistic graph write keys still unanswered; while non-empty, `follows.graph` snapshots are buffered in `serverGraph`. */
@@ -279,10 +281,21 @@ function hasPendingGraphWrites(pending: Read<Record<string, true>>): boolean {
 function applyServerGraph(data: Read<FlowsData>, graphData: Read<FlowExtendedData> | null) {
   if (graphData === null) {
     data._layout?.cancel();
+    if (data.pendingFlow) {
+      return {
+        data: {
+          selectedFlowId: undefined,
+          graph: { nodes: [], edges: [], positions: {} },
+          serverGraph: undefined,
+          ...CLEAR_GRAPH_WRITES,
+        },
+      };
+    }
     return {
       at: 'list' as const,
       data: {
         ...LEAVE_VIEW,
+        pendingFlowFromList: false,
         selectedFlowId: undefined,
         graph: { nodes: [], edges: [], positions: {} },
         serverGraph: undefined,
@@ -349,7 +362,7 @@ function settleGraphWrite(
 function selectFlowData(
   data: Read<FlowsData>,
   flowId: string | undefined,
-  options: { nodeId?: string; recordHistory: boolean; navHistory?: NavHistory<string | null> },
+  options: { nodeId?: string; recordHistory: boolean; navHistory?: NavHistory<string | null>; fromList?: boolean },
 ): Partial<FlowsData> | undefined {
   if (!flowId) return undefined;
   const nav = (options.navHistory ?? data.navHistory) as NavHistory<string | null>;
@@ -358,6 +371,7 @@ function selectFlowData(
     const found = !options.nodeId || data.graph.nodes.some(node => node.id === options.nodeId);
     return {
       pendingFlow: undefined,
+      pendingFlowFromList: false,
       ...(options.nodeId && found ? { selectedNodeId: options.nodeId as EARS.EntityId, editingNodeId: options.nodeId as EARS.EntityId, canvasError: undefined } : {}),
       ...(!found ? { canvasError: `Node "${options.nodeId}" is no longer in flow "${flowId}".` } : {}),
       ...(options.recordHistory ? { navHistory: pushNavHistory(nav, flowId) } : options.navHistory ? { navHistory: options.navHistory } : {}),
@@ -366,6 +380,7 @@ function selectFlowData(
   // `follows.pendingGraph` watches `pendingFlow`, and its first result opens the flow
   return {
     pendingFlow: { flowId: flowId as EARS.EntityId, nodeId: options.nodeId, recordHistory: options.recordHistory },
+    pendingFlowFromList: Boolean(options.fromList),
     canvasError: undefined,
     ...(options.navHistory ? { navHistory: options.navHistory } : {}),
   };
@@ -407,6 +422,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
   initial: 'list',
   data: {
     pendingFlow: undefined,
+    pendingFlowFromList: false,
     flows: [],
     pendingGraphWrites: {},
     graphWriteRefused: false,
@@ -482,14 +498,14 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
         const graphData = update.value;
         if (graphData === null) {
           const error = `Flow "${flowId}" was deleted before it could be opened.`;
-          if (!data.selectedFlowId) {
+          if (!data.selectedFlowId || data.pendingFlowFromList) {
             return {
               at: 'list',
-              data: { pendingFlow: undefined, canvasError: error },
+              data: { pendingFlow: undefined, pendingFlowFromList: false, canvasError: error },
             };
           }
           return {
-            data: { pendingFlow: undefined, canvasError: error },
+            data: { pendingFlow: undefined, pendingFlowFromList: false, canvasError: error },
           };
         }
         const nodeId = request.nodeId;
@@ -497,6 +513,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
         return {
           data: {
             pendingFlow: undefined,
+            pendingFlowFromList: false,
             selectedFlowId: flowId,
             selectedNodeId: found ? (nodeId as EARS.EntityId) : undefined,
             editingNodeId: found ? (nodeId as EARS.EntityId) : undefined,
@@ -762,20 +779,20 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     },
   },
   on: {
-    OPEN_ENTITY: (event, { data }) => {
+    OPEN_ENTITY: (event, { data, snapshot }) => {
       if (!entityIs<Contract['opens']>({ event }, { entity: 'Flow' })) return;
-      const updates = selectFlowData(data, event.id, { recordHistory: true });
+      const updates = selectFlowData(data, event.id, { recordHistory: true, fromList: snapshot.at === 'list' });
       return updates ? { at: 'view', data: updates } : { at: 'view' };
     },
-    'FLOW.SELECT': (event, { data }) => {
-      const updates = selectFlowData(data, event.flowId, { recordHistory: true });
+    'FLOW.SELECT': (event, { data, snapshot }) => {
+      const updates = selectFlowData(data, event.flowId, { recordHistory: true, fromList: snapshot.at === 'list' });
       return updates ? { at: 'view', data: updates } : { at: 'view' };
     },
-    'NODE.REVEAL': (event, { data }) => {
-      const updates = selectFlowData(data, event.flowId, { nodeId: event.nodeId, recordHistory: true });
+    'NODE.REVEAL': (event, { data, snapshot }) => {
+      const updates = selectFlowData(data, event.flowId, { nodeId: event.nodeId, recordHistory: true, fromList: snapshot.at === 'list' });
       return updates ? { at: 'view', data: updates } : { at: 'view' };
     },
-    SURFACE_DEACTIVATED: () => ({ data: { pendingFlow: undefined } }),
+    SURFACE_DEACTIVATED: () => ({ data: { pendingFlow: undefined, pendingFlowFromList: false } }),
     // The models the editor offers, asked as the shell starts the surface
     SURFACE_STARTED: (_event, { call }) => {
       call('modelCatalog', freshKey());
@@ -819,31 +836,31 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
         dslExport: { status: 'idle' as const, errors: [], filePath: '', flowCount: 0, skipped: [] },
       },
     }),
-    NAVIGATE_BACK: (_event, { data }) => {
+    NAVIGATE_BACK: (_event, { data, snapshot }) => {
       const nav = data.navHistory as NavHistory<string | null>;
       if (!canGoBack(nav)) return;
       const target = nav.stack[nav.index - 1];
       if (target === null) {
         const result = goBack(nav)!;
-        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
+        return { at: 'list', data: { ...LEAVE_VIEW, pendingFlowFromList: false, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
       }
       if (target in data.flowLabels) {
         const result = goBack(nav)!;
-        const updates = selectFlowData(data, target, { recordHistory: false, navHistory: result.history });
+        const updates = selectFlowData(data, target, { recordHistory: false, navHistory: result.history, fromList: snapshot.at === 'list' });
         return updates ? { at: 'view', data: updates } : { at: 'view', data: { navHistory: result.history } };
       }
     },
-    NAVIGATE_FORWARD: (_event, { data }) => {
+    NAVIGATE_FORWARD: (_event, { data, snapshot }) => {
       const nav = data.navHistory as NavHistory<string | null>;
       if (!canGoForward(nav)) return;
       const target = nav.stack[nav.index + 1];
       if (target === null) {
         const result = goForward(nav)!;
-        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
+        return { at: 'list', data: { ...LEAVE_VIEW, pendingFlowFromList: false, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
       }
       if (target in data.flowLabels) {
         const result = goForward(nav)!;
-        const updates = selectFlowData(data, target, { recordHistory: false, navHistory: result.history });
+        const updates = selectFlowData(data, target, { recordHistory: false, navHistory: result.history, fromList: snapshot.at === 'list' });
         return updates ? { at: 'view', data: updates } : { at: 'view', data: { navHistory: result.history } };
       }
     },
@@ -870,7 +887,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           return updates ? { data: updates } : undefined;
         },
         SELECT_ROOT_FLOW: (_event, { data }) => {
-          const updates = selectFlowData(data, data.rootFlowId, { recordHistory: true });
+          const updates = selectFlowData(data, data.rootFlowId, { recordHistory: true, fromList: true });
           return updates ? { at: 'view', data: updates } : { at: 'view' };
         },
         'FLOW.CREATE': (_event, { call }) => {
