@@ -263,7 +263,10 @@ function dispatchStateAsk(
         settled = true;
         signal.removeEventListener('abort', abortActive);
         _askEnded(call);
-        if (signal.aborted) return;
+        if (signal.aborted) {
+          options.onAborted?.();
+          return;
+        }
         options.onDone(outcome, outHow);
       };
 

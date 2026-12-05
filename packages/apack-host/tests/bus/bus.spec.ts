@@ -610,6 +610,7 @@ describe('native @apackdev/state backend bus', () => {
 
   it('settles queued bus.ask() entries as unavailable when bus.stop() runs mid-drain and handles re-entrant cancel + disconnect', async () => {
     const localReg = createNativePackTestRegistry();
+    let holdAborted = false;
     const slowMachine = state<
       {},
       { type: 'STOP_NOW' },
@@ -627,7 +628,10 @@ describe('native @apackdev/state backend bus', () => {
         },
         HOLD: async (_args, { signal }) => {
           await new Promise<void>((resolve) => {
-            signal.addEventListener('abort', () => resolve(), { once: true });
+            signal.addEventListener('abort', () => {
+              holdAborted = true;
+              resolve();
+            }, { once: true });
           });
           return { ok: true as const };
         },
@@ -710,6 +714,7 @@ describe('native @apackdev/state backend bus', () => {
         onDone: (o) => { disconnectedOutcome = o; },
       });
       testRootEvents.emitConnectionEnded('c-disconnect-test');
+      expect(holdAborted).toBe(true);
       expect(disconnectedOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
     } finally {
       liveBus.stop();
