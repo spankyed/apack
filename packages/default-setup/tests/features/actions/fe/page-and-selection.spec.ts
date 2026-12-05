@@ -103,8 +103,8 @@ it('ignores what a view read for an action the user has moved on from', () => {
     expect(firstSub!.stopped).toBe(true);
 
     // Late deliveries on the stopped subscription are ignored by the kernel.
-    firstSub!.updated(aAction('Action-p1'));
-    firstSub!.updated(null);
+    firstSub!.updated({ ok: true, value: aAction('Action-p1') });
+    firstSub!.updated({ ok: true, value: null });
 
     expect(ctx.read().at).toBe('detail');
     expect(ctx.read().data).toMatchObject({ selectedActionId: 'Action-p2', selectedLabel: undefined, formFor: undefined });

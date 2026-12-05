@@ -289,3 +289,41 @@ it('stays on the document when what is gone is something else this window asked 
     ctx.cleanup();
   }
 });
+
+it('re-follows and loads items when navigating into a folder that was already expanded in the tree', () => {
+  const ctx = view();
+  try {
+    ctx.pushFolder(null, storedFolder(null, [folderItem('Collection-b')]));
+    ctx.send({ type: 'EXPAND_FOLDER', folderId: 'Collection-b' });
+    ctx.pushFolder('Collection-b', storedFolder('Collection-b', [folderItem('Collection-child')]));
+    expect(ctx.read().data.items.map(i => i.id)).toEqual(['Collection-b']);
+    expect(ctx.read().data.expandedFolderChildren['Collection-b']?.map(i => i.id)).toEqual(['Collection-child']);
+
+    // Navigating into Collection-b must start a fresh `currentFolder` follow for Collection-b
+    const subCountBefore = ctx.follows.filter(f => f.view === 'folder' && !f.stopped && (f.args as { folderId?: string | null })?.folderId === 'Collection-b').length;
+    ctx.send({ type: 'NAVIGATE_TO_FOLDER', folderId: 'Collection-b' });
+    const activeSubs = ctx.follows.filter(f => f.view === 'folder' && !f.stopped && (f.args as { folderId?: string | null })?.folderId === 'Collection-b');
+    expect(activeSubs.length).toBeGreaterThan(subCountBefore);
+
+    ctx.pushFolder('Collection-b', storedFolder('Collection-b', [folderItem('Collection-child')]));
+    expect(ctx.read().data.currentFolderId).toBe('Collection-b');
+    expect(ctx.read().data.items.map(i => i.id)).toEqual(['Collection-child']);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('clears loadingFolderIds when an expanded folder view delivers an error update', () => {
+  const ctx = view();
+  try {
+    ctx.send({ type: 'EXPAND_FOLDER', folderId: 'Collection-err' });
+    expect(ctx.read().data.loadingFolderIds).toContain('Collection-err');
+    const sub = [...ctx.follows].reverse().find(
+      f => f.view === 'folder' && !f.stopped && (f.args as { folderId?: string | null })?.folderId === 'Collection-err',
+    )!;
+    sub.updated({ ok: false, failure: { kind: 'failed', message: 'view failed' } });
+    expect(ctx.read().data.loadingFolderIds).not.toContain('Collection-err');
+  } finally {
+    ctx.cleanup();
+  }
+});

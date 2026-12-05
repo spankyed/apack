@@ -74,15 +74,17 @@ type PendingSubDocumentInsert = { key: string; cursorPos: number; parentId: stri
 
 type NotesData = Omit<NotesContext, 'pendingSubDocumentInsert'> & {
   pendingSubDocumentInsert: PendingSubDocumentInsert | null;
-  /** Optimistic note write keys still unanswered; while non-empty, followed view updates are buffered. */
-  pendingWrites: Record<string, true>;
+  /** Optimistic note write keys still unanswered; value is the target noteId for content writes or `true` otherwise. */
+  pendingWrites: Record<string, string | true>;
   /** True if any write in the current batch was refused (rolls back optimistic edits when the batch empties). */
   writeRefused: boolean;
+  /** Target note ids of refused content writes in the current batch. */
+  refusedContentIds: string[];
   /** Latest authoritative `notes/tree` snapshot received from `follows.tree`. */
   serverTree: NoteSummary[] | undefined;
   /** True if `follows.tree` delivered an update while `pendingWrites` was non-empty. */
   heldTree: boolean;
-  /** Latest authoritative `notes/note` content per note id received from `follows.openNote` / `follows.openTask`. */
+  /** Latest authoritative `notes/note` content for active/pending notes received from `follows.openNote` / `follows.openTask`. */
   serverContents: Record<string, string>;
   /** Note ids whose `follows.openNote` / `follows.openTask` content arrived while `pendingWrites` was non-empty. */
   heldContentIds: string[];
@@ -156,12 +158,23 @@ const followed = (data: Read<NotesData>, notes: NoteSummary[]) => ({
   selectedTask: data.selectedTaskId ? notes.find(n => n.id === data.selectedTaskId) ?? data.selectedTask : null,
 });
 
-function trackWrite(pending: Read<Record<string, true>>, key: string): Record<string, true> {
-  return { ...pending, [key]: true };
+function trackWrite(pending: Read<Record<string, string | true>>, key: string, contentNoteId?: string): Record<string, string | true> {
+  return { ...pending, [key]: contentNoteId ?? true };
 }
 
-function hasPendingWrites(pending: Read<Record<string, true>>): boolean {
+function hasPendingWrites(pending: Read<Record<string, string | true>>): boolean {
   return Object.keys(pending).length > 0;
+}
+
+function pruneServerContents(
+  serverContents: Read<Record<string, string>>,
+  currentNoteId: string | null,
+  selectedTaskId: string | null,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  if (currentNoteId && currentNoteId in serverContents) next[currentNoteId] = serverContents[currentNoteId];
+  if (selectedTaskId && selectedTaskId in serverContents) next[selectedTaskId] = serverContents[selectedTaskId];
+  return next;
 }
 
 function applyServerTree(data: Read<NotesData>, notes: readonly Read<NoteSummary>[]) {
@@ -193,7 +206,10 @@ function applyServerTree(data: Read<NotesData>, notes: readonly Read<NoteSummary
 
 function applyOrHoldNoteContent(data: Read<NotesData>, noteId: string | null, note: Read<NoteDTO> | null) {
   if (!noteId || !note) return;
-  const serverContents = { ...data.serverContents, [noteId]: note.content };
+  const baseServer = hasPendingWrites(data.pendingWrites)
+    ? data.serverContents
+    : pruneServerContents(data.serverContents, data.currentNoteId, data.selectedTaskId);
+  const serverContents = { ...baseServer, [noteId]: note.content };
   if (hasPendingWrites(data.pendingWrites)) {
     return {
       data: {
@@ -212,16 +228,21 @@ function applyOrHoldNoteContent(data: Read<NotesData>, noteId: string | null, no
   };
 }
 
-function reconcileContentsAfterWrites(data: Read<NotesData>, refused: boolean): Record<string, string> | undefined {
-  if (refused) {
-    return { ...data.contents, ...data.serverContents };
-  }
-  if (data.heldContentIds.length === 0) return undefined;
+function reconcileContentsAfterWrites(
+  data: Read<NotesData>,
+  refusedContentIds: readonly string[],
+): Record<string, string> | undefined {
+  const ids = new Set([...data.heldContentIds, ...refusedContentIds]);
+  if (ids.size === 0) return undefined;
+  let changed = false;
   const next = { ...data.contents };
-  for (const noteId of data.heldContentIds) {
-    if (noteId in data.serverContents) next[noteId] = data.serverContents[noteId];
+  for (const noteId of ids) {
+    if (noteId in data.serverContents) {
+      next[noteId] = data.serverContents[noteId];
+      changed = true;
+    }
   }
-  return next;
+  return changed ? next : undefined;
 }
 
 function settleNoteWrite(
@@ -229,26 +250,36 @@ function settleNoteWrite(
   key: string,
   outcome: { readonly ok: boolean },
 ) {
+  if (!(key in data.pendingWrites)) return;
+  const writeTarget = data.pendingWrites[key];
   const { [key]: _removed, ...remaining } = data.pendingWrites;
   const refused = data.writeRefused || !outcome.ok;
+  const refusedContentIds = !outcome.ok && typeof writeTarget === 'string' && !data.refusedContentIds.includes(writeTarget)
+    ? [...data.refusedContentIds, writeTarget]
+    : [...data.refusedContentIds];
   if (hasPendingWrites(remaining)) {
     return {
       data: {
         pendingWrites: remaining,
         writeRefused: refused,
+        refusedContentIds,
       },
     };
   }
-  const nextContents = reconcileContentsAfterWrites(data, refused);
+  const nextContents = reconcileContentsAfterWrites(data, refusedContentIds);
   if ((data.heldTree || refused) && data.serverTree !== undefined) {
     const applied = applyServerTree(data, data.serverTree);
+    const nextCurrentId = 'currentNoteId' in applied.data ? applied.data.currentNoteId : data.currentNoteId;
+    const nextTaskId = 'selectedTaskId' in applied.data ? applied.data.selectedTaskId : data.selectedTaskId;
     return {
       ...('at' in applied ? { at: applied.at } : {}),
       data: {
         ...applied.data,
         ...(nextContents ? { contents: nextContents } : {}),
+        serverContents: pruneServerContents(data.serverContents, nextCurrentId ?? null, nextTaskId ?? null),
         pendingWrites: remaining,
         writeRefused: false,
+        refusedContentIds: [],
         heldContentIds: [],
       },
     };
@@ -256,8 +287,10 @@ function settleNoteWrite(
   return {
     data: {
       ...(nextContents ? { contents: nextContents } : {}),
+      serverContents: pruneServerContents(data.serverContents, data.currentNoteId, data.selectedTaskId),
       pendingWrites: remaining,
       writeRefused: false,
+      refusedContentIds: [],
       heldTree: false,
       heldContentIds: [],
     },
@@ -379,6 +412,7 @@ const notesState = state<NotesShape, NotesEvents>()({
     contents: {},
     pendingWrites: {},
     writeRefused: false,
+    refusedContentIds: [],
     serverTree: undefined,
     heldTree: false,
     serverContents: {},
@@ -414,16 +448,6 @@ const notesState = state<NotesShape, NotesEvents>()({
         return applyServerTree(data, notes);
       },
     }),
-    openNote: follow('notes', 'note', {
-      from: ['currentNoteId'],
-      args: ({ currentNoteId }) => (currentNoteId ? { id: currentNoteId as EARS.EntityId } : null),
-      updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.currentNoteId, update.value) : undefined),
-    }),
-    openTask: follow('notes', 'note', {
-      from: ['selectedTaskId'],
-      args: ({ selectedTaskId }) => (selectedTaskId ? { id: selectedTaskId as EARS.EntityId } : null),
-      updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.selectedTaskId, update.value) : undefined),
-    }),
   }),
   calls: ({ single, each }) => ({
     createNote: each('notes', 'CREATE_NOTE', {
@@ -432,6 +456,11 @@ const notesState = state<NotesShape, NotesEvents>()({
         const matchesPendingInsert = data.pendingSubDocumentInsert?.key === key;
         if (!outcome.ok || !outcome.value.note) {
           const settled = settleNoteWrite(data, key, { ok: false });
+          if (!settled) {
+            return matchesPendingInsert
+              ? { data: { pendingSubDocumentInsert: null, lastSubDocumentInsertChildId: null } }
+              : undefined;
+          }
           return {
             ...('at' in settled ? { at: settled.at } : {}),
             data: {
@@ -443,16 +472,17 @@ const notesState = state<NotesShape, NotesEvents>()({
         const note = outcome.value.note;
         const { [key]: _removed, ...remaining } = data.pendingWrites;
         const writesDone = !hasPendingWrites(remaining);
-        const baseNotes = writesDone && (data.heldTree || data.writeRefused) && data.serverTree !== undefined
-          ? data.serverTree
-          : data.notes;
+        const reconciledFromServer = writesDone && (data.heldTree || data.writeRefused) && data.serverTree !== undefined;
+        const baseNotes = reconciledFromServer ? data.serverTree! : data.notes;
         const updatedNotes = withNote(baseNotes, note);
-        const nextContents = writesDone ? reconcileContentsAfterWrites(data, data.writeRefused) : undefined;
+        const nextContents = writesDone ? reconcileContentsAfterWrites(data, data.refusedContentIds) : undefined;
         const writePatch = {
           pendingWrites: remaining,
           ...(nextContents ? { contents: nextContents } : {}),
-          ...(writesDone ? { writeRefused: false, heldTree: false, heldContentIds: [] } : {}),
+          ...(writesDone ? { writeRefused: false, refusedContentIds: [], heldTree: false, heldContentIds: [] } : {}),
         };
+        const finalizeServerContents = (currentNoteId: string | null, selectedTaskId: string | null) =>
+          (writesDone ? { serverContents: pruneServerContents(data.serverContents, currentNoteId, selectedTaskId) } : {});
 
         if (snapshot.at === 'welcome') {
           const taskList = findNearestTaskList(updatedNotes, note.id);
@@ -463,6 +493,7 @@ const notesState = state<NotesShape, NotesEvents>()({
               at: 'editor',
               data: {
                 ...writePatch,
+                ...finalizeServerContents(taskList.id, note.id),
                 notes: updatedNotes,
                 currentNoteId: taskList.id,
                 currentNote: taskList,
@@ -479,6 +510,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             at: 'editor',
             data: {
               ...writePatch,
+              ...finalizeServerContents(note.id, null),
               notes: updatedNotes,
               createdNoteId: note.id,
               currentNoteId: note.id,
@@ -491,15 +523,30 @@ const notesState = state<NotesShape, NotesEvents>()({
           };
         }
 
-        // In editor state
+        // In editor state: if a held server tree deleted the open note, return to welcome
+        if (reconciledFromServer && data.currentNoteId !== null && !updatedNotes.some(n => n.id === data.currentNoteId)) {
+          const applied = applyServerTree(data, updatedNotes);
+          return {
+            ...('at' in applied ? { at: applied.at } : {}),
+            data: {
+              ...applied.data,
+              ...writePatch,
+              ...finalizeServerContents(null, null),
+              ...(matchesPendingInsert ? { pendingSubDocumentInsert: null, lastSubDocumentInsertChildId: null } : {}),
+            },
+          };
+        }
+
         if (matchesPendingInsert) {
           const pending = data.pendingSubDocumentInsert!;
           const validParentId = data.selectedTaskId ?? data.currentNoteId;
+          const synced = reconciledFromServer ? followed(data, updatedNotes) : { notes: updatedNotes };
           if (!note.parentId || note.parentId !== pending.parentId || note.parentId !== validParentId) {
             return {
               data: {
                 ...writePatch,
-                notes: updatedNotes,
+                ...finalizeServerContents(data.currentNoteId, data.selectedTaskId),
+                ...synced,
                 pendingSubDocumentInsert: null,
                 lastSubDocumentInsertChildId: null,
               },
@@ -508,7 +555,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           return {
             data: {
               ...writePatch,
-              notes: updatedNotes,
+              ...finalizeServerContents(data.currentNoteId, data.selectedTaskId),
+              ...synced,
               pendingSubDocumentInsert: null,
               lastSubDocumentInsertChildId: note.id,
             },
@@ -521,10 +569,12 @@ const notesState = state<NotesShape, NotesEvents>()({
           const taskAncestors = getAncestorChain(updatedNotes, note.id);
           const taskListIndex = taskAncestors.findIndex(a => a.id === data.currentNoteId);
           const intermediateIds = taskAncestors.slice(taskListIndex + 1).map(a => a.id);
+          const synced = reconciledFromServer ? followed(data, updatedNotes) : { notes: updatedNotes };
           return {
             data: {
               ...writePatch,
-              notes: updatedNotes,
+              ...finalizeServerContents(data.currentNoteId, note.id),
+              ...synced,
               createdNoteId: note.id,
               selectedTaskId: note.id,
               selectedTask: note,
@@ -543,6 +593,7 @@ const notesState = state<NotesShape, NotesEvents>()({
           return {
             data: {
               ...writePatch,
+              ...finalizeServerContents(nearestTaskList.id, note.id),
               notes: updatedNotes,
               currentNoteId: nearestTaskList.id,
               currentNote: nearestTaskList,
@@ -559,6 +610,7 @@ const notesState = state<NotesShape, NotesEvents>()({
         return {
           data: {
             ...writePatch,
+            ...finalizeServerContents(note.id, null),
             notes: updatedNotes,
             createdNoteId: note.id,
             currentNoteId: note.id,
@@ -686,7 +738,7 @@ const notesState = state<NotesShape, NotesEvents>()({
       return {
         data: {
           contents: { ...data.contents, [event.noteId]: event.content },
-          pendingWrites: trackWrite(data.pendingWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key, event.noteId),
         },
       };
     },
@@ -719,7 +771,7 @@ const notesState = state<NotesShape, NotesEvents>()({
     'NOTE.TOGGLE_FAVORITE': (event, { data, call }) => {
       const existing = data.notes.find(n => n.id === event.noteId);
       const newFavorite = !existing?.favorite;
-      let pendingWrites = data.pendingWrites as Record<string, true>;
+      let pendingWrites = data.pendingWrites as Record<string, string | true>;
       if (existing) {
         const key = freshKey();
         call('updateNote', key, { id: event.noteId, favorite: newFavorite });
@@ -758,7 +810,7 @@ const notesState = state<NotesShape, NotesEvents>()({
       return {
         data: {
           contents: { ...data.contents, [event.taskId]: event.content },
-          pendingWrites: trackWrite(data.pendingWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key, event.taskId),
         },
       };
     },
@@ -817,7 +869,10 @@ const notesState = state<NotesShape, NotesEvents>()({
       const target = nav.stack[nav.index - 1];
       if (target === null) {
         const result = goBack(nav)!;
-        return { at: 'welcome', data: { navHistory: result.history, currentNoteId: null, currentNote: null } };
+        return {
+          at: 'welcome',
+          data: { navHistory: result.history, currentNoteId: null, currentNote: null, selectedTaskId: null, selectedTask: null },
+        };
       }
       if (data.notes.some(n => n.id === target)) {
         const result = goBack(nav)!;
@@ -840,7 +895,10 @@ const notesState = state<NotesShape, NotesEvents>()({
       const target = nav.stack[nav.index + 1];
       if (target === null) {
         const result = goForward(nav)!;
-        return { at: 'welcome', data: { navHistory: result.history, currentNoteId: null, currentNote: null } };
+        return {
+          at: 'welcome',
+          data: { navHistory: result.history, currentNoteId: null, currentNote: null, selectedTaskId: null, selectedTask: null },
+        };
       }
       if (data.notes.some(n => n.id === target)) {
         const result = goForward(nav)!;
@@ -864,6 +922,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           data: {
             currentNoteId: null,
             currentNote: null,
+            selectedTaskId: null,
+            selectedTask: null,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
           },
         };
@@ -967,6 +1027,18 @@ const notesState = state<NotesShape, NotesEvents>()({
       },
     },
     editor: {
+      follows: (follow) => ({
+        openNote: follow('notes', 'note', {
+          from: ['currentNoteId'],
+          args: ({ currentNoteId }) => (currentNoteId ? { id: currentNoteId as EARS.EntityId } : null),
+          updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.currentNoteId, update.value) : undefined),
+        }),
+        openTask: follow('notes', 'note', {
+          from: ['selectedTaskId'],
+          args: ({ selectedTaskId }) => (selectedTaskId ? { id: selectedTaskId as EARS.EntityId } : null),
+          updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.selectedTaskId, update.value) : undefined),
+        }),
+      }),
       on: {
         'NOTE.SELECT': (event, { data, tell }) => {
           tell(id, { type: 'VIEW_NOTE', id: event.noteId });
@@ -1034,6 +1106,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           data: {
             currentNoteId: null,
             currentNote: null,
+            selectedTaskId: null,
+            selectedTask: null,
             pendingSubDocumentInsert: null,
             lastSubDocumentInsertChildId: null,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),

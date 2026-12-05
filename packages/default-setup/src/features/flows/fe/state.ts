@@ -156,8 +156,6 @@ type FlowsData = Omit<
   'pendingFlow' | 'selectedNodeId' | 'editingNodeId' | 'selectedFlowId' | 'selectedHandle' | 'rootFlowId' | 'showEditLabelDialog' | 'showDeleteFlowDialog' | 'canvasError'
 > & {
   pendingFlow: FlowsContext['pendingFlow'];
-  /** The flow id `follows.graph` watches (`pendingFlow?.flowId ?? selectedFlowId`). Separate so opening `pendingFlow` never trips self-circle. */
-  graphFlowId: EARS.EntityId | undefined;
   /** Latest `flows/list` rows followed by the machine. */
   flows: FlowListEntry[];
   /** Optimistic graph write keys still unanswered; while non-empty, `follows.graph` snapshots are buffered in `serverGraph`. */
@@ -286,7 +284,6 @@ function applyServerGraph(data: Read<FlowsData>, graphData: Read<FlowExtendedDat
       data: {
         ...LEAVE_VIEW,
         selectedFlowId: undefined,
-        graphFlowId: undefined,
         graph: { nodes: [], edges: [], positions: {} },
         serverGraph: undefined,
         ...CLEAR_GRAPH_WRITES,
@@ -315,6 +312,7 @@ function settleGraphWrite(
   key: string,
   outcome: { readonly ok: true } | { readonly ok: false; readonly failure: { readonly message: string } },
 ) {
+  if (!(key in data.pendingGraphWrites)) return;
   const { [key]: _removed, ...remaining } = data.pendingGraphWrites;
   const refused = data.graphWriteRefused || !outcome.ok;
   const errorPatch = !outcome.ok ? { canvasError: outcome.failure.message } : {};
@@ -327,7 +325,7 @@ function settleGraphWrite(
       },
     };
   }
-  if ((data.heldServerGraph || refused) && data.serverGraph !== undefined && !data.pendingFlow) {
+  if ((data.heldServerGraph || refused) && data.serverGraph !== undefined) {
     const applied = applyServerGraph(data, data.serverGraph);
     return {
       ...('at' in applied ? { at: applied.at } : {}),
@@ -360,16 +358,14 @@ function selectFlowData(
     const found = !options.nodeId || data.graph.nodes.some(node => node.id === options.nodeId);
     return {
       pendingFlow: undefined,
-      graphFlowId: flowId as EARS.EntityId,
       ...(options.nodeId && found ? { selectedNodeId: options.nodeId as EARS.EntityId, editingNodeId: options.nodeId as EARS.EntityId, canvasError: undefined } : {}),
       ...(!found ? { canvasError: `Node "${options.nodeId}" is no longer in flow "${flowId}".` } : {}),
       ...(options.recordHistory ? { navHistory: pushNavHistory(nav, flowId) } : options.navHistory ? { navHistory: options.navHistory } : {}),
     };
   }
-  // `follows.graph` watches `graphFlowId`, and its first result opens the flow
+  // `follows.pendingGraph` watches `pendingFlow`, and its first result opens the flow
   return {
     pendingFlow: { flowId: flowId as EARS.EntityId, nodeId: options.nodeId, recordHistory: options.recordHistory },
-    graphFlowId: flowId as EARS.EntityId,
     canvasError: undefined,
     ...(options.navHistory ? { navHistory: options.navHistory } : {}),
   };
@@ -411,7 +407,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
   initial: 'list',
   data: {
     pendingFlow: undefined,
-    graphFlowId: undefined,
     flows: [],
     pendingGraphWrites: {},
     graphWriteRefused: false,
@@ -463,53 +458,56 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       },
     }),
     graph: follow('flows', 'graph', {
-      from: ['graphFlowId'],
-      args: ({ graphFlowId }) => (graphFlowId ? { flowId: graphFlowId } : null),
+      from: ['selectedFlowId'],
+      args: ({ selectedFlowId }) => (selectedFlowId ? { flowId: selectedFlowId } : null),
       updated: (update, { data }) => {
-        if (!update.ok) return;
+        if (!update.ok || !data.selectedFlowId) return;
         const graphData = update.value;
-        const flowId = data.graphFlowId;
-        if (!flowId) return;
-        const readsPendingFlow = data.pendingFlow?.flowId === flowId;
-        const readsShownFlow = !data.pendingFlow && data.selectedFlowId === flowId;
-
-        if (readsPendingFlow && graphData === null) {
-          return {
-            data: {
-              pendingFlow: undefined,
-              graphFlowId: undefined,
-              canvasError: `Flow "${flowId}" was deleted before it could be opened.`,
-            },
-          };
-        }
-        if (readsPendingFlow && graphData !== null) {
-          const request = data.pendingFlow;
-          const nodeId = request?.nodeId;
-          const found = nodeId && graphData.nodes.some(node => node.id === nodeId);
-          return {
-            data: {
-              pendingFlow: undefined,
-              selectedFlowId: flowId,
-              selectedNodeId: found ? (nodeId as EARS.EntityId) : undefined,
-              editingNodeId: found ? (nodeId as EARS.EntityId) : undefined,
-              selectedHandle: undefined,
-              canvasError: nodeId && !found ? `Node "${nodeId}" is no longer in flow "${flowId}".` : undefined,
-              graph: layoutGraph(graphData, data.selectedFlowId === flowId ? data.graph.positions : {}, data._layout),
-              navHistory: request?.recordHistory ? pushNavHistory(data.navHistory as NavHistory<string | null>, flowId) : data.navHistory,
-              serverGraph: graphData,
-              ...CLEAR_GRAPH_WRITES,
-            },
-          };
-        }
-        if (readsShownFlow && hasPendingGraphWrites(data.pendingGraphWrites)) {
+        if (hasPendingGraphWrites(data.pendingGraphWrites)) {
           // Buffer the latest authoritative server snapshot while optimistic writes are in flight.
           // When the last write settles, `settleGraphWrite` applies `serverGraph` directly (the server's
           // `caughtUp` barrier flushes dirty views before answering the ask).
           return { data: { serverGraph: graphData, heldServerGraph: true } };
         }
-        if (readsShownFlow) {
-          return applyServerGraph(data, graphData);
+        return applyServerGraph(data, graphData);
+      },
+    }),
+    pendingGraph: follow('flows', 'graph', {
+      from: ['pendingFlow'],
+      args: ({ pendingFlow }) => (pendingFlow ? { flowId: pendingFlow.flowId } : null),
+      updated: (update, { data }) => {
+        if (!update.ok || !data.pendingFlow) return;
+        const request = data.pendingFlow;
+        const flowId = request.flowId;
+        const graphData = update.value;
+        if (graphData === null) {
+          const error = `Flow "${flowId}" was deleted before it could be opened.`;
+          if (!data.selectedFlowId) {
+            return {
+              at: 'list',
+              data: { pendingFlow: undefined, canvasError: error },
+            };
+          }
+          return {
+            data: { pendingFlow: undefined, canvasError: error },
+          };
         }
+        const nodeId = request.nodeId;
+        const found = nodeId && graphData.nodes.some(node => node.id === nodeId);
+        return {
+          data: {
+            pendingFlow: undefined,
+            selectedFlowId: flowId,
+            selectedNodeId: found ? (nodeId as EARS.EntityId) : undefined,
+            editingNodeId: found ? (nodeId as EARS.EntityId) : undefined,
+            selectedHandle: undefined,
+            canvasError: nodeId && !found ? `Node "${nodeId}" is no longer in flow "${flowId}".` : undefined,
+            graph: layoutGraph(graphData, data.selectedFlowId === flowId ? data.graph.positions : {}, data._layout),
+            navHistory: request.recordHistory ? pushNavHistory(data.navHistory as NavHistory<string | null>, flowId) : data.navHistory,
+            serverGraph: graphData,
+            ...CLEAR_GRAPH_WRITES,
+          },
+        };
       },
     }),
   }),
@@ -530,7 +528,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           at: 'view',
           data: {
             pendingFlow: { flowId: outcome.value.flowId, recordHistory: true },
-            graphFlowId: outcome.value.flowId,
             selectedNodeId: undefined,
             editingNodeId: undefined,
           },
@@ -540,6 +537,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     createNode: each('flows', 'CREATE_NODE', {
       args: (_key, input) => input,
       done: (outcome, { key, data, call }) => {
+        if (!(key in data.pendingGraphWrites)) return;
         if (!outcome.ok) return settleGraphWrite(data, key, outcome);
         const { tempId, nodeId: permanentId, node } = outcome.value;
 
@@ -607,7 +605,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           !hasPendingGraphWrites(pendingGraphWrites)
           && (data.heldServerGraph || data.graphWriteRefused)
           && data.serverGraph !== undefined
-          && !data.pendingFlow
           // Only overwrite the newly created node with `serverGraph` if `serverGraph` reflects it
           // (or the flow was deleted / another write was refused).
           && (data.serverGraph === null || data.graphWriteRefused || data.serverGraph.nodes.some(n => n.id === permanentId))
@@ -638,6 +635,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     createEdge: each('flows', 'CREATE_EDGE', {
       args: (_key, input) => input,
       done: (outcome, { key, data }) => {
+        if (!(key in data.pendingGraphWrites)) return;
         if (!outcome.ok) return settleGraphWrite(data, key, outcome);
         const { sourceId, targetId, relId, sourceHandle, targetHandle } = outcome.value;
 
@@ -653,20 +651,38 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           return edge as EdgeEntity;
         });
 
+        const { [key]: _removed, ...remaining } = data.pendingGraphWrites;
+        const nextGraph = {
+          nodes: data.graph.nodes as NodeEntity[],
+          edges: updatedEdges,
+          positions: data.graph.positions,
+        };
         const nextData: Read<FlowsData> = {
           ...data,
-          graph: {
-            nodes: data.graph.nodes as NodeEntity[],
-            edges: updatedEdges,
-            positions: data.graph.positions,
-          },
+          graph: nextGraph,
         };
-        const settled = settleGraphWrite(nextData, key, outcome);
+        if (
+          !hasPendingGraphWrites(remaining)
+          && (data.heldServerGraph || data.graphWriteRefused)
+          && data.serverGraph !== undefined
+          // Only overwrite the newly created edge with `serverGraph` if `serverGraph` reflects it
+          // (or the flow was deleted / another write was refused).
+          && (data.serverGraph === null || data.graphWriteRefused || data.serverGraph.edges.some(e => e.id === relId))
+        ) {
+          const applied = applyServerGraph(nextData, data.serverGraph);
+          return {
+            ...('at' in applied ? { at: applied.at } : {}),
+            data: {
+              ...applied.data,
+              pendingGraphWrites: remaining,
+            },
+          };
+        }
         return {
-          ...('at' in settled ? { at: settled.at } : {}),
           data: {
-            graph: nextData.graph,
-            ...settled.data,
+            graph: nextGraph,
+            pendingGraphWrites: remaining,
+            ...(hasPendingGraphWrites(remaining) ? {} : { heldServerGraph: false, graphWriteRefused: false }),
           },
         };
       },
@@ -759,7 +775,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       const updates = selectFlowData(data, event.flowId, { nodeId: event.nodeId, recordHistory: true });
       return updates ? { at: 'view', data: updates } : { at: 'view' };
     },
-    SURFACE_DEACTIVATED: (_event, { data }) => ({ data: { pendingFlow: undefined, graphFlowId: data.selectedFlowId } }),
+    SURFACE_DEACTIVATED: () => ({ data: { pendingFlow: undefined } }),
     // The models the editor offers, asked as the shell starts the surface
     SURFACE_STARTED: (_event, { call }) => {
       call('modelCatalog', freshKey());
@@ -809,7 +825,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       const target = nav.stack[nav.index - 1];
       if (target === null) {
         const result = goBack(nav)!;
-        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, graphFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
+        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
       }
       if (target in data.flowLabels) {
         const result = goBack(nav)!;
@@ -823,7 +839,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       const target = nav.stack[nav.index + 1];
       if (target === null) {
         const result = goForward(nav)!;
-        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, graphFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
+        return { at: 'list', data: { ...LEAVE_VIEW, navHistory: result.history, selectedFlowId: undefined, serverGraph: undefined, ...CLEAR_GRAPH_WRITES } };
       }
       if (target in data.flowLabels) {
         const result = goForward(nav)!;
@@ -837,7 +853,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           at: 'list',
           data: {
             ...LEAVE_VIEW,
-            graphFlowId: data.selectedFlowId,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
           },
         };
@@ -962,8 +977,8 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
         'NODE.SELECTION_CHANGE': (event) => ({
           data: { selectedNodeId: event.selected && event.nodeId ? (event.nodeId as EARS.EntityId) : undefined },
         }),
-        'NODE.DOUBLE_CLICK': (event, { data }) => ({
-          data: { pendingFlow: undefined, graphFlowId: data.selectedFlowId, editingNodeId: event.nodeId as EARS.EntityId },
+        'NODE.DOUBLE_CLICK': (event) => ({
+          data: { pendingFlow: undefined, editingNodeId: event.nodeId as EARS.EntityId },
         }),
         'NODE.EDITOR.CLOSE': () => ({ data: { editingNodeId: undefined } }),
         'HANDLE.SELECT': (event) => ({
@@ -1377,7 +1392,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           at: 'list',
           data: {
             ...LEAVE_VIEW,
-            graphFlowId: data.selectedFlowId,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
           },
         }),

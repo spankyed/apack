@@ -101,8 +101,8 @@ it('ignores what a view read for a prompt the user has moved on from', () => {
     expect(firstSub!.stopped).toBe(true);
 
     // Late deliveries on the stopped subscription are ignored by the kernel.
-    firstSub!.updated(aPrompt('Prompt-p1'));
-    firstSub!.updated(null);
+    firstSub!.updated({ ok: true, value: aPrompt('Prompt-p1') });
+    firstSub!.updated({ ok: true, value: null });
 
     expect(ctx.read().at).toBe('detail');
     expect(ctx.read().data).toMatchObject({ selectedPromptId: 'Prompt-p2', selectedLabel: undefined, formFor: undefined });

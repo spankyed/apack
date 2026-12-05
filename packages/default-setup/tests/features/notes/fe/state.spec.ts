@@ -223,3 +223,72 @@ it('ties pendingSubDocumentInsert to its createNote key, clears on failure/navig
     ctx.cleanup();
   }
 });
+
+it('clears selectedTaskId and stops openNote/openTask follows when returning to welcome', () => {
+  const ctx = start();
+  try {
+    const tasklist: NoteSummary = { ...summary('Note-list', 'Tasks'), noteType: 'tasklist' };
+    const task: NoteSummary = { ...summary('Note-task', 'Do thing', 'Note-list'), noteType: 'task' };
+    ctx.pushTree([tasklist, task]);
+    ctx.send({ type: 'NOTE.SELECT', noteId: 'Note-list' });
+    ctx.send({ type: 'TASK.SELECT', taskId: 'Note-task' });
+    const noteSub = ctx.follows.find(f => f.view === 'note' && !f.stopped && (f.args as { id?: string })?.id === 'Note-list')!;
+    const taskSub = ctx.follows.find(f => f.view === 'note' && !f.stopped && (f.args as { id?: string })?.id === 'Note-task')!;
+    expect(noteSub).toBeDefined();
+    expect(taskSub).toBeDefined();
+
+    ctx.send({ type: 'VIEW_WELCOME' });
+    expect(ctx.read().at).toBe('welcome');
+    expect(ctx.data().selectedTaskId).toBeNull();
+    expect(ctx.data().selectedTask).toBeNull();
+    expect(noteSub.stopped).toBe(true);
+    expect(taskSub.stopped).toBe(true);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('syncs currentNote and returns to welcome if a held server tree renamed or deleted it before createNote settled', async () => {
+  const ctx = open('Note-parent', 'hello');
+  try {
+    ctx.send({ type: 'NOTE.REQUEST_DOCUMENT_INSERT', parentId: 'Note-parent', cursorPos: 5 });
+    // Another window renames Note-parent while createNote is in flight
+    ctx.pushTree([summary('Note-parent', 'Renamed Elsewhere')]);
+    await ctx.end('CREATE_NOTE', { ok: true, value: { note: summary('Note-child', 'Untitled', 'Note-parent') } }, 0);
+    expect(ctx.data().currentNote?.title).toBe('Renamed Elsewhere');
+
+    // Another window deletes Note-parent while a second sub-doc insert is in flight
+    ctx.send({ type: 'NOTE.REQUEST_DOCUMENT_INSERT', parentId: 'Note-parent', cursorPos: 6 });
+    ctx.pushTree([]);
+    await ctx.end('CREATE_NOTE', { ok: true, value: { note: summary('Note-child-2', 'Untitled', 'Note-parent') } }, 1);
+    expect(ctx.read().at).toBe('welcome');
+    expect(ctx.data().currentNoteId).toBeNull();
+    expect(ctx.data().pendingSubDocumentInsert).toBeNull();
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('rolls back only the refused note content without clobbering an earlier succeeded write on another note', async () => {
+  const ctx = start();
+  try {
+    ctx.pushTree([summary('Note-a'), summary('Note-b')]);
+    ctx.send({ type: 'NOTE.SELECT', noteId: 'Note-a' });
+    ctx.pushNote('Note-a', full('Note-a', 'A old'));
+    ctx.send({ type: 'NOTE.UPDATE_CONTENT', noteId: 'Note-a', content: 'A new' });
+
+    // Switch to Note-b before Note-a's write settles
+    ctx.send({ type: 'NOTE.SELECT', noteId: 'Note-b' });
+    ctx.pushNote('Note-b', full('Note-b', 'B old'));
+    ctx.send({ type: 'NOTE.UPDATE_CONTENT', noteId: 'Note-b', content: 'B broken' });
+
+    // Note-a succeeds; Note-b is refused
+    await ctx.end('UPDATE_NOTE', { ok: true, value: undefined }, 0);
+    await ctx.end('UPDATE_NOTE', { ok: false, failure: { kind: 'failed', message: 'refused' } }, 1);
+
+    expect(ctx.data().contents['Note-a'], 'succeeded write on Note-a must not be reverted to stale serverContents').toBe('A new');
+    expect(ctx.data().contents['Note-b'], 'refused write on Note-b rolls back to authoritative content').toBe('B old');
+  } finally {
+    ctx.cleanup();
+  }
+});
