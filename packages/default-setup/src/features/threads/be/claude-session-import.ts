@@ -1,6 +1,7 @@
 import type { EntityId } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
 import { projectClaudeTerminalHistory } from './claude-terminal-history.ts';
+import { isClaudeSkillCompanion, readClaudeSkillInvocation } from '#features/code/be/services/claude-code/command-history.ts';
 import { nativeBashOutputFile } from '#features/code/common/native-bash-output.ts';
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
@@ -20,8 +21,10 @@ export function importClaudeSessionMessages({threadId, transcript, sessionId}: {
     }
   }
   let imported = 0;
-  for (const entry of transcript) {
-    const row = projectClaudeTerminalHistory({sessionId, row: entry});
+  for (const [index, entry] of transcript.entries()) {
+    const next = transcript[index + 1];
+    const skillInvocation = next && isClaudeSkillCompanion(entry, next) ? readClaudeSkillInvocation(entry) : undefined;
+    const row = projectClaudeTerminalHistory({sessionId, row: entry, skillInvocation});
     if (!row) continue;
     if (row.context.claudeNativeQueuedPrompt) {
       if (directUsers.has(row.uuid)) continue;

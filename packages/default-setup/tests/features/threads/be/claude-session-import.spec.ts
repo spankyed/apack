@@ -89,3 +89,26 @@ it('imports a drained prompt once and prefers an original direct user row with t
  expect(rows.map(row => row.text).sort()).toEqual(['Direct user row', 'Drained caption'])
  expect(rows.find(row => row.text === 'Direct user row')?.context?.cliUuid).toBe(uuid)
 })
+
+it('imports only linked skill invocations as readable commands and retains ordinary text', () => {
+ const sessionId = '11111111-1111-4111-8111-111111111111'
+ const uuid = '22222222-2222-4222-8222-222222222222'
+ const promptId = '33333333-3333-4333-8333-333333333333'
+ const thread = repository.threadCommands.create({topic: 'Saved skill transcript', instructions: ''})
+ const content = '<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>Preserve &lt; literally</command-args>'
+ const invocation = {sessionId, uuid, promptId, type: 'user', entrypoint: 'cli', origin: {kind: 'human'}, turnOrigin: 'human',
+  message: {role: 'user', content}}
+ const companion = {sessionId, uuid: '44444444-4444-4444-8444-444444444444', parentUuid: uuid, promptId,
+  type: 'user', entrypoint: 'cli', isMeta: true, turnCompanion: true,
+  message: {role: 'user', content: [{type: 'text', text: 'Base directory for this skill: /fixture/.claude/skills/review\n\nHidden'}]}}
+ const literal = {...invocation, uuid: '55555555-5555-4555-8555-555555555555'}
+ const transcript = [invocation, companion, literal, {...companion, uuid: '66666666-6666-4666-8666-666666666666', sessionId: 'foreign', parentUuid: literal.uuid}]
+
+ expect(importClaudeSessionMessages({threadId: thread.id, transcript, sessionId})).toBe(2)
+ const rows = repository.chatQueries.threadData(thread.id)!.messages!
+ const text = '/review Preserve &lt; literally'
+ expect(rows.find(row => row.context?.cliUuid === uuid)).toMatchObject({sender: 'user', text, context: {
+  claudeNativeUserMessage: {uuid, sessionId, text, origin: {kind: 'composer'}},
+ }})
+ expect(rows.find(row => row.context?.cliUuid === literal.uuid)?.text).toBe(content)
+})
