@@ -1,11 +1,30 @@
 /** Canonical ToolGroup producers come from the original mounted transcript, never app grouping. */
 export const claudeTerminalToolGroupRuntime = String.raw`const toolGroupFrames=new Map();let toolGroupSnapshot,toolGroupPlugin,toolGroupHandle=0;const toolGroupRevisions=new Map();
+function nativeAgentGroupSources(rows,normalizeId){
+ const sources=new Map();
+ function register(id,row,index){
+  const previous=sources.get(id);
+  if(previous===undefined)sources.set(id,{row,index});
+  else if(previous?.row!==row||previous.index!==index)sources.set(id,null);
+ }
+ for(const row of rows){
+  const content=row.message?.content;
+  if(row.type!=='assistant'||row.isMeta===true||row.isVirtual===true||typeof row.uuid!=='string'||!row.uuid||
+   row.uuid.length>256||!Array.isArray(content)||content.length>100)continue;
+  for(const [index,block] of content.entries()){
+   if(!nativeAgentToolBlock(block))continue;
+   if(content.length===1)register(row.uuid,row,index);
+   register(normalizeId(row.uuid,index),row,index);
+  }
+ }
+ return sources;
+}
 function nativeToolGroups(n){
  const binding=originalContext??n.runtime.ey();if(!binding)return new Map();
  const context=binding.toolContext(new AbortController()),selected=context.getAppState().viewingAgentTaskId;
  const registry=context.taskRegistry,agent=selected===undefined?undefined:registry?.get(selected);
  if(selected!==undefined&&agent?.type!=='local_agent')return new Map();
- const agentRows=agent?new Map((registry.getTranscript(agent.id)?.messages??[]).filter(row=>row.type==='assistant').map(row=>[row.uuid,row])):undefined;
+ const agentRows=agent?nativeAgentGroupSources(registry.getTranscript(agent.id)?.messages??[],n.runtime.rQt):undefined;
  const root=n.themeRoots.ai().get(process.stdout)?.container?.current,pending=root?[root]:[],seen=new Set(),groups=new Map(),ambiguous=new Set();
  while(pending.length){
   const fiber=pending.pop();if(!fiber||seen.has(fiber))continue;if(seen.size>=4096)throw Error('Native tool group traversal exceeded bound');seen.add(fiber);
@@ -15,8 +34,10 @@ function nativeToolGroups(n){
    const blocks=callRows.map(row=>row.message.content[0]);
    // The mounted tree can still contain the previous transcript during Agent selection.
    const owned=!agentRows||callRows.length>0&&callRows.every(row=>{
-    const source=agentRows.get(row.uuid)?.message?.content?.[0],call=row.message.content[0];
-    return typeof row.uuid==='string'&&source?.type==='tool_use'&&source.id===call.id&&source.name===call.name&&JSON.stringify(source.input)===JSON.stringify(call.input);
+    const source=agentRows.get(row.uuid),call=row.message.content[0];
+    if(!source||source.row.message.id!==row.message.id)return false;
+    const block=nativeAgentToolUse(source.row,call.id);
+    return block===source.row.message.content[source.index]&&block?.name===call.name&&JSON.stringify(block.input)===JSON.stringify(call.input);
    });
    if(owned&&blocks.length<=256&&new Set(blocks.map(block=>block.id)).size===blocks.length&&blocks.every(block=>typeof block.id==='string'&&block.id&&block.id.length<=256)){
     const calls=blocks.map(block=>{const result=props.lookups.toolResultByToolUseID.get(block.id);return {tool_use_id:block.id,tool:block.name,input:block.input,isRunning:props.inProgressToolUseIDs.has(block.id),isErrored:props.lookups.erroredToolUseIDs.has(block.id),isInterrupted:n.engine.aK.isInterruptedCall(result),output:result?.type==='user'?result.toolUseResult:undefined};});

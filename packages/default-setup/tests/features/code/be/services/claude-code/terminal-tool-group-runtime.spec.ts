@@ -1,3 +1,4 @@
+import { claudeTerminalTaskRuntime } from '#features/code/be/services/claude-code/terminal-task-runtime.ts'
 import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { claudeTerminalToolGroupRuntime, claudeTerminalToolGroupDrawingRuntime } from '#features/code/be/services/claude-code/terminal-tool-group-runtime.ts'
@@ -6,9 +7,10 @@ function fixture(){
  const props={message:{type:'collapsed_read_search',uuid:'native-group',messages:[{type:'assistant',message:{content:[call]}}]},lookups:{toolResultByToolUseID:new Map([['one',result]]),erroredToolUseIDs:new Set()},inProgressToolUseIDs:new Set(['one']),isActiveCollapsedGroup:true}
  const fiber:any={type:component,memoizedProps:props},state:{viewingAgentTaskId?:string}={}
  const agentTranscript: { messages: unknown[] } = { messages: [] }
- const n={themeRoots:{ai:()=>new Map([[output,{container:{current:fiber}}]])},toolRendering:{h3:component},engine:{aK:{isInterruptedCall:(row:any)=>row?.interrupted===true}},nativeClients:{release:vi.fn(),suspend:vi.fn()}}
- const publish=vi.fn(),f=vm.runInNewContext(`${claudeTerminalToolGroupRuntime};({groups:nativeToolGroups,list:nativeToolGroupList,frames:toolGroupFrames,check:currentToolGroupAction,draw:toolGroupDrawing,press:runToolGroupAction,refresh:refreshNativeToolGroups})`,{process:{stdout:output},createHash,AbortController,originalContext:{toolContext:()=>({getAppState:()=>state, taskRegistry:{get:(id:string)=>id==='agent'?{id,type:'local_agent'}:undefined,getTranscript:()=>agentTranscript}}),messages:()=>[{type:'assistant',uuid:'prior-answer'},{type:'user',uuid:'notification'}]},clients:new Set(['view']),clientViewCurrent:()=>true,instanceLifetimes:{active:(_request:any,revision:number)=>revision===1},randomUUID:()=> 'scope',nativeDrawingUsesEngine:(tree:any)=>tree.type==='engine',publish})
- return{n,f,props,fiber,state,call,result,publish,agentTranscript}
+ const normalizeId=vi.fn((id:string,index:number)=>id.slice(0,24)+index.toString(16).padStart(12,'0'))
+ const n={runtime:{rQt:normalizeId},themeRoots:{ai:()=>new Map([[output,{container:{current:fiber}}]])},toolRendering:{h3:component},engine:{aK:{isInterruptedCall:(row:any)=>row?.interrupted===true}},nativeClients:{release:vi.fn(),suspend:vi.fn()}}
+ const publish=vi.fn(),f=vm.runInNewContext(`${claudeTerminalTaskRuntime};${claudeTerminalToolGroupRuntime};({groups:nativeToolGroups,list:nativeToolGroupList,frames:toolGroupFrames,check:currentToolGroupAction,draw:toolGroupDrawing,press:runToolGroupAction,refresh:refreshNativeToolGroups})`,{process:{stdout:output},createHash,AbortController,originalContext:{toolContext:()=>({getAppState:()=>state, taskRegistry:{get:(id:string)=>id==='agent'?{id,type:'local_agent'}:undefined,getTranscript:()=>agentTranscript}}),messages:()=>[{type:'assistant',uuid:'prior-answer'},{type:'user',uuid:'notification'}]},clients:new Set(['view']),clientViewCurrent:()=>true,instanceLifetimes:{active:(_request:any,revision:number)=>revision===1},randomUUID:()=> 'scope',nativeDrawingUsesEngine:(tree:any)=>tree.type==='engine',publish})
+ return{n,f,props,fiber,state,call,result,publish,agentTranscript,normalizeId}
 }
 it('reads original group identity, first tool blocks, running/results and refuses selected Agent fallback',()=>{
  const x=fixture(),group=x.f.groups(x.n).get('native-group')
@@ -27,6 +29,30 @@ it('exposes the mounted Agent group only while its calls match the selected tran
  x.agentTranscript.messages=[{...mounted,uuid:'previous-assistant'}]
  expect(x.f.groups(x.n).size).toBe(0)
  x.agentTranscript.messages=[{...mounted,message:{content:[{...x.call,input:{file_path:'other.txt'}}]}}]
+ expect(x.f.groups(x.n).size).toBe(0)
+})
+it('uses original display identities to bind a mixed selected-Agent group to its saved tool blocks',()=>{
+ const x=fixture(),uuid='24be904a-3c35-4981-9793-cbe7a6c19d46'
+ const narration={type:'text',text:'I will read the release notes.'}
+ const other={...x.call,id:'another',input:{file_path:'second.txt'}}
+ const row=(content:unknown[])=>({uuid,type:'assistant',message:{id:'native-reply',content}})
+ const first={...row([x.call]),uuid:'24be904a-3c35-4981-9793-000000000001'}
+ const second={...row([other]),uuid:'24be904a-3c35-4981-9793-000000000002'}
+ Object.assign(x.props.message,{messages:[first,second]})
+ x.state.viewingAgentTaskId='agent'
+ const source=row([narration,x.call,other])
+ x.agentTranscript.messages=[source]
+ expect(x.f.groups(x.n).get('native-group')?.calls.map((call:{tool_use_id:string})=>call.tool_use_id)).toEqual(['one','another'])
+ expect(x.normalizeId).toHaveBeenCalledWith(uuid,2)
+ x.agentTranscript.messages=[row([narration,x.call,x.call])]
+ expect(x.f.groups(x.n).size).toBe(0)
+ x.agentTranscript.messages=[{...source,isMeta:true}]
+ expect(x.f.groups(x.n).size).toBe(0)
+ x.agentTranscript.messages=[row([narration,{...x.call,input:{file_path:'stale.txt'}},other])]
+ expect(x.f.groups(x.n).size).toBe(0)
+ x.agentTranscript.messages=[source,{...source,uuid:'24be904a-3c35-4981-9793-112233445566'}]
+ expect(x.f.groups(x.n).size).toBe(0)
+ x.agentTranscript.messages=[{...source,message:{...source.message,id:'foreign-reply'}}]
  expect(x.f.groups(x.n).size).toBe(0)
 })
 it('deduplicates identical original fibers and refuses contradictory or repeated membership',()=>{

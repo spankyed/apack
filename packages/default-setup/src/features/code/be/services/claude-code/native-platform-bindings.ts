@@ -330,6 +330,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
         "RFe": "b$e",
         "z4e": "F6e",
         "_d": "_d",
+        "rQt": "W7t",
         "$i": "Ui",
         "adt": "Zlt",
         "Ae": "Ce",

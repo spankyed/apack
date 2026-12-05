@@ -250,6 +250,20 @@ it('projects tools in mixed saved Agent rows in block order and pairs only addre
     { uuid: 'call-b', assistantUuid: 'mixed', blockIndex: 3, resultUuid: 'result-b' },
   ])
   expect(rows.filter(row => row.component === 'ToolResult').map(row => row.messageId)).toEqual(['result-a', 'result-b'])
+
+  // The normalized native Read joins its saved block and result without hiding
+  // the earlier Bash call or moving either narration block.
+  const group = { id: 'native-group', anchorIds: [], members: [{ toolUseId: 'call-b', revision: 'read-revision' }],
+    initialized: true, isExpanded: false, isActive: false, revision: 'group-revision', usesEngine: true }
+  const collapsed = selectClaudeAgentTranscriptRows(details, 'session', [group])
+  expect(collapsed).toContainEqual(expect.objectContaining({ component: 'ToolGroup', messageId: 'mixed', blockIndex: 3 }))
+  expect(collapsed.filter(row => row.component === 'ToolUse' || row.component === 'ToolResult').map(row => row.uuid))
+    .toEqual(['call-a', 'call-a'])
+  const expanded = selectClaudeAgentTranscriptRows(details, 'session', [{ ...group, isExpanded: true }])
+  expect(expanded.filter(row => row.uuid === 'call-b')).toMatchObject([
+    { component: 'ToolUse', messageId: 'mixed', blockIndex: 3, producerRevision: 'read-revision' },
+    { component: 'ToolResult', messageId: 'result-b', producerRevision: 'read-revision' },
+  ])
 })
 
 it('binds Read formatting and actions to the current Agent attachment and native result', async () => {
