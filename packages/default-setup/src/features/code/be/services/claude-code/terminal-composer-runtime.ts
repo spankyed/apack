@@ -159,9 +159,10 @@ function refreshNativeComposer(n){
 function desktopComposerHint(facts,props){
  const hint=typeof props.hint==='string'?props.hint:'';
  if(hint!==facts.props?.hint)return hint;
- // The pinned PromptHint joins built-in hints with a middle dot. The Ink
- // voice key is available in the native terminal, while the desktop editor types text.
- return hint.split(' · ').map(part=>/^hold [^\r\n]+ to speak$/u.test(part)?'Use native interface for voice':part).join(' · ');
+ // The desktop shows its attachment's Vim mode separately. Keep the
+ // remaining original shortcuts, including the permission hint beside the mode.
+ return hint.split(' · ').map(part=>part.replace(/^-- (?:INSERT|NORMAL|VISUAL(?: LINE)?) --(?: |$)/u,''))
+  .filter(Boolean).map(part=>/^hold [^\r\n]+ to speak$/u.test(part)?'Use native interface for voice':part).join(' · ');
 }
 async function formatNativeComposer(n,facts,props,options){
  options.signal?.throwIfAborted();

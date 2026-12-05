@@ -49,9 +49,9 @@ it('renders desktop prompt hints with the original dim Text under the live nativ
  expect(f.factory).not.toHaveBeenCalled()
 })
 
-it('projects the original voice hint for desktop without changing other hints or a hook rewrite', async () => {
+it('projects built-in terminal mode and voice hints without changing other hints or a hook rewrite', async () => {
  const f = fixture()
- const hint = '(shift+tab to cycle) · hold ctrl+space to speak · ← for agents'
+ const hint = '-- INSERT -- (shift+tab to cycle) · hold ctrl+space to speak · ← for agents'
  const facts = { component: 'PromptHint', props: { hint } }
  const options = { signal: new AbortController().signal }
  const renderedHint = () => {
@@ -61,7 +61,7 @@ it('projects the original voice hint for desktop without changing other hints or
  await f.api.format(f.n, facts, facts.props, options)
  expect(renderedHint()).toBe('(shift+tab to cycle) · Use native interface for voice · ← for agents')
  expect(facts.props.hint).toBe(hint)
- const rewritten = 'hold a note to speak'
+ const rewritten = '-- INSERT -- my custom hint'
  await f.api.format(f.n, facts, { hint: rewritten }, options)
  expect(renderedHint()).toBe(rewritten)
 })
