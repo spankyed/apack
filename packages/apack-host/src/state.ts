@@ -13,7 +13,7 @@ import type {
   NormalizeAsks,
   _Asker,
 } from '@apackdev/sdk/events';
-import type { Surface, SurfaceEvent } from '@apackdev/sdk/fe';
+import type { SurfaceEvent } from '@apackdev/sdk/fe';
 import { HOST_PACK_ID, resolveName, type FeatureRef } from '@apackdev/sdk/ids';
 import type { ActivatePackEvent, PackChangedEvent, ReloadPackEvent, TeardownPackEvent } from './bus/bus.ts';
 import type { ShellFailure } from './fe/client.ts';
@@ -111,8 +111,8 @@ export interface HostNet {
     };
     shellLifecycle: {
       events:
-        | { type: 'STOP_FOR_RELOAD'; stopIds: string[]; packId: string; registrationId: string; surfaces: Surface[] | null }
-        | { type: 'START_PACK_SURFACES'; surfaces: Surface[]; packId: string; registrationId: string; packSurfaces: Surface[] | null }
+        | { type: 'STOP_FOR_RELOAD'; stopIds: string[]; packId: string; registrationId: string; surfaceIds: string[] | null }
+        | { type: 'START_PACK_SURFACES'; surfaceIds: string[]; packId: string; registrationId: string; packSurfaceIds: string[] | null }
         | { type: 'UNLOAD_PACK_SURFACES'; surfaceIds: string[]; packId: string; activateId?: string };
     };
   };

@@ -138,15 +138,19 @@ it.each([
   },
 );
 
-it('keeps mutable run history state separate between windows', () => {
+it('keeps run history state separate between windows', async () => {
   const first = startDatabase();
   const second = startDatabase();
   try {
-    expect(first.read().data.expandedNodes).not.toBe(second.read().data.expandedNodes);
-    expect(first.read().data.nodeDetails).not.toBe(second.read().data.nodeDetails);
     first.send({ type: 'RUNS.EXPAND_NODE', nodeId: 'row-from-first-window' });
-    expect(first.read().data.expandedNodes.has('row-from-first-window')).toBe(true);
-    expect(second.read().data.expandedNodes.size).toBe(0);
+    await first.answer(first.asked('GET_NODE_DETAILS'), {
+      nodeId: 'row-from-first-window',
+      details: { id: 'row-from-first-window' },
+    });
+    expect(Boolean(first.read().data.expandedNodes['row-from-first-window'])).toBe(true);
+    expect(first.read().data.nodeDetails['row-from-first-window']).toBeDefined();
+    expect(Object.keys(second.read().data.expandedNodes)).toHaveLength(0);
+    expect(Object.keys(second.read().data.nodeDetails)).toHaveLength(0);
   } finally {
     first.cleanup();
     second.cleanup();

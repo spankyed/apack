@@ -1,17 +1,26 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { state, system, type Clock, type System } from '@apackdev/state';
 import { commitSystem, type CommitReport, type Event as CommitEvent } from '../../../../src/features/code/be/features/commit.ts';
-import type { AppGitRepository } from '../../../../src/features/code/be/services/app-git-repository.ts';
-import type { RepositoryChange } from '../../../../src/features/code/be/types.ts';
+import { registerRepository, unregisterRepository, type AppGitRepository } from '../../../../src/features/code/be/services/app-git-repository.ts';
+import type { RepositoryChange, RepositoryHandle } from '../../../../src/features/code/be/types.ts';
 
 const systems: System[] = [];
+const handles: RepositoryHandle[] = [];
 beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
   systems.splice(0).forEach((sys) => sys.stop());
+  handles.splice(0).forEach((handle) => unregisterRepository(handle));
   vi.useRealTimers();
 });
+
+function handleFor(repository: AppGitRepository | null | undefined): RepositoryHandle | null {
+  if (!repository) return null;
+  const handle = registerRepository(repository);
+  handles.push(handle);
+  return handle;
+}
 
 const timerClock: Clock = {
   now: () => Date.now(),
@@ -24,6 +33,7 @@ const timerClock: Clock = {
 function startCommit(options: { baseDirectory: string | null; gitRepository?: AppGitRepository | null } = { baseDirectory: null }) {
   const announced = vi.fn<(changed: RepositoryChange) => void>();
   const reported = vi.fn<(event: CommitReport) => void>();
+  const initialRepoHandle = handleFor(options.gitRepository);
 
   const parent = state<
     { starts: { commit: typeof commitSystem } },
@@ -33,7 +43,7 @@ function startCommit(options: { baseDirectory: string | null; gitRepository?: Ap
       commit: s(commitSystem, {
         given: () => ({
           baseDirectory: options.baseDirectory,
-          gitRepository: options.gitRepository ?? null,
+          gitRepository: initialRepoHandle,
         }),
       }),
     }),
@@ -365,7 +375,7 @@ it('resets statusRefresh on UPDATE_BASE_DIRECTORY and never refreshes repo B for
   expect(repoA.stageFiles).toHaveBeenCalledWith(['a.ts']);
 
   // Switch to repo B mid-command
-  send({ type: 'commit.UPDATE_BASE_DIRECTORY', path: '/repo-b', gitRepository: repoB });
+  send({ type: 'commit.UPDATE_BASE_DIRECTORY', path: '/repo-b', gitRepository: handleFor(repoB)! });
 
   // Late check result and late stage completion from repo A settle after switching to repo B
   resolveCheckA({ ...NOTHING, status: true });

@@ -11,8 +11,8 @@ let snapshot: { at: string; data: HostShellState };
 const withSizes = (canvasHeight: number, at = 'running.connected'): { at: string; data: HostShellState } => ({
   at,
   data: {
-    surfaces: [],
-    activeSurface: { id: 'memo-pack/memos' } as never,
+    surfaceIds: ['memo-pack/memos'],
+    activeSurfaceId: 'memo-pack/memos',
     surfaceVisibility: {},
     commands: [],
     panelSizes: { canvasHeight, inspectionWidth: 400 },
@@ -22,6 +22,7 @@ const withSizes = (canvasHeight: number, at = 'running.connected'): { at: string
 beforeEach(() => {
   observers = [];
   snapshot = withSizes(50);
+  const memoSurface = { id: 'memo-pack/memos', label: 'Memos' };
   const stateSystem = {
     read: ({ ref }: { ref: string }) => (ref === 'host/application' ? snapshot : undefined),
     subscribe: (observer: (changed: readonly string[]) => void) => {
@@ -36,7 +37,7 @@ beforeEach(() => {
     secrets: {} as never,
     settings: {} as never,
     client: { send() {}, watchView: () => () => {} },
-    packs: {} as never,
+    packs: { surfaces: () => [memoSurface] } as never,
   });
 });
 

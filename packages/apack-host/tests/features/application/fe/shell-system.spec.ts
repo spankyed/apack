@@ -415,7 +415,7 @@ describe('frontend @apackdev/state shell system', () => {
     // Reload notes-pack: starts fresh with no duplicate-ref collision and still does not disturb board
     const reloaded = makeNotesSurface();
     fake.acceptSurface(reloaded);
-    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaces: [reloaded] });
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaceIds: [reloaded.id] });
     await settle();
     expect(shell.system.read({ ref: NOTES_REF })).toBeDefined();
     expect(shell.readSurface(NOTES_REF)).toMatchObject({ at: 'list' });
@@ -479,7 +479,7 @@ describe('frontend @apackdev/state shell system', () => {
     const Root = defineComponent({
       setup() {
         const { state: appState } = useHostState('application');
-        return () => (appState.value.data.surfaces.some((s) => s.id === NOTES_REF) ? h(ChildSurface) : null);
+        return () => (appState.value.data.surfaceIds.includes(NOTES_REF) ? h(ChildSurface) : null);
       },
     });
 
@@ -604,8 +604,59 @@ describe('frontend @apackdev/state shell system', () => {
 
     const reloadedTarget: Surface = { id: targetRef, label: 'Target', state: targetState, canvas: {} };
     fake.acceptSurface(reloadedTarget);
-    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaces: [reloadedTarget] });
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaceIds: [reloadedTarget.id] });
     await settle();
     expect(shell.read()!.data.surfaceGenerations[targetRef]).toBe(2);
+  });
+
+  it('keeps shell and entity-opening snapshot data free of Set, Map, functions, and class/Vue instances', async () => {
+    const assertPlainData = (value: unknown, path = 'root'): void => {
+      if (value === null || value === undefined) return;
+      const t = typeof value;
+      if (t === 'string' || t === 'number' || t === 'boolean') return;
+      if (t === 'function' || t === 'symbol') {
+        throw new Error(`Non-plain ${t} found at ${path}`);
+      }
+      if (value instanceof Set || value instanceof Map || value instanceof WeakSet || value instanceof WeakMap) {
+        throw new Error(`Non-plain collection ${value.constructor.name} found at ${path}`);
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => assertPlainData(item, `${path}[${index}]`));
+        return;
+      }
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        throw new Error(`Non-plain class instance (${proto?.constructor?.name ?? 'unknown'}) found at ${path}`);
+      }
+      for (const [k, v] of Object.entries(value)) {
+        assertPlainData(v, `${path}.${k}`);
+      }
+    };
+
+    const notesSurface = emptySurface(NOTES_REF);
+    const { fake, shell } = startFakeShell([emptySurface('host/packs'), notesSurface]);
+    fake.declarations.set(NOTES_REF, { ...fake.declarations.get(NOTES_REF)!, opens: ['Note'] });
+    fake.bindings.set(NOTES_REF, { ...fake.bindings.get(NOTES_REF)!, opens: ['Note'] });
+    fake.catalog.status.mockReturnValue('ready');
+    fake.client.connect();
+    fake.client.receive({ to: HOST.application, event: { type: 'CLIENT_CONNECTED', hasOnboarded: true, surfaceVisibility: {} } });
+
+    let releaseExists!: (exists: boolean) => void;
+    fake.client.entityExists.mockImplementation(() => new Promise((resolve) => { releaseExists = resolve; }));
+    shell.send({ type: 'OPEN_ENTITY', id: 'Note-123' });
+    await settle();
+
+    // Inspect both shell data and mid-flight entity-opening data (`checking` state with captured target binding identity)
+    assertPlainData(shell.read()!.data, 'shell.data');
+    assertPlainData(shell.entityOpening()!.data, 'entityOpening.data');
+    expect(() => JSON.stringify(shell.read()!.data)).not.toThrow();
+    expect(() => JSON.stringify(shell.entityOpening()!.data)).not.toThrow();
+    expect(shell.entityOpening()!.data.request?.target?.binding).toMatchObject({
+      token: expect.any(String),
+      packId: PACK_ID,
+    });
+
+    releaseExists(true);
+    await settle();
   });
 });

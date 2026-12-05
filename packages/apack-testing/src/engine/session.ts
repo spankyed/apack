@@ -557,8 +557,8 @@ export function createSession({ page, api, takeErrors, readLog }: SessionDeps): 
       const snap = window.applicationState?.read();
       return {
         value: snap?.at,
-        surface: snap?.data?.activeSurface?.id ?? '',
-        surfaces: (snap?.data?.surfaces ?? []).map((p) => p.id),
+        surface: snap?.data?.activeSurfaceId ?? '',
+        surfaces: [...(snap?.data?.surfaceIds ?? [])],
       };
     })()`)),
 

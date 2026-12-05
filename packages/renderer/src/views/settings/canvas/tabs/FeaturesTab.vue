@@ -33,7 +33,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue';
-import { untypedOpenSurface } from '@apackdev/sdk/fe';
+import { untypedOpenSurface, useShell } from '@apackdev/sdk/fe';
 import { resolveName, type FeatureRef } from '@apackdev/sdk/ids';
 import { useHostState } from '@apackdev/host/fe';
 import { Eye, EyeOff, ExternalLink } from 'lucide-vue-next';
@@ -43,6 +43,7 @@ import { useContextualHelp } from '@/views/settings/contextual-help';
 import SettingsEditor from '../components/SettingsEditor.vue';
 
 const { state: shell, send: sendShell } = useHostState('application');
+const { surfaces } = useShell();
 const snapshot = useWindowSettingsSnapshot();
 const settingsForm = useSettingsFormLookup();
 const { state: settings, send } = useHostState('settings');
@@ -50,7 +51,7 @@ const { hasHelp, openFeatureHelp } = useContextualHelp();
 const features = computed(() => Object.entries(snapshot.value?.catalog.features ?? {}).map(([name, definition]) => {
   const id = resolveName(name);
   const target = { kind: 'feature' as const, featureRef: id };
-  const surface = shell.value.data.surfaces.find(surface => surface.id === id);
+  const surface = surfaces.value.find(surface => surface.id === id);
   return { id, target, definition, surface, label: definition.title ?? surface?.label ?? id, form: settingsForm(target) };
 }));
 const selected = computed(() => features.value.find(feature => feature.id === settings.value.data.selectedFeatureId) ?? features.value[0]);

@@ -13,7 +13,15 @@ import { openSurface } from '#generated/fe.ts';
 import { state, type PackNet } from '#generated/state.ts';
 import type { BrowserSettings } from '#generated/types.ts';
 import type { Bookmark, BrowserContext, BrowserInboxEvent, BrowserTab, BrowserTabPersistedId } from './contract.ts';
-import { createBrowserHistory, displayUrl, type AutocompleteSuggestion } from './history.ts';
+import {
+  autocompleteHistory,
+  displayUrl,
+  loadHistory,
+  recordVisitInHistory,
+  updateHistoryMetaInEntries,
+  type AutocompleteSuggestion,
+  type HistoryEntry,
+} from './history.ts';
 
 /** This surface's window storage: the prefix is its ref, so these names are scoped to it. */
 const storage = surfaceStorage(featureRef('browser'));
@@ -38,14 +46,6 @@ interface NormalizeTabsResult {
   tabs: SavedTab[];
   invalidCount: number;
 }
-
-type BrowserInternalEvents =
-  | { type: 'INIT'; runtime: BrowserRuntime }
-  | {
-      type: 'AUTOCOMPLETE.RESULTS';
-      suggestions: AutocompleteSuggestion[];
-      inlineCompletion: string | null;
-    };
 
 type BrowserEvents =
   // UI events
@@ -90,15 +90,28 @@ type BrowserEvents =
   | { type: 'IPC.ACTIVE_TAB_CHANGED'; tabId: number };
 
 type BrowserData = BrowserContext & {
-  _runtime: BrowserRuntime | null;
+  /** Number of restored IPC tabs still expected before normal tab syncing resumes. */
+  restoreTabsRemaining: number;
+  /** Suppress inline URL completion while the user is deleting characters. */
+  suppressInlineCompletion: boolean;
+  /** Queued group IDs keyed by URL for tabs created during session restore. */
+  pendingGroupAssignments: Record<string, string[]>;
+  /** Per-instance cached browsing history (lazy-loaded on first read/write from surfaceStorage). */
+  history: HistoryEntry[] | null;
 };
 
 type BrowserShape = {
   data: BrowserData;
-  internal: BrowserInternalEvents;
   calls: {
     /** What the window restores, one at a time */
     savedSession: 'single';
+    /** Lazily creates restored tabs through Electron IPC and activates the first one. */
+    restoreTabs: { readonly single: SavedTab[] };
+  };
+  arms: {
+    tabSync: 'single';
+    bookmarkSync: 'single';
+    autocomplete: 'single';
   };
 };
 
@@ -174,138 +187,29 @@ function deleteEmptyGroups(tabs: readonly Read<BrowserTab>[], groups: readonly R
   return groups.filter(g => usedGroupIds.has(g.id)).map(g => ({ ...g }));
 }
 
-/**
- * Per-instance mutable timers, restore tracking, pending group assignments, and history cache
- * bound to a single Browser surface lifetime so multiple instances never interfere.
- */
-class BrowserRuntime {
-  private syncTimer: ReturnType<typeof setTimeout> | null = null;
-  private bookmarkSyncTimer: ReturnType<typeof setTimeout> | null = null;
-  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  private stopped = false;
-  private restoreTabsRemaining = 0;
-  private suppressInlineCompletion = false;
+function sendSyncTabs(tabs: readonly Read<BrowserTab>[], tell: BrowserTell): void {
+  const persistable = tabs
+    .filter(t => t.url && t.url !== 'about:blank' && !t.url.startsWith('data:'))
+    .map((t, i) => ({
+      id: ensurePersistedTabId(t),
+      url: t.url,
+      title: t.title,
+      favicon: t.favicon,
+      displayOrder: i,
+      isMuted: t.isMuted,
+      groupId: t.groupId,
+    }));
+  tell(id, { type: 'SYNC_TABS', tabs: persistable });
+}
 
-  readonly pendingGroupAssignments = new Map<string, string[]>();
-  readonly history = createBrowserHistory();
-
-  constructor(private readonly sendInternal: (event: BrowserInternalEvents) => void) {}
-
-  setRestoreTabsRemaining(count: number): void {
-    this.restoreTabsRemaining = count;
-  }
-
-  consumeRestoredTab(): boolean {
-    if (this.restoreTabsRemaining <= 0) return true;
-    this.restoreTabsRemaining -= 1;
-    return this.restoreTabsRemaining === 0;
-  }
-
-  isRestoring(): boolean {
-    return this.restoreTabsRemaining > 0;
-  }
-
-  setSuppressInlineCompletion(suppress: boolean): void {
-    this.suppressInlineCompletion = suppress;
-  }
-
-  syncTabs(tabs: readonly Read<BrowserTab>[], tell: BrowserTell, options?: { immediate?: boolean }): void {
-    if (this.syncTimer) {
-      clearTimeout(this.syncTimer);
-      this.syncTimer = null;
-    }
-    if (this.stopped) return;
-    const send = () => {
-      this.syncTimer = null;
-      if (this.stopped) return;
-      const persistable = tabs
-        .filter(t => t.url && t.url !== 'about:blank' && !t.url.startsWith('data:'))
-        .map((t, i) => ({
-          id: ensurePersistedTabId(t),
-          url: t.url,
-          title: t.title,
-          favicon: t.favicon,
-          displayOrder: i,
-          isMuted: t.isMuted,
-          groupId: t.groupId,
-        }));
-      tell(id, { type: 'SYNC_TABS', tabs: persistable });
-    };
-
-    if (options?.immediate) {
-      send();
-      return;
-    }
-
-    this.syncTimer = setTimeout(send, 2000);
-  }
-
-  syncBookmarks(bookmarks: readonly Read<Bookmark>[], tell: BrowserTell): void {
-    if (this.bookmarkSyncTimer) {
-      clearTimeout(this.bookmarkSyncTimer);
-      this.bookmarkSyncTimer = null;
-    }
-    if (this.stopped) return;
-    this.bookmarkSyncTimer = setTimeout(() => {
-      this.bookmarkSyncTimer = null;
-      if (this.stopped) return;
-      const persistable = bookmarks.map((bm, i) => ({
-        url: bm.url,
-        title: bm.title,
-        favicon: bm.favicon,
-        displayOrder: i,
-      }));
-      tell(id, { type: 'SYNC_BOOKMARKS', bookmarks: persistable });
-    }, 2000);
-  }
-
-  persistState(tabs: readonly Read<BrowserTab>[], tabGroups: readonly Read<TabGroup>[], tell: BrowserTell): void {
-    saveTabGroups(storage, 'tab-groups', [...tabGroups]);
-    this.syncTabs(tabs, tell);
-  }
-
-  runAutocomplete(query: string): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    if (this.stopped) return;
-    if (query.length < 1) {
-      this.sendInternal({ type: 'AUTOCOMPLETE.RESULTS', suggestions: [], inlineCompletion: null });
-      return;
-    }
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null;
-      if (this.stopped) return;
-      const suggestions = this.history.autocomplete(query);
-      let inlineCompletion: string | null = null;
-      if (!this.suppressInlineCompletion && suggestions.length > 0 && suggestions[0].matchType === 'url') {
-        const display = displayUrl(suggestions[0].url);
-        if (display.toLowerCase().startsWith(query.toLowerCase())) {
-          inlineCompletion = display.slice(query.length);
-        }
-      }
-      this.sendInternal({ type: 'AUTOCOMPLETE.RESULTS', suggestions, inlineCompletion });
-    }, 100);
-  }
-
-  stop(): void {
-    this.stopped = true;
-    if (this.syncTimer) {
-      clearTimeout(this.syncTimer);
-      this.syncTimer = null;
-    }
-    if (this.bookmarkSyncTimer) {
-      clearTimeout(this.bookmarkSyncTimer);
-      this.bookmarkSyncTimer = null;
-    }
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    this.pendingGroupAssignments.clear();
-    this.restoreTabsRemaining = 0;
-  }
+function sendSyncBookmarks(bookmarks: readonly Read<Bookmark>[], tell: BrowserTell): void {
+  const persistable = bookmarks.map((bm, i) => ({
+    url: bm.url,
+    title: bm.title,
+    favicon: bm.favicon,
+    displayOrder: i,
+  }));
+  tell(id, { type: 'SYNC_BOOKMARKS', bookmarks: persistable });
 }
 
 const browserState = state<BrowserShape, BrowserEvents>()({
@@ -322,12 +226,12 @@ const browserState = state<BrowserShape, BrowserEvents>()({
     preAutocompleteValue: '',
     _lastNavWasTyped: false,
     bookmarks: [],
-    _runtime: null,
+    restoreTabsRemaining: 0,
+    suppressInlineCompletion: false,
+    pendingGroupAssignments: {},
+    history: null,
   },
   setup: ({ raise }) => {
-    const runtime = new BrowserRuntime((event) => raise(event));
-    raise({ type: 'INIT', runtime });
-
     const api = typeof window !== 'undefined' ? window.electronAPI?.browser : undefined;
     const unsubs = api
       ? [
@@ -340,15 +244,52 @@ const browserState = state<BrowserShape, BrowserEvents>()({
 
     return () => {
       unsubs.forEach(unsub => unsub());
-      runtime.stop();
     };
   },
+  arms: ({ single }) => ({
+    tabSync: single({
+      after: 2000,
+      expired: ({ data, tell }) => {
+        sendSyncTabs(data.tabs, tell);
+      },
+    }),
+    bookmarkSync: single({
+      after: 2000,
+      expired: ({ data, tell }) => {
+        sendSyncBookmarks(data.bookmarks, tell);
+      },
+    }),
+    autocomplete: single({
+      after: 100,
+      expired: ({ data, now }) => {
+        const query = data.addressBarValue.trim();
+        if (query.length < 1) {
+          return { data: { suggestions: [], inlineCompletion: null } };
+        }
+        const entries = data.history ? (data.history as HistoryEntry[]) : loadHistory();
+        const suggestions = autocompleteHistory(entries, query, now);
+        let inlineCompletion: string | null = null;
+        if (!data.suppressInlineCompletion && suggestions.length > 0 && suggestions[0]!.matchType === 'url') {
+          const display = displayUrl(suggestions[0]!.url);
+          if (display.toLowerCase().startsWith(query.toLowerCase())) {
+            inlineCompletion = display.slice(query.length);
+          }
+        }
+        return {
+          data: {
+            ...(data.history === null ? { history: entries } : {}),
+            suggestions,
+            inlineCompletion,
+          },
+        };
+      },
+    }),
+  }),
   calls: ({ single }) => ({
     // A session that could not be read restores nothing
     savedSession: single('browser', 'GET_SAVED_SESSION', {
-      done: (outcome, { data }) => {
+      done: (outcome, { data, call }) => {
         if (!outcome.ok) return;
-        const runtime = data._runtime;
         const { savedTabs, savedBookmarks } = outcome.value;
         const normalized = normalizeSavedTabs(savedTabs);
         if (normalized.invalidCount > 0) {
@@ -359,40 +300,25 @@ const browserState = state<BrowserShape, BrowserEvents>()({
           });
         }
 
-        if (data.tabs.length === 0 && normalized.tabs.length > 0 && runtime) {
-          // Set up pending group assignments for restored tabs
-          runtime.pendingGroupAssignments.clear();
+        let pendingGroupAssignments: Record<string, string[]> = { ...data.pendingGroupAssignments };
+        let restoreTabsRemaining = data.restoreTabsRemaining;
+
+        if (data.tabs.length === 0 && normalized.tabs.length > 0) {
+          pendingGroupAssignments = {};
           for (const saved of normalized.tabs) {
             if (saved.groupId) {
-              const queue = runtime.pendingGroupAssignments.get(saved.url) ?? [];
-              queue.push(saved.groupId);
-              runtime.pendingGroupAssignments.set(saved.url, queue);
+              const queue = pendingGroupAssignments[saved.url] ?? [];
+              pendingGroupAssignments[saved.url] = [...queue, saved.groupId];
             }
           }
-
-          runtime.setRestoreTabsRemaining(normalized.tabs.length);
-          // Create tabs lazily — don't load URLs until the user opens the browser surface
-          Promise.all(normalized.tabs.map(saved =>
-            window.electronAPI?.browser.createTab(saved.url, {
-              lazy: true,
-              title: saved.title,
-              favicon: saved.favicon,
-              activate: false,
-              persistedId: saved.id,
-            }),
-          )).then((tabs) => {
-            const firstRestored = tabs.find(tab => tab !== null);
-            if (firstRestored) {
-              window.electronAPI?.browser.selectTab(firstRestored.id);
-            }
-          }).catch((error) => {
-            console.error('[Browser] Failed to restore saved tabs', error);
-            runtime.setRestoreTabsRemaining(0);
-          });
+          restoreTabsRemaining = normalized.tabs.length;
+          call('restoreTabs', normalized.tabs);
         }
 
         return {
           data: {
+            pendingGroupAssignments,
+            restoreTabsRemaining,
             tabGroups: loadTabGroups(storage, 'tab-groups'),
             // A page with no favicon is saved without one, which the bar shows as an empty one
             bookmarks: savedBookmarks.map((bookmark) => ({ ...bookmark, favicon: bookmark.favicon ?? '' })),
@@ -400,16 +326,31 @@ const browserState = state<BrowserShape, BrowserEvents>()({
         };
       },
     }),
-  }),
-  internal: {
-    INIT: ({ runtime }) => ({ data: { _runtime: runtime } }),
-    'AUTOCOMPLETE.RESULTS': (event) => ({
-      data: {
-        suggestions: event.suggestions,
-        inlineCompletion: event.inlineCompletion,
+    restoreTabs: single({
+      whenPending: 'restart',
+      work: async (tabs) => {
+        const created = await Promise.all(tabs.map(saved =>
+          window.electronAPI?.browser.createTab(saved.url, {
+            lazy: true,
+            title: saved.title,
+            favicon: saved.favicon,
+            activate: false,
+            persistedId: saved.id,
+          }),
+        ));
+        const firstRestored = created.find(tab => tab != null);
+        if (firstRestored) {
+          window.electronAPI?.browser.selectTab(firstRestored.id);
+        }
+      },
+      done: (outcome) => {
+        if (!outcome.ok) {
+          console.error('[Browser] Failed to restore saved tabs', outcome.failure.message);
+          return { data: { restoreTabsRemaining: 0 } };
+        }
       },
     }),
-  },
+  }),
   on: {
     FEATURE_SETTINGS_UPDATED: (event) => ({ data: { settings: event.settings } }),
     'TAB.CREATE': (event) => {
@@ -446,22 +387,24 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       }
     },
     // Tab group actions
-    'TAB.ADD_TO_GROUP': (event, { data, tell }) => {
+    'TAB.ADD_TO_GROUP': (event, { data, arm }) => {
       const tabs = data.tabs.map(t =>
         t.id === event.tabId ? { ...t, groupId: event.groupId } : { ...t },
       );
-      data._runtime?.persistState(tabs, data.tabGroups, tell);
+      persistGroupsOnly(data.tabGroups);
+      arm('tabSync');
       return { data: { tabs } };
     },
-    'TAB.REMOVE_FROM_GROUP': (event, { data, tell }) => {
+    'TAB.REMOVE_FROM_GROUP': (event, { data, arm }) => {
       const tabs = data.tabs.map(t =>
         t.id === event.tabId ? { ...t, groupId: undefined } : { ...t },
       );
       const tabGroups = deleteEmptyGroups(tabs, data.tabGroups);
-      data._runtime?.persistState(tabs, tabGroups, tell);
+      persistGroupsOnly(tabGroups);
+      arm('tabSync');
       return { data: { tabs, tabGroups } };
     },
-    'GROUP.CREATE': (event, { data, tell, now }) => {
+    'GROUP.CREATE': (event, { data, arm, now }) => {
       const color = getNextAvailableColor([...data.tabGroups]);
       const newGroup: TabGroup = {
         id: generateGroupId(now),
@@ -474,7 +417,8 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       const tabs = event.tabIds
         ? data.tabs.map(t => (event.tabIds!.includes(t.id) ? { ...t, groupId: newGroup.id } : { ...t }))
         : data.tabs;
-      data._runtime?.persistState(tabs, tabGroups, tell);
+      persistGroupsOnly(tabGroups);
+      arm('tabSync');
       return { data: { tabGroups, tabs } };
     },
     'GROUP.RENAME': (event, { data }) => {
@@ -491,7 +435,7 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       persistGroupsOnly(tabGroups);
       return { data: { tabGroups } };
     },
-    'GROUP.DELETE': (event, { data, tell }) => {
+    'GROUP.DELETE': (event, { data, arm }) => {
       if (event.closeTabs) {
         for (const tab of data.tabs) {
           if (tab.groupId === event.groupId) {
@@ -503,7 +447,8 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       const tabs = event.closeTabs
         ? data.tabs // tabs will be removed via IPC.TAB_REMOVED
         : data.tabs.map(t => (t.groupId === event.groupId ? { ...t, groupId: undefined } : { ...t }));
-      data._runtime?.persistState(tabs, tabGroups, tell);
+      persistGroupsOnly(tabGroups);
+      arm('tabSync');
       return { data: { tabGroups, tabs } };
     },
     'GROUP.TOGGLE_COLLAPSE': (event, { data }) => {
@@ -513,12 +458,13 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       persistGroupsOnly(tabGroups);
       return { data: { tabGroups } };
     },
-    'NAV.GO': (event, { data }) => {
+    'NAV.GO': (event, { data, disarm }) => {
       // If a suggestion is selected, use its URL
       const url = data.selectedSuggestionIndex >= 0
         ? data.suggestions[data.selectedSuggestionIndex]?.url ?? event.url
         : event.url;
       navigateTo(data.activeTabId, url);
+      disarm('autocomplete');
       return {
         data: {
           addressBarValue: url,
@@ -533,9 +479,9 @@ const browserState = state<BrowserShape, BrowserEvents>()({
     'NAV.FORWARD': (_event, { data }) => runNav(data.activeTabId, 'goForward'),
     'NAV.RELOAD': (_event, { data }) => runNav(data.activeTabId, 'reload'),
     'NAV.STOP': (_event, { data }) => runNav(data.activeTabId, 'stop'),
-    'ADDRESS_BAR.UPDATE': (event, { data }) => {
+    'ADDRESS_BAR.UPDATE': (event, { data, arm, disarm }) => {
       const isTypingForward = event.value.length > data.addressBarValue.length;
-      data._runtime?.setSuppressInlineCompletion(!isTypingForward);
+      const suppressInlineCompletion = !isTypingForward;
 
       // Preserve inline completion if the user is typing forward into it
       let inlineCompletion: string | null = null;
@@ -545,25 +491,45 @@ const browserState = state<BrowserShape, BrowserEvents>()({
           inlineCompletion = currentFull.slice(event.value.length);
         }
       }
-      data._runtime?.runAutocomplete(event.value.trim());
+
+      const trimmed = event.value.trim();
+      if (trimmed.length < 1) {
+        disarm('autocomplete');
+        return {
+          data: {
+            addressBarValue: event.value,
+            preAutocompleteValue: event.value,
+            selectedSuggestionIndex: -1,
+            suggestions: [],
+            inlineCompletion: null,
+            suppressInlineCompletion,
+          },
+        };
+      }
+
+      arm('autocomplete');
       return {
         data: {
           addressBarValue: event.value,
           preAutocompleteValue: event.value,
           selectedSuggestionIndex: -1,
           inlineCompletion,
+          suppressInlineCompletion,
         },
       };
     },
     'ADDRESS_BAR.FOCUS': () => ({ data: { isAddressBarFocused: true } }),
-    'ADDRESS_BAR.BLUR': () => ({
-      data: {
-        isAddressBarFocused: false,
-        suggestions: [],
-        selectedSuggestionIndex: -1,
-        inlineCompletion: null,
-      },
-    }),
+    'ADDRESS_BAR.BLUR': (_event, { disarm }) => {
+      disarm('autocomplete');
+      return {
+        data: {
+          isAddressBarFocused: false,
+          suggestions: [],
+          selectedSuggestionIndex: -1,
+          inlineCompletion: null,
+        },
+      };
+    },
     // Autocomplete
     'AUTOCOMPLETE.SELECT': (event, { data }) => {
       if (event.index === -1) {
@@ -585,13 +551,16 @@ const browserState = state<BrowserShape, BrowserEvents>()({
         },
       };
     },
-    'AUTOCOMPLETE.DISMISS': () => ({
-      data: {
-        suggestions: [],
-        selectedSuggestionIndex: -1,
-        inlineCompletion: null,
-      },
-    }),
+    'AUTOCOMPLETE.DISMISS': (_event, { disarm }) => {
+      disarm('autocomplete');
+      return {
+        data: {
+          suggestions: [],
+          selectedSuggestionIndex: -1,
+          inlineCompletion: null,
+        },
+      };
+    },
     'AUTOCOMPLETE.ACCEPT_INLINE': (_event, { data }) => {
       if (!data.inlineCompletion) return;
       const full = data.preAutocompleteValue + data.inlineCompletion;
@@ -604,22 +573,22 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       };
     },
     // Bookmark events
-    'BOOKMARK.TOGGLE': (_event, { data, tell }) => {
+    'BOOKMARK.TOGGLE': (_event, { data, arm }) => {
       const tab = data.tabs.find(t => t.id === data.activeTabId);
       if (!tab?.url || tab.url === 'about:blank' || tab.url.startsWith('data:')) {
-        data._runtime?.syncBookmarks(data.bookmarks, tell);
+        arm('bookmarkSync');
         return;
       }
       const exists = data.bookmarks.some(b => b.url === tab.url);
       const bookmarks = exists
         ? data.bookmarks.filter(b => b.url !== tab.url)
         : [...data.bookmarks, { url: tab.url, title: tab.title, favicon: tab.favicon, displayOrder: data.bookmarks.length }];
-      data._runtime?.syncBookmarks(bookmarks, tell);
+      arm('bookmarkSync');
       return { data: { bookmarks } };
     },
-    'BOOKMARK.REMOVE': (event, { data, tell }) => {
+    'BOOKMARK.REMOVE': (event, { data, arm }) => {
       const bookmarks = data.bookmarks.filter(b => b.url !== event.url);
-      data._runtime?.syncBookmarks(bookmarks, tell);
+      arm('bookmarkSync');
       return { data: { bookmarks } };
     },
     'BOOKMARK.NAVIGATE': (event, { data }) => {
@@ -633,31 +602,47 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       call('savedSession');
     },
     // IPC events
-    'IPC.TAB_CREATED': (event, { data, tell }) => {
-      const runtime = data._runtime;
+    'IPC.TAB_CREATED': (event, { data, arm }) => {
       const exists = data.tabs.some(t => t.id === event.tab.id);
       let tabs: readonly Read<BrowserTab>[] = data.tabs;
+      let pendingGroupAssignments = data.pendingGroupAssignments as Record<string, string[]>;
+      let pendingChanged = false;
+
       if (!exists) {
         // Apply pending group assignment from restore
         const tab: BrowserTab = { ...event.tab, persistedId: ensurePersistedTabId(event.tab) };
-        const queue = runtime?.pendingGroupAssignments.get(tab.url);
+        const queue = data.pendingGroupAssignments[tab.url];
         if (queue?.length) {
-          tab.groupId = queue.shift();
-          if (queue.length === 0) runtime?.pendingGroupAssignments.delete(tab.url);
+          tab.groupId = queue[0];
+          const rest = queue.slice(1);
+          const nextPending = { ...pendingGroupAssignments };
+          if (rest.length > 0) nextPending[tab.url] = rest;
+          else delete nextPending[tab.url];
+          pendingGroupAssignments = nextPending;
+          pendingChanged = true;
         }
         tabs = [...data.tabs, tab];
       }
-      if (runtime && runtime.consumeRestoredTab()) {
-        runtime.syncTabs(tabs, tell);
+
+      const restoreTabsRemaining = data.restoreTabsRemaining > 0 ? data.restoreTabsRemaining - 1 : 0;
+      if (restoreTabsRemaining === 0) {
+        arm('tabSync');
       }
-      if (exists) return;
-      return { data: { tabs } };
+      if (exists && restoreTabsRemaining === data.restoreTabsRemaining) return;
+      return {
+        data: {
+          ...(!exists ? { tabs } : {}),
+          ...(pendingChanged ? { pendingGroupAssignments } : {}),
+          ...(restoreTabsRemaining !== data.restoreTabsRemaining ? { restoreTabsRemaining } : {}),
+        },
+      };
     },
-    'IPC.TAB_REMOVED': (event, { data, tell }) => {
+    'IPC.TAB_REMOVED': (event, { data, tell, disarm }) => {
       const tabs = data.tabs.filter(t => t.id !== event.tabId);
       const tabGroups = deleteEmptyGroups(tabs, data.tabGroups);
       persistGroupsOnly(tabGroups);
-      data._runtime?.syncTabs(tabs, tell, { immediate: true });
+      disarm('tabSync');
+      sendSyncTabs(tabs, tell);
       return {
         data: {
           tabs,
@@ -671,8 +656,7 @@ const browserState = state<BrowserShape, BrowserEvents>()({
         },
       };
     },
-    'IPC.TAB_UPDATED': (event, { data, tell }) => {
-      const runtime = data._runtime;
+    'IPC.TAB_UPDATED': (event, { data, arm, now }) => {
       const { persistedId, ...restChanges } = event.changes;
       const changes: Partial<BrowserTab> = {
         ...restChanges,
@@ -687,21 +671,33 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       const updatedTab = tabs.find(t => t.id === event.tabId);
       const nextLastNavWasTyped = event.changes.url ? false : data._lastNavWasTyped;
 
+      let nextHistory: HistoryEntry[] | null = null;
       if (event.changes.url && event.changes.url !== 'about:blank' && !event.changes.url.startsWith('data:')) {
-        runtime?.history.recordVisit(event.changes.url, updatedTab?.title ?? '', updatedTab?.favicon ?? '', nextLastNavWasTyped);
+        nextHistory = recordVisitInHistory(
+          data.history as HistoryEntry[] | null,
+          event.changes.url,
+          updatedTab?.title ?? '',
+          updatedTab?.favicon ?? '',
+          nextLastNavWasTyped,
+          now,
+        );
+      } else if ((event.changes.title || event.changes.favicon) && !event.changes.url && updatedTab?.url) {
+        nextHistory = updateHistoryMetaInEntries(
+          data.history as HistoryEntry[] | null,
+          updatedTab.url,
+          event.changes.title,
+          event.changes.favicon,
+        );
       }
-      if ((event.changes.title || event.changes.favicon) && !event.changes.url) {
-        if (updatedTab?.url) runtime?.history.updateHistoryMeta(updatedTab.url, event.changes.title, event.changes.favicon);
-      }
+
       // Sync to backend on URL or title changes
-      if (event.changes.url || event.changes.title) {
-        if (runtime && !runtime.isRestoring()) {
-          runtime.syncTabs(tabs, tell);
-        }
+      if ((event.changes.url || event.changes.title) && data.restoreTabsRemaining === 0) {
+        arm('tabSync');
       }
       return {
         data: {
           tabs,
+          ...(nextHistory !== null ? { history: nextHistory } : {}),
           ...(syncUrl ? { addressBarValue: event.changes.url } : {}),
           ...(event.changes.url ? { _lastNavWasTyped: false } : {}),
         },

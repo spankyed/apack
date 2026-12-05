@@ -3,6 +3,7 @@ import { system } from '@apackdev/state';
 import { resetTestData } from '@apackdev/testing/harness';
 import { terminalSystem } from '#features/code/be/features/terminal.ts';
 import { commitSystem } from '#features/code/be/features/commit.ts';
+import { registerRepository, unregisterRepository, type AppGitRepository } from '#features/code/be/services/app-git-repository.ts';
 import { terminalService } from '#features/code/be/services/terminal.ts';
 import { repository } from '#generated/repository.ts';
 import { featureSettings } from '#generated/settings.ts';
@@ -185,9 +186,10 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
       checkStatus: async () => ({ changed: { workingTree: false, history: false, refs: false } }),
     };
 
+    const repoHandle = registerRepository(fakeRepo as unknown as AppGitRepository);
     const commit = startInstrumentedSystem('default-setup/code/commit', commitSystem, {
       baseDirectory: repoPath,
-      gitRepository: fakeRepo,
+      gitRepository: repoHandle,
     });
     try {
       const trustWritesInTx: boolean[] = [];
@@ -209,6 +211,7 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
       expect(commit.defects).toEqual([]);
     } finally {
       commit.stop();
+      unregisterRepository(repoHandle);
     }
   });
 });

@@ -57,7 +57,7 @@ it('still sends an explicit directory selection to the backend', () => {
 it('takes each listing asked for at once into its own folder, and holds none of the asks once they end', async () => {
   h.send({ type: 'explorer.EXPAND_DIRECTORY', path: '/work/a' });
   h.send({ type: 'explorer.EXPAND_DIRECTORY', path: '/work/b' });
-  expect([...h.read().data.loadingDirs]).toEqual(['/work/a', '/work/b']);
+  expect(Object.keys(h.read().data.loadingDirs)).toEqual(['/work/a', '/work/b']);
 
   // Answered in the other order than asked
   await h.asksOf('explorer.LIST_FILES')[1]!.answer({ path: '/work/b', files: [{ name: 'b', path: '/work/b/b', type: 'file' }] });
@@ -65,7 +65,7 @@ it('takes each listing asked for at once into its own folder, and holds none of 
 
   const { dirContents, loadingDirs } = h.read().data;
   expect(dirContents).toEqual({ '/work/a': [], '/work/b': [{ name: 'b', path: '/work/b/b', type: 'file' }] });
-  expect([...loadingDirs]).toEqual([]);
+  expect(Object.keys(loadingDirs)).toEqual([]);
   expect(h.read().pending.list, 'an ask that ended is no longer pending').toEqual({});
 });
 
@@ -73,9 +73,9 @@ it('stops showing a folder as loading when its listing is refused, whether or no
   h.send({ type: 'explorer.EXPAND_DIRECTORY', path: '/work/a' });
   h.send({ type: 'explorer.EXPAND_DIRECTORY', path: '/work/b' });
   await h.asksOf('explorer.LIST_FILES')[0]!.refuse('Permission denied', { kind: 'file', code: 'PERMISSION_DENIED', path: '/work/a' });
-  expect([...h.read().data.loadingDirs]).toEqual(['/work/b']);
+  expect(Object.keys(h.read().data.loadingDirs)).toEqual(['/work/b']);
   await h.asksOf('explorer.LIST_FILES')[1]!.refuse('The code system is not running', { kind: 'unavailable' });
-  expect([...h.read().data.loadingDirs]).toEqual([]);
+  expect(Object.keys(h.read().data.loadingDirs)).toEqual([]);
 });
 
 it('shows why a file ask was not done, and drops the tab of a file that has gone', async () => {

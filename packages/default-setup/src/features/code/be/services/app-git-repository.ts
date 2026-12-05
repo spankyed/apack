@@ -475,10 +475,55 @@ export const openGitRepository = (workingDirectory: string): AppGitRepository =>
 export const openGitWatcher = (workingDirectory: string): GitWatcherService =>
   new GitWatcherService(workingDirectory, { log: { error: (message, data) => watcherLogger.error(message, data) } })
 
-// The system's context is part of the pack's published contract, which names no type of the engine's: it holds the
-// repository and its watcher as handles, and the feature's own code reads them here as what they are.
+// The system's context and child machines hold plain serializable handle IDs rather than live native/process
+// objects. Genuine OS/git handles live in these maps outside state `data` and are released on swap and teardown.
 
-export const repositoryOf = (handle: RepositoryHandle | null): AppGitRepository | null => handle as unknown as AppGitRepository | null
-export const watcherOf = (handle: WatcherHandle | null): GitWatcherService | null => handle as unknown as GitWatcherService | null
-export const repositoryHandle = (opened: AppGitRepository | null): RepositoryHandle | null => opened as unknown as RepositoryHandle | null
-export const watcherHandle = (watcher: GitWatcherService | null): WatcherHandle | null => watcher as unknown as WatcherHandle | null
+export type GitWatcherLike = Pick<
+  GitWatcherService,
+  'setGitRepository' | 'setChangeCallback' | 'startWatching' | 'stopWatching'
+> &
+  Partial<Pick<GitWatcherService, 'isActive' | 'check'>>
+
+let nextGitHandleId = 0
+const registeredRepositories = new Map<RepositoryHandle, AppGitRepository>()
+const registeredWatchers = new Map<WatcherHandle, GitWatcherLike>()
+
+export function registerRepository(opened: AppGitRepository): RepositoryHandle {
+  const handle = `git-repo-${++nextGitHandleId}` as RepositoryHandle
+  registeredRepositories.set(handle, opened)
+  return handle
+}
+
+export function unregisterRepository(handle: RepositoryHandle | null): AppGitRepository | null {
+  if (!handle) return null
+  const repo = registeredRepositories.get(handle) ?? null
+  registeredRepositories.delete(handle)
+  return repo
+}
+
+export async function releaseRepository(handle: RepositoryHandle | null): Promise<void> {
+  const repo = unregisterRepository(handle)
+  if (repo) await repo.close()
+}
+
+export function registerWatcher(watcher: GitWatcherLike): WatcherHandle {
+  const handle = `git-watcher-${++nextGitHandleId}` as WatcherHandle
+  registeredWatchers.set(handle, watcher)
+  return handle
+}
+
+export function releaseWatcher(handle: WatcherHandle | null): void {
+  if (handle) registeredWatchers.delete(handle)
+}
+
+export const repositoryOf = (handle: RepositoryHandle | null): AppGitRepository | null =>
+  (handle ? (registeredRepositories.get(handle) ?? null) : null)
+
+export const watcherOf = (handle: WatcherHandle | null): GitWatcherService | null =>
+  (handle ? ((registeredWatchers.get(handle) as GitWatcherService | undefined) ?? null) : null)
+
+export const repositoryHandle = (opened: AppGitRepository | null): RepositoryHandle | null =>
+  (opened ? registerRepository(opened) : null)
+
+export const watcherHandle = (watcher: GitWatcherLike | null): WatcherHandle | null =>
+  (watcher ? registerWatcher(watcher) : null)

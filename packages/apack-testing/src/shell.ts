@@ -184,7 +184,7 @@ export async function startShell(packId: string, options: StartShellOptions, bac
     stateSystem: started.system,
     send: (event) => started.send(event),
     read: () => started.read() as { readonly at: string; readonly data: HostShellState } | undefined,
-    opened: () => started.read()!.data.activeSurface.id,
+    opened: () => started.read()!.data.activeSurfaceId,
     readSurface: <D = Record<string, unknown>>(name: string) => {
       const ref = resolveName(name, packId);
       const snap = started.readSurface<D>(ref);

@@ -483,11 +483,11 @@ export type HostShellEvent = OpenEntity
 
 // @public
 export interface HostShellState {
-    activeSurface: Surface;
+    activeSurfaceId: string;
     commands: readonly PackCommand[];
     // (undocumented)
     panelSizes: ShellPanelSizes;
-    surfaces: readonly Surface[];
+    surfaceIds: readonly string[];
     surfaceVisibility: Readonly<Record<string, boolean>>;
 }
 

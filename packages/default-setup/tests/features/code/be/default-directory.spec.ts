@@ -7,6 +7,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileWhileWorking } from '@apackdev/sdk/progress';
 import { getTestSettings, startApp } from '@apackdev/testing/harness';
+import { repositoryOf, watcherOf } from '../../../../src/features/code/be/services/app-git-repository.ts';
+import type { RepositoryHandle, WatcherHandle } from '../../../../src/features/code/be/types.ts';
 
 const dirs: string[] = [];
 const tempDir = (): string => {
@@ -32,10 +34,38 @@ describe("the code explorer's directory", () => {
     await execFileWhileWorking('git', ['init', '--quiet', directory]);
     app = await startApp({ systems: ['code', 'host/settings'] });
     await setCodeSetting('defaultBaseDirectory', directory);
-    const watcher = app.system('code').read().data.gitWatcher as { isActive(): boolean };
-    await expect.poll(() => watcher.isActive()).toBe(true);
+    const watcherHandle = app.system('code').read().data.gitWatcher as WatcherHandle;
+    const watcher = watcherOf(watcherHandle) as { isActive(): boolean } | undefined;
+    expect(watcher).toBeDefined();
+    await expect.poll(() => watcher!.isActive()).toBe(true);
     app.stop();
-    await expect.poll(() => watcher.isActive()).toBe(false);
+    await expect.poll(() => watcher!.isActive()).toBe(false);
+    await expect.poll(() => watcherOf(watcherHandle)).toBeNull();
+  });
+
+  it('closes and unregisters repository handles on switch and on Code actor stop', async () => {
+    const [dirA, dirB] = [tempDir(), tempDir()];
+    await execFileWhileWorking('git', ['init', '--quiet', dirA]);
+    await execFileWhileWorking('git', ['init', '--quiet', dirB]);
+    app = await startApp({ systems: ['code', 'host/settings'] });
+    await setCodeSetting('defaultBaseDirectory', dirA);
+    await app.settle();
+
+    const handleA = app.system('code').read().data.gitRepository as RepositoryHandle;
+    expect(typeof handleA).toBe('string');
+    expect(repositoryOf(handleA)).not.toBeNull();
+
+    await app.send('code', { type: 'SET_BASE_DIRECTORY', path: dirB });
+    await app.settle();
+
+    const handleB = app.system('code').read().data.gitRepository as RepositoryHandle;
+    expect(typeof handleB).toBe('string');
+    expect(handleB).not.toBe(handleA);
+    expect(repositoryOf(handleA)).toBeNull();
+    expect(repositoryOf(handleB)).not.toBeNull();
+
+    app.stop();
+    await expect.poll(() => repositoryOf(handleB)).toBeNull();
   });
 
   it('retains the repository and watcher for repeated selection while remembering an explicit choice', async () => {

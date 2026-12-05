@@ -82,8 +82,8 @@ describe('settling a restore that did not finish', () => {
     h.send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
 
     const metadata = dataOf(h).pendingPersistedMetadata;
-    expect([...(metadata ?? [])].map(([path]) => path)).toEqual(['/src/a.ts', 'terminal:t-1']);
-    expect(metadata?.get('terminal:t-1')).toMatchObject({ isPinned: true, groupId: 'g-1' });
+    expect(Object.keys(metadata ?? {})).toEqual(['/src/a.ts', 'terminal:t-1']);
+    expect(metadata?.['terminal:t-1']).toMatchObject({ isPinned: true, groupId: 'g-1' });
   });
 
   it('keeps the group a tab that has not arrived belongs to', () => {

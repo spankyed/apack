@@ -149,6 +149,10 @@ export interface ShellRuntime {
   send(event: ShellEvent): void;
   /** Reads the current `host/application` state snapshot directly from `system`. */
   read(): Value<ShellShape> | undefined;
+  /** Resolves a registered surface object by ref from the frontend pack registry. */
+  surface(ref: string): Surface | undefined;
+  /** Resolves the shell's ordered surfaces from the frontend pack registry. */
+  surfaces(): readonly Surface[];
   /** Reads a running surface's current `@apackdev/state` snapshot by ref. */
   readSurface<D = Record<string, unknown>>(ref: string): { readonly at?: string; readonly data: D } | undefined;
   /** Sends an event directly to a running surface by ref. */
@@ -183,15 +187,35 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
   const entityOpeningState = createEntityOpeningState(entityOptions);
   const packLoaderState = createPackFrontendLoaderState(client, packFrontends);
 
-  const selectedDefaultSurface = (surfaces: readonly Surface[]) => {
+  const selectedDefaultSurfaceId = (
+    surfaceIds: readonly string[],
+    acceptedPackRuntimes: Readonly<Record<string, string>>,
+  ): string | undefined => {
     const declaration = selectDefaultSurfaceDeclaration(catalog);
-    const accepted = declaration ? getEligibleSurface(catalog, packs.surfaceBindings(), declaration.featureRef) : undefined;
-    return accepted && surfaces.includes(accepted) ? accepted : undefined;
+    if (!declaration) return undefined;
+    const bindings = packs.surfaceBindings();
+    const binding = bindings.get(declaration.featureRef);
+    const accepted = getEligibleSurface(catalog, bindings, declaration.featureRef);
+    if (!accepted || !surfaceIds.includes(accepted.id)) return undefined;
+    if (binding?.registrationId !== undefined && acceptedPackRuntimes[binding.packId] !== binding.registrationId) {
+      return undefined;
+    }
+    return accepted.id;
   };
 
-  const currentSurface = (surfaces: readonly Surface[], ref: string) => {
-    const accepted = getEligibleSurface(catalog, packs.surfaceBindings(), ref);
-    return accepted && surfaces.includes(accepted) ? accepted : undefined;
+  const currentSurface = (
+    surfaceIds: readonly string[],
+    acceptedPackRuntimes: Readonly<Record<string, string>>,
+    ref: string,
+  ): Surface | undefined => {
+    const bindings = packs.surfaceBindings();
+    const binding = bindings.get(ref);
+    const accepted = getEligibleSurface(catalog, bindings, ref);
+    if (!accepted || !surfaceIds.includes(accepted.id)) return undefined;
+    if (binding?.registrationId !== undefined && acceptedPackRuntimes[binding.packId] !== binding.registrationId) {
+      return undefined;
+    }
+    return accepted;
   };
 
   const unavailable = (ref: string): string | undefined => {
@@ -217,14 +241,14 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
 
   const applyShellState = (
     event: Extract<ShellEvent, { type: 'CLIENT_CONNECTED' }>,
-    data: { readonly ownsLastActiveSurface: boolean; readonly activeSurface: Surface; readonly surfaces: readonly Surface[] },
+    data: { readonly ownsLastActiveSurface: boolean; readonly activeSurfaceId: string; readonly surfaceIds: readonly string[] },
     raise: (ev: ShellEvent) => void,
   ): Partial<ShellContext> => {
     const { surfaceVisibility, lastActiveSurface } = event;
     const patch: Partial<ShellContext> = { surfaceVisibility };
     if (data.ownsLastActiveSurface && lastActiveSurface) patch.wantsDefaultSurface = false;
-    if (!data.ownsLastActiveSurface || !lastActiveSurface || lastActiveSurface === data.activeSurface.id) return patch;
-    if (data.surfaces.some((p) => p.id === lastActiveSurface)) {
+    if (!data.ownsLastActiveSurface || !lastActiveSurface || lastActiveSurface === data.activeSurfaceId) return patch;
+    if (data.surfaceIds.includes(lastActiveSurface)) {
       raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: lastActiveSurface });
     } else {
       patch.pendingSurfaceId = lastActiveSurface;
@@ -235,11 +259,11 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
   return hostState<ShellShape, ShellEvent>()({
     initial: 'running',
     data: {
-      surfaces: given,
+      surfaceIds: given,
       surfaceVisibility: {},
       commands: [],
-      activeSurface: given,
-      defaultSurface: given,
+      activeSurfaceId: given,
+      defaultSurfaceId: given,
       wantsDefaultSurface: given,
       surfaceHistory: given,
       historyIndex: 0,
@@ -377,17 +401,18 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       },
 
       SURFACE_DECLARATIONS_CHANGED: (_event, { data, raise, tell, child }) => {
-        const claimed = selectedDefaultSurface(data.surfaces) ?? null;
-        const patch: Partial<ShellContext> = { defaultSurface: claimed };
+        const claimed = selectedDefaultSurfaceId(data.surfaceIds, data.acceptedPackRuntimes) ?? null;
+        const patch: Partial<ShellContext> = { defaultSurfaceId: claimed };
         if (data.wantsDefaultSurface && !data.pendingSurfaceId && claimed) {
-          raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
+          raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed });
         }
         // A frontend may be admitted before its declaration frame reaches this window. Reconcile
         // from accepted bindings when that frame arrives, without keeping a second pending inventory.
         const bindings = packs.surfaceBindings();
         const changedOwners = new Set([...bindings]
           .filter(([ref, accepted]) => accepted.registrationId
-            && getEligibleSurface(catalog, bindings, ref) && !data.surfaces.includes(accepted.binding))
+            && getEligibleSurface(catalog, bindings, ref)
+            && (!data.surfaceIds.includes(ref) || data.acceptedPackRuntimes[accepted.packId] !== accepted.registrationId))
           .map(([, accepted]) => accepted.packId));
         const pending = new Set<string>();
         for (const packId of changedOwners) {
@@ -398,12 +423,12 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
             type: 'PACK_FRONTEND_LOADED',
             packId,
             registrationId: accepted[0]!.registrationId!,
-            surfaces: accepted.map((binding) => binding.binding),
+            surfaceIds: accepted.map((binding) => binding.binding.id),
           });
         }
         const waiting: Array<SurfaceRequest & { events: SurfaceEvent[] }> = [];
         for (const request of data.awaitingSurface) {
-          if (currentSurface(data.surfaces, request.surface)) {
+          if (currentSurface(data.surfaceIds, data.acceptedPackRuntimes, request.surface)) {
             raise(request.select
               ? { type: 'OPEN_SURFACE', surface: request.surface, events: request.events, entityToken: request.entityToken }
               : { type: 'SEND_TO_SURFACE', surface: request.surface, events: request.events, ...request.sender, answering: request.answering, call: request.call });
@@ -438,7 +463,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         patch.awaitingSurface = waiting;
         if (data.pendingSurfaceId) {
           if (unavailable(data.pendingSurfaceId)) patch.pendingSurfaceId = null;
-          else if (currentSurface(data.surfaces, data.pendingSurfaceId)) {
+          else if (currentSurface(data.surfaceIds, data.acceptedPackRuntimes, data.pendingSurfaceId)) {
             raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: data.pendingSurfaceId });
           }
         }
@@ -584,7 +609,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       },
 
       PACK_FRONTEND_LOADED: (event, { data, raise, tell }) => {
-        const { packId, registrationId, surfaces: packSurfaces } = event;
+        const { packId, registrationId, surfaceIds: packSurfaceIds } = event;
 
         // The pack was unloaded while its frontend was loading: keep its surfaces out, since nothing would ever take
         // them out again, and undo what the load registered
@@ -598,128 +623,128 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         }
 
         // A newer acceptance already replaced this one: the event is stale, and its successor merges instead
-        if (packSurfaces?.some((surface) => {
-          const accepted = packs.surfaceBindings().get(surface.id);
+        if (packSurfaceIds?.some((id) => {
+          const accepted = packs.surfaceBindings().get(id);
           return accepted?.registrationId !== undefined && accepted.registrationId !== registrationId;
         })) return;
 
-        if (packSurfaces?.some((surface) => getEligibleSurface(catalog, packs.surfaceBindings(), surface.id) !== surface)) {
+        if (packSurfaceIds?.some((id) => !getEligibleSurface(catalog, packs.surfaceBindings(), id))) {
           // The catalog explicitly disabled the pack while its frontend loaded: take the committed frontend back
           // out, since nothing else would. When the declaration hasn't arrived in the catalog yet (newly installed)
           // or the catalog is still settling, leave the binding in place until the catalog catches up.
           const withdrawn = catalog.status() === 'ready'
-            && packSurfaces.some((surface) => {
-              const decl = selectSurfaceDeclaration(catalog, surface.id);
+            && packSurfaceIds.some((id) => {
+              const decl = selectSurfaceDeclaration(catalog, id);
               return decl !== undefined && decl.enabled !== true;
             });
           if (withdrawn) raise({ type: 'PACK_SURFACES_UNLOADED', packId, refused: true });
           return;
         }
 
-        const previous = data.surfaces.filter((surface) => surface.id.startsWith(`${packId}/`));
-        const newSurfaces = packSurfaces ?? [];
+        const previous = data.surfaceIds.filter((id) => id.startsWith(`${packId}/`));
+        const newSurfaceIds = packSurfaceIds ?? [];
 
         if (previous.length > 0) {
           // Stop replaced surfaces first so `onExit` runs and their refs are released before starting replacements.
           tell({ peer: 'shellLifecycle' }, {
             type: 'STOP_FOR_RELOAD',
-            stopIds: previous.map((surface) => surface.id),
+            stopIds: previous,
             packId,
             registrationId,
-            surfaces: packSurfaces,
+            surfaceIds: packSurfaceIds,
           });
           return;
         }
 
-        if (newSurfaces.length > 0) {
-          // Start new surfaces in `sys` before committing `data.surfaces` so every subscriber sees running states.
+        if (newSurfaceIds.length > 0) {
+          // Start new surfaces in `sys` before committing `data.surfaceIds` so every subscriber sees running states.
           tell({ peer: 'shellLifecycle' }, {
             type: 'START_PACK_SURFACES',
-            surfaces: newSurfaces,
+            surfaceIds: newSurfaceIds,
             packId,
             registrationId,
-            packSurfaces,
+            packSurfaceIds,
           });
           return;
         }
 
-        raise({ type: '_COMMIT_PACK_FRONTEND', packId, registrationId, surfaces: packSurfaces });
+        raise({ type: '_COMMIT_PACK_FRONTEND', packId, registrationId, surfaceIds: packSurfaceIds });
       },
 
       _START_PACK_SURFACES: (event, { raise, tell }) => {
-        const newSurfaces = event.surfaces ?? [];
-        if (newSurfaces.length > 0) {
+        const newSurfaceIds = event.surfaceIds ?? [];
+        if (newSurfaceIds.length > 0) {
           tell({ peer: 'shellLifecycle' }, {
             type: 'START_PACK_SURFACES',
-            surfaces: newSurfaces,
+            surfaceIds: newSurfaceIds,
             packId: event.packId,
             registrationId: event.registrationId,
-            packSurfaces: event.surfaces,
+            packSurfaceIds: event.surfaceIds,
           });
           return;
         }
-        raise({ type: '_COMMIT_PACK_FRONTEND', packId: event.packId, registrationId: event.registrationId, surfaces: event.surfaces });
+        raise({ type: '_COMMIT_PACK_FRONTEND', packId: event.packId, registrationId: event.registrationId, surfaceIds: event.surfaceIds });
       },
 
       _COMMIT_PACK_FRONTEND: (event, { data, raise, tell }) => {
-        const { packId, registrationId, surfaces: packSurfaces } = event;
+        const { packId, registrationId, surfaceIds: packSurfaceIds } = event;
         const acceptedPackRuntimes = { ...data.acceptedPackRuntimes, [packId]: registrationId };
 
         // Only an accepted load reaches this point. Replace this owner's surfaces together;
         // failed candidates never retire the incumbent or disturb its selection.
-        const previous = data.surfaces.filter((surface) => surface.id.startsWith(`${packId}/`));
-        const retained = data.surfaces.filter((surface) => !surface.id.startsWith(`${packId}/`));
-        const newSurfaces = packSurfaces ?? [];
-        const firstPrevious = data.surfaces.findIndex((surface) => surface.id.startsWith(`${packId}/`));
+        const previous = data.surfaceIds.filter((id) => id.startsWith(`${packId}/`));
+        const retained = data.surfaceIds.filter((id) => !id.startsWith(`${packId}/`));
+        const newSurfaceIds = packSurfaceIds ?? [];
+        const firstPrevious = data.surfaceIds.findIndex((id) => id.startsWith(`${packId}/`));
         const position = firstPrevious < 0 ? retained.length : firstPrevious;
-        const surfaces = withHostLast([...retained.slice(0, position), ...newSurfaces, ...retained.slice(position)]);
-        const defaultSurface = selectedDefaultSurface(surfaces) ?? null;
-        const replacingActive = previous.some((surface) => surface.id === data.activeSurface.id);
-        const activeSurface = replacingActive
-          ? (newSurfaces.find((surface) => surface.id === data.activeSurface.id) ?? surfaces[0])
-          : data.activeSurface;
+        const surfaceIds = withHostLast([...retained.slice(0, position), ...newSurfaceIds, ...retained.slice(position)]);
+        const defaultSurfaceId = selectedDefaultSurfaceId(surfaceIds, acceptedPackRuntimes) ?? null;
+        const replacingActive = previous.includes(data.activeSurfaceId);
+        const activeSurfaceId = replacingActive
+          ? (newSurfaceIds.includes(data.activeSurfaceId) ? data.activeSurfaceId : surfaceIds[0])
+          : data.activeSurfaceId;
 
         const surfaceGenerations: Record<string, number> = { ...data.surfaceGenerations };
-        for (const next of newSurfaces) {
-          surfaceGenerations[next.id] = (data.surfaceGenerations[next.id] ?? 0) + 1;
+        for (const nextId of newSurfaceIds) {
+          surfaceGenerations[nextId] = (data.surfaceGenerations[nextId] ?? 0) + 1;
         }
 
-        const packsWithFrontend = packSurfaces === null
+        const packsWithFrontend = packSurfaceIds === null
           ? data.packsWithFrontend.filter((id) => id !== packId)
           : data.packsWithFrontend.includes(packId) ? [...data.packsWithFrontend] : [...data.packsWithFrontend, packId];
 
         const patch: Partial<ShellContext> = {
-          surfaces,
+          surfaceIds,
           surfaceGenerations,
           acceptedPackRuntimes,
           packsWithFrontend,
-          defaultSurface,
-          ...(activeSurface ? { activeSurface } : {}),
+          defaultSurfaceId,
+          ...(activeSurfaceId ? { activeSurfaceId } : {}),
         };
 
-        if (newSurfaces.length > 0) {
+        if (newSurfaceIds.length > 0) {
           const ownsAppLayout = data.ownsLastActiveSurface;
-          for (const surface of newSurfaces) {
+          for (const id of newSurfaceIds) {
             tell({ peer: 'shellDeliver' }, {
               type: 'DELIVER',
-              ref: surface.id,
+              ref: id,
               event: { type: 'SURFACE_STARTED', ownsAppLayout },
             });
           }
-          if (replacingActive && activeSurface) {
+          if (replacingActive && activeSurfaceId) {
             tell({ peer: 'shellDeliver' }, {
               type: 'DELIVER',
-              ref: activeSurface.id,
+              ref: activeSurfaceId,
               event: { type: 'SURFACE_ACTIVATED' },
             });
           }
-          const added = new Set<string>(newSurfaces.map((p) => p.id));
-          const claimed = selectedDefaultSurface(surfaces);
-          if (claimed && added.has(claimed.id)) {
-            patch.defaultSurface = claimed;
+          const added = new Set<string>(newSurfaceIds);
+          const claimed = selectedDefaultSurfaceId(surfaceIds, acceptedPackRuntimes);
+          if (claimed && added.has(claimed)) {
+            patch.defaultSurfaceId = claimed;
             patch.wantsDefaultSurface = false;
             if (data.wantsDefaultSurface && !data.pendingSurfaceId) {
-              raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
+              raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed });
             }
           }
           const pending = data.pendingSurfaceId;
@@ -735,15 +760,15 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
                 : { type: 'SEND_TO_SURFACE', surface, events, ...sender, answering, call });
             }
           }
-        } else if (replacingActive && activeSurface) {
+        } else if (replacingActive && activeSurfaceId) {
           tell({ peer: 'shellDeliver' }, {
             type: 'DELIVER',
-            ref: activeSurface.id,
+            ref: activeSurfaceId,
             event: { type: 'SURFACE_ACTIVATED' },
           });
         }
 
-        if (packSurfaces !== null && data.busSubscribed) {
+        if (packSurfaceIds !== null && data.busSubscribed) {
           tell({ peer: 'shellHost' }, { type: 'ANNOUNCE_PACK_READY', packId, registrationId });
         }
 
@@ -764,7 +789,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       PACK_SURFACES_UNLOADED: (event, { data, tell, child }) => {
         const { packId, refused } = event;
         tell(child('entityOpening'), { type: 'UNLOADED', packId });
-        const surfaceIds = data.surfaces.filter((p) => p.id.startsWith(`${packId}/`)).map((p) => p.id);
+        const removedSurfaceIds = data.surfaceIds.filter((id) => id.startsWith(`${packId}/`));
 
         const patch: Partial<ShellContext> = {
           acceptedPackRuntimes: Object.fromEntries(Object.entries(data.acceptedPackRuntimes).filter(([id]) => id !== packId)),
@@ -779,32 +804,32 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           patch.awaitingSurface = data.awaitingSurface.filter((work) => splitRef(work.surface)?.packId !== packId);
         }
 
-        if (surfaceIds.length === 0) {
+        if (removedSurfaceIds.length === 0) {
           tell({ peer: 'shellHost' }, { type: 'UNLOAD_PACK', packId });
           return { data: patch };
         }
 
-        const removeSet = new Set(surfaceIds);
-        const remaining = data.surfaces.filter((p) => !removeSet.has(p.id));
+        const removeSet = new Set(removedSurfaceIds);
+        const remaining = data.surfaceIds.filter((id) => !removeSet.has(id));
         const surfaceVisibility = { ...data.surfaceVisibility };
-        for (const id of surfaceIds) {
+        for (const id of removedSurfaceIds) {
           delete surfaceVisibility[id];
         }
 
-        const needsNavigate = removeSet.has(data.activeSurface.id);
-        const defaultSurface = selectedDefaultSurface(remaining) ?? null;
-        const activeSurface = needsNavigate ? (remaining[0] ?? data.activeSurface) : data.activeSurface;
+        const needsNavigate = removeSet.has(data.activeSurfaceId);
+        const defaultSurfaceId = selectedDefaultSurfaceId(remaining, patch.acceptedPackRuntimes!) ?? null;
+        const activeSurfaceId = needsNavigate ? (remaining[0] ?? data.activeSurfaceId) : data.activeSurfaceId;
 
-        patch.surfaces = remaining;
+        patch.surfaceIds = remaining;
         patch.surfaceVisibility = surfaceVisibility;
-        patch.activeSurface = activeSurface;
-        patch.defaultSurface = defaultSurface;
+        patch.activeSurfaceId = activeSurfaceId;
+        patch.defaultSurfaceId = defaultSurfaceId;
 
         tell({ peer: 'shellLifecycle' }, {
           type: 'UNLOAD_PACK_SURFACES',
-          surfaceIds,
+          surfaceIds: removedSurfaceIds,
           packId,
-          ...(needsNavigate ? { activateId: activeSurface.id } : {}),
+          ...(needsNavigate ? { activateId: activeSurfaceId } : {}),
         });
 
         return { data: patch };
@@ -882,7 +907,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           emitRefusal(reason);
           return { data: { awaitingSurface } };
         }
-        if (!currentSurface(data.surfaces, surface)) {
+        if (!currentSurface(data.surfaceIds, data.acceptedPackRuntimes, surface)) {
           if (catalog.status() === 'loading' || packFrontendsPending(data)) {
             return { data: { awaitingSurface: [...awaitingSurface, request] } };
           }
@@ -891,7 +916,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         }
 
         if (entityToken) tell(child('entityOpening'), { type: 'READY', token: entityToken });
-        if (data.activeSurface.id !== surface) raise({ type: 'SELECT_SURFACE_BY_SHELL', surface });
+        if (data.activeSurfaceId !== surface) raise({ type: 'SELECT_SURFACE_BY_SHELL', surface });
         if (data.defaultToggles.canvas) raise({ type: 'DEFAULT_TOGGLE', area: 'canvas' });
         if (events.length > 0 || entityToken) {
           raise({ type: 'DELIVER_SURFACE_EVENTS', surface, events, entityToken });
@@ -930,7 +955,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           emitRefusal(reason);
           return;
         }
-        if (!currentSurface(data.surfaces, surface)) {
+        if (!currentSurface(data.surfaceIds, data.acceptedPackRuntimes, surface)) {
           if (catalog.status() === 'loading' || packFrontendsPending(data)) {
             return { data: { awaitingSurface: [...data.awaitingSurface, request] } };
           }
@@ -971,7 +996,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           tell(child('entityOpening'), { type: 'DELIVER', token: entityToken });
           return;
         }
-        if (!currentSurface(data.surfaces, surface) || !runtime.hasSurface(surface)) {
+        if (!currentSurface(data.surfaceIds, data.acceptedPackRuntimes, surface) || !runtime.hasSurface(surface)) {
           const detail = `The surface "${surface}" is no longer ready.`;
           if (!answering) {
             const [title, message] = refusal({ surface, select: false, sender: { asker }, answering, call }, detail);
@@ -992,7 +1017,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
 
       TRAIL_CLICK: (event, { data, tell, child }) => {
         tell(child('entityOpening'), { type: 'CANCEL' });
-        const ref = data.defaultToggles.canvas ? (data.defaultSurface?.id ?? data.activeSurface.id) : data.activeSurface.id;
+        const ref = data.defaultToggles.canvas ? (data.defaultSurfaceId ?? data.activeSurfaceId) : data.activeSurfaceId;
         tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref, event });
       },
 
@@ -1007,23 +1032,23 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         const patch: Partial<ShellContext> = {
           awaitingSurface: supersedeWaitingOpens(data.awaitingSurface),
         };
-        const newSurface = currentSurface(data.surfaces, event.surface);
+        const newSurface = currentSurface(data.surfaceIds, data.acceptedPackRuntimes, event.surface);
         if (newSurface) {
           if (data.pendingSurfaceId) patch.pendingSurfaceId = null;
           if (data.wantsDefaultSurface) patch.wantsDefaultSurface = false;
           if (data.panelSizes.chatMaximized) {
             patch.panelSizes = saved(chatRestored(data.panelSizes));
           }
-          if (data.activeSurface.id !== newSurface.id) {
-            tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurface.id, event: { type: 'SURFACE_DEACTIVATED' } });
+          if (data.activeSurfaceId !== newSurface.id) {
+            tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurfaceId, event: { type: 'SURFACE_DEACTIVATED' } });
             tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: newSurface.id, event: { type: 'SURFACE_ACTIVATED' } });
           }
-          patch.activeSurface = newSurface;
+          patch.activeSurfaceId = newSurface.id;
           patch.defaultToggles = { ...data.defaultToggles, canvas: false };
-          if (data.activeSurface.id !== newSurface.id) {
+          if (data.activeSurfaceId !== newSurface.id) {
             Object.assign(patch, historyAfter(data, event.surface, event.historyIndex));
           }
-          if (data.ownsLastActiveSurface && data.activeSurface.id !== newSurface.id) {
+          if (data.ownsLastActiveSurface && data.activeSurfaceId !== newSurface.id) {
             tell('application', { type: 'SET_LAST_ACTIVE_SURFACE', surface: newSurface.id });
           }
         }
@@ -1031,7 +1056,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       },
 
       SELECT_SURFACE_BY_SHELL: (event, { data, tell }) => {
-        const newSurface = currentSurface(data.surfaces, event.surface);
+        const newSurface = currentSurface(data.surfaceIds, data.acceptedPackRuntimes, event.surface);
         if (!newSurface) return;
         const patch: Partial<ShellContext> = {};
         if (data.pendingSurfaceId) patch.pendingSurfaceId = null;
@@ -1039,16 +1064,16 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         if (data.panelSizes.chatMaximized) {
           patch.panelSizes = saved(chatRestored(data.panelSizes));
         }
-        if (data.activeSurface.id !== newSurface.id) {
-          tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurface.id, event: { type: 'SURFACE_DEACTIVATED' } });
+        if (data.activeSurfaceId !== newSurface.id) {
+          tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurfaceId, event: { type: 'SURFACE_DEACTIVATED' } });
           tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: newSurface.id, event: { type: 'SURFACE_ACTIVATED' } });
         }
-        patch.activeSurface = newSurface;
+        patch.activeSurfaceId = newSurface.id;
         patch.defaultToggles = { ...data.defaultToggles, canvas: false };
-        if (data.activeSurface.id !== newSurface.id) {
+        if (data.activeSurfaceId !== newSurface.id) {
           Object.assign(patch, historyAfter(data, event.surface, undefined));
         }
-        if (data.ownsLastActiveSurface && data.activeSurface.id !== newSurface.id) {
+        if (data.ownsLastActiveSurface && data.activeSurfaceId !== newSurface.id) {
           tell('application', { type: 'SET_LAST_ACTIVE_SURFACE', surface: newSurface.id });
         }
         return { data: patch };
@@ -1074,7 +1099,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         const next = neighbourOf(
           surfaceNavigationItems(catalog, packs.surfaceBindings(), data.surfaceVisibility)
             .filter((surface) => surface.visible && surface.loaded),
-          data.activeSurface.id,
+          data.activeSurfaceId,
           'up',
         );
         if (next) raise({ type: 'SELECT_SURFACE', surface: next.id });
@@ -1084,7 +1109,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         const next = neighbourOf(
           surfaceNavigationItems(catalog, packs.surfaceBindings(), data.surfaceVisibility)
             .filter((surface) => surface.visible && surface.loaded),
-          data.activeSurface.id,
+          data.activeSurfaceId,
           'down',
         );
         if (next) raise({ type: 'SELECT_SURFACE', surface: next.id });
@@ -1092,25 +1117,27 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
 
       NAVIGATE_BACK: (event, { data, tell, child }) => {
         tell(child('entityOpening'), { type: 'CANCEL' });
-        tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurface.id, event: { type: event.type } });
+        tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurfaceId, event: { type: event.type } });
       },
 
       NAVIGATE_FORWARD: (event, { data, tell, child }) => {
         tell(child('entityOpening'), { type: 'CANCEL' });
-        tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurface.id, event: { type: event.type } });
+        tell({ peer: 'shellDeliver' }, { type: 'DELIVER', ref: data.activeSurfaceId, event: { type: event.type } });
       },
 
       FORWARD_HOTKEY: (event, { data, tell }) => {
         const hotkeyEvent = event.event;
-        const activeId = data.activeSurface.id;
+        const activeId = data.activeSurfaceId;
+        const bindings = packs.surfaceBindings();
         // Surfaces not open receive only their global hotkeys
-        for (const surface of data.surfaces) {
-          if (surface.id === activeId) continue;
-          const globalActions = surface.hotkeys?.filter((h) => h.global).map((h) => h.action);
+        for (const id of data.surfaceIds) {
+          if (id === activeId) continue;
+          const surface = bindings.get(id)?.binding;
+          const globalActions = surface?.hotkeys?.filter((h) => h.global).map((h) => h.action);
           if (globalActions?.length) {
             tell({ peer: 'shellDeliver' }, {
               type: 'DELIVER',
-              ref: surface.id,
+              ref: id,
               event: { ...hotkeyEvent, allowedActions: new Set(globalActions) },
             });
           }
@@ -1462,12 +1489,15 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
     }),
   }));
 
+  const resolveSurface = (ref: string): Surface | undefined =>
+    packs.surfaceBindings().get(ref)?.binding ?? packs.getRegisteredSurfaces().find((surface) => surface.id === ref);
+
   cleanups.push(sys.peer('shellLifecycle', {
     tell: (_name, raw) => inFlush(() => {
       if (stopped) return;
       const event = raw as
-        | { type: 'STOP_FOR_RELOAD'; stopIds: string[]; packId: string; registrationId: string; surfaces: Surface[] | null }
-        | { type: 'START_PACK_SURFACES'; surfaces: Surface[]; packId: string; registrationId: string; packSurfaces: Surface[] | null }
+        | { type: 'STOP_FOR_RELOAD'; stopIds: string[]; packId: string; registrationId: string; surfaceIds: string[] | null }
+        | { type: 'START_PACK_SURFACES'; surfaceIds: string[]; packId: string; registrationId: string; packSurfaceIds: string[] | null }
         | { type: 'UNLOAD_PACK_SURFACES'; surfaceIds: string[]; packId: string; activateId?: string };
 
       if (event.type === 'STOP_FOR_RELOAD') {
@@ -1478,22 +1508,28 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
           type: '_START_PACK_SURFACES',
           packId: event.packId,
           registrationId: event.registrationId,
-          surfaces: event.surfaces,
+          surfaceIds: event.surfaceIds,
         });
       } else if (event.type === 'START_PACK_SURFACES') {
-        for (const surface of event.surfaces) {
+        const surfaces: Surface[] = [];
+        for (const id of event.surfaceIds) {
+          const surface = resolveSurface(id);
+          if (!surface) {
+            throw new Error(`Surface "${id}" is not registered in the frontend pack registry`);
+          }
           if (!isState(surface.state)) {
             throw new Error(`Surface "${surface.id}" must be an @apackdev/state State definition`);
           }
+          surfaces.push(surface);
         }
-        for (const surface of event.surfaces) {
+        for (const surface of surfaces) {
           sys.start(surface.id, surface.state as State<any, any, any, never>);
         }
         sendInternalToShell({
           type: '_COMMIT_PACK_FRONTEND',
           packId: event.packId,
           registrationId: event.registrationId,
-          surfaces: event.packSurfaces,
+          surfaceIds: event.packSurfaceIds,
         });
       } else {
         for (const id of event.surfaceIds) {
@@ -1516,10 +1552,10 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
 
   const shellState = createShellState(options, bridge);
 
-  const selectedDefaultSurface = (surfaces: readonly Surface[]) => {
+  const selectedDefaultSurfaceId = (surfaceIds: readonly string[]): string | undefined => {
     const declaration = selectDefaultSurfaceDeclaration(catalog);
     const accepted = declaration ? getEligibleSurface(catalog, packs.surfaceBindings(), declaration.featureRef) : undefined;
-    return accepted && surfaces.includes(accepted) ? accepted : undefined;
+    return accepted && surfaceIds.includes(accepted.id) ? accepted.id : undefined;
   };
 
   const runtime: ShellRuntime = {
@@ -1529,36 +1565,42 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
       if (started || stopped) return runtime;
       started = true;
 
-      const surfaces = withHostLast(packs.getRegisteredSurfaces());
-      const initialSurface = surfaces.find((p) => p.id === params.initialSurfaceId);
-      const claimedDefault = selectedDefaultSurface(surfaces) ?? null;
-      const initialActiveSurface = initialSurface ?? claimedDefault ?? surfaces[0];
+      const initialSurfaces = packs.getRegisteredSurfaces();
+      const surfaceIds = withHostLast(initialSurfaces.map((surface) => surface.id));
+      const initialSurfaceId = params.initialSurfaceId && surfaceIds.includes(params.initialSurfaceId)
+        ? params.initialSurfaceId
+        : undefined;
+      const claimedDefaultId = selectedDefaultSurfaceId(surfaceIds) ?? null;
+      const initialActiveSurfaceId = initialSurfaceId ?? claimedDefaultId ?? surfaceIds[0]!;
       const ownsLastActiveSurface = params.ownsLastActiveSurface ?? true;
-      const surfaceGenerations = Object.fromEntries(surfaces.map((surface) => [surface.id, 1]));
+      const surfaceGenerations = Object.fromEntries(surfaceIds.map((id) => [id, 1]));
 
       shellHandle = sys.start(HOST.application, shellState, {
-        surfaces,
-        activeSurface: initialActiveSurface,
-        defaultSurface: claimedDefault,
-        wantsDefaultSurface: claimedDefault === null && params.initialSurfaceId === undefined,
-        surfaceHistory: [initialActiveSurface.id],
+        surfaceIds,
+        activeSurfaceId: initialActiveSurfaceId,
+        defaultSurfaceId: claimedDefaultId,
+        wantsDefaultSurface: claimedDefaultId === null && params.initialSurfaceId === undefined,
+        surfaceHistory: [initialActiveSurfaceId],
         surfaceGenerations,
         panelSizes: initialPanelSizes(storage),
         ownsLastActiveSurface,
-        pendingSurfaceId: initialSurface ? null : (params.initialSurfaceId ?? null),
+        pendingSurfaceId: initialSurfaceId ? null : (params.initialSurfaceId ?? null),
       });
 
       // Start every initially registered surface directly in `sys`, then activate the active surface
-      for (const surface of surfaces) {
+      const orderedSurfaces = surfaceIds.map((id) => {
+        const surface = resolveSurface(id);
+        if (!surface) throw new Error(`Surface "${id}" is not registered in the frontend pack registry`);
         if (!isState(surface.state)) {
           throw new Error(`Surface "${surface.id}" must be an @apackdev/state State definition`);
         }
-      }
-      for (const surface of surfaces) {
+        return surface;
+      });
+      for (const surface of orderedSurfaces) {
         sys.start(surface.id, surface.state as State<any, any, any, never>);
         deliverSurfaceNow(surface.id, { type: 'SURFACE_STARTED', ownsAppLayout: ownsLastActiveSurface });
       }
-      deliverSurfaceNow(initialActiveSurface.id, { type: 'SURFACE_ACTIVATED' });
+      deliverSurfaceNow(initialActiveSurfaceId, { type: 'SURFACE_ACTIVATED' });
       flushPostCommit();
 
       // Subscribe to the backend connection once initial surfaces are running
@@ -1603,6 +1645,18 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
     read() {
       if (!shellHandle || stopped) return undefined;
       return sys.read(shellHandle);
+    },
+
+    surface(ref: string): Surface | undefined {
+      return resolveSurface(ref);
+    },
+
+    surfaces(): readonly Surface[] {
+      const ids = shellHandle && !stopped ? (sys.read(shellHandle)?.data.surfaceIds ?? []) : [];
+      return ids.flatMap((id) => {
+        const surface = resolveSurface(id);
+        return surface ? [surface] : [];
+      });
     },
 
     readSurface<D = Record<string, unknown>>(ref: string) {

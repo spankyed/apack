@@ -99,7 +99,7 @@ export type CodeContext = {
   selectedPanel: PanelType
   tabsRestored: boolean
   pendingTabOrder: Array<{ path: string; order: number }> | undefined  // Track desired tab order during restoration
-  pendingPersistedMetadata: Map<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> | undefined  // Track metadata to apply after restoration
+  pendingPersistedMetadata: Record<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> | undefined  // Track metadata to apply after restoration
   // Tab groups state
   tabGroups: TabGroup[]
   // Quick open state

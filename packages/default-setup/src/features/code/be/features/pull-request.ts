@@ -1,13 +1,13 @@
-import { answered, given, type Read } from '@apackdev/state';
+import { answered, given } from '@apackdev/state';
 import type { NormalizeAsks } from '@apackdev/sdk/events';
 import { createLogger } from '@apackdev/sdk/logger';
 import { services } from '#generated/services.ts';
 import { state } from '#generated/state.ts';
 import type { PRDetails, PullRequestAsks } from '../contract.ts';
-import type { AppGitRepository } from '../services/app-git-repository.ts';
+import { repositoryOf, type AppGitRepository } from '../services/app-git-repository.ts';
 import { gitHubOf, type GitHubOfCheckout } from './github.ts';
 import { GitHubApiError, type GitHubApi, type GitHubApiFailure } from '../services/github-api.ts';
-import type { PRBranchCheckout } from '../types.ts';
+import type { PRBranchCheckout, RepositoryHandle } from '../types.ts';
 
 const logger = createLogger('pr');
 
@@ -28,35 +28,10 @@ interface ComparisonAsk {
 const comparisonKey = ({ baseBranch, headBranch, prNumber }: ComparisonAsk): string =>
   `${baseBranch}...${headBranch ?? ''}#${prNumber ?? ''}`;
 
-/**
- * Brings a change GitHub made — a merge, a deleted branch — here: the repository fetches from the remote its branch
- * follows, and the fetch is announced to every window as this app's other writes are (`COMMIT_GIT_STATUS_CHANGED`).
- * Held on the pull-request system's lifetime so the background fetch outlives the ask that triggered it and stops
- * cleanly when the system shuts down.
- */
-class PostWriteFetcher {
-  private active = true;
-
-  constructor(private readonly onFetched: () => void) {}
-
-  trigger(repo: AppGitRepository): void {
-    void repo
-      .fetch()
-      .catch(() => undefined)
-      .then(() => {
-        if (this.active) this.onFetched();
-      });
-  }
-
-  stop(): void {
-    this.active = false;
-  }
-}
-
 /** What the pull request child answers its asks over */
 export interface CodePullRequestSystemContext {
-  /** The repository of the folder the code system is over, `null` where it is over none */
-  gitRepository: AppGitRepository | null;
+  /** Handle to the repository of the folder the code system is over, `null` where it is over none */
+  gitRepository: RepositoryHandle | null;
   /** Incremented whenever the repository changes so an in-flight comparison for an older repo is not cached */
   repoGeneration: number;
   /**
@@ -64,26 +39,27 @@ export interface CodePullRequestSystemContext {
    * nothing. Emptied when the folder changes
    */
   comparisons: Record<string, Comparison>;
-  /** Background fetch-and-announce runner tied to this state's lifetime */
-  fetcher: PostWriteFetcher | null;
 }
 
 export type Event =
   | { type: 'pr.GIT_STATUS_CHANGED' }
-  | { type: 'pr.UPDATE_BASE_DIRECTORY'; path: string; gitRepository: AppGitRepository | null };
+  | { type: 'pr.UPDATE_BASE_DIRECTORY'; path: string; gitRepository: RepositoryHandle | null };
 
 export type PullRequestReport = { type: 'COMMIT_GIT_STATUS_CHANGED' };
 
 type PullRequestShape = {
   data: CodePullRequestSystemContext;
-  internal: { type: 'ATTACH_FETCHER'; fetcher: PostWriteFetcher };
+  calls: {
+    postWriteFetch: { readonly many: RepositoryHandle };
+  };
   reports: PullRequestReport;
 };
 
 /** The repository the code surface is over, for an ask that runs git: an ask made with none is refused */
-function gitRepositoryOf(repository: Read<AppGitRepository> | null): AppGitRepository {
+function gitRepositoryOf(handle: RepositoryHandle | null): AppGitRepository {
+  const repository = repositoryOf(handle);
   if (!repository) throw new Error('No directory selected. Please select a directory first.');
-  return repository as AppGitRepository;
+  return repository;
 }
 
 function humanizeBranchName(branch: string): string {
@@ -111,7 +87,7 @@ const refusedBy = (refuse: GitHubRefusal) => (error: unknown): never => {
  * there is no repository, no remote on GitHub or no sign-in
  */
 async function onGitHub<T>(
-  repository: Read<AppGitRepository> | null,
+  repository: RepositoryHandle | null,
   refuse: GitHubRefusal,
   work: (github: GitHubApi, repo: AppGitRepository, remotes: Omit<GitHubOfCheckout, 'github'>) => Promise<T>,
   /** Asked of the repository first, and GitHub is asked nothing where it answers */
@@ -244,25 +220,36 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
     gitRepository: given,
     repoGeneration: 0,
     comparisons: {},
-    fetcher: null,
   },
-  setup: ({ raise, report }) => {
-    const fetcher = new PostWriteFetcher(() => report({ type: 'COMMIT_GIT_STATUS_CHANGED' }));
-    raise({ type: 'ATTACH_FETCHER', fetcher });
-    return () => fetcher.stop();
-  },
-  internal: {
-    ATTACH_FETCHER: ({ fetcher }) => ({ data: { fetcher } }),
-  },
+  calls: ({ many }) => ({
+    /**
+     * Brings a change GitHub made — a merge, a deleted branch — here: the repository fetches from the remote its
+     * branch follows, and the fetch is announced to every window as this app's other writes are. Owned by this
+     * state so it outlives the ask that triggered it and cancels cleanly on shutdown.
+     */
+    postWriteFetch: many({
+      work: async (handle) => {
+        const repo = repositoryOf(handle);
+        if (!repo) return;
+        await repo.fetch().catch(() => undefined);
+      },
+      done: (_outcome, { report }) => {
+        report({ type: 'COMMIT_GIT_STATUS_CHANGED' });
+      },
+    }),
+  }),
   on: {
     // News for every window: the repository's commits or branches moved under them
     'pr.GIT_STATUS_CHANGED': (_event, { broadcast, now }) => {
       broadcast('code', { type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date(now) } });
     },
     // The folder moved: its repository is the one asked from here on, and nothing compared in the last one is kept
-    'pr.UPDATE_BASE_DIRECTORY': ({ gitRepository }, { data }) => ({
-      data: { gitRepository, repoGeneration: data.repoGeneration + 1, comparisons: {} },
-    }),
+    'pr.UPDATE_BASE_DIRECTORY': ({ gitRepository }, { data, cancel }) => {
+      cancel('postWriteFetch');
+      return {
+        data: { gitRepository, repoGeneration: data.repoGeneration + 1, comparisons: {} },
+      };
+    },
   },
   answers: {
     'pr.GET_SMART_BASE_BRANCH': async (_args, { data }) => ({
@@ -432,8 +419,9 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
      * A refused merge carries the pull request read again, so the panel reflects the check, review and mergeability
      * state the user is actually facing rather than whatever stale data led to the click
      */
-    'pr.MERGE_PR': async ({ number, method, sha }, { data, refuse, now }) => {
-      const repo = gitRepositoryOf(data.gitRepository);
+    'pr.MERGE_PR': async ({ number, method, sha }, { data, refuse, now, call }) => {
+      const repoHandle = data.gitRepository;
+      const repo = gitRepositoryOf(repoHandle);
       const { github } = await gitHubOf(repo).catch(refusedBy(refuse));
       try {
         await github.mergePR(number, method, sha);
@@ -443,7 +431,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         throw refuse('github', error.message, { reason: error.reason, ...(details && { details }) });
       }
       // GitHub moved the base: it is fetched, and every window shown what moved
-      data.fetcher?.trigger(repo);
+      if (repoHandle) call('postWriteFetch', repoHandle);
       return { number };
     },
 
@@ -564,9 +552,9 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
      * remote names — another repository's is not this checkout's to delete — that no other open pull request is
      * from. One GitHub already deleted, on merge say, is deleted
      */
-    'pr.DELETE_BRANCH': async ({ number }, { data, refuse }) => {
-      const repo = gitRepositoryOf(data.gitRepository);
-      const branch = await onGitHub(data.gitRepository, refuse, async (github, checkedRepo, { remote }) => {
+    'pr.DELETE_BRANCH': async ({ number }, { data, refuse, call }) => {
+      const repoHandle = data.gitRepository;
+      const branch = await onGitHub(repoHandle, refuse, async (github, checkedRepo, { remote }) => {
         const { branch: headBranch, headInRemote } = await github.readHead(number);
         if (!headInRemote) {
           throw new Error(`#${number} is from a branch of another repository, a fork, which is not this checkout's to delete.`);
@@ -582,7 +570,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         await checkedRepo.deleteRemoteTrackingBranch(headBranch, remote);
         return headBranch;
       });
-      data.fetcher?.trigger(repo);
+      if (repoHandle) call('postWriteFetch', repoHandle);
       return { branch };
     },
   },

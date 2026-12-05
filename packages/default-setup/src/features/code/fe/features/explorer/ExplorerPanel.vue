@@ -106,7 +106,7 @@ const { state: explorer, send } = useState(() => child('explorer'))
 const { send: sendTerminal } = useState(() => child('terminal'))
 const baseDirectory = computed(() => code.value.data.baseDirectory)
 const rootFiles = computed(() => explorer.value?.data.rootFiles ?? [])
-const expandedDirs = computed(() => explorer.value?.data.expandedDirs ?? new Set<string>())
+const expandedDirs = computed(() => explorer.value?.data.expandedDirs ?? {})
 const dirContents = computed(() => explorer.value?.data.dirContents ?? {})
 const selectedPaths = computed(() => explorer.value?.data.selectedPaths ?? [])
 
@@ -133,7 +133,7 @@ function getFlattenedVisiblePaths(): string[] {
   function walk(files: readonly FileInfo[]) {
     for (const file of files) {
       paths.push(file.path)
-      if (file.type === 'directory' && expandedDirs.value.has(file.path)) {
+      if (file.type === 'directory' && Boolean(expandedDirs.value[file.path])) {
         const children = dirContents.value[file.path] || []
         walk(children)
       }
@@ -215,7 +215,7 @@ provide('explorer-promote-preview', (path: string) => {
 provide('explorer-selected-paths', () => selectedPaths.value)
 provide('explorer-expanded-dirs', () => expandedDirs.value)
 provide('explorer-dir-contents', () => dirContents.value)
-provide('explorer-loading-dirs', () => explorer.value?.data.loadingDirs ?? new Set<string>())
+provide('explorer-loading-dirs', () => explorer.value?.data.loadingDirs ?? {})
 provide('explorer-base-directory', () => baseDirectory.value || '')
 provide('explorer-check-auto-rename', (itemPath: string): boolean => {
   if (pendingRenamePath.value === itemPath) {
@@ -401,9 +401,9 @@ const handleKeydown = (e: KeyboardEvent) => {
     const file = allFiles.find(f => f.path === selected)
     if (!file || file.type !== 'directory') return
 
-    if (e.key === 'ArrowRight' && !expandedDirs.value.has(selected)) {
+    if (e.key === 'ArrowRight' && !expandedDirs.value[selected]) {
       send({ type: 'explorer.EXPAND_DIRECTORY', path: selected })
-    } else if (e.key === 'ArrowLeft' && expandedDirs.value.has(selected)) {
+    } else if (e.key === 'ArrowLeft' && Boolean(expandedDirs.value[selected])) {
       send({ type: 'explorer.COLLAPSE_DIRECTORY', path: selected })
     }
     return

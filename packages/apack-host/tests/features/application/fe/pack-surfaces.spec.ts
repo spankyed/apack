@@ -4,7 +4,6 @@
 // subscription, so its systems send their startup data.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { within } from '@apackdev/state';
-import type { ShellEvent } from '../../../../src/features/application/fe/types.ts';
 import type { Surface } from '@apackdev/sdk/fe';
 import { createShell, type ShellRuntime } from '../../../../src/fe/index.ts';
 import { fakeShell, surface, settle } from './fakes.ts';
@@ -35,9 +34,14 @@ const connect = (hasOnboarded = true) => {
   broadcastConnected(hasOnboarded);
 };
 const dropConnection = () => fake.dropConnection();
-const loaded = (event: Extract<ShellEvent, { type: 'PACK_FRONTEND_LOADED' }>) => {
+const loaded = (event: { type: 'PACK_FRONTEND_LOADED'; packId: string; registrationId: string; surfaces: Surface[] | null }) => {
   event.surfaces?.forEach(shell.acceptSurface);
-  app.send(event);
+  app.send({
+    type: 'PACK_FRONTEND_LOADED',
+    packId: event.packId,
+    registrationId: event.registrationId,
+    surfaceIds: event.surfaces ? event.surfaces.map((s) => s.id) : null,
+  });
 };
 
 describe('pack surfaces in the application actor', () => {
@@ -109,8 +113,8 @@ describe('pack surfaces in the application actor', () => {
     loaded({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'exported-none', surfaces: [] });
     loaded({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'empty', surfaces: [] });
 
-    const { surfaces, packsWithFrontend } = app.read()!.data;
-    expect(surfaces).toEqual([builtInNotes]);
+    const { surfaceIds, packsWithFrontend } = app.read()!.data;
+    expect(surfaceIds).toEqual([builtInNotes.id]);
     expect(packsWithFrontend).toEqual(['exported-none', 'empty']);
     expect(packClientReady.mock.calls).toEqual([['exported-none', 'runtime'], ['empty', 'runtime']]);
 
@@ -156,8 +160,8 @@ describe('pack surfaces in the application actor', () => {
 
     app.send({ type: 'PACK_SURFACES_UNLOADED', packId: 'ext' });
 
-    const { surfaces, packsWithFrontend } = app.read()!.data;
-    expect(surfaces).toEqual([builtInNotes]);
+    const { surfaceIds, packsWithFrontend } = app.read()!.data;
+    expect(surfaceIds).toEqual([builtInNotes.id]);
     expect(packsWithFrontend).toEqual([]);
     expect(app.readSurface('ext/pack-own')).toBeUndefined();
     expect(app.readSurface('ext/notes')).toBeUndefined();

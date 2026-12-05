@@ -62,7 +62,7 @@ it.each(['reconnect', 'live publication'] as const)('rebinds the real shell, loa
     expect(shell.notify.error).not.toHaveBeenCalled();
     expect(app.readSurface('ext/own')).toBeDefined();
     expect(app.read()!.data.surfaceGenerations['ext/own']).toBeGreaterThan(genBefore!);
-    expect(app.read()!.data.activeSurface.id).toBe('ext/own');
+    expect(app.read()!.data.activeSurfaceId).toBe('ext/own');
     expect(disposed[0]).toHaveBeenCalledOnce();
     expect(disposed[1]).not.toHaveBeenCalled();
     expect((await old.set({ path: ['limit'], value: 99 })).status).toBe('refused');

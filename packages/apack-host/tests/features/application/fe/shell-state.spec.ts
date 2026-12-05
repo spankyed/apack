@@ -29,31 +29,31 @@ const connect = (shell: { surfaceVisibility?: Record<string, boolean>; lastActiv
 const context = () => app.read()!.data;
 
 it('opens on its first surface, then on the one last open once the host says which', () => {
-  expect(context().activeSurface.id).toBe('default-setup/notes');
+  expect(context().activeSurfaceId).toBe('default-setup/notes');
 
   connect({ lastActiveSurface: 'default-setup/threads' });
 
-  expect(context().activeSurface.id).toBe('default-setup/threads');
+  expect(context().activeSurfaceId).toBe('default-setup/threads');
 });
 
 it('stays where it is when the surface last open is not one it has', () => {
   connect({ lastActiveSurface: 'memo-pack/memos' });
 
-  expect(context().activeSurface.id).toBe('default-setup/notes');
+  expect(context().activeSurfaceId).toBe('default-setup/notes');
 });
 
 // An external pack's frontend loads after the window connects, so its surface arrives later
 const memos = surface('memo-pack/memos');
 const loadMemoPack = (target = app) => {
   shell.acceptSurface(memos);
-  target.send({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'memo-pack', surfaces: [memos] });
+  target.send({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'memo-pack', surfaceIds: [memos.id] });
 };
 
 it("opens on the surface last open once its pack's frontend adds it", () => {
   connect({ lastActiveSurface: 'memo-pack/memos' });
   loadMemoPack();
 
-  expect(context().activeSurface.id).toBe('memo-pack/memos');
+  expect(context().activeSurfaceId).toBe('memo-pack/memos');
 });
 
 it('keeps the surface the user opened while that pack was loading', () => {
@@ -61,7 +61,7 @@ it('keeps the surface the user opened while that pack was loading', () => {
   app.send({ type: 'SELECT_SURFACE', surface: 'default-setup/threads' });
   loadMemoPack();
 
-  expect(context().activeSurface.id).toBe('default-setup/threads');
+  expect(context().activeSurfaceId).toBe('default-setup/threads');
 });
 
 it("opens a popout on an external pack's surface once that pack's frontend adds it, without recording it as the app's", () => {
@@ -73,7 +73,7 @@ it("opens a popout on an external pack's surface once that pack's frontend adds 
   loadMemoPack(popout);
   popout.send({ type: 'SELECT_SURFACE', surface: 'default-setup/threads' });
 
-  expect(popout.read()!.data.activeSurface.id).toBe('default-setup/threads');
+  expect(popout.read()!.data.activeSurfaceId).toBe('default-setup/threads');
   // The main window opens on the surface last open there, never on one a popout showed
   const recorded = mutate.mock.calls.filter(([message]) => (message as { event: { type: string } }).event.type === 'SET_LAST_ACTIVE_SURFACE');
   expect(recorded).toEqual([]);
@@ -101,7 +101,6 @@ it('sends the host the surface opened, to open on next time', () => {
 
 // A pack's frontend loads after the window starts, and its surfaces join before the app's own (the Packs tab)
 it("keeps the host's surfaces after every pack's, each group in its order", () => {
-  const packsTab = surface('host/packs');
-  expect(withHostLast([notes, packsTab, threads, surface('memo-pack/memos')]).map((p) => p.id))
+  expect(withHostLast([notes.id, 'host/packs', threads.id, 'memo-pack/memos']))
     .toEqual(['default-setup/notes', 'default-setup/threads', 'memo-pack/memos', 'host/packs']);
 });

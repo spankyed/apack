@@ -37,7 +37,7 @@ it('checks existence, opens the declared surface, delivers only the ID and relea
   shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' });
   await settle();
   expect(shell.client.entityExists).toHaveBeenCalledWith('Note-one', expect.any(AbortSignal));
-  expect(shell.app.read()!.data.activeSurface.id).toBe('notes/view');
+  expect(shell.app.read()!.data.activeSurfaceId).toBe('notes/view');
   expect(shell.received).toHaveBeenCalledExactlyOnceWith({ type: 'OPEN_ENTITY', id: 'Note-one' });
   expect(shell.app.entityOpening()?.data.request).toBeNull();
   shell.publishCatalog();

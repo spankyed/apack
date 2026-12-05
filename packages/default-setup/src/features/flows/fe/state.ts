@@ -98,14 +98,6 @@ function applyNodeTypeDefaults(nodeData: Record<string, any>): void {
   if (defaults) Object.assign(nodeData, structuredClone(defaults));
 }
 
-type FlowsInternalEvents =
-  | { type: 'INIT_LAYOUT'; controller: LayoutController }
-  | {
-      type: 'LAYOUT_COMPUTED';
-      graph: FlowsContext['graph'];
-      positions: Record<string, { x: number; y: number }>;
-    };
-
 type UIEvent =
   | FlowsInboxEvent
   | { type: 'NODE.CLICK'; nodeId: string }
@@ -176,13 +168,17 @@ type FlowsData = Omit<
   showEditLabelDialog: boolean | undefined;
   showDeleteFlowDialog: boolean | undefined;
   canvasError: string | undefined;
-  _layout: LayoutController | null;
+};
+
+type LayoutRequest = {
+  nodes: NodeEntity[];
+  edges: EdgeEntity[];
 };
 
 type FlowsShape = {
   data: FlowsData;
-  internal: FlowsInternalEvents;
   calls: {
+    layout: { readonly single: LayoutRequest };
     modelCatalog: 'each';
     createFlow: 'each';
     createNode: { readonly each: FlowsAsks['CREATE_NODE']['args'] };
@@ -211,43 +207,16 @@ const LEAVE_VIEW = {
   selectedHandle: undefined,
 } as const;
 
-/** Coordinates async ELK layout runs on the flows surface lifetime so stale or post-stop results are dropped. */
-class LayoutController {
-  private stopped = false;
-  private generation = 0;
+type LayoutScope = {
+  call(name: 'layout', input: LayoutRequest): void;
+  cancel(name: 'layout'): void;
+};
 
-  constructor(private readonly send: (event: FlowsInternalEvents) => void) {}
-
-  schedule(
-    graph: FlowsContext['graph'],
-    data: Pick<FlowsContext['graph'], 'nodes' | 'edges'>,
-  ): void {
-    if (this.stopped) return;
-    const gen = ++this.generation;
-    void calculateLayoutAsync(data).then(
-      (computed) => {
-        if (this.stopped || gen !== this.generation) return;
-        this.send({ type: 'LAYOUT_COMPUTED', graph, positions: computed });
-      },
-      () => {},
-    );
-  }
-
-  cancel(): void {
-    this.generation++;
-  }
-
-  stop(): void {
-    this.stopped = true;
-    this.generation++;
-  }
-}
-
-/** A layout result belongs to the exact graph that requested it; preserves existing node positions while laying out new nodes. */
+/** Keeps existing node positions and schedules async ELK layout via the machine's `layout` call when new nodes lack positions. */
 function layoutGraph(
   data: Pick<FlowsContext['graph'], 'nodes' | 'edges'>,
   positions: Read<FlowsContext['graph']['positions']>,
-  controller: Read<LayoutController> | null,
+  layout: LayoutScope,
 ): FlowsContext['graph'] {
   const keptPositions: Record<string, { x: number; y: number }> = {};
   for (const node of data.nodes) {
@@ -257,9 +226,9 @@ function layoutGraph(
   const needsLayout = data.nodes.length > 0 && !allNodesHavePositions(data.nodes, keptPositions);
   const graph = { ...data, positions: keptPositions };
   if (needsLayout) {
-    controller?.schedule(graph, data);
+    layout.call('layout', { nodes: data.nodes, edges: data.edges });
   } else {
-    controller?.cancel();
+    layout.cancel('layout');
   }
   return graph;
 }
@@ -278,9 +247,9 @@ function hasPendingGraphWrites(pending: Read<Record<string, true>>): boolean {
   return Object.keys(pending).length > 0;
 }
 
-function applyServerGraph(data: Read<FlowsData>, graphData: Read<FlowExtendedData> | null) {
+function applyServerGraph(data: Read<FlowsData>, graphData: Read<FlowExtendedData> | null, layout: LayoutScope) {
   if (graphData === null) {
-    data._layout?.cancel();
+    layout.cancel('layout');
     if (data.pendingFlow) {
       return {
         data: {
@@ -311,7 +280,7 @@ function applyServerGraph(data: Read<FlowsData>, graphData: Read<FlowExtendedDat
       graph: layoutGraph(
         { nodes: graphData.nodes as NodeEntity[], edges: graphData.edges as EdgeEntity[] },
         data.graph.positions,
-        data._layout,
+        layout,
       ),
       serverGraph: graphData as FlowExtendedData,
       heldServerGraph: false,
@@ -324,6 +293,7 @@ function settleGraphWrite(
   data: Read<FlowsData>,
   key: string,
   outcome: { readonly ok: true } | { readonly ok: false; readonly failure: { readonly message: string } },
+  layout: LayoutScope,
 ) {
   if (!(key in data.pendingGraphWrites)) return;
   const { [key]: _removed, ...remaining } = data.pendingGraphWrites;
@@ -339,7 +309,7 @@ function settleGraphWrite(
     };
   }
   if ((data.heldServerGraph || refused) && data.serverGraph !== undefined) {
-    const applied = applyServerGraph(data, data.serverGraph);
+    const applied = applyServerGraph(data, data.serverGraph, layout);
     return {
       ...('at' in applied ? { at: applied.at } : {}),
       data: {
@@ -457,7 +427,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       skipped: [],
     },
     navHistory: createNavHistory<string | null>(null),
-    _layout: null,
   },
   follows: (follow) => ({
     list: follow('flows', 'list', {
@@ -476,7 +445,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     graph: follow('flows', 'graph', {
       from: ['selectedFlowId'],
       args: ({ selectedFlowId }) => (selectedFlowId ? { flowId: selectedFlowId } : null),
-      updated: (update, { data }) => {
+      updated: (update, { data, call, cancel }) => {
         if (!update.ok || !data.selectedFlowId) return;
         const graphData = update.value;
         if (hasPendingGraphWrites(data.pendingGraphWrites)) {
@@ -485,13 +454,13 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           // `caughtUp` barrier flushes dirty views before answering the ask).
           return { data: { serverGraph: graphData, heldServerGraph: true } };
         }
-        return applyServerGraph(data, graphData);
+        return applyServerGraph(data, graphData, { call, cancel });
       },
     }),
     pendingGraph: follow('flows', 'graph', {
       from: ['pendingFlow'],
       args: ({ pendingFlow }) => (pendingFlow ? { flowId: pendingFlow.flowId } : null),
-      updated: (update, { data }) => {
+      updated: (update, { data, call, cancel }) => {
         if (!update.ok || !data.pendingFlow) return;
         const request = data.pendingFlow;
         const flowId = request.flowId;
@@ -519,7 +488,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
             editingNodeId: found ? (nodeId as EARS.EntityId) : undefined,
             selectedHandle: undefined,
             canvasError: nodeId && !found ? `Node "${nodeId}" is no longer in flow "${flowId}".` : undefined,
-            graph: layoutGraph(graphData, data.selectedFlowId === flowId ? data.graph.positions : {}, data._layout),
+            graph: layoutGraph(graphData, data.selectedFlowId === flowId ? data.graph.positions : {}, { call, cancel }),
             navHistory: request.recordHistory ? pushNavHistory(data.navHistory as NavHistory<string | null>, flowId) : data.navHistory,
             serverGraph: graphData,
             ...CLEAR_GRAPH_WRITES,
@@ -528,12 +497,33 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       },
     }),
   }),
-  setup: ({ raise }) => {
-    const controller = new LayoutController((event) => raise(event));
-    raise({ type: 'INIT_LAYOUT', controller });
-    return () => controller.stop();
-  },
-  calls: ({ each }) => ({
+  calls: ({ each, single }) => ({
+    layout: single({
+      whenPending: 'restart',
+      work: (input) =>
+        calculateLayoutAsync({
+          nodes: input.nodes as NodeEntity[],
+          edges: input.edges as EdgeEntity[],
+        }),
+      done: (outcome, { input, data }) => {
+        if (!outcome.ok) return;
+        // Node ids are unique to a flow, so a shared node means the same flow, however often its graph was rebuilt
+        // since the layout was asked for; another flow's late layout shares none and is dropped
+        if (!input.nodes.some(node => data.graph.nodes.some(current => current.id === node.id))) return;
+        const computed = Object.fromEntries(
+          data.graph.nodes.flatMap(node => (outcome.value[node.id] ? [[node.id, outcome.value[node.id]]] : [])),
+        );
+        return {
+          data: {
+            graph: {
+              nodes: data.graph.nodes as NodeEntity[],
+              edges: data.graph.edges as EdgeEntity[],
+              positions: { ...computed, ...data.graph.positions },
+            },
+          },
+        };
+      },
+    }),
     modelCatalog: each('flows', 'GET_MODEL_CATALOG', {
       done: (outcome) => (outcome.ok ? { data: { models: outcome.value.models } } : { data: { canvasError: outcome.failure.message } }),
     }),
@@ -553,9 +543,9 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     }),
     createNode: each('flows', 'CREATE_NODE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data, call }) => {
+      done: (outcome, { key, data, call, cancel }) => {
         if (!(key in data.pendingGraphWrites)) return;
-        if (!outcome.ok) return settleGraphWrite(data, key, outcome);
+        if (!outcome.ok) return settleGraphWrite(data, key, outcome, { call, cancel });
         const { tempId, nodeId: permanentId, node } = outcome.value;
 
         // The node from backend already has the permanent ID, just replace the temp node. A refresh may already
@@ -626,7 +616,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           // (or the flow was deleted / another write was refused).
           && (data.serverGraph === null || data.graphWriteRefused || data.serverGraph.nodes.some(n => n.id === permanentId))
         ) {
-          const applied = applyServerGraph(nextData, data.serverGraph);
+          const applied = applyServerGraph(nextData, data.serverGraph, { call, cancel });
           return {
             ...('at' in applied ? { at: applied.at } : {}),
             data: {
@@ -651,9 +641,9 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     }),
     createEdge: each('flows', 'CREATE_EDGE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => {
+      done: (outcome, { key, data, call, cancel }) => {
         if (!(key in data.pendingGraphWrites)) return;
-        if (!outcome.ok) return settleGraphWrite(data, key, outcome);
+        if (!outcome.ok) return settleGraphWrite(data, key, outcome, { call, cancel });
         const { sourceId, targetId, relId, sourceHandle, targetHandle } = outcome.value;
 
         const updatedEdges = data.graph.edges.map(edge => {
@@ -686,7 +676,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
           // (or the flow was deleted / another write was refused).
           && (data.serverGraph === null || data.graphWriteRefused || data.serverGraph.edges.some(e => e.id === relId))
         ) {
-          const applied = applyServerGraph(nextData, data.serverGraph);
+          const applied = applyServerGraph(nextData, data.serverGraph, { call, cancel });
           return {
             ...('at' in applied ? { at: applied.at } : {}),
             data: {
@@ -714,23 +704,23 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     }),
     updateNode: each('flows', 'UPDATE_NODE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => settleGraphWrite(data, key, outcome),
+      done: (outcome, { key, data, call, cancel }) => settleGraphWrite(data, key, outcome, { call, cancel }),
     }),
     deleteNode: each('flows', 'DELETE_NODE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => settleGraphWrite(data, key, outcome),
+      done: (outcome, { key, data, call, cancel }) => settleGraphWrite(data, key, outcome, { call, cancel }),
     }),
     deleteEdge: each('flows', 'DELETE_EDGE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => settleGraphWrite(data, key, outcome),
+      done: (outcome, { key, data, call, cancel }) => settleGraphWrite(data, key, outcome, { call, cancel }),
     }),
     updateEdge: each('flows', 'UPDATE_EDGE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => settleGraphWrite(data, key, outcome),
+      done: (outcome, { key, data, call, cancel }) => settleGraphWrite(data, key, outcome, { call, cancel }),
     }),
     reindexHandles: each('flows', 'REINDEX_HANDLES', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => settleGraphWrite(data, key, outcome),
+      done: (outcome, { key, data, call, cancel }) => settleGraphWrite(data, key, outcome, { call, cancel }),
     }),
     setRootFlow: each('flows', 'SET_ROOT_FLOW', {
       args: (_key, input) => input,
@@ -758,26 +748,6 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       }),
     }),
   }),
-  internal: {
-    INIT_LAYOUT: ({ controller }) => ({ data: { _layout: controller } }),
-    LAYOUT_COMPUTED: (event, { data }) => {
-      // Node ids are unique to a flow, so a shared node means the same flow, however often its graph was rebuilt
-      // since the layout was asked for; another flow's late layout shares none and is dropped
-      if (!event.graph.nodes.some(node => data.graph.nodes.some(current => current.id === node.id))) return;
-      const computed = Object.fromEntries(
-        data.graph.nodes.flatMap(node => (event.positions[node.id] ? [[node.id, event.positions[node.id]]] : [])),
-      );
-      return {
-        data: {
-          graph: {
-            nodes: data.graph.nodes as NodeEntity[],
-            edges: data.graph.edges as EdgeEntity[],
-            positions: { ...computed, ...data.graph.positions },
-          },
-        },
-      };
-    },
-  },
   on: {
     OPEN_ENTITY: (event, { data, snapshot }) => {
       if (!entityIs<Contract['opens']>({ event }, { entity: 'Flow' })) return;

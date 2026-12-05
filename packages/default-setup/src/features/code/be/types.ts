@@ -587,12 +587,12 @@ export interface CodeSystemContext {
 declare const gitHandle: unique symbol
 /**
  * The checkout's repository, as the system's context holds it. The context is part of the pack's published
- * contract, which names no type of the git engine's, so it is a handle there: the feature's own code reads it as
- * the repository it is (`repositoryOf`, `be/services/app-git-repository.ts`).
+ * contract, which names no type of the git engine's, so it is an opaque serializable handle id there: the
+ * feature's own code resolves it through `repositoryOf` (`be/services/app-git-repository.ts`).
  */
-export interface RepositoryHandle { readonly [gitHandle]: 'repository' }
-/** The repository's watcher, held the same way (`watcherOf`) */
-export interface WatcherHandle { readonly [gitHandle]: 'watcher' }
+export type RepositoryHandle = string & { readonly [gitHandle]: 'repository' }
+/** The repository's watcher, held as an opaque serializable handle id (`watcherOf`) */
+export type WatcherHandle = string & { readonly [gitHandle]: 'watcher' }
 
 /** Why a git command failed, where what it printed says: the git engine's codes, as the contract names them */
 export const GIT_ERROR_CODES = [
