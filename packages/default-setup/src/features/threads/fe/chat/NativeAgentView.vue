@@ -1,5 +1,5 @@
 <template>
-  <section ref="selectionRoot" v-show="active" aria-label="Focused Agent conversation" class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
+  <section ref="selectionRoot" v-show="active" aria-label="Focused Agent conversation" :tabindex="backgroundWorker ? -1 : undefined" class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
@@ -432,7 +432,12 @@ function focus(value: ClaudeUiFocusEvent) {
 function edit(value: ClaudePromptEdit, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), attachmentId, ...value }) }
 function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value }) }
 function host(value: ClaudePromptHostResponse) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value }) }
-onMounted(() => { window.addEventListener('blur', nativeActionKey.cancel); window.addEventListener('focus', renew); window.addEventListener('blur', renew) })
+onMounted(() => {
+  window.addEventListener('blur', nativeActionKey.cancel)
+  window.addEventListener('focus', renew)
+  window.addEventListener('blur', renew)
+  if (props.backgroundWorker) selectionRoot.value?.focus({preventScroll: true})
+})
 onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cancel); window.removeEventListener('focus', renew); window.removeEventListener('blur', renew); detach(); if (!props.backgroundWorker) unmountView('CLAUDE_TERMINAL_UNMOUNT', terminalIdentity()); emit('pending', false); emit('returning', false) })
 </script>
 

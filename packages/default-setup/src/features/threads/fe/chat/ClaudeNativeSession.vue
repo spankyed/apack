@@ -1,17 +1,17 @@
 <template>
-  <section :class="[displayActive ? 'native-session' : 'native-launch', { 'native-launch--credit': !displayActive && view?.state?.notice?.kind === 'fable_overage_consent_prompt', 'native-session--expanded': active && expanded, 'native-session--child': !!view?.attachment, 'native-session--child-expanded': !!view?.attachment && expanded, 'native-launch--background-composing': backgroundComposing, 'native-launch--background': !!continuation && !active && !view?.attachment }]" aria-label="Claude native interface">
+  <section :class="[displayActive ? 'native-session' : 'native-launch', { 'native-launch--credit': !displayActive && view?.state?.notice?.kind === 'fable_overage_consent_prompt', 'native-session--expanded': active && expanded, 'native-session--child': !!view?.attachment, 'native-session--child-expanded': !!view?.attachment && expanded, 'native-launch--background-composing': backgroundComposing, 'native-launch--background': !!continuation && !displayActive, 'native-session--inline-agent': inlineBackgroundAgent }]" aria-label="Claude native interface">
     <NativeBackgroundReview v-for="panel in leftArrowPanel ? [leftArrowPanel] : []" :key="JSON.stringify([panel.ownerId, panel.sessionId, panel.id])" :panel-id="panel.id" :state="panel.state" @answer="answerLeftArrow(panel, $event)" />
-    <NativeBackgroundSession v-if="continuation" :continuation="continuation" :vim-scope="{ threadId, mountId }" :state="view?.background" :agent-state="view?.backgroundAgent" :attached="!!view?.attachment" :info="view?.backgroundInfo" :can-reply="view?.canReplyBackground === true" @operate="operateBackground" @open="openBackground" @open-agent="openBackgroundAgent" @list-agents="listBackgroundAgents" @composing="backgroundComposing = $event">
+    <NativeBackgroundSession v-if="continuation" :continuation="continuation" :vim-scope="{ threadId, mountId }" :state="view?.background" :agent-state="view?.backgroundAgent" :attached="!!view?.attachment || active" :info="view?.backgroundInfo" :can-reply="view?.canReplyBackground === true" @operate="operateBackground" @open="openBackground" @open-agent="openBackgroundAgent" @list-agents="listBackgroundAgents" @composing="backgroundComposing = $event">
       <template #composer="composer">
         <NativeBackgroundComposer :key="composer.target.ownerId" @open-native="composer.openNative" @leave="composer.close" :thread-id="threadId" :target="composer.target" :active="composer.active" :draft="composer.draft" :draft-snapshot="composer.draftSnapshot" :disabled="composer.pending" :send="composer.send" @draft="composer.updateDraft" @draft-snapshot="composer.saveSnapshot" />
       </template>
       <template #agent>
         <NativeAgentView v-if="backgroundAgentTarget && view?.backgroundAgent" :key="JSON.stringify(backgroundAgentTarget)"
           :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="view.backgroundAgent.worker" :background-returning="view.backgroundAgent.status === 'pending'"
-          :name="backgroundAgentTarget.taskId" draft="" active @return-background="returnBackgroundAgent" />
+          :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" draft="" active @return-background="returnBackgroundAgent" />
       </template>
       <template #parent-interface>
-        <button v-if="!active && !view?.attachment && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
+        <button v-if="!active && !view?.attachment && !inlineBackgroundAgent && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
       </template>
     </NativeBackgroundSession>
     <NativeBackgroundAttachment v-if="view?.attachment" :attachment="view.attachment" :job="view.background?.session" :expanded="expanded" :parent-disconnected="view.state?.status === 'error'" @toggle-expanded="expanded = !expanded" :can-reopen="!!continuation && !!view.background?.session" @close="closeBackground" @reopen="reopenBackground" @input="inputBackground" @resize="resizeBackground" />
@@ -327,7 +327,13 @@ const ended = computed(() => ['exited', 'error'].includes(view.value?.state?.sta
 const inputBlocksLaunch = computed(() => props.mcpInputPending === true
   || (props.inputPending === true && view.value?.state?.status !== 'live'))
 const active = computed(() => !!view.value?.state && !view.value.opening && requested.value && !dismissed.value)
-const displayActive = computed(() => active.value || !!view.value?.attachment)
+const backgroundAgentTarget = computed(() => {
+  const agent = view.value?.backgroundAgent
+  if (!agent?.selection || agent.worker.ownerId !== view.value?.background?.desktop?.ownerId) return
+  return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection}
+})
+const inlineBackgroundAgent = computed(() => !!backgroundAgentTarget.value && !view.value?.attachment && !active.value)
+const displayActive = computed(() => active.value || !!view.value?.attachment || inlineBackgroundAgent.value)
 const { activeSurface } = useShell()
 // Navigation reveals its canvas without changing the native owner, draft or connection.
 watch(() => activeSurface.value.id, () => {
@@ -431,11 +437,6 @@ function reconnectTeammate(target: import('../../be/claude-terminal-views.ts').C
   send({type:'CLAUDE_TEAMMATE_TERMINAL_OPEN',...identity(),ownerId:target.ownerId,sessionId:target.sessionId,
     taskId:target.taskId,recoveryId:target.recoveryId,revision:++attachmentRevision})
 }
-const backgroundAgentTarget = computed(() => {
-  const agent = view.value?.backgroundAgent
-  if (!agent?.selection || agent.worker.ownerId !== view.value?.background?.desktop?.ownerId) return
-  return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection}
-})
 function listBackgroundAgents() {
   const worker = view.value?.background?.desktop
   if (worker) send({type: 'CLAUDE_BACKGROUND_AGENT', ...identity(), operation: 'list', worker})
@@ -589,6 +590,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', renewPresence); wind
 .native-notice__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .native-session { container-type: inline-size; container-name: claude-native; --console-bg: #191919; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding: 16px; gap: 0; background: #141414; color: #dedbd7; }
 .native-session--expanded,
+.native-session--inline-agent { padding: 8px 12px; }
 .native-session--child-expanded { position: fixed; inset: 40px 0 0 72px; z-index: 40; }
 .native-header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 20px; padding: 4px 4px 18px; }
 .native-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }

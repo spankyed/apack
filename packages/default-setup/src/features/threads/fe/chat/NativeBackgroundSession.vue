@@ -1,5 +1,5 @@
 <template>
-  <section v-for="panel in panels" :key="panel.key" ref="panelElements" tabindex="-1" aria-label="Background Claude session" data-background-status-focus :aria-busy="panel.pending" class="background-session" :class="{ 'background-session--composing': replyComposing }">
+  <section v-for="panel in panels" :key="panel.key" ref="panelElements" tabindex="-1" aria-label="Background Claude session" data-background-status-focus :aria-busy="panel.pending" class="background-session" :class="{ 'background-session--composing': replyComposing, 'background-session--agent': viewingAgent && !attached }">
     <header class="background-session__heading">
       <div class="background-session__body">
         <h3 :title="panel.session?.name || 'Background session'">{{ panel.session?.name || 'Background session' }}</h3>
@@ -17,8 +17,8 @@
         <slot name="parent-interface" />
       </div>
     </header>
-    <p v-if="panel.info && !(replyOpen && hasRequest)" aria-label="Background session usage" class="background-session__detail">{{ panel.info.model }} · {{ panel.info.turns }} {{ panel.info.turns === 1 ? 'turn' : 'turns' }}<template v-if="panel.info.context"> · {{ panel.info.context.percent }}% context</template><template v-if="panel.info.totalCostUsd !== undefined"> · Session total ${{ panel.info.totalCostUsd.toFixed(6) }}</template></p>
-    <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText terminal-links :text="caption.text" /></div>
+    <p v-if="panel.info && !viewingAgent && !(replyOpen && hasRequest)" aria-label="Background session usage" class="background-session__detail">{{ panel.info.model }} · {{ panel.info.turns }} {{ panel.info.turns === 1 ? 'turn' : 'turns' }}<template v-if="panel.info.context"> · {{ panel.info.context.percent }}% context</template><template v-if="panel.info.totalCostUsd !== undefined"> · Session total ${{ panel.info.totalCostUsd.toFixed(6) }}</template></p>
+    <div v-for="caption in panel.captions" v-show="!viewingAgent" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText terminal-links :text="caption.text" /></div>
     <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. {{ viewingAgent ? 'Open the session to answer it.' : 'Open Answer question to continue.' }}</p>
     <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. {{ viewingAgent ? 'Open the session to review it.' : 'Open Review request to continue.' }}</p>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>
@@ -291,7 +291,9 @@ watch(panels, async ([next], [previous]) => {
 .background-session__agents { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
 .background-session__agents button { border: 1px solid var(--border); border-radius: .4rem; padding: .25rem .5rem; font-size: .75rem; }
 .background-session__agents button:disabled { opacity: .5; }
-.background-session__agent { display: flex; min-height: 14rem; height: min(48vh, 32rem); }
+.background-session--agent { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.background-session--agent > :not(.background-session__agent) { flex-shrink: 0; }
+.background-session__agent { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .background-session--composing { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .background-session--composing > :not(.background-session__composer) { flex-shrink: 0; }
 .background-session__composer {display:flex;flex:1;min-height:0;min-width:0}
