@@ -12,7 +12,7 @@ import type { ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest
 import { captureClaudePromptDocument, findClaudePromptPosition, retainClaudePromptSelectionAnchor, rewriteClaudePromptDocument, type ClaudePromptDocument, type ClaudePromptRewrite } from './native-prompt-document.ts'
 
 /** A mounted view owns its revisions and listeners; it never owns the editor's lifetime. */
-export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; available?(): boolean; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }, vimOptions?: ClaudePromptVimOptions) {
+export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromptEdit) => void) | undefined, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; available?(): boolean; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }, vimOptions?: ClaudePromptVimOptions) {
   const serialize = (doc: import('@tiptap/pm/model').Node): string =>
     (editor.storage as unknown as { markdown: { serializer: { serialize(doc: import('@tiptap/pm/model').Node): string } } }).markdown.serializer.serialize(doc)
   const parse = (text: string) => parseClaudePromptMarkdown(editor, text)
@@ -163,6 +163,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     finishPending(false)
     retireCompletions()
     if (editor.view.composing) return
+    if (!send) { revision++; finishPending(true); return }
     const snapshot = captureClaudePromptDocument(editor.state.doc, editor.state.selection.head, serialize, editor.state.storedMarks ?? undefined)
     revision++
     if (fillPaint?.revision !== revision) fillPaint = undefined

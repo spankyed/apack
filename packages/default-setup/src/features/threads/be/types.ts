@@ -719,6 +719,11 @@ export type ClaudeVimRequest = {
   input?: ClaudeUiVimInput
 }
 
+export type ClaudeDraftVimRequest = {
+  draftId: string
+  cwd?: string
+} & ({ operation: 'release' } | { operation: 'edit'; input?: ClaudeUiVimInput })
+
 export type ClaudeMemoryRequest = {
   threadId: string;
   mountId: string;
@@ -739,6 +744,7 @@ export type ThreadsAsks = {
     answer: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpReply;
   };
   CLAUDE_VIM: { args: ClaudeVimRequest; answer: { state: ClaudeUiVimState; edit?: ClaudeUiVimEdit } };
+  CLAUDE_DRAFT_VIM: { args: ClaudeDraftVimRequest; answer: { state: ClaudeUiVimState; edit?: ClaudeUiVimEdit } };
   CLAUDE_MEMORY: { args: ClaudeMemoryRequest; answer: { dialog?: import('#features/code/be/services/claude-code/host-controls.ts').ClaudeMemoryDialog; saved?: boolean; path?: string } };
   READ_CLAUDE_SESSION_TITLE: { args: { threadId: string; sessionId: string }; answer: { title?: string } };
   SET_CLAUDE_PERMISSION_MODE: { args: { threadId: string; mode: PermissionMode } };

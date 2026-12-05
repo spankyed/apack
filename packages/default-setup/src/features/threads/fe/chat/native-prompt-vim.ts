@@ -10,11 +10,15 @@ const namedKeys: Record<string, string> = {
   Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Tab: 'tab',
 }
 
+type VimAnswer = { state: ClaudeUiVimState; edit?: ClaudeUiVimEdit }
+
 export type ClaudePromptVimOptions = {
-  target: { threadId: string; mountId: string; attachmentId: string }
   available(): boolean
   change(state?: VimState): void
-}
+} & (
+  { target: { threadId: string; mountId: string; attachmentId: string } }
+  | { request(input: ClaudeUiVimInput | undefined, signal: AbortSignal): Promise<VimAnswer>; release(): void }
+)
 
 export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () => {
   prompt: Prompt
@@ -31,6 +35,7 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
   }
 
   async function request(input?: ClaudeUiVimInput) {
+    if ('request' in options) return options.request(input, lifetime.signal)
     const outcome = await ask('threads', { type: 'CLAUDE_VIM', ...options.target, input }, { signal: lifetime.signal })
     if (!outcome.ok) throw new Error(outcome.failure.message)
     return outcome.value
@@ -56,6 +61,7 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
   }
 
   function refresh() {
+    if ('request' in options && !options.available()) return
     enqueue(async () => {
       const revision = retired
       const result = await request()
@@ -106,6 +112,11 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
       }, 'insert')
     },
     settle() { return pending ? queue : undefined },
-    dispose() { lifetime.abort(); retired++; options.change(undefined) },
+    dispose() {
+      lifetime.abort()
+      retired++
+      if ('release' in options) options.release()
+      options.change(undefined)
+    },
   }
 }

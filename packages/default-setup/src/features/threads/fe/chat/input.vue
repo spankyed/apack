@@ -299,6 +299,7 @@ import { useClaudeUiSelection, replyClaudeUiSelection } from './native-ui-select
 import { copyClaudeUiText } from './native-ui-clipboard.ts'
 import { claudePromptSourceReferences } from './native-prompt-source.ts'
 import { bindClaudePromptEditor } from './native-prompt-editor.ts'
+import { ask } from '#generated/events.ts'
 import { useSpeechRecognition } from './composables/useSpeechRecognition.ts'
 import { DOUBLE_ESC_MS } from '@apackdev/ui/components/tiptap/composables/createEditorKeyboard'
 import { useAttachments } from './composables/useAttachments.ts'
@@ -366,6 +367,8 @@ const props = defineProps<{
   /** Full CWD path for the statusline click handler. */
   statusLineCwd?: string
   nativePrompt?: { hostRequest?: import('#generated/types.ts').ClaudePromptHostRequest; mountId: string; attachmentId?: string; revision?: number; reply?: import('#generated/types.ts').ClaudePromptReply; completionRevision?: number; completions?: import('#generated/types.ts').ClaudePromptCompletionReply }
+  draftVimAvailable?: boolean
+  draftProject?: string
   nativeFocus?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusReply
   nativeBackground?: boolean
   nativeBackgrounded?: boolean
@@ -597,8 +600,36 @@ const composerVimMode = ref<string>()
 const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value || historyIndex.value !== -1)
 watch(nativeCompletionBlocked, blocked => { if (blocked) promptEditor?.dismissCompletions() }, { flush: 'sync' })
 watch(() => props.nativeDecisionPending, pending => { if (pending) promptEditor?.dismissSuggestion() })
-watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId, () => props.currentThread?.id], ([editor, mountId, attachmentId, threadId]) => {
-  promptEditor?.dispose(); promptEditor = undefined; nativePromptProblem.value = undefined
+const coldVim = computed(() => props.draftVimAvailable && props.currentMode === 'Claude Code'
+  && !props.currentThread?.context?.claudeCode?.sessionId && !props.nativeBackgrounded)
+let releaseDraftEditor: (() => void) | undefined
+watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId,
+  () => props.currentThread?.id, coldVim, () => props.draftProject], ([editor, mountId, attachmentId, threadId, draftVim, project], _previous, cleanup) => {
+  promptEditor?.dispose(); promptEditor = undefined; releaseDraftEditor = undefined; nativePromptProblem.value = undefined
+  if (editor && draftVim && !attachmentId) {
+    const draftId = crypto.randomUUID()
+    const scope = { draftId, cwd: project }
+    const draftEditor = bindClaudePromptEditor(editor, undefined, message => { nativePromptProblem.value = message },
+      undefined, undefined, { canSuggest: () => false, viewport: editorAreaRef.value }, {
+        available: () => !props.disabled && !props.isBusy && !submitting.value && !hostPopupActive.value,
+        change: state => { composerVimMode.value = state?.mode },
+        async request(input, signal) {
+          const result = await ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'edit', ...scope, input }, { signal })
+          if (!result.ok) throw new Error(result.failure.message)
+          return result.value
+        },
+        release() { void ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'release', ...scope }).catch(() => {}) },
+      })
+    promptEditor = draftEditor
+    releaseDraftEditor = () => {
+      if (promptEditor !== draftEditor) return
+      draftEditor.dispose()
+      promptEditor = undefined
+      releaseDraftEditor = undefined
+    }
+    cleanup(() => releaseDraftEditor?.())
+    return
+  }
   if (editor && mountId && attachmentId) promptEditor = bindClaudePromptEditor(editor, edit => emit('native-prompt-edit', edit, attachmentId), message => { nativePromptProblem.value = message }, props.nativePrompt?.revision, { initialRevision: props.nativePrompt?.completionRevision, available: () => !nativeCompletionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: request => emit('native-prompt-autocomplete', request, attachmentId), update: (rows, offerId) => {
     nativeCompletions.value = offerId ? rows.map(row => ({ ...row, offerId })) : []
     const owner = promptEditor
@@ -1155,6 +1186,7 @@ const handleSubmit = async () => {
       ...(contextRefs.length > 0 ? { context: contextRefs } : {}),
     }
 
+    releaseDraftEditor?.()
     // Explicitly selected app commands stay on the app command route under either owner.
     if (appCommand) {
       const commandName = appCommand.name

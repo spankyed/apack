@@ -1,3 +1,4 @@
+import { createClaudeDraftVim } from './claude-draft-vim.ts';
 import { operateClaudePrintMcp, retireClaudePrintMcpThread, retireClaudePrintMcpWindow } from './claude-print-mcp.ts';
 import { claudeProfileOptions, sameClaudeProfile } from '#features/code/common/native-profile.ts';
 import { getNativeBackgroundStatus, subscribeNativeBackgroundStatus, restoreNativeBackgroundStatus, prepareNativeBackgroundDesktop, getNativeBackgroundDesktopOwner } from '#features/code/be/services/claude-code/handle-store.ts';
@@ -131,6 +132,13 @@ const terminalViews = createClaudeTerminalViews({
     return owner;
   },
 });
+const draftVim = createClaudeDraftVim(options => {
+  const settings = featureSettings.forFeature('code').get();
+  return services.cli.claudeCode.query({
+    ...options, cwd: options.cwd || settings?.baseDirectory || settings?.defaultBaseDirectory || undefined,
+  });
+});
+
 registerThreadTeardown(key => terminalViews.clear(key));
 registerThreadTeardown(retireClaudePrintMcpThread);
 
@@ -139,10 +147,12 @@ export function startClaudeTerminalViews(): () => void {
     terminalViews.disconnect(client);
     disconnectClaudeThemePickers(client);
     retireClaudePrintMcpWindow(client);
+    draftVim.release(client);
   });
   return () => {
     unsubscribe();
     terminalViews.clear();
+    draftVim.release();
   };
 }
 
@@ -261,6 +271,7 @@ export const answers = threadsSpec.answers({
     args, client, client ? result => sendToWindow(client, 'threads', result) : undefined, signal),
   CLAUDE_PRINT_MCP: ({ args, client, signal }) => operateClaudePrintMcp(args, client, signal),
   CLAUDE_MEMORY: ({ args, client, signal }) => operateClaudeMemory(args, client, signal),
+  CLAUDE_DRAFT_VIM: ({ args, client, signal }) => draftVim.operate(args, client, signal),
   CLAUDE_VIM: ({ args, client, signal }) => operateClaudeVim(args, client, signal, terminalViews.ownsBackgroundTerminal),
   READ_CLAUDE_SESSION_TITLE: async ({ args: { threadId, sessionId }, signal }) => {
     const thread = () => repository.threadQueries.byId(threadId as EARS.EntityId)?.context?.claudeCode;

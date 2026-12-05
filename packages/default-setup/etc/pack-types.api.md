@@ -1048,6 +1048,16 @@ interface ClaudeDecisionPauseScope {
     toolName: string;
 }
 
+type ClaudeDraftVimRequest = {
+    draftId: string;
+    cwd?: string;
+} & ({
+    operation: 'release';
+} | {
+    operation: 'edit';
+    input?: ClaudeUiVimInput;
+});
+
 type ClaudeFileApprovalPresentation = {
     token: string;
     ready: boolean;
@@ -10117,6 +10127,13 @@ type ThreadsAsks = {
     };
     CLAUDE_VIM: {
         args: ClaudeVimRequest;
+        answer: {
+            state: ClaudeUiVimState;
+            edit?: ClaudeUiVimEdit;
+        };
+    };
+    CLAUDE_DRAFT_VIM: {
+        args: ClaudeDraftVimRequest;
         answer: {
             state: ClaudeUiVimState;
             edit?: ClaudeUiVimEdit;
