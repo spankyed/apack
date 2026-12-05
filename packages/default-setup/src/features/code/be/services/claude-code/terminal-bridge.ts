@@ -98,7 +98,7 @@ export async function createClaudeTerminalBridge(options: {
   const promptQueueSchema = z.object({
     revision: z.string().regex(/^[a-f0-9]{64}$/),
     count: z.number().int().positive(),
-    items: z.array(z.object({id: z.string().uuid(), text: z.string().max(240), editable: z.boolean(), cancellable: z.boolean()})).min(1).max(12),
+    items: z.array(z.object({id: z.string().uuid(), text: z.string().max(240), imageCount: z.number().int().positive().optional(), editable: z.boolean(), cancellable: z.boolean()})).min(1).max(12),
   }).nullable()
   let promptQueue: ClaudeNativeTerminalState['promptQueue']
   let nativePolling = false
@@ -136,7 +136,7 @@ export async function createClaudeTerminalBridge(options: {
     return result
   }}
   const linkedBackground = () => { const target = options.backgroundTarget?.(); return target?.parentSessionId === projection.sessionId ? target : undefined }
-  type PendingSubmission = { id: string; sessionId: string; text: string; images: readonly ClaudeNativeImage[]; sent: boolean; queue: boolean; queueImageScope?: { turnId: string; viewRevision: number }; prepared?: boolean; entered?: boolean; waitingForInteraction?: boolean; accepted?: ClaudeNativeSubmissionReceipt; timer: ReturnType<typeof setTimeout>; resolve(receipt: ClaudeNativeSubmissionReceipt): void; reject(error: Error): void }
+  type PendingSubmission = { id: string; sessionId: string; text: string; images: readonly ClaudeNativeImage[]; sent: boolean; queue: boolean; queueImagePreview?: { text: string; imageCount: number }; queueImageScope?: { turnId: string; viewRevision: number }; prepared?: boolean; entered?: boolean; waitingForInteraction?: boolean; accepted?: ClaudeNativeSubmissionReceipt; timer: ReturnType<typeof setTimeout>; resolve(receipt: ClaudeNativeSubmissionReceipt): void; reject(error: Error): void }
   let pending: PendingSubmission | undefined
   const settle = (error?: Error, receipt?: ClaudeNativeSubmissionReceipt) => {
     const current = pending
@@ -217,7 +217,7 @@ export async function createClaudeTerminalBridge(options: {
     checkCurrent()
     const result = object(await uiTransport.request({ subtype: 'apack_prepare_prompt', text: submission.text, submission_id: submission.id,
       allow_empty: submission.images.length > 0,
-      ...(submission.queueImageScope ? { queue: true, queue_turn_id: submission.queueImageScope.turnId } : {}) }))
+      ...(submission.queueImageScope ? { queue: true, queue_turn_id: submission.queueImageScope.turnId, queue_image_preview: submission.queueImagePreview } : {}) }))
     checkCurrent()
     if (result?.filled !== true) throw new Error('Native terminal draft could not be prepared; the app draft was retained')
     for (const [index, image] of submission.images.entries()) {
@@ -707,7 +707,7 @@ export async function createClaudeTerminalBridge(options: {
       get activity() { return activity },
       get goalActive() { return !closed && goalActive },
       get busy() { return busy || !!pending || !!nativeEditor?.active },
-      submit(text: string, images: readonly ClaudeNativeImage[] = []): Promise<ClaudeNativeSubmissionReceipt> {
+      submit(text: string, images: readonly ClaudeNativeImage[] = [], previewText?: string): Promise<ClaudeNativeSubmissionReceipt> {
         if (text.length > CLAUDE_UI_TEXT_MAX_LENGTH) return Promise.reject(new Error(CLAUDE_UI_TEXT_LIMIT_MESSAGE))
         if (closed || !ready || !text.trim() && !images.length) return Promise.reject(new Error('Native terminal cannot accept this draft now'))
         const queue = busy && !!activeTurnId && !endingTurnId && nativeView?.kind === 'main'
@@ -720,7 +720,9 @@ export async function createClaudeTerminalBridge(options: {
           const timer = submissionTimer(images.length > 0)
           const queueImageScope = queue && images.length && activeTurnId && nativeView
             ? { turnId: activeTurnId, viewRevision: nativeView.revision } : undefined
-          pending = { id: randomUUID(), sessionId: projection.sessionId, text, images: images.map(image => ({ ...image })), sent: false, queue, queueImageScope, timer, resolve, reject }
+          const queueImagePreview = queueImageScope && previewText !== undefined
+            ? { text: previewText.trim().slice(0, 240).replace(/[\uD800-\uDBFF]$/u, ''), imageCount: images.length } : undefined
+          pending = { id: randomUUID(), sessionId: projection.sessionId, text, images: images.map(image => ({ ...image })), sent: false, queue, queueImageScope, queueImagePreview, timer, resolve, reject }
         })
       },
       async close() {

@@ -1883,6 +1883,7 @@ interface ClaudeNativePromptQueue {
     items: {
         id: string;
         text: string;
+        imageCount?: number;
         editable: boolean;
         cancellable: boolean;
     }[];
@@ -2208,7 +2209,7 @@ interface ClaudeNativeTerminalOwner {
         notice: string;
     }>;
     setPermissionMode(mode: PermissionMode): Promise<PermissionMode>;
-    submit(text: string, images?: readonly ClaudeNativeImage[], phase?: 'Edit' | 'Plan'): Promise<ClaudeNativeSubmissionReceipt>;
+    submit(text: string, images?: readonly ClaudeNativeImage[], phase?: 'Edit' | 'Plan', previewText?: string): Promise<ClaudeNativeSubmissionReceipt>;
     close(): Promise<void>;
     kill(): void;
 }

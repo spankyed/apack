@@ -630,7 +630,7 @@ function installHosts(n){
  n.runtime.Zao(wrappedContext);
 }
 let preparedPrompt;
-const desktopQueuedPrompts=new Set();
+const desktopQueuedPrompts=new Map();
 function nativeUnknownCommandRefusal(n,messages){
  if(typeof preparedPrompt?.text!=='string')return;
  const name=n.commandInput.IS(preparedPrompt.text.trimEnd())?.commandName;
@@ -700,15 +700,19 @@ function nativeMainPromptQueue(n,queue){
  }
  if(desktopQueuedPrompts.size){
   const liveIds=new Set(queue.map(item=>item.uuid));
-  for(const id of desktopQueuedPrompts)if(!liveIds.has(id))desktopQueuedPrompts.delete(id);
+  for(const id of desktopQueuedPrompts.keys())if(!liveIds.has(id))desktopQueuedPrompts.delete(id);
  }
  if(!rows.length)return null;
- const items=rows.slice(0,12).map(({item,text})=>({
-  id:item.uuid,
-  text:text.trim().slice(0,240).replace(/[\uD800-\uDBFF]$/u,''),
-  editable:!!nativeQueuedDraft(n,item),
-  cancellable:desktopQueuedPrompts.has(item.uuid),
- }));
+ const items=rows.slice(0,12).map(({item,text})=>{
+  const preview=desktopQueuedPrompts.get(item.uuid);
+  return {
+   id:item.uuid,
+   text:preview?.text??text.trim().slice(0,240).replace(/[\uD800-\uDBFF]$/u,''),
+   ...(preview?{imageCount:preview.imageCount}:{}),
+   editable:!!nativeQueuedDraft(n,item),
+   cancellable:desktopQueuedPrompts.has(item.uuid),
+  };
+ });
  // Include waiting work that may join delivery even when the preview shows only human text.
  const revision=createHash('sha256').update(JSON.stringify(queue.map(item=>[item.uuid,item.mode,item.priority,item.screeningPending===true]))).digest('hex');
  return {revision,count:rows.length,items};
@@ -801,7 +805,7 @@ async function promptOutcome(n,id){
     &&(item.preExpansionValue??item.value)===text.trim());
    if(matches.length===1){
     const queued=matches[0].uuid;
-    desktopQueuedPrompts.add(queued);
+    desktopQueuedPrompts.set(queued,preparedPrompt.queueImagePreview);
     return {queued};
    }
   }
@@ -836,7 +840,7 @@ function isSingleQueuedImagePaste(n,previous,next){
  return left+right===previous||left.endsWith(' ')&&left.slice(0,-1)+right===previous
   ||right.startsWith(' ')&&left+right.slice(1)===previous;
 }
-async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=false,queueTurnId){
+async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=false,queueTurnId,imagePreview){
  if(typeof text!=='string'||!allowEmpty&&!text.trim()||text.length>nativeUiTextMaxLength)throw Error('Native terminal draft is invalid');
  if(!n.gate.ioe({isRemoteTransport:false,redactsWhatItPersists:false}))throw Error('Native local UI eligibility refused this operation');
  const context=originalContext??n.runtime.ey(),composer=context?.composer;
@@ -865,7 +869,12 @@ async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=f
  }};
  const result=await n.runtime.$i('prompt.fill',{core:{'prompt.fill':core}})({text,mode:'replace',origin:{kind:'plugin',name:'apack-native-terminal'}});
  const actual=(await composer.read()).text,filled=result.isFilled===true&&actual===text;
- if(filled)preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId};
+ if(filled){
+  const queueImagePreview=queue&&queueTurnId!==undefined&&typeof imagePreview?.text==='string'
+   &&imagePreview.text.length<=240&&Number.isSafeInteger(imagePreview.imageCount)&&imagePreview.imageCount>0
+   ?{text:imagePreview.text,imageCount:imagePreview.imageCount}:undefined;
+  preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId,queueImagePreview};
+ }
  return {filled};
 }
 function nativeTurnControl(n,request,signal,sessionId){
@@ -1837,7 +1846,7 @@ async function control(request,abort){
   if(draft.queueTurnId!==undefined&&(!ownsActiveQueuedTurn(n,draft.queueTurnId)||request.confirm===true&&box.text!==draft.text))throw Error('Native turn or draft changed during image preparation');
   return {...box,images};
  }
- if(request.subtype==='apack_prepare_prompt')return prepareTerminalPrompt(n,request.text,request.submission_id,request.allow_empty===true,request.queue===true,request.queue_turn_id);
+ if(request.subtype==='apack_prepare_prompt')return prepareTerminalPrompt(n,request.text,request.submission_id,request.allow_empty===true,request.queue===true,request.queue_turn_id,request.queue_image_preview);
  let boundQuestion;
  if(request.subtype==='apack_render_question_dialog'){
   abort.signal.throwIfAborted();boundQuestion=nativeDialog(n,'permission_ask_user_question');

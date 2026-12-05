@@ -1082,7 +1082,10 @@ it.each([false, true])('queues a desktop image only while its original turn stay
     const operation = body.request
     let result: object = {images: pasted ? 1 : 0}
     if (operation.subtype === 'apack_prepare_prompt') {
-      expect(operation).toMatchObject({queue: true, queue_turn_id: 'first-turn', allow_empty: true})
+      expect(operation).toMatchObject({
+        queue: true, queue_turn_id: 'first-turn', allow_empty: true, text: 'Review [Image #4]\n\n[Image: pixel.png]',
+        queue_image_preview: { text: 'Review [Image #4]', imageCount: 1 },
+      })
       result = {filled: true}
     } else if (operation.subtype === 'apack_release_queued_draft') {
       released(operation.submission_id)
@@ -1093,7 +1096,7 @@ it.each([false, true])('queues a desktop image only while its original turn stay
   })
   await new Promise<void>(resolve => native.listen(configValue.uiSocketPath, resolve))
   try {
-    const outcome = bridge!.submit('Review this image', [{mediaType: 'image/png', data: 'YQ=='}]).catch((error: unknown) => error)
+    const outcome = bridge!.submit('Review [Image #4]\n\n[Image: pixel.png]', [{mediaType: 'image/png', data: 'YQ=='}], 'Review [Image #4]').catch((error: unknown) => error)
     expect((await request('/native-view', main)).value).toEqual({})
     let preparedId = ''
     await vi.waitFor(async () => {
@@ -1113,7 +1116,7 @@ it.each([false, true])('queues a desktop image only while its original turn stay
     } else {
       const queued = randomUUID()
       await request('/submission', {sessionId: session, pid: process.pid, id: preparedId, queued})
-      expect(await outcome).toEqual({sessionId: session, uuid: queued, text: 'Review this image', queued: true})
+      expect(await outcome).toEqual({sessionId: session, uuid: queued, text: 'Review [Image #4]\n\n[Image: pixel.png]', queued: true})
       expect(enter).toHaveBeenCalledOnce()
     }
     expect(pasteImage).toHaveBeenCalledOnce()
@@ -1127,7 +1130,7 @@ it.each([false, true])('queues a desktop image only while its original turn stay
 it('clears the observed prompt queue on native view changes and rejects stale projections', async () => {
   await create()
   const main = {sessionId: session, pid: process.pid, sequence: 1, view: {kind: 'main'}}
-  const promptQueue = {revision: 'a'.repeat(64), count: 2, items: [{id: '33333333-3333-4333-8333-333333333333', text: 'First waiting prompt', editable: true, cancellable: true}]}
+  const promptQueue = {revision: 'a'.repeat(64), count: 2, items: [{id: '33333333-3333-4333-8333-333333333333', text: 'First waiting prompt', imageCount: 2, editable: true, cancellable: true}]}
   expect((await request('/native-view', {...main, promptQueue})).status).toBe(409)
   expect((await request('/native-view', {...main, heartbeat: true, promptQueue})).status).toBe(200)
   expect(bridge!.promptQueue).toEqual(promptQueue)

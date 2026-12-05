@@ -215,7 +215,7 @@ export function createClaudeTerminalViews(dependencies: {
   accepted?(owner: ClaudeNativeTerminalOwner, receipt: ClaudeNativeSubmissionReceipt, references: MessageReferences): void
   beforeViewChange?(client: string, threadId: string): Promise<void | (() => void)>
   command?(client: string, threadId: string, mountId: string, revision: number, text: string, hasReferences: boolean): Promise<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeParentCommandResult>
-  prepareInput?(text: string, references?: MessageReferences): Promise<{ text: string; images: ClaudeNativeImage[] }>
+  prepareInput?(text: string, references?: MessageReferences): Promise<{ text: string; images: ClaudeNativeImage[]; previewText?: string }>
 }) {
   const views = new Map<string, View>()
   const parkedTeammates = new Map<string, Map<string, ParkedTeammate>>()
@@ -1044,6 +1044,7 @@ export function createClaudeTerminalViews(dependencies: {
           const input = dependencies.prepareInput ? await dependencies.prepareInput(event.text, references) : { text: event.text, images: [] }
           if (!current()) return undefined
           requireSession()
+          if (input.previewText !== undefined) return owner.submit(input.text, input.images, event.phase, input.previewText)
           if (event.phase !== undefined) return owner.submit(input.text, input.images.length ? input.images : undefined, event.phase)
           return input.images.length ? owner.submit(input.text, input.images) : owner.submit(input.text)
         }).then(result => {

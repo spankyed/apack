@@ -68,7 +68,7 @@ export interface ClaudeNativeTerminalSession {
 export interface ClaudeNativePromptQueue {
   revision: string
   count: number
-  items: { id: string; text: string; editable: boolean; cancellable: boolean }[]
+  items: { id: string; text: string; imageCount?: number; editable: boolean; cancellable: boolean }[]
 }
 
 export interface ClaudeNativeTerminalState {

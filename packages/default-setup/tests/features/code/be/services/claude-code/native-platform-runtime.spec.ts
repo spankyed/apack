@@ -157,8 +157,18 @@ it('uses the original queue removal for only the selected desktop prompt and ref
   const source = claudeTerminalUiRuntime
   const ast: any = parse(source, {ecmaVersion: 'latest', sourceType: 'module'})
   const control = ast.body.find((node: any) => node.type === 'FunctionDeclaration' && node.id.name === 'cancelNativeQueuedPrompt')
-  const selected = {uuid: 'desktop'}, other = {uuid: 'neighbor'}
-  const commands = [selected, other], desktopQueuedPrompts = new Set([selected.uuid])
+  const nativePreview = ast.body.find((node: any) => node.type === 'FunctionDeclaration' && node.id.name === 'nativeMainPromptQueue')
+  const nativeText = 'Inspect [Image #4] [Image: pixel.png] [Image #1]'
+  const selected = {uuid: 'desktop', preExpansionValue: nativeText}, other = {uuid: 'neighbor', value: nativeText}
+  const commands = [selected, other]
+  const desktopQueuedPrompts = new Map([[selected.uuid, { text: 'Inspect [Image #4]', imageCount: 2 }]])
+  const project = vm.runInNewContext(source.slice(nativePreview.start, nativePreview.end) + ';nativeMainPromptQueue', {
+    desktopQueuedPrompts, createHash, isNativeMainHumanPrompt: () => true, nativeQueuedDraft: () => undefined,
+  })
+  expect(project({}, commands).items).toEqual([
+    {id: selected.uuid, text: 'Inspect [Image #4]', imageCount: 2, editable: false, cancellable: true},
+    {id: other.uuid, text: nativeText, editable: false, cancellable: false},
+  ])
   const queue = {items: [{id: selected.uuid, cancellable: true}, {id: other.uuid, cancellable: false}]}
   const messageQueue = {
     isFoldInFlight: vi.fn(() => false),

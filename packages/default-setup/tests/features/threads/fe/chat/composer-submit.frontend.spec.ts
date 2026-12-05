@@ -661,14 +661,16 @@ it('announces the current Claude queue after a waiting prompt is removed during 
   f.state.nativePromptQueue = {
     revision: 'queue-one',
     count: 1,
-    items: [{ id: 'one', text: 'first', editable: true, cancellable: true }],
+    items: [{ id: 'one', text: 'Inspect [Image #4]', imageCount: 2, editable: false, cancellable: true }],
   }
   editor.commands.setContent('Keep this draft')
   editor.commands.setTextSelection(5)
   await nextTick()
   const status = f.root.querySelector('[role="status"].sr-only')
   expect(status?.textContent).toBe('1 prompt in Claude’s queue.')
-  expect(f.root.querySelector('[aria-label="Claude prompt queue"]')).not.toBeNull()
+  const queue = f.root.querySelector('[aria-label="Claude prompt queue"]')
+  expect(queue?.textContent).toContain('Inspect [Image #4]')
+  expect(queue?.textContent?.match(/2 images/g)).toHaveLength(1)
 
   f.state.nativePromptQueue = undefined
   await nextTick()

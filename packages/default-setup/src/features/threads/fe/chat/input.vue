@@ -72,6 +72,8 @@
               @click="queueExpanded = !queueExpanded">{{ nativePromptQueue.count }} queued <span aria-hidden="true">{{ queueExpanded ? '▴' : '▾' }}</span></button>
             <span v-else class="shrink-0 font-medium text-neutral-300">1 queued</span>
             <span v-if="!queueExpanded || nativePromptQueue.count === 1" class="min-w-0 flex-1 truncate text-neutral-400">{{ nativePromptQueue.items[0]?.text }}</span>
+            <span v-if="(!queueExpanded || nativePromptQueue.count === 1) && nativePromptQueue.items[0]?.imageCount"
+              class="shrink-0 text-neutral-300">{{ queuedImageLabel(nativePromptQueue.items[0].imageCount) }}</span>
             <button v-if="nativePromptQueue.count === 1 && nativePromptQueue.items[0]?.editable && nativeQueueSendAvailable"
               type="button" class="shrink-0 rounded px-1.5 py-1 text-neutral-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-50"
               :disabled="queueActionPending" @click="emit('native-queue-action', nativePromptQueue.revision, {kind:'edit', id:nativePromptQueue.items[0].id})">Edit</button>
@@ -84,10 +86,11 @@
           <ul v-if="queueExpanded && nativePromptQueue.count > 1" class="mt-1 max-h-24 space-y-0.5 overflow-y-auto">
             <li v-for="item in nativePromptQueue.items" :key="item.id" class="flex min-w-0 items-center gap-2">
               <span class="min-w-0 flex-1 truncate text-neutral-400">{{ item.text }}</span>
-              <button v-if="item.editable && nativeQueueSendAvailable" :aria-label="`Edit queued prompt: ${item.text}`" type="button"
+              <span v-if="item.imageCount" class="shrink-0 text-neutral-300">{{ queuedImageLabel(item.imageCount) }}</span>
+              <button v-if="item.editable && nativeQueueSendAvailable" :aria-label="`Edit queued prompt: ${queuedPromptLabel(item)}`" type="button"
                 class="shrink-0 rounded px-1.5 py-1 text-neutral-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-50"
                 :disabled="queueActionPending" @click="emit('native-queue-action', nativePromptQueue.revision, {kind:'edit', id:item.id})">Edit</button>
-              <button v-if="item.cancellable && nativeQueueSendAvailable" :aria-label="`Cancel queued prompt: ${item.text}`" type="button"
+              <button v-if="item.cancellable && nativeQueueSendAvailable" :aria-label="`Cancel queued prompt: ${queuedPromptLabel(item)}`" type="button"
                 class="shrink-0 rounded px-1.5 py-1 text-neutral-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-50"
                 :disabled="queueActionPending" @click="emit('native-queue-action', nativePromptQueue.revision, {kind:'cancel', id:item.id})">Cancel</button>
             </li>
@@ -514,6 +517,14 @@ const submitting = computed(() => submittingThreads.has(props.currentThread?.id)
 const submissionProblem = ref<string>()
 const nativeInterfaceCommand = ref<string>()
 const interactiveCommand = (text: string) => /^(\/(?:copy|background|bg))(?:[ \t]+[^\r\n]*)?$/.exec(text)?.[1]
+function queuedImageLabel(count: number) {
+  return `${count} ${count === 1 ? 'image' : 'images'}`
+}
+
+function queuedPromptLabel(item: { text: string; imageCount?: number }) {
+  return item.imageCount ? [item.text, queuedImageLabel(item.imageCount)].filter(Boolean).join(', ') : item.text
+}
+
 const queueExpanded = ref(false)
 watch(() => props.nativePromptQueue?.count, count => { if (count === undefined || count <= 1) queueExpanded.value = false })
 const appliedQueueEdit = ref<string>()

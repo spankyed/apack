@@ -108,7 +108,7 @@ export interface ClaudeNativeTerminalOwner {
   renameSession(title: string): Promise<{ title: string; message: string }>
   setModel(model: string): Promise<{ selection: string; notice: string }>
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode>
-  submit(text: string, images?: readonly ClaudeNativeImage[], phase?: 'Plan' | 'Edit'): Promise<ClaudeNativeSubmissionReceipt>
+  submit(text: string, images?: readonly ClaudeNativeImage[], phase?: 'Plan' | 'Edit', previewText?: string): Promise<ClaudeNativeSubmissionReceipt>
   close(): Promise<void>
   kill(): void
 }
@@ -808,7 +808,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
           return accepted
         } finally { changingPermission = false; changed() }
       },
-      async submit(text, images, phase) {
+      async submit(text, images, phase, previewText) {
         if (handoffPending || continuation?.sessionId === bridge.projection.sessionId) throw new Error('This conversation is moving to the background; your draft was retained')
         if (changingModel || changingPermission || changingView || preparingParent) throw new Error('Native input is changing; your draft was retained')
         const sessionId = bridge.projection.sessionId; preparingParent = true; changed()
@@ -829,7 +829,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
             const metadata = bridge.session.metadata
             if (metadata) bridge.session.update({ ...metadata, permissionMode: accepted, prePlanMode: PermissionModeSchema.optional().parse((result as { prePlanMode?: unknown })?.prePlanMode) })
           }
-          return await bridge.submit(text, images)
+          return await bridge.submit(text, images, previewText)
         } finally { preparingParent = false; changed() }
       },
       kill,
