@@ -5,7 +5,7 @@
         <span>Question {{ step + 1 }} of {{ parsed?.questions.length ?? '?' }}</span>
         <strong>{{ parsed?.title || current?.header || 'Claude Code' }}</strong>
       </div>
-      <h2 v-if="current">{{ current.question }}</h2>
+      <h2 v-if="current">{{ questionHeading }}</h2>
       <p v-if="countdownSeconds !== undefined && !pending" class="muted question-countdown" data-testid="native-question-countdown">Auto-continue in {{ countdownSeconds }}s</p>
     </header>
     <div v-if="!parsed || !current" class="body">This question format needs the native interface. Use “Use native interface” above to continue.</div>
@@ -98,6 +98,9 @@ const partialSteps = new Map<number, ReturnType<typeof readStep> & { images: Cla
 let partialSequence = 0
 watch(() => JSON.stringify(acceptedCard.value), () => { const card = parsed.value; partialSteps.clear(); generalResponse.value = ''; step.value = 0; drafts.splice(0, drafts.length, ...(card?.questions.map(question => ({ selected: [], custom: question.kind === 'number' && question.defaultValue !== undefined ? String(question.defaultValue) : '', customOpen: false, notes: '', images: [], numberConfirmed: false })) ?? [])) }, { immediate: true })
 const current = computed(() => parsed.value?.questions[step.value])
+// Keep the question's original string as its answer key. Local file destinations
+// have no action in this panel, but their labels are part of the question.
+const questionHeading = computed(() => current.value?.question.replace(/\[([^\]\r\n]+)\]\(file:\/\/[^\s)]+\)/giu, '$1'))
 const state = computed(() => drafts[step.value] ?? { selected: [], custom: '', customOpen: false, notes: '', images: [], numberConfirmed: false })
 const isChoice = computed(() => !current.value?.kind || current.value.kind === 'choice')
 const hasUnsupportedClarificationDraft = computed(() => !!generalResponse.value.trim() || !!parsed.value?.questions.some((question, index) =>

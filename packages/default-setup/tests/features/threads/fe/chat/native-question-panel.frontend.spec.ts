@@ -27,6 +27,20 @@ it('retains custom/multi/annotation drafts across navigation and identical owner
     expect(f.respond).toHaveBeenCalledWith({ answers: { 'First?': 'Custom Alpha', 'Second?': ['Gamma', 'Delta'] }, annotations: { 'Second?': { preview: '<script>literal</script>', notes: 'Native notes' } } })
   } finally { f.close() }
 })
+it('reads the local folder label while keeping the exact native question as the answer key', async () => {
+  const question = "Enable hot reloading? Mods in [this session's folder](file:///private/dev-mods/this-session) run with your permissions."
+  const f = mount({ questions: [{ question, header: 'Mods', options: [option('Enable'), option('Not now')] }] })
+  try {
+    const heading = f.root.querySelector('h2')
+    expect(heading?.textContent).toBe("Enable hot reloading? Mods in this session's folder run with your permissions.")
+    expect(heading?.querySelector('a')).toBeNull()
+    f.root.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click()
+    await nextTick()
+    f.button('Submit answers').click()
+    expect(f.respond).toHaveBeenCalledWith({ answers: { [question]: 'Not now' }, annotations: {} })
+  } finally { f.close() }
+})
+
 it('stages a completed step and removes it when the user explicitly skips it', async () => {
   const f = mount({ questions: [{ question: 'First?', header: 'First', options: [option('Alpha'), option('Beta')] },
     { question: 'Second?', header: 'Second', options: [option('Gamma'), option('Delta')] }] })
