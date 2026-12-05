@@ -1,6 +1,5 @@
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { stripVTControlCharacters } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { test as base, expect, type AppDriver } from '@apackdev/testing'
@@ -56,14 +55,15 @@ async function prepareNativeActionSession({ app, appPage }: { app: AppDriver; ap
   // Test-only ANSI reference parser for the original PTY stream; the app draws broker rows.
   ;(globalThis as any).self ??= globalThis
   const { Terminal } = createRequire(import.meta.url)('@xterm/xterm')
-  // The mounted app reports its actual fitted grid to the backend; no private DOM font probe.
-  const resize = async () => {
-    const ownerId=(await context()).native?.state?.ownerId;if(!ownerId)return;
-    const log=stripVTControlCharacters(await readFile(join(workspace!,'app-data/apack/logs/main.log'),'utf8'));
-    const row=[...log.matchAll(/Incoming: "CLAUDE_TERMINAL_RESIZE" \{[\s\S]*?\n\}/g)].map(match=>match[0]).filter(row=>row.includes(ownerId)).at(-1);
-    const cols=row?.match(/columns:\s*(\d+)/)?.[1],rows=row?.match(/rows:\s*(\d+)/)?.[1];return cols&&rows?{cols:Number(cols),rows:Number(rows)}:undefined;
-  }
-  await expect.poll(resize).toBeTruthy();const dimensions=(await resize())!;
+  // Read the fitted broker grid from the mounted terminal. App event logs omit payloads.
+  const grid = section.locator('[data-native-terminal]')
+  const resize = () => grid.evaluate(element => {
+    const cols = Number(element.getAttribute('data-native-terminal-columns'))
+    const rows = Number(element.getAttribute('data-native-terminal-rows'))
+    return cols > 0 && rows > 0 ? { cols, rows } : undefined
+  })
+  await expect.poll(resize).toBeTruthy()
+  const dimensions = (await resize())!
   expect(dimensions.cols).toBeGreaterThan(1); expect(dimensions.cols).toBeLessThanOrEqual(500)
   terminalScreen = new Terminal({ cols: dimensions.cols, rows: Math.max(2, dimensions.rows), allowProposedApi: true })
   const inspect=async()=>JSON.parse(await readFile(join(workspace!,'native-action-app-inspection.json'),'utf8').catch(()=>'null'))
