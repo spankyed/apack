@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import vm from 'node:vm'
-import { ClaudeNativeTaskResultSchema } from '#features/code/be/services/claude-code/terminal-tasks.ts'
+import { ClaudeNativeTaskResultSchema, parseClaudeNativeTaskResult } from '#features/code/be/services/claude-code/terminal-tasks.ts'
 import { claudeTerminalTaskRuntime } from '#features/code/be/services/claude-code/terminal-task-runtime.ts'
 import { claudeTerminalUiRuntime } from '#features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { selectClaudeAgentTranscriptRows } from '#features/code/be/services/claude-code/ui-agent-transcript.ts'
@@ -139,6 +139,34 @@ it('keeps a full older row for its own page and distinguishes one oversized mess
   expect(older.messages[0]?.text.endsWith('😀')).toBe(true)
   expect(older.olderBefore).toBeUndefined()
   expect(older.textTruncated).toBe(true)
+})
+
+it('offers a selected Agent’s full Bash output for one matched native result in the active session', async () => {
+  const f = fixture()
+  const session = '12345678-1234-4234-8234-123456789012'
+  const file = `/home/node/.claude/projects/release/${session}/tool-results/release-log.txt`
+  const envelope = `<persisted-output>\nOutput too large (40KB). Full output saved to: ${file}\n\nPreview\n</persisted-output>`
+  const metadata = { persistedOutputPath: file, persistedOutputSize: 40000 }
+  const rows = [
+    { uuid: 'request', type: 'assistant', message: { content: [{ type: 'tool_use', id: 'call', name: 'Bash', input: {} }] } },
+    { uuid: 'result', type: 'user', sourceToolAssistantUUID: 'request', toolUseResult: metadata,
+      message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: envelope }] } },
+  ]
+  const getOutput = async (parent: string) => {
+    const result = parseClaudeNativeTaskResult(await f.request('inspect'), parent).details?.messages.find(row => row.uuid === 'result')
+    return result && result.role !== 'system' ? result.toolResult : undefined
+  }
+  f.saved.mockResolvedValue(rows)
+  expect(await getOutput(session)).toEqual({
+    toolUseId: 'call', assistantUuid: 'request', tool: 'Bash', isErrored: false, outputFile: file,
+  })
+  expect(await getOutput('12345678-1234-4234-8234-123456789013')).not.toHaveProperty('outputFile')
+  f.saved.mockResolvedValue([rows[0], { ...rows[1], toolUseResult: undefined }])
+  expect(await getOutput(session)).not.toHaveProperty('outputFile')
+  f.saved.mockResolvedValue([rows[0], { ...rows[1], message: {
+    content: [{ type: 'tool_result', tool_use_id: 'call', content: envelope, is_error: true }],
+  } }])
+  expect(await getOutput(session)).not.toHaveProperty('outputFile')
 })
 
 it('retains exact text tool result identity from the selected Agent transcript', async () => {

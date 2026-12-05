@@ -1,4 +1,4 @@
-import { nativeBashOutputFile } from '../../../../src/features/threads/be/claude-bash-output.ts'
+import { nativeBashOutputFile } from '#features/code/common/native-bash-output.ts'
 
 const sessionId = '80d003be-ac57-44d8-82a8-6b2127b27fd6'
 const validPath = '/owned profile/projects/release/' + sessionId + '/tool-results/release-log.txt'

@@ -60,6 +60,7 @@
           </div>
           <template v-else>
             <NativeToolGroup v-if="groupAnchors.get(message.uuid)" :frame="groupAnchors.get(message.uuid)!" members-in-transcript @press="press" @field="field" />
+            <NativeSavedBashOutput v-if="message.toolResult?.outputFile" :path="message.toolResult.outputFile" />
             <NativeTranscriptMessage v-if="frames.get(message.uuid)" :frame="frames.get(message.uuid)!" @press="press" @field="field">
               <template v-if="teammate" #engine><TiptapEditor mode="viewer" variant="chat" :model-value="teammate.text" /></template>
             </NativeTranscriptMessage>
@@ -112,6 +113,7 @@ import ScrollToBottomFob from '@apackdev/ui/design/ScrollToBottomFob'
 import { useClaudeAgentScroll, type ClaudeAgentScrollPosition } from './native-agent-scroll.ts'
 import NativeAgentHandback from '#extensions/blocks/display/NativeAgentHandback.vue'
 import NativeAgentDetails from '#extensions/blocks/display/NativeAgentDetails.vue'
+import NativeSavedBashOutput from '#extensions/blocks/display/NativeSavedBashOutput.vue'
 import NativeAgentComposer from './NativeAgentComposer.vue'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'

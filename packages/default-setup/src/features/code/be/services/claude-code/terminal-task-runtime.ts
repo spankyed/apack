@@ -154,7 +154,12 @@ function nativeAgentTextToolResult(row,messagesByUuid){
  const text=typeof result.content==='string'?result.content:Array.isArray(result.content)&&result.content.every(block=>block.type==='text'&&typeof block.text==='string')
   ?result.content.map(block=>block.text).join('\n'):undefined;
  if(!text||text.length>65536)return;
- return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,tool,isErrored:result.is_error===true};
+ const isErrored=result.is_error===true;
+ const metadata=row.toolUseResult;
+ const file=metadata?.persistedOutputPath,size=metadata?.persistedOutputSize;
+ const persistedOutput=tool==='Bash'&&!isErrored&&typeof file==='string'&&file.length<=4096&&Number.isSafeInteger(size)&&size>0
+  ?{persistedOutputPath:file,persistedOutputSize:size}:undefined;
+ return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,tool,isErrored,...(persistedOutput?{persistedOutput}:{})};
 }
 async function nativeTaskControl(n,binding,request,abort,current){
  current();
@@ -343,7 +348,7 @@ async function nativeTaskControl(n,binding,request,abort,current){
    ...(toolUse?{toolUse:describeTool(toolUse)}:{}),
    ...(assistantBlocks&&exactText?{...(typeof row.message?.id==='string'?{apiMessageId:row.message.id}:{}),assistantBlocks:assistantBlocks.map(block=>block.type==='text'
     ?{kind:'text',text:block.text}:{kind:'tool',tool:block.name,...describeTool(block)})}:{}),
-   ...(toolResult&&exactText?{toolResult:{toolUseId:toolResult.toolUseId,assistantUuid:toolResult.assistantUuid,tool:toolResult.tool,isErrored:toolResult.isErrored}}:{})});
+   ...(toolResult&&exactText?{toolResult:{toolUseId:toolResult.toolUseId,assistantUuid:toolResult.assistantUuid,tool:toolResult.tool,isErrored:toolResult.isErrored,...(toolResult.persistedOutput?{persistedOutput:toolResult.persistedOutput}:{})}}:{})});
   budget=exactText?budget-text.length:0;
  }
  messages.reverse();

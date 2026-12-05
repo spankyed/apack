@@ -1,7 +1,7 @@
 import type { EntityId } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
 import { projectClaudeTerminalHistory } from './claude-terminal-history.ts';
-import { nativeBashOutputFile } from './claude-bash-output.ts';
+import { nativeBashOutputFile } from '#features/code/common/native-bash-output.ts';
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 /** Import canonical native rows without acquiring or persisting live drawing capabilities. */

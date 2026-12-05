@@ -19,7 +19,7 @@ import { ClaudeNativeGenericToolPermissionDialogsSchema, type ClaudeNativeGeneri
 import { ClaudeNativeToolPermissionDialogsSchema, type ClaudeNativeToolPermissionDialog, type ClaudeNativeToolPermissionDialogResponse } from './terminal-dialogs.ts'
 import { ClaudeNativeNoticeSchema, type ClaudeNativeNotice, type ClaudeNativeNoticeResponse } from '../../../common/native-notice.ts'
 import { ClaudeNativeWorkflowDialogsSchema, type ClaudeNativeWorkflowDialog, type ClaudeNativeWorkflowDialogResponse } from './terminal-dialogs.ts'
-import { ClaudeNativeTaskResultSchema } from './terminal-tasks.ts'
+import { parseClaudeNativeTaskResult } from './terminal-tasks.ts'
 import { ClaudeNativePlanDialogsSchema, type ClaudeNativePlanDialog, type ClaudeNativePlanDialogResponse } from './terminal-dialogs.ts'
 import { ClaudeNativeBashDialogsSchema, type ClaudeNativeBashDialog, type ClaudeNativeBashDialogResponse } from './terminal-dialogs.ts'
 import { ClaudeNativeQuestionRenderSchema, type ClaudeNativeQuestionRender, type ClaudeNativeQuestionRenderRequest, type ClaudeNativeQuestionHoldRequest, ClaudeNativeQuestionDialogsSchema, type ClaudeNativeQuestionDialog, type ClaudeNativeQuestionDialogResponse, ClaudeNativeFileDialogsSchema, type ClaudeNativeFileDialog, type ClaudeNativeFileDialogResponse } from './terminal-dialogs.ts'
@@ -684,7 +684,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
         try {
           const result = await bridge.uiTransport.request({ subtype: 'apack_task_control', session_id: sessionId, task_id: taskId, operation, ...(worker ? { worker } : {}), ...(fromAgent ? { from_agent: fromAgent } : {}), ...((operation === 'send' || operation === 'input') ? { text } : {}) })
           if (closed || bridge.projection.sessionId !== sessionId) throw new Error('Native task session changed')
-          return ClaudeNativeTaskResultSchema.parse(result)
+          return parseClaudeNativeTaskResult(result, sessionId)
         } finally { if (viewChange) { changingView = false; changed() } }
       },
       async readAgentHistory(target, before) {
@@ -700,7 +700,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
           history: { before, viewRevision: target.revision },
         })
         requireCurrent()
-        const details = ClaudeNativeTaskResultSchema.parse(result).details
+        const details = parseClaudeNativeTaskResult(result, sessionId).details
         if (details?.taskId !== target.taskId) throw new Error('Native Agent history response did not match')
         return details
       },
