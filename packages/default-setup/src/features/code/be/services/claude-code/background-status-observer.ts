@@ -150,6 +150,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
     childUi = {registration, identity: scope, token: config.token, bridge, transport, owner, helper: createClaudeBackgroundHelperProjection(), main: createClaudeBackgroundMainObservation({configPath: proof.configPath, sessionId: identity.activeSessionId, pid: identity.pid, recovery: recovery?.identity === scope ? recovery.receipt : undefined, recoverObservedMain: true}), helperConfigPath: proof.configPath, helperGeneration: config.generations.subagent, finish}
     recovery = undefined
     const controls = createClaudeBackgroundControls({sessionId: identity.activeSessionId, transport, changed: () => changed(true)})
+    // Native authority can restore the desktop before there is a status sample to publish.
+    changed(true)
     return transport
   }
   async function acceptMain(held: NonNullable<typeof childUi>, value: Record<string, unknown>) {

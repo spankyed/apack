@@ -1798,3 +1798,46 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     expect(select).toHaveBeenCalledTimes(count + 1)
   } finally { views.clear() }
 })
+
+it('restores both desktop cards from a proven same-process rebound while status telemetry is absent', async () => {
+  const link = {sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now'}
+  const job = {id: 'abcdef12', sessionId: 'child', cwd: '/child', state: 'working' as const, pid: 119}
+  const worker = {ownerId: 'old-transport', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start'}
+  const selection = {taskId: 'local-agent', revision: 3, selectionId: randomUUID()}
+  let ready: typeof worker | undefined = worker
+  const listeners = new Set<() => void>()
+  const senders = [vi.fn(), vi.fn()]
+  const stageDesktop = vi.fn(async () => ready)
+  const select = vi.fn(async () => selection)
+  const views = createClaudeTerminalViews({
+    get: () => undefined, open: vi.fn(), continuation: () => link, background: async () => job,
+    backgroundInfo: () => undefined,
+    desktop: stageDesktop,
+    readyDesktop: (_link, jobId, pid) => ready?.jobId === jobId && ready.pid === pid ? ready : undefined,
+    desktopCurrent: (_thread, target) => target.ownerId === ready?.ownerId,
+    selectBackgroundAgent: select,
+    subscribeBackground(_thread, change) { listeners.add(change); return () => {listeners.delete(change)} },
+  })
+  const states = () => senders.map(send => send.mock.lastCall?.[0])
+  const notify = () => { for (const listener of listeners) listener() }
+  try {
+    for (const [index, send] of senders.entries()) {
+      views.handle(mount, String(index), send)
+      views.handle({...mount, type: 'CLAUDE_TERMINAL_BACKGROUND', ...link, operation: 'refresh', revision: 1}, String(index), send)
+    }
+    await vi.waitFor(() => expect(states().map(state => state?.background?.desktop)).toEqual([worker, worker]))
+    views.handle({...mount, type: 'CLAUDE_BACKGROUND_AGENT', worker, operation: 'open', taskId: selection.taskId}, '0', senders[0])
+    await vi.waitFor(() => expect(states()[0]?.backgroundAgent?.selection).toEqual(selection))
+    ready = undefined
+    notify()
+    expect(states().map(state => state?.background?.desktop)).toEqual([undefined, undefined])
+    expect(states()[0]?.backgroundAgent).toBeUndefined()
+    ready = {...worker, ownerId: 'rebound'}
+    notify()
+    expect(states().map(state => state?.background?.desktop)).toEqual([ready, ready])
+    expect(stageDesktop).not.toHaveBeenCalled()
+    views.handle({...mount, type: 'CLAUDE_BACKGROUND_AGENT', worker, operation: 'return', source: selection}, '0', senders[0])
+    expect(select).toHaveBeenCalledOnce()
+    expect(states()[0]?.backgroundAgent).toBeUndefined()
+  } finally { views.clear() }
+})

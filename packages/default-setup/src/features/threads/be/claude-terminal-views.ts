@@ -212,6 +212,7 @@ export function createClaudeTerminalViews(dependencies: {
   continuation?(threadId: string): ClaudeNativeContinuation | undefined
   background?(continuation: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest, threadId: string): Promise<ClaudeBackgroundSession | undefined>
   desktop?(continuation: ClaudeNativeContinuation, jobId: string, pid: number, threadId: string): Promise<ClaudeBackgroundUiTarget | undefined>
+  readyDesktop?(continuation: ClaudeNativeContinuation, jobId: string, pid: number, threadId: string): ClaudeBackgroundUiTarget | undefined
   listBackgroundAgents?(threadId: string, worker: ClaudeBackgroundUiTarget): Promise<ClaudeBackgroundAgentListItem[]>
   selectBackgroundAgent?(threadId: string, worker: ClaudeBackgroundUiTarget, taskId: string, source?: ClaudeBackgroundAgentView): Promise<ClaudeBackgroundAgentView | undefined>
   backgroundAgentCurrent?(threadId: string, worker: ClaudeBackgroundUiTarget, source: ClaudeBackgroundAgentView): boolean
@@ -503,6 +504,13 @@ export function createClaudeTerminalViews(dependencies: {
       view.background.desktop = undefined
       view.backgroundAgent = undefined
       refreshRetiredWorker(key, view)
+    }
+    const background = view.background, session = background?.session
+    if (background?.status === 'done' && !background.desktop && session?.pid && ['working', 'blocked'].includes(session.state)) {
+      const continuation = dependencies.continuation?.(view.threadId)
+      if (continuation?.sessionId === background.sessionId && continuation.continuedInSessionId === background.continuedInSessionId) {
+        background.desktop = dependencies.readyDesktop?.(continuation, session.id, session.pid, view.threadId)
+      }
     }
     const backgroundAgent = view.backgroundAgent
     if (backgroundAgent?.selection && backgroundAgent.status !== 'pending'

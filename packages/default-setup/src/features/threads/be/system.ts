@@ -63,6 +63,10 @@ const terminalViews = createClaudeTerminalViews({
   async desktop(continuation, jobId, pid, key) {
     return snapshotClaudeBackgroundUiTarget(await prepareNativeBackgroundDesktop(key, continuation, jobId, pid))
   },
+  readyDesktop(continuation, jobId, pid, key) {
+    const owner = getNativeBackgroundDesktopOwner(key, continuation)
+    if (owner?.identity.jobId === jobId && owner.identity.pid === pid) return snapshotClaudeBackgroundUiTarget(owner)
+  },
   backgroundApproval(key, target) {
     const owner = getNativeBackgroundDesktopOwner(key, {sessionId: target.parentSessionId, continuedInSessionId: target.jobSessionId})
     if (!matchesClaudeBackgroundUiTarget(owner, target)) return
