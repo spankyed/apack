@@ -14,6 +14,8 @@ type WindowDrafts = { parent: Map<string, ClaudeAgentDraftSnapshot>; agents: Rec
 const scope = globalThis as unknown as Record<symbol, WindowDrafts | undefined>
 const drafts = scope[key] ??= { parent: new Map(), agents: {} }
 export const claudeWindowAgentDrafts = drafts.agents
+export const claudeWindowAgentDraftKey = (target: {ownerId: string; sessionId: string; taskId: string}) =>
+  JSON.stringify([target.ownerId, target.sessionId, target.taskId])
 
 interface BoundDraft {
   editor: Editor

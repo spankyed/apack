@@ -8,7 +8,9 @@
       <template #agent>
         <NativeAgentView v-if="backgroundAgentTarget && view?.backgroundAgent" :key="JSON.stringify(backgroundAgentTarget)"
           :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="view.backgroundAgent.worker" :background-returning="view.backgroundAgent.status === 'pending'"
-          :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" draft="" active @return-background="returnBackgroundAgent" />
+          :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
+          :approval-pending="!!(view.background?.question || view.background?.approval)" active
+          @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" />
       </template>
       <template #parent-interface>
         <button v-if="!active && !view?.attachment && !inlineBackgroundAgent && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
@@ -168,6 +170,8 @@ import NativeConsentDisclosure from './NativeConsentDisclosure.vue'
 import NativeBackgroundReview from './NativeBackgroundReview.vue'
 import NativeBackgroundSession from './NativeBackgroundSession.vue'
 import NativeAgentView from './NativeAgentView.vue'
+import { claudeWindowAgentDraftKey, claudeWindowAgentDrafts } from './native-window-draft.ts'
+import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import NativeBackgroundComposer from './NativeBackgroundComposer.vue'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
@@ -332,6 +336,19 @@ const backgroundAgentTarget = computed(() => {
   if (!agent?.selection || agent.worker.ownerId !== view.value?.background?.desktop?.ownerId) return
   return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection}
 })
+const inlineAgentDrafts = ref(claudeWindowAgentDrafts)
+const inlineAgentDraft = computed(() => {
+  const target = backgroundAgentTarget.value
+  return target && inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
+})
+function saveInlineAgentDraft(target: NonNullable<typeof backgroundAgentTarget.value>, text: string) {
+  const key = claudeWindowAgentDraftKey(target), snapshot = inlineAgentDrafts.value[key]?.snapshot
+  inlineAgentDrafts.value[key] = { text, ...(snapshot?.text === text && {snapshot}) }
+}
+function saveInlineAgentSnapshot(target: NonNullable<typeof backgroundAgentTarget.value>, snapshot: ClaudeAgentDraftSnapshot) {
+  const key = claudeWindowAgentDraftKey(target), draft = inlineAgentDrafts.value[key]
+  if (draft?.text === snapshot.text) inlineAgentDrafts.value[key] = {...draft, snapshot}
+}
 const inlineBackgroundAgent = computed(() => !!backgroundAgentTarget.value && !view.value?.attachment && !active.value)
 const displayActive = computed(() => active.value || !!view.value?.attachment || inlineBackgroundAgent.value)
 const { activeSurface } = useShell()

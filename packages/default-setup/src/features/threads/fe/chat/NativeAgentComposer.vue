@@ -17,7 +17,7 @@
         <div class="flex min-w-0 items-center gap-2">
           <button v-if="openSettings" type="button" aria-label="Claude settings" title="Claude settings" :disabled="submissionBlocked" class="shrink-0 rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-neutral-200 disabled:opacity-40" @click="openNativeSettings"><Settings2 :size="16" /></button>
           <button v-if="audience === 'background'" type="button" :disabled="submitting" class="rounded py-1 text-xs text-neutral-400 hover:text-neutral-200 focus-visible:outline focus-visible:outline-blue-400" @click="emit('leave')">Back to parent notes</button>
-          <span v-if="agentDraftTooLong" role="status" class="min-w-0 text-xs text-amber-200">{{ CLAUDE_UI_TEXT_LIMIT_MESSAGE }}</span>
+          <span v-if="agentDraftTooLong" role="status" class="min-w-0 text-xs text-amber-200">{{ draftLimitMessage }}</span>
           <span v-else-if="attachmentRefused" role="status" class="min-w-0 text-xs text-amber-200">{{ attachmentRefused === 'image' ? 'Send images from the main conversation.' : 'Send files from the main conversation.' }}</span>
           <span v-else-if="composerVimMode" class="text-[11px] text-neutral-400" role="status">Vim · {{ composerVimMode }}</span>
           <span v-else-if="audience !== 'background'" class="truncate text-[11px] text-neutral-500">{{ disabled ? (audience === 'background' ? 'Background input unavailable' : 'Agent input unavailable') : 'Enter to send · Shift+Enter for a new line' }}</span>
@@ -29,7 +29,7 @@
 </template>
 <script setup lang="ts">
 import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
-import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
+import { CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH, CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import { trackNativeSubmittedDraft, waitForSubmittedDraftComposition } from './native-submitted-draft.ts'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
@@ -50,7 +50,7 @@ import { setEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
 import { nativePromptEditors } from '#extensions/tiptap/native-prompt-scope.ts'
 import type { ClaudePromptHostRequest, ClaudePromptHostResponse, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow, ClaudeUiFieldEvent, ClaudeUiMountState, ClaudeUiFocusReply, ClaudeUiFocusEvent, ClaudeUiScrollEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ threadId?: string; audience?: 'background'; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
+const props = defineProps<{ threadId?: string; audience?: 'background'; localDraft?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
 const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit, attachmentId: string]; complete: [value: ClaudePromptCompletionRequest, attachmentId: string]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
@@ -85,7 +85,11 @@ let mixedImagePaste: ClipboardEvent | undefined
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
 const offers = ref<(ClaudePromptCompletionRow & { offerId: string })[]>([])
 const submissionBlocked = computed(() => props.disabled || props.operationPending || submitting.value)
-const agentDraftTooLong = computed(() => !props.audience && (props.draft.length > CLAUDE_UI_TEXT_MAX_LENGTH || nativeProblem.value === CLAUDE_UI_TEXT_LIMIT_MESSAGE))
+const draftLimitMessage = computed(() => props.localDraft
+  ? 'Shorten the Agent message to 16,384 UTF-16 units and try again.'
+  : CLAUDE_UI_TEXT_LIMIT_MESSAGE)
+const draftLimit = computed(() => props.localDraft ? CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH : CLAUDE_UI_TEXT_MAX_LENGTH)
+const agentDraftTooLong = computed(() => !props.audience && (props.draft.length > draftLimit.value || nativeProblem.value === draftLimitMessage.value))
 const promptThemeStyle = computed(() => claudePromptThemeStyle(props.ui?.promptPalette))
 let bridge: ReturnType<typeof bindClaudePromptEditor> | undefined, alive = true, adoptedEditor: Editor | undefined
 const composerVimMode = ref<string>()
@@ -173,6 +177,10 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
   })
 
   if (!mountId || !attachmentId) return
+  if (props.localDraft) {
+    bridge = bindClaudePromptEditor(editor, undefined, value => { nativeProblem.value = value })
+    return
+  }
   bridge = bindClaudePromptEditor(editor, value => emit('edit', value, attachmentId), value => { nativeProblem.value = value }, props.promptRevision, {
     initialRevision: props.completionRevision, available: () => !submissionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: value => emit('complete', value, attachmentId), update: (rows, id) => {
       offers.value = id ? rows.map(row => ({ ...row, offerId: id })) : []

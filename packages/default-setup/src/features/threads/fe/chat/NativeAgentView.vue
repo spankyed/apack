@@ -3,6 +3,9 @@
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
+      <button v-if="backgroundWorker" ref="backgroundReplyButton" type="button" class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40"
+        :aria-expanded="backgroundComposerOpen" :disabled="pending || backgroundReturning || approvalPending || !canFocusInput || !snapshot?.attachmentId || state?.status === 'disconnected' || state?.status === 'error'"
+        @click="toggleBackgroundComposer">{{ backgroundComposerOpen ? 'Hide reply' : draft ? 'Continue draft' : 'Message Agent' }}</button>
       <button v-if="!backgroundWorker" type="button" class="rounded-lg px-3 py-1.5 text-xs text-red-300 hover:bg-red-400/10 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || !canStopAgent" @click="stopAgent">{{ stopping ? 'Stopping…' : 'Stop Agent' }}</button>
       <button type="button" class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || (!selectedOwner && !backgroundWorker) || backgroundReturning" @click="returnToParent">{{ returning || backgroundReturning ? 'Returning…' : 'Back to conversation' }}</button>
       </div>
@@ -94,8 +97,8 @@
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
-    <NativeAgentComposer v-if="!backgroundWorker" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || !selectedOwner || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="openSettings"
-      @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="returnToParent" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
+    <NativeAgentComposer v-if="!backgroundWorker || backgroundComposerOpen" :local-draft="!!backgroundWorker" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || (!selectedOwner && !backgroundWorker) || backgroundReturning || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="backgroundWorker ? undefined : state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="backgroundWorker ? undefined : openSettings"
+      @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="backgroundWorker ? toggleBackgroundComposer() : returnToParent()" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <slot name="decision" :restore-focus="restoreComposerFocus" />
   </section>
 </template>
@@ -255,6 +258,17 @@ const commandActive = computed(() => panelActive.value || commandSending.value |
 let commandFocusOwned = false
 let commandDraft: { revision: number; text: string } | undefined
 const pending = ref(false), returning = ref(false), stopping = ref(false), problem = ref<string>()
+const backgroundComposerOpen = ref(false)
+const backgroundReplyButton = ref<HTMLButtonElement>()
+function toggleBackgroundComposer() {
+  if (pending.value) return
+  backgroundComposerOpen.value = !backgroundComposerOpen.value
+  void nextTick(() => {
+    if (!props.active) return
+    if (backgroundComposerOpen.value) agentComposer.value?.focus()
+    else backgroundReplyButton.value?.focus({preventScroll: true})
+  })
+}
 let heartbeat: ReturnType<typeof setInterval> | undefined, revision = 0, returnRevision = 0, stopRevision = 0
 let ancestorTarget: string | undefined
 const canNavigateAncestor = computed(() => props.active && !props.approvalPending && !props.panelDecisionPending &&
@@ -299,7 +313,7 @@ function setPending(value: boolean) { pending.value = value; emit('pending', val
 function send(text: string, options: { preserveDraft?: boolean } = {}): Promise<ClaudeAgentComposerSubmitResult> {
   if (text.length > CLAUDE_UI_TEXT_MAX_LENGTH) return Promise.reject(Error(CLAUDE_UI_TEXT_LIMIT_MESSAGE))
   const attachmentId = snapshot.value?.attachmentId
-  if (!uiMount.value || !attachmentId || props.approvalPending || props.panelDecisionPending || commandActive.value || stopping.value || returning.value || !selectedOwner.value || submission || !text.trim()) return Promise.reject(Error('Agent input is unavailable. Your draft was kept.'))
+  if (!uiMount.value || !attachmentId || props.approvalPending || props.panelDecisionPending || commandActive.value || stopping.value || returning.value || props.backgroundReturning || (!selectedOwner.value && !props.backgroundWorker) || submission || !text.trim()) return Promise.reject(Error('Agent input is unavailable. Your draft was kept.'))
   problem.value = undefined
   const request = ++revision
   return new Promise((resolve, reject) => {
@@ -345,7 +359,7 @@ function navigateToAncestor(taskId: string) {
 }
 function returnToParent() {
   if (props.backgroundWorker) {
-    if (props.active && !props.backgroundReturning) emit('return-background')
+    if (props.active && !props.backgroundReturning && !pending.value && !submission) emit('return-background')
     return
   }
   const owner = selectedOwner.value

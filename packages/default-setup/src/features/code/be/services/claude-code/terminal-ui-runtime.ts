@@ -1406,7 +1406,17 @@ async function control(request,abort){
   for(const site of sites.values())refreshSite(n,site);
   return actionKeys.key(n,request,abort,value=>control(value,abort));
  }
- if(request.subtype==='apack_ui_agent_dispatch')return dispatchNativeAgentInput(n,request,abort);
+ if(request.subtype==='apack_ui_agent_dispatch'){
+  const readConfig=()=>JSON.parse(readFileSync(configUrl,'utf8'));
+  if(typeof readConfig().jobSessionId!=='string')return dispatchNativeAgentInput(n,request,abort);
+  await n.gate._Jo('desktop');
+  const current=()=>clients.has(request.client_id)&&clientViewCurrent(n,request.client_id);
+  if(!current())throw Error('Native background Agent UI client is detached');
+  const binding=originalContext??n.runtime.ey(),facts=nativeViewFacts(n,binding,abort);
+  if(facts.view.kind!=='agent'||!facts.view.taskId)throw Error('No native background Agent is selected');
+  return nativeBackgroundAgentControl(n,binding,{operation:'input',session_id:facts.sessionId,task_id:facts.view.taskId,
+   view_revision:facts.sequence,text:request.text},abort,readConfig,()=>clients.size!==0,current);
+ }
  if(request.subtype==='apack_ui_agent_panel')return nativeAgentPanel(n,request);
  if(request.subtype==='apack_ui_agent_command')return answerNativeAgentCommand(n,request);
  if(request.subtype==='apack_parent_prompt_state'){

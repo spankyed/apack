@@ -36,14 +36,14 @@ function fixture() {
   }
   const { run, background } = vm.runInNewContext(claudeTerminalTaskRuntime + ';({run: nativeTaskControl, background: nativeBackgroundAgentControl})', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as {
     run: (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
-    background: (n: unknown, binding: unknown, request: unknown, abort: AbortController, config: () => unknown, hasClients: () => boolean) => Promise<any>
+    background: (n: unknown, binding: unknown, request: unknown, abort: AbortController, config: () => unknown, hasClients: () => boolean, inputClientCurrent?: () => boolean) => Promise<any>
   }
-  const native = { questionOptions: {q: () => 'worker-session'}, transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }
+  const native = { questionOptions: {q: () => 'worker-session'}, commandInput: {IS: (text: string) => text.startsWith('/')}, transcriptState, workflowTasks:{UAe:pause}, runtime: { GYt: (text: string) => ({input: text.replaceAll('\u200b',''), removed: {removedTotal: text.split('\u200b').length - 1}}), Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }
   const binding = { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }
   const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }, history?: { before: string; viewRevision: number }) => run(native, binding, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}), history }, new AbortController(), current)
-  const worker = (operation: string, options: { revision?: number; before?: string; session?: string; job?: string | null; hasClients?: boolean } = {}) =>
-    background(native, binding, {operation, task_id: 'agent-a', session_id: 'worker-session', view_revision: options.revision ?? 3, before: options.before},
-      new AbortController(), () => ({sessionId: options.session ?? 'worker-session', jobSessionId: options.job === null ? undefined : 'background-job'}), () => !!options.hasClients)
+  const worker = (operation: string, options: { revision?: number; before?: string; session?: string; job?: string | null; hasClients?: boolean; text?: string; inputCurrent?: () => boolean } = {}) =>
+    background(native, binding, {operation, task_id: 'agent-a', session_id: 'worker-session', view_revision: options.revision ?? 3, before: options.before, text: options.text},
+      new AbortController(), () => ({sessionId: options.session ?? 'worker-session', jobSessionId: options.job === null ? undefined : 'background-job'}), () => !!options.hasClients, options.inputCurrent)
   return { worker, setOpenDialogs(dialogs: unknown[]) { openDialogs = dialogs }, pause, show, transcriptState, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
 }
 it('stops the exact native registry task through the original user-stop callback', async () => {
@@ -811,4 +811,22 @@ it('drops a background Agent transcript if its selection changes during a saved 
   })
   await expect(worker('inspect')).rejects.toThrow('The native background Agent view changed')
   expect(saved).toHaveBeenCalledOnce()
+})
+
+it('sends human text to the attached worker Agent and refuses stale, detached and dialog-bound input', async () => {
+  const {worker, changeSelectionRevision, queue, append, setOpenDialogs} = fixture()
+  const address = {inputCurrent: () => true, text: '  Review the saved notes.  '}
+  await worker('foreground')
+  await expect(worker('input', {...address, inputCurrent: undefined})).rejects.toThrow('UI client is detached')
+  changeSelectionRevision(4)
+  await expect(worker('input', address)).rejects.toThrow('Agent view changed')
+  setOpenDialogs([{}])
+  await expect(worker('input', {...address, revision: 4})).rejects.toThrow('Respond to the open Claude Code prompt')
+  setOpenDialogs([])
+  await expect(worker('input', {...address, revision: 4, text: '/config'})).rejects.toThrow('Open the native session')
+  await expect(worker('input', {...address, revision: 4, text: 'Hello\u200b'})).resolves.toEqual({kind: 'review', text: 'Hello', removed: 1})
+  expect(append).not.toHaveBeenCalled()
+  await expect(worker('input', {...address, revision: 4})).resolves.toMatchObject({kind: 'input', previousStatus: 'running', messageId: '12345678-1234-1234-1234-123456789abc'})
+  expect(append).toHaveBeenCalledOnce()
+  expect(queue).toHaveBeenCalledExactlyOnceWith('registry-a', address.text, expect.anything(), expect.objectContaining({origin: {kind: 'human'}}))
 })

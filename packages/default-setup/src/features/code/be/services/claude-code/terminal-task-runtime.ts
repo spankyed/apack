@@ -1,3 +1,4 @@
+import { CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH } from '../../../common/native-prompt-limits.ts'
 import { ClaudeNativeManagedTaskTypeSchema } from '../../../common/native-managed-task.ts'
 
 /** Authored task ownership adapter; callbacks and transcript readers remain native. */
@@ -161,9 +162,10 @@ function nativeAgentTextToolResult(row,messagesByUuid){
   ?{persistedOutputPath:file,persistedOutputSize:size}:undefined;
  return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,tool,isErrored,...(persistedOutput?{persistedOutput}:{})};
 }
+let backgroundAgentInputPending=false;
 // The worker transport authenticates the process. This binds the operation to
 // the original selected view within that process, including during saved reads.
-async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,hasDesktopClients){
+async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,hasDesktopClients,inputClientCurrent){
  const current=()=>{
   abort.signal.throwIfAborted();
   const config=readConfig();
@@ -181,7 +183,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
   }).slice(0,256);
   return {selection:source,agents};
  }
- if(!['foreground','background','inspect'].includes(request.operation))throw Error('Invalid native background Agent operation');
+ if(!['foreground','background','inspect','input'].includes(request.operation))throw Error('Invalid native background Agent operation');
  const requireSource=()=>{
   current();
   const {view,sequence}=facts();
@@ -190,6 +192,29 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
    throw Error('The native background Agent view changed');
  };
  requireSource();
+ if(request.operation==='input'){
+  if(backgroundAgentInputPending)throw Error('A background Agent message is already pending');
+  const requireInputOwner=()=>{
+   requireSource();
+   if(inputClientCurrent?.()!==true)throw Error('Native background Agent UI client is detached');
+  };
+  requireInputOwner();
+  const context=binding.toolContext(abort),task=context.taskRegistry.get(source.view.registryId);
+  if(task?.type!=='local_agent')throw Error('No local background Agent is selected');
+  if(context.dialogStore.getState().open.length)throw Error('Respond to the open Claude Code prompt before sending input.');
+  const previousStatus=task.status;
+  if(typeof request.text!=='string'||!request.text.trim()||request.text.length>${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH})throw Error('Agent input must contain 1 to ${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH} characters');
+  const prepared=n.runtime.GYt(request.text,{});
+  if(prepared.removed.removedTotal>0)return {kind:'review',text:prepared.input,removed:prepared.removed.removedTotal};
+  if(n.commandInput.IS(prepared.input))throw Error('Open the native session to run Agent commands.');
+  backgroundAgentInputPending=true;
+  try{
+   const {input}=await nativeTaskControl(n,binding,{operation:'input',task_id:request.task_id,text:prepared.input},abort,requireInputOwner);
+   if(!input?.messageId)throw Error('Claude did not acknowledge the background Agent message');
+   return {kind:'input',messageId:input.messageId,previousStatus};
+  }finally{backgroundAgentInputPending=false;}
+ }
+ if(request.operation==='background'&&backgroundAgentInputPending)throw Error('Wait for the background Agent message before returning.');
  if(request.operation==='foreground'){
   const context=binding.toolContext(abort);
   if(hasDesktopClients()||context.dialogStore.getState().open.length)throw Error('Finish the background prompt or dialog before opening an Agent');
@@ -311,7 +336,7 @@ async function nativeTaskControl(n,binding,request,abort,current){
  const canFocusInput=task.type==='in_process_teammate'?task.status==='running'&&!externalPane:undefined;
  if(request.operation==='input'){
   if(!canUseLocalInput)throw Error('This Agent cannot accept user input now');
-  if(typeof request.text!=='string'||!request.text.trim()||request.text.length>16384)throw Error('Agent input must contain 1 to 16384 characters');
+  if(typeof request.text!=='string'||!request.text.trim()||request.text.length>${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH})throw Error('Agent input must contain 1 to ${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH} characters');
   if(task.status!=='running'&&(typeof context.messageQueue?.getCommandQueueSnapshot!=='function'||typeof context.getMessages!=='function'))throw Error('Native live transcript context is unavailable');
   n.runtime.Dhs(task.id,registry);
   const message=n.runtime.Ae({content:request.text,origin:{kind:'human'}});

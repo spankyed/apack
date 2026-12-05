@@ -362,7 +362,7 @@ import type { MessageEntity, MessageSearchResult, ThreadEntity, MessageReference
 import { ask, tell } from '#generated/events.ts'
 import NativeMemoryPanel from './NativeMemoryPanel.vue'
 import { queueClaudeUiRetirement, useClaudeViewUnmount } from './native-ui-retirement.ts'
-import { claudeWindowAgentDrafts } from './native-window-draft.ts'
+import { claudeWindowAgentDraftKey as agentDraftKey, claudeWindowAgentDrafts } from './native-window-draft.ts'
 import { useSettings } from '#generated/settings-fe.ts';
 
 const threadsSettings = useSettings('threads')
@@ -794,7 +794,6 @@ const agentPending = ref(false), agentReturning = ref(false)
 const agentScrollPositions = ref<Record<string, ClaudeAgentScrollPosition>>({})
 function saveAgentScrollPosition(target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition) { agentScrollPositions.value[agentDraftKey(target)] = position }
 const agentDrafts = ref(claudeWindowAgentDrafts)
-const agentDraftKey = (target: ClaudeNativeAgentUiTarget) => JSON.stringify([target.ownerId, target.sessionId, target.taskId])
 function saveAgentDraft(target: ClaudeNativeAgentUiTarget, text: string) {
   const key = agentDraftKey(target), previous = agentDrafts.value[key]
   agentDrafts.value[key] = { text, ...(previous?.snapshot?.text === text ? { snapshot: previous.snapshot } : {}) }

@@ -321,7 +321,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   if (view?.backgroundView && event.type !== 'CLAUDE_UI_MOUNT' && event.type !== 'CLAUDE_UI_UNMOUNT'
     && ownsBackgroundTerminal?.(client, view.threadId)) return
   if (view?.backgroundView?.agent && !['CLAUDE_UI_MOUNT', 'CLAUDE_UI_UNMOUNT', 'CLAUDE_UI_AGENT_HISTORY',
-    'CLAUDE_UI_PRESS', 'CLAUDE_UI_FIELD', 'CLAUDE_UI_SCROLL', 'CLAUDE_UI_TRANSCRIPT_LAYOUT'].includes(event.type)) return
+    'CLAUDE_UI_AGENT_INPUT', 'CLAUDE_UI_PRESS', 'CLAUDE_UI_FIELD', 'CLAUDE_UI_SCROLL', 'CLAUDE_UI_TRANSCRIPT_LAYOUT'].includes(event.type)) return
   if (event.type === 'CLAUDE_PROMPT_HOST_RESPONSE') {
     if (!view) return
     bind(view)
@@ -354,13 +354,13 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     return
   }
   if (event.type === 'CLAUDE_UI_AGENT_HISTORY') {
-    if (!view?.nativeView || typeof event.before !== 'string' || !event.before || event.before.length > 256) return
+    if ((!view?.nativeView && !view?.backgroundView?.agent) || typeof event.before !== 'string' || !event.before || event.before.length > 256) return
     bind(view)
     void view.mount?.loadEarlierAgentMessages(event.before)
     return
   }
   if (event.type === 'CLAUDE_UI_AGENT_INPUT') {
-    if (!view?.nativeView || !validId(event.attachmentId) || typeof event.text !== 'string') return
+    if ((!view?.nativeView && !view?.backgroundView?.agent) || !validId(event.attachmentId) || typeof event.text !== 'string') return
     bind(view)
     if (event.attachmentId !== view.attachmentId) return
     void view.mount?.submitAgent(event.revision, event.text)
