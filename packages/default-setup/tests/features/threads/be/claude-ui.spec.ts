@@ -672,3 +672,24 @@ it('routes main question rejection only through its current addressed drawing',a
   handleClaudeUiView(event,'main-window',delivery);await vi.advanceTimersByTimeAsync(0);expect(reject).toHaveBeenCalledOnce()
  }finally{read.mockRestore()}
 })
+
+it('mounts a background Agent by its native short id and immutable selection revision', async () => {
+  const {ui, owner} = await native()
+  const agent = {taskId: 'a31569196b259239a', revision: 2}
+  const nativeView = {session_id: 'child', agent_id: agent.taskId, revision: agent.revision}
+  const read = vi.spyOn(uiOwners, 'getClaudeUiOwner').mockReturnValue({...owner, nativeView})
+  const backgroundView = {ownerId: 'owner', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'job-session',
+    jobId: 'job', pid: 119, processStart: 'start', agent}
+  const delivery = reply()
+  try {
+    const request = {...mount, backgroundView}
+    handleClaudeUiView(request, 'window', delivery)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(read).toHaveBeenCalledWith(mount.threadId, undefined, backgroundView)
+    expect(ui.attach).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({native_view: nativeView}))
+    expect(ui.servePrompt).not.toHaveBeenCalled()
+    handleClaudeUiView({...request, backgroundView: {...backgroundView, agent: {...agent, revision: 3}}}, 'window', delivery)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ui.attach).toHaveBeenCalledOnce()
+  } finally { read.mockRestore() }
+})

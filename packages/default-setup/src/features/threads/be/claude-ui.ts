@@ -86,6 +86,7 @@ export async function suspendClaudeUiThreadViews(threadId: string): Promise<() =
 }
 let timer: ReturnType<typeof setInterval> | undefined
 const validId = (id: string) => /^[0-9a-f-]{36}$/i.test(id)
+const validNativeBinding = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 256
 const keyOf = (client: string, mountId: string) => JSON.stringify([client, mountId])
 const viewCurrent = (view: ClaudeUiView) => views.get(keyOf(view.client, view.mountId)) === view
 const sameNativeView = (first: ClaudeUiView['nativeView'], second: ClaudeUiView['nativeView']) => first?.ownerId === second?.ownerId && first?.sessionId === second?.sessionId && first?.revision === second?.revision && first?.taskId === second?.taskId
@@ -280,19 +281,19 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   }
   if (event.type === 'CLAUDE_UI_MOUNT' && typeof event.promptFocused !== 'boolean') return
   if ((event.type === 'CLAUDE_UI_MOUNT' || event.type === 'CLAUDE_UI_UNMOUNT') && event.resumeKey !== undefined && !validId(event.resumeKey)) return
-  if (event.type === 'CLAUDE_UI_MOUNT' && event.messageIds !== undefined && (!Array.isArray(event.messageIds) || !event.messageIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 256))) return
+  if (event.type === 'CLAUDE_UI_MOUNT' && event.messageIds !== undefined && (!Array.isArray(event.messageIds) || !event.messageIds.every(validNativeBinding))) return
   if (event.type === 'CLAUDE_UI_MOUNT' && event.userExpansion !== undefined && (!event.userExpansion || typeof event.userExpansion !== 'object' || Array.isArray(event.userExpansion) || !Object.entries(event.userExpansion).every(([id, value]) => id.length > 0 && id.length <= 256 && typeof value === 'boolean'))) return
   if (event.type === 'CLAUDE_UI_MOUNT' && event.blockExpansion !== undefined && (!event.blockExpansion || typeof event.blockExpansion !== 'object' || Array.isArray(event.blockExpansion) || !Object.entries(event.blockExpansion).every(([id, indices]) => id.length > 0 && id.length <= 256 && Array.isArray(indices) && indices.every(index => Number.isSafeInteger(index) && index >= 0)))) return
   if (event.type === 'CLAUDE_UI_MOUNT' && event.backgroundView !== undefined) {
     const target = event.backgroundView
-    if (event.nativeView || !target || typeof target !== 'object' || ![target.ownerId, target.parentSessionId, target.sessionId, target.jobSessionId, target.jobId, target.processStart].every(id => typeof id === 'string' && id.length > 0 && id.length <= 256)
+    if (event.nativeView || !target || typeof target !== 'object' || ![target.ownerId, target.parentSessionId, target.sessionId, target.jobSessionId, target.jobId, target.processStart].every(validNativeBinding)
       || !Number.isSafeInteger(target.pid) || target.pid <= 1) return
-    if (target.agent !== undefined && (!target.agent || !validId(target.agent.taskId)
+    if (target.agent !== undefined && (!target.agent || !validNativeBinding(target.agent.taskId)
       || !Number.isSafeInteger(target.agent.revision) || target.agent.revision < 1)) return
   }
   if (event.type === 'CLAUDE_UI_MOUNT' && event.nativeView !== undefined) {
     const target = event.nativeView
-    if (!target || typeof target !== 'object' || ![target.ownerId, target.sessionId, target.taskId].every(id => typeof id === 'string' && id.length > 0 && id.length <= 256) || !Number.isSafeInteger(target.revision) || target.revision < 1) return
+    if (!target || typeof target !== 'object' || ![target.ownerId, target.sessionId, target.taskId].every(validNativeBinding) || !Number.isSafeInteger(target.revision) || target.revision < 1) return
   }
   const key = keyOf(client, event.mountId)
   // A queued heartbeat must never recreate a view after its explicit unmount.
