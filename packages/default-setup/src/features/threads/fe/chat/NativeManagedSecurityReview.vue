@@ -4,13 +4,13 @@
       <AlertDialogOverlay class="policy-overlay" />
       <AlertDialogContent class="policy-review" @open-auto-focus="focusChoice" @escape-key-down="rejectEscape">
         <header><p class="policy-eyebrow">Claude Code · Managed settings</p><AlertDialogTitle class="policy-title">{{ notice.title }}</AlertDialogTitle></header>
-        <div class="policy-body" tabindex="0">
+        <div ref="changes" class="policy-body" role="region" aria-label="Managed settings changes" tabindex="0">
           <AlertDialogDescription as-child><p><NativePermissionText :text="notice.paragraphs[0]!" :ansi="notice.paragraphsAnsi[0]" /></p></AlertDialogDescription>
           <p v-for="(paragraph, index) in notice.paragraphs.slice(1)" :key="index"><NativePermissionText :text="paragraph" :ansi="notice.paragraphsAnsi[index + 1]" /></p>
         </div>
         <p v-if="problem" role="alert" class="policy-problem">{{ problem }}</p>
-        <footer ref="actions">
-          <button v-for="choice in renderedChoices" :key="choice.value" type="button" :data-policy-decision="choice.value" :disabled="pending" @click="emit('answer', choice.response)">{{ choice.label }}</button>
+        <footer :key="reviewKey" ref="actions">
+          <button v-for="choice in renderedChoices" :key="choice.value" type="button" :data-policy-decision="choice.value" :disabled="pending" @click="answer(choice.response)">{{ choice.label }}</button>
         </footer>
       </AlertDialogContent>
     </AlertDialogPortal>
@@ -25,13 +25,29 @@ const props = defineProps<{ notice: Extract<ClaudeNativeNotice, { kind: 'managed
 type PolicyResponse = ClaudeNativeNoticeResponse & { decision: 'policy_approve' | 'policy_reject' }
 const emit = defineEmits<{ answer: [response: PolicyResponse] }>()
 const snapshotIdentity = () => ({ id: props.notice.id, revision: props.notice.revision, sessionId: props.notice.sessionId })
+const identityKey = ({ id, revision, sessionId }: ReturnType<typeof snapshotIdentity>) => JSON.stringify([sessionId, id, revision])
+const reviewKey = computed(() => identityKey(props.notice))
 let presented = snapshotIdentity()
-onUpdated(() => { presented = snapshotIdentity() })
 const renderedChoices = computed(() => props.notice.choices.map(choice => ({ ...choice, response: { ...snapshotIdentity(), decision: choice.value } })))
+const changes = ref<HTMLElement>()
 const actions = ref<HTMLElement>()
+onUpdated(() => {
+  const replacement = identityKey(presented) !== reviewKey.value
+  presented = snapshotIdentity()
+  if (!replacement || !changes.value) return
+  // A new policy needs a fresh decision, even when the choice labels stayed the same.
+  changes.value.scrollTop = 0
+  changes.value.focus({ preventScroll: true })
+})
 function focusChoice(event: Event) {
   event.preventDefault()
-  void nextTick(() => actions.value?.querySelector<HTMLButtonElement>(`[data-policy-decision="${props.notice.preferredChoice}"]`)?.focus())
+  const opening = reviewKey.value
+  void nextTick(() => {
+    if (opening === reviewKey.value) actions.value?.querySelector<HTMLButtonElement>(`[data-policy-decision="${props.notice.preferredChoice}"]`)?.focus()
+  })
+}
+function answer(response: PolicyResponse) {
+  if (!props.pending && identityKey(response) === identityKey(presented)) emit('answer', response)
 }
 function rejectEscape(event: Event) { event.preventDefault(); if (!props.pending) emit('answer', { ...presented, decision: 'policy_reject' }) }
 </script>
@@ -42,6 +58,7 @@ header { flex-shrink: 0; padding: 20px 20px 14px; border-bottom: 1px solid #ffff
 .policy-eyebrow { margin: 0 0 6px; font-size: 11px; color: #c4a97c; }
 .policy-title { margin: 0; font-size: 17px; font-weight: 600; }
 .policy-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.policy-body:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
 .policy-body p { margin: 0 0 16px; white-space: pre-wrap; }
 .policy-body p:last-child { margin-bottom: 0; }
 .policy-problem { margin: 0; padding: 0 20px 12px; color: #fca5a5; font-size: 12px; }

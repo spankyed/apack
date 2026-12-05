@@ -35,6 +35,27 @@ it('keeps a queued click bound to the review rendered before a streamed replacem
   f.state.notice = { ...f.state.notice, revision: 'replacement' }
   button.click()
   expect(f.answer).toHaveBeenCalledExactlyOnceWith({ id: 'policy', revision: 'first', sessionId: 'session', decision: 'policy_approve' })
-  await nextTick(); button.click()
+  await nextTick()
+  expect(button.isConnected).toBe(false)
+  button.click()
+  expect(f.answer).toHaveBeenCalledTimes(1)
+  f.dialog().querySelector<HTMLButtonElement>('[data-policy-decision="policy_approve"]')!.click()
   expect(f.answer).toHaveBeenLastCalledWith({ id: 'policy', revision: 'replacement', sessionId: 'session', decision: 'policy_approve' })
+})
+
+it('returns focus to the managed changes when a streamed revision replaces a focused Trust choice', async () => {
+  const f = await fixture()
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('No, exit Claude Code'))
+  const approve = f.dialog().querySelector<HTMLButtonElement>('[data-policy-decision="policy_approve"]')!
+  const changes = f.dialog().querySelector<HTMLElement>('.policy-body')!
+  changes.scrollTop = 80
+  approve.focus()
+  expect(document.activeElement).toBe(approve)
+
+  f.state.notice = { ...f.state.notice, revision: 'replacement', paragraphs: ['New policy details'], paragraphsAnsi: ['New policy details'] }
+  await nextTick()
+  expect(document.activeElement).toBe(changes)
+  expect(changes.scrollTop).toBe(0)
+  expect(changes.textContent).toContain('New policy details')
+  expect(f.answer).not.toHaveBeenCalled()
 })
