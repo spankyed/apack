@@ -350,3 +350,20 @@ describe('asking for what the surface starts from', () => {
     expect(dataOf(h).baseDirectory, 'the stopped ask is not heard after it').toBe('/second');
   });
 });
+
+describe('toggling quick open', () => {
+  it('starts a file search when opening and does not fire one when closing', () => {
+    const h = started();
+    h.reset();
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(true);
+    expect(dataOf(h).quickOpenLoading).toBe(true);
+    expect(h.asksOf('explorer.QUICK_OPEN_SEARCH')).toHaveLength(1);
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(false);
+    expect(dataOf(h).quickOpenLoading).toBe(false);
+    expect(h.asksOf('explorer.QUICK_OPEN_SEARCH'), 'closing quick open must not fire a new search').toHaveLength(1);
+  });
+});

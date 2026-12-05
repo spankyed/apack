@@ -102,9 +102,6 @@ export interface CliServiceType {
 }
 
 function createCliService(): CliServiceType {
-  let gitRepo: AppGitRepository | null = null
-  let lastCwd: string | null = null
-
   function resolveCwd(): string {
     const codeSettings = featureSettings.forFeature('code').get()
     let cwd = codeSettings?.defaultBaseDirectory || codeSettings?.baseDirectory || null
@@ -119,13 +116,14 @@ function createCliService(): CliServiceType {
     return cwd
   }
 
-  function getGitRepo(): AppGitRepository {
-    const cwd = resolveCwd()
-    if (!gitRepo || lastCwd !== cwd) {
-      gitRepo = openGitRepository(cwd)
-      lastCwd = cwd
+  /** Opens a repository for one operation and closes it on exit so no lingering git reader leaks across calls or directory changes. */
+  async function withGitRepo<T>(run: (repo: AppGitRepository) => Promise<T>): Promise<T> {
+    const repo = openGitRepository(resolveCwd())
+    try {
+      return await run(repo)
+    } finally {
+      await repo.close()
     }
-    return gitRepo
   }
 
   return {
@@ -138,32 +136,28 @@ function createCliService(): CliServiceType {
     },
     git: {
       async commit(message: string): Promise<void> {
-        await getGitRepo().commit(message)
+        await withGitRepo((repo) => repo.commit(message))
       },
       async readStatus(): Promise<GitStatusFile[]> {
-        return getGitRepo().readStatus()
+        return withGitRepo((repo) => repo.readStatus())
       },
       async readCurrentBranch(): Promise<string> {
-        return getGitRepo().readCurrentBranch()
+        return withGitRepo((repo) => repo.readCurrentBranch())
       },
       getWorkingDir(): string {
         return resolveCwd()
       },
       async readDiff(paths?: string[]): Promise<string> {
-        const repo = getGitRepo()
-        if (!paths || paths.length === 0) {
-          return repo.readDiff()
-        }
-        return repo.readDiffs(paths)
+        return withGitRepo((repo) => (!paths || paths.length === 0 ? repo.readDiff() : repo.readDiffs(paths)))
       },
       async checkpoint(): Promise<string> {
-        return (await getGitRepo().checkpoint()).id
+        return withGitRepo(async (repo) => (await repo.checkpoint()).id)
       },
       async changedSince(id: string) {
-        return getGitRepo().changedSince(id)
+        return withGitRepo((repo) => repo.changedSince(id))
       },
       async restoreCheckpoint(id: string): Promise<void> {
-        await getGitRepo().restoreCheckpoint(id)
+        await withGitRepo((repo) => repo.restoreCheckpoint(id))
       },
     },
     github: {

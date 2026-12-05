@@ -1493,7 +1493,9 @@ const codeState = state<CodeShape, CodeEvent>()({
     // ── Quick Open ────────────────────────────────────────────────────────────────────
     TOGGLE_QUICK_OPEN: (_event, { data, tell, child }) => {
       const opening = !data.isQuickOpenVisible;
-      tell(child('explorer'), { type: 'explorer.QUICK_OPEN_SEARCH', baseDirectory: data.baseDirectory });
+      if (opening) {
+        tell(child('explorer'), { type: 'explorer.QUICK_OPEN_SEARCH', baseDirectory: data.baseDirectory });
+      }
       return {
         data: {
           isQuickOpenVisible: opening,
