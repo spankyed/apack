@@ -641,6 +641,25 @@ describe('background session view lifetime', () => {
       await vi.waitFor(() => expect(background).toHaveBeenCalledTimes(2))
     } finally { views.clear() }
   })
+  it('resolves a plain editor only for the current mounted worker and window', async () => {
+    const worker = { id: '05ff1d31', sessionId: link.continuedInSessionId, cwd: '/worker', state: 'working' as const, pid: 89 }
+    const background = vi.fn().mockResolvedValueOnce(worker).mockResolvedValueOnce({ ...worker, pid: 90 })
+    const views = createClaudeTerminalViews({ get: () => undefined, open: vi.fn(), continuation: () => link, background, replyBackground: vi.fn() })
+    const send = vi.fn()
+    const address = { ...mount, ...link, jobId: worker.id, pid: worker.pid }
+    try {
+      views.handle(mount, 'one', send)
+      views.handle(request, 'one', send)
+      await vi.waitFor(() => expect(views.plainBackgroundReplyCwd('one', address)).toBe(worker.cwd))
+      expect(views.plainBackgroundReplyCwd('peer', address)).toBeUndefined()
+      expect(views.plainBackgroundReplyCwd('one', { ...address, mountId: randomUUID() })).toBeUndefined()
+      views.handle({ ...request, revision: 2 }, 'one', send)
+      await vi.waitFor(() => expect(views.plainBackgroundReplyCwd('one', { ...address, pid: 90 })).toBe(worker.cwd))
+      expect(views.plainBackgroundReplyCwd('one', address)).toBeUndefined()
+      views.handle({ ...mount, type: 'CLAUDE_TERMINAL_UNMOUNT' }, 'one', send)
+      expect(views.plainBackgroundReplyCwd('one', { ...address, pid: 90 })).toBeUndefined()
+    } finally { views.clear() }
+  })
   it('rejects another window, foreign session and replayed revisions', async () => {
     const background = vi.fn(async () => undefined), send = vi.fn()
     const views = createClaudeTerminalViews({ get: () => undefined, open: vi.fn(), continuation: () => link, background })

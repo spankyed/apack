@@ -649,6 +649,22 @@ export function createClaudeTerminalViews(dependencies: {
     })
   }
   return {
+    plainBackgroundReplyCwd(client: string, target: {
+      mountId: string; threadId: string; sessionId: string; continuedInSessionId: string; jobId: string; pid: number
+    }) {
+      const view = views.get(JSON.stringify([client, target.mountId]))
+      const background = view?.background, worker = background?.session
+      const continuation = dependencies.continuation?.(target.threadId)
+      const owner = dependencies.get(target.threadId)
+      if (!view || view.expires <= Date.now() || view.threadId !== target.threadId || view.attachment
+        || !background || background.desktop || background.status === 'pending'
+        || background.sessionId !== target.sessionId || background.continuedInSessionId !== target.continuedInSessionId
+        || continuation?.sessionId !== target.sessionId || continuation.continuedInSessionId !== target.continuedInSessionId
+        || !worker || worker.id !== target.jobId || worker.sessionId !== target.continuedInSessionId || worker.pid !== target.pid
+        || !Number.isSafeInteger(target.pid) || target.pid <= 1 || !['working', 'blocked'].includes(worker.state)
+        || (owner ? owner.canReplyBackground !== true : !dependencies.replyBackground)) return undefined
+      return worker.cwd
+    },
     handle(event: ClaudeTerminalViewRequest | (ClaudeQueuedPromptEdit & {type: 'EDIT_CLAUDE_QUEUED_PROMPT'}),
       client: string | undefined, send: ((reply: ClaudeTerminalViewReply) => void) | undefined, signal?: AbortSignal) {
       if (!client || !send || !/^[0-9a-f-]{36}$/i.test(event.mountId) || !event.threadId || event.threadId.length > 256) return

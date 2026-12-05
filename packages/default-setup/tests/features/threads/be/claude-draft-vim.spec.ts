@@ -52,3 +52,22 @@ it('refuses a late result from a replaced project and keeps a different window i
   expect(query.mock.calls[1]![0].signal.aborted).toBe(true)
   expect(query.mock.calls[2]![0].signal.aborted).toBe(false)
 })
+
+it('uses the worker profile and discards a reply when its worker is replaced', async () => {
+  const handle = editor()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof handle.ui.vimState>>>()
+  handle.ui.vimState.mockReturnValueOnce(pending.promise)
+  query.mockResolvedValueOnce(handle)
+  let live = true
+  const action = operate({ draftId: randomUUID(), cwd: '/worker', operation: 'edit' }, 'window',
+    new AbortController().signal, { env: { CLAUDE_CONFIG_DIR: '/profile' }, current: () => live })
+  const refused = expect(action).rejects.toThrow('Claude draft editor changed')
+  await vi.waitFor(() => expect(handle.ui.vimState).toHaveBeenCalledOnce())
+  live = false
+  pending.resolve({ enabled: true, mode: 'INSERT', pending: false })
+  await refused
+  expect(query.mock.calls[0]![0]).toMatchObject({
+    cwd: '/worker', env: { CLAUDE_CONFIG_DIR: '/profile', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+  })
+  expect(query.mock.calls[0]![0].signal.aborted).toBe(true)
+})

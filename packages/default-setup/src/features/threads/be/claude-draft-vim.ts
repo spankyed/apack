@@ -31,13 +31,13 @@ export function createClaudeDraftVim(query: (options: QueryOptions) => Promise<Q
     for (const [key, entry] of editors) retire(key, entry)
   }
 
-  async function openEditor(cwd: string | undefined, clientId: string, signal: AbortSignal) {
+  async function openEditor(cwd: string | undefined, clientId: string, signal: AbortSignal, env?: NodeJS.ProcessEnv) {
     const handle = await query({
       cwd,
       signal, keepStdinOpen: true, noSessionPersistence: true, tools: [],
       strictMcpConfig: true, mcpConfig: ['{"mcpServers":{}}'],
       settings: '{"disableAllHooks":true}', replayUserMessages: false,
-      env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+      env: { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
     })
     try {
       signal.throwIfAborted()
@@ -50,24 +50,31 @@ export function createClaudeDraftVim(query: (options: QueryOptions) => Promise<Q
     }
   }
 
-  async function operate(request: ClaudeDraftVimRequest, window: string | undefined, signal: AbortSignal) {
+  async function operate(request: ClaudeDraftVimRequest, window: string | undefined, signal: AbortSignal,
+    owner?: { env?: NodeJS.ProcessEnv; current(): boolean }) {
     if (!window || typeof request.draftId !== 'string' || !/^[a-f0-9-]{36}$/i.test(request.draftId)
-      || (request.operation !== 'edit' && request.operation !== 'release')
-      || (request.cwd !== undefined && (typeof request.cwd !== 'string' || request.cwd.length > 4096 || !isAbsolute(request.cwd)))) {
+      || (request.operation !== 'edit' && request.operation !== 'release')) {
       throw new Error('Claude draft editor requires a current window and project')
     }
     signal.throwIfAborted()
     let entry = editors.get(window)
-    const matches = entry?.draftId === request.draftId && entry.cwd === request.cwd
     if (request.operation === 'release') {
-      if (entry && matches) retire(window, entry)
+      if (entry?.draftId === request.draftId) retire(window, entry)
       return disabled
     }
+    if (request.cwd !== undefined && (typeof request.cwd !== 'string' || request.cwd.length > 4096 || !isAbsolute(request.cwd))) {
+      throw new Error('Claude draft editor requires a current project')
+    }
+    if (owner && !owner.current()) {
+      if (entry?.draftId === request.draftId) retire(window, entry)
+      throw new Error('Claude background Reply changed')
+    }
+    const matches = entry?.draftId === request.draftId && entry.cwd === request.cwd
     if (!entry || !matches) {
       if (request.input) return disabled
       if (entry) retire(window, entry)
       const lifetime = new AbortController(), clientId = randomUUID()
-      const ready = openEditor(request.cwd, clientId, lifetime.signal)
+      const ready = openEditor(request.cwd, clientId, lifetime.signal, owner?.env)
       entry = { draftId: request.draftId, cwd: request.cwd, lifetime, ready, clientId }
       editors.set(window, entry)
     }
@@ -77,7 +84,7 @@ export function createClaudeDraftVim(query: (options: QueryOptions) => Promise<Q
     const ensureCurrent = () => {
       signal.throwIfAborted()
       current.lifetime.signal.throwIfAborted()
-      if (editors.get(window) !== current) throw new Error('Claude draft editor changed')
+      if (editors.get(window) !== current || owner && !owner.current()) throw new Error('Claude draft editor changed')
     }
     try {
       const handle = await current.ready

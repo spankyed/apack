@@ -29,10 +29,12 @@
     <form v-else-if="plainReplyAvailable && panel.session" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
       <div class="background-session__reply-heading">
         <label :for="replyInputId">Message background session</label>
+        <span v-if="replyVimMode" role="status">Vim · {{ replyVimMode }}</span>
         <span v-if="!draft && state?.operation === 'reply' && state.status === 'done'" role="status">Message queued</span>
       </div>
-      <textarea :id="replyInputId" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @input="dismissReplyAttachmentNotice" />
+      <textarea :id="replyInputId" ref="plainReplyInputs" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @focus="plainReplyVim?.refresh()" @keydown.capture="plainReplyVim?.key($event)" @input="plainReplyInput" />
       <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : 'Send message' }}</button></div>
+      <p v-if="replyVimProblem" role="status" class="background-session__reply-hint">{{ replyVimProblem }}</p>
       <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
   </section>
@@ -42,6 +44,9 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from
 import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-next'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
+import { ask } from '#generated/events.ts'
+import { bindClaudePromptVim } from './native-prompt-vim.ts'
+import { applyPlainReplyVim, readPlainReplySelection } from './native-plain-reply-vim.ts'
 import { ref as featureRef } from '#generated/ref.ts'
 import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
@@ -50,7 +55,7 @@ import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBack
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import type { ClaudeBackgroundSessionState } from '#features/threads/be/claude-terminal-views.ts'
-const props = defineProps<{ continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; attached?: boolean; canReply?: boolean }>()
+const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; attached?: boolean; canReply?: boolean }>()
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
@@ -71,9 +76,11 @@ function handleReplyDrop(event: DragEvent) {
   replyAttachmentRefused.value = !!transfer && !!transferredAttachment(transfer)
   if (replyAttachmentRefused.value) event.preventDefault()
 }
-function dismissReplyAttachmentNotice(event: Event) {
+function plainReplyInput(event: Event) {
+  if (!(event instanceof InputEvent)) return
   // The textarea inserts the plain-text part of a mixed paste itself.
-  if (!(event instanceof InputEvent) || event.inputType !== 'insertFromPaste') replyAttachmentRefused.value = false
+  if (event.inputType !== 'insertFromPaste') replyAttachmentRefused.value = false
+  if (!applyingVimEdit && !event.isComposing && event.inputType === 'insertText' && event.data) plainReplyVim?.insert(event.data)
 }
 const requestOpened = ref(false)
 watch(() => [replyOpen.value, props.state?.desktop?.ownerId], ([open, owner], previous) => { if (owner !== previous?.[1]) requestOpened.value = false; if (open) requestOpened.value = true })
@@ -87,6 +94,51 @@ const plainReplyAvailable = computed(() => {
     && state.continuedInSessionId === props.continuation.continuedInSessionId
     && (!state.desktop || !slots.composer) && state.session?.pid && ['working','blocked'].includes(state.session.state))
 })
+const plainReplyInputs = ref<HTMLTextAreaElement[]>([])
+const replyVimMode = ref<string>(), replyVimProblem = ref<string>()
+let plainReplyVim: ReturnType<typeof bindClaudePromptVim> | undefined
+let applyingVimEdit = false
+watch([() => props.vimScope?.threadId, () => props.vimScope?.mountId, () => props.continuation.sessionId,
+  () => props.continuation.continuedInSessionId, () => props.state?.session?.id, () => props.state?.session?.pid,
+  () => plainReplyAvailable.value && replyOpen.value && !props.attached],
+([threadId, mountId, sessionId, continuedInSessionId, jobId, pid, active], _previous, cleanup) => {
+  replyVimProblem.value = undefined
+  if (!active || !threadId || !mountId || !jobId || !pid) return
+  const draftId = crypto.randomUUID()
+  const background = { threadId, mountId, sessionId, continuedInSessionId, jobId, pid }
+  const editor = bindClaudePromptVim({
+    available: () => {
+      const field = plainReplyInputs.value[0]
+      return !!field && !field.disabled && field.ownerDocument.hasFocus() && field.ownerDocument.activeElement === field
+    },
+    change: state => { replyVimMode.value = state?.mode },
+    async request(input, signal) {
+      const result = await ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'edit', draftId, background, input }, { signal })
+      if (!result.ok) throw new Error(result.failure.message)
+      return result.value
+    },
+    release() { void ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'release', draftId }).catch(() => {}) },
+  }, () => {
+    const field = plainReplyInputs.value[0]
+    if (!field || field.disabled) return
+    const selection = readPlainReplySelection(field)
+    return {
+      prompt: { text: field.value, cursor: selection.cursor, columns: Math.min(500, Math.max(1, Math.floor(field.clientWidth / 8))) },
+      apply(edit, fallback) {
+        if (plainReplyVim !== editor || plainReplyInputs.value[0] !== field || field.disabled) return false
+        applyingVimEdit = true
+        try {
+          const applied = applyPlainReplyVim(field, selection, edit, fallback)
+          if (applied) draft.value = field.value
+          if (applied && fallback) editor.insert(fallback)
+          return applied
+        } finally { applyingVimEdit = false }
+      },
+    }
+  }, message => { replyVimProblem.value = message })
+  plainReplyVim = editor
+  cleanup(() => { plainReplyVim = undefined; editor.dispose() })
+}, {flush:'sync'})
 const replyComposing = computed(() => !props.attached && (richReplyActive.value || (plainReplyAvailable.value && replyOpen.value)))
 watch(replyComposing, value => emit('composing', value), {immediate:true,flush:'sync'})
 let submitted: {
@@ -127,8 +179,11 @@ watch(() => {
     request.resolve(request.rich ? { accepted: true } : undefined)
   } else request.reject(Error(state.problem || 'Background message was not queued'))
 })
-function reply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSession) {
-  void sendReply(target, session, draft.value, false).catch(() => {})
+async function reply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSession) {
+  const editor = plainReplyVim, wait = editor?.settle()
+  if (wait) await wait
+  if (!replyOpen.value || editor !== plainReplyVim) return
+  await sendReply(target, session, draft.value, false).catch(() => {})
 }
 function sendReply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSession, text: string, rich: boolean): Promise<ClaudeAgentComposerSubmitResult> {
   const current = props.state, pid = session.pid

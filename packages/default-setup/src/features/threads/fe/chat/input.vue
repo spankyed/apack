@@ -618,7 +618,7 @@ watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => p
           if (!result.ok) throw new Error(result.failure.message)
           return result.value
         },
-        release() { void ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'release', ...scope }).catch(() => {}) },
+        release() { void ask('threads', { type: 'CLAUDE_DRAFT_VIM', operation: 'release', draftId }).catch(() => {}) },
       })
     promptEditor = draftEditor
     releaseDraftEditor = () => {

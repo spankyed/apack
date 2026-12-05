@@ -271,7 +271,19 @@ export const answers = threadsSpec.answers({
     args, client, client ? result => sendToWindow(client, 'threads', result) : undefined, signal),
   CLAUDE_PRINT_MCP: ({ args, client, signal }) => operateClaudePrintMcp(args, client, signal),
   CLAUDE_MEMORY: ({ args, client, signal }) => operateClaudeMemory(args, client, signal),
-  CLAUDE_DRAFT_VIM: ({ args, client, signal }) => draftVim.operate(args, client, signal),
+  CLAUDE_DRAFT_VIM: ({ args, client, signal }) => {
+    if (args.operation !== 'edit' || !args.background) return draftVim.operate(args, client, signal)
+    const target = args.background
+    const resolve = () => client && terminalViews.plainBackgroundReplyCwd(client, target)
+    const cwd = resolve()
+    if (!cwd) return draftVim.operate(args, client, signal, { current: () => false })
+    const state = () => repository.threadQueries.byId(target.threadId as EARS.EntityId)?.context?.claudeCode
+    const profile = state()?.profile
+    return draftVim.operate({ ...args, cwd }, client, signal, {
+      ...claudeProfileOptions({profile}),
+      current: () => resolve() === cwd && sameClaudeProfile(profile ?? {}, state()?.profile ?? {}),
+    })
+  },
   CLAUDE_VIM: ({ args, client, signal }) => operateClaudeVim(args, client, signal, terminalViews.ownsBackgroundTerminal),
   READ_CLAUDE_SESSION_TITLE: async ({ args: { threadId, sessionId }, signal }) => {
     const thread = () => repository.threadQueries.byId(threadId as EARS.EntityId)?.context?.claudeCode;

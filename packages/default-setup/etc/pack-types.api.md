@@ -1050,12 +1050,20 @@ interface ClaudeDecisionPauseScope {
 
 type ClaudeDraftVimRequest = {
     draftId: string;
-    cwd?: string;
 } & ({
     operation: 'release';
 } | {
     operation: 'edit';
+    cwd?: string;
     input?: ClaudeUiVimInput;
+    background?: {
+        threadId: string;
+        mountId: string;
+        sessionId: string;
+        continuedInSessionId: string;
+        jobId: string;
+        pid: number;
+    };
 });
 
 type ClaudeFileApprovalPresentation = {

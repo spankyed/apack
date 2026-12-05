@@ -721,8 +721,12 @@ export type ClaudeVimRequest = {
 
 export type ClaudeDraftVimRequest = {
   draftId: string
-  cwd?: string
-} & ({ operation: 'release' } | { operation: 'edit'; input?: ClaudeUiVimInput })
+} & (
+  { operation: 'release' }
+  | { operation: 'edit'; cwd?: string; input?: ClaudeUiVimInput; background?: {
+    threadId: string; mountId: string; sessionId: string; continuedInSessionId: string; jobId: string; pid: number
+  } }
+)
 
 export type ClaudeMemoryRequest = {
   threadId: string;
