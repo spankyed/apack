@@ -894,6 +894,7 @@ export const threadsSystem = setup({
           EDIT_CLAUDE_QUEUED_PROMPT: answers.on.EDIT_CLAUDE_QUEUED_PROMPT,
           CLAUDE_MEMORY: answers.on.CLAUDE_MEMORY,
           CLAUDE_VIM: answers.on.CLAUDE_VIM,
+          CLAUDE_DRAFT_VIM: answers.on.CLAUDE_DRAFT_VIM,
           READ_CLAUDE_SESSION_TITLE: answers.on.READ_CLAUDE_SESSION_TITLE,
           CLAUDE_PRINT_MCP: answers.on.CLAUDE_PRINT_MCP,
           FORWARD_BRAIN_EVENT: {
