@@ -1837,6 +1837,7 @@ const threadsState = setup({
     CLAUDE_TERMINAL_BACKGROUND: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_TEAMMATE_TERMINAL_OPEN: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_BACKGROUND_OPEN: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
+    CLAUDE_BACKGROUND_AGENT: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_BACKGROUND_INPUT: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_BACKGROUND_RESIZE: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_BACKGROUND_CLOSE: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
@@ -1851,9 +1852,10 @@ const threadsState = setup({
       const previous = view.background, incoming = event.background;
       const oldBackground = previous && incoming && previous.sessionId === incoming.sessionId
         && previous.continuedInSessionId === incoming.continuedInSessionId && previous.revision > incoming.revision;
+      const backgroundAgent = oldBackground ? view.backgroundAgent : event.backgroundAgent?.worker.ownerId === incoming?.desktop?.ownerId ? event.backgroundAgent : undefined;
       const output = [...(sameOwner ? view.output : []), ...event.output];
       let bytes = 0, from = output.length; while (from > 0 && bytes < 262144) bytes += output[--from].text.length;
-      return { nativeTerminalViews: { ...context.nativeTerminalViews, [event.mountId]: { threadId: event.threadId, queueComposer: view.queueComposer, backgroundInfo: oldBackground ? view.backgroundInfo : event.backgroundInfo, canReplyBackground: oldBackground ? view.canReplyBackground : event.canReplyBackground, state: event.state, attachment: event.attachment, teammateReconnects: event.teammateReconnects, background: oldBackground ? previous : incoming, mcpOperation: event.mcpOperation, queueOperation: event.queueOperation, queueDraft: event.queueDraft, policyRecheck: event.policyRecheck, noticeAnswer: event.noticeAnswer, task: event.task, stop: event.stop, submission: event.submission, opening: event.opening, openingId: event.openingId, cancelling: event.cancelling, problem: event.problem, output: output.slice(from) } } };
+      return { nativeTerminalViews: { ...context.nativeTerminalViews, [event.mountId]: { threadId: event.threadId, queueComposer: view.queueComposer, backgroundInfo: oldBackground ? view.backgroundInfo : event.backgroundInfo, canReplyBackground: oldBackground ? view.canReplyBackground : event.canReplyBackground, state: event.state, attachment: event.attachment, teammateReconnects: event.teammateReconnects, background: oldBackground ? previous : incoming, backgroundAgent, mcpOperation: event.mcpOperation, queueOperation: event.queueOperation, queueDraft: event.queueDraft, policyRecheck: event.policyRecheck, noticeAnswer: event.noticeAnswer, task: event.task, stop: event.stop, submission: event.submission, opening: event.opening, openingId: event.openingId, cancelling: event.cancelling, problem: event.problem, output: output.slice(from) } } };
     }) },
     CLAUDE_UI_STATE: { actions: [() => {
       // Module refresh can unmount the old view after startup; a native frame also proves readiness.
