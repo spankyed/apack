@@ -1,9 +1,11 @@
 import { linuxManagedSettingsRecheckFile } from '../../../common/native-managed-settings-diagnostic.ts'
 
 /** The original settings store owns diagnostic discovery and policy effects. */
-export const claudeManagedSettingsDiagnosticRuntime=String.raw`function observeNativeManagedSettings(detector){
+export const claudeManagedSettingsDiagnosticRuntime=String.raw`function observeNativeManagedSettings(detector,onPolicyChange){
  detector.subscribe(source=>{
-  if(source==='policySettings'&&clients.size)publish({type:'system',subtype:'ui_invalidate',event:'ui.render',managed_settings_diagnostics:true});
+  if(source!=='policySettings')return;
+  onPolicyChange();
+  if(clients.size)publish({type:'system',subtype:'ui_invalidate',event:'ui.render',managed_settings_diagnostics:true});
  });
 }
 async function readNativeManagedSettingsDiagnostics(current){

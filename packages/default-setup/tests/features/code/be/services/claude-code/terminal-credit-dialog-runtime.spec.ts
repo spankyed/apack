@@ -91,3 +91,36 @@ it('preserves original external credit feedback and exposes only native HTTP lin
  const f=fixture();f.setOpen([]);const url='https://claude.ai/settings/usage?from=cc_cli_limit_message',text='Visit '+url+' to turn on usage credits.';f.notifications.current={key:'fable-consent-result',kind:'feedback',text};const result=f.api.nativeCreditConsentResult(f.n);expect(result.paragraphs).toEqual([text]);expect(result.links).toEqual([url]);expect(ClaudeNativeNoticeSchema.safeParse({...result,sessionId:randomUUID()}).success).toBe(true);
  for(const links of [['javascript:alert(1)'],['file:///tmp/credits'],Array(17).fill(url)])expect(ClaudeNativeNoticeSchema.safeParse({...result,sessionId:randomUUID(),links}).success).toBe(false)
 })
+
+it('retires a mounted model frame on policy change and remounts the original component', () => {
+  const {wrapNativeModelPolicy, refreshNativeModelPolicy, checkNativeModelPolicy} = runInNewContext(
+    claudeTerminalModelPanelRuntime + ';({wrapNativeModelPolicy,refreshNativeModelPolicy,checkNativeModelPolicy})',
+  )
+  const notify = vi.fn()
+  let unsubscribe: (() => void) | undefined
+  const n = {
+    jsx: {e: (type: unknown, props: unknown, key: string) => ({type, props, key})},
+    modelPolicyStore: {Dt(subscribe: (fn: () => void) => () => void, read: () => string) {
+      unsubscribe ??= subscribe(notify)
+      return read()
+    }},
+  }
+  const original = {type: () => undefined, props: {onDone: vi.fn()}, key: 'original'}
+  const wrapped = wrapNativeModelPolicy(n, original)
+  const entry = {modelPolicyWrapped: true}
+  const before = wrapped.type(wrapped.props)
+  expect(before.type).toBe(original.type)
+  expect(before.props).toBe(original.props)
+  expect(() => checkNativeModelPolicy(entry, before)).not.toThrow()
+
+  refreshNativeModelPolicy()
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(() => checkNativeModelPolicy(entry, before)).toThrow('policy is changing')
+  const after = wrapped.type(wrapped.props)
+  expect(after.key).not.toBe(before.key)
+  expect(() => checkNativeModelPolicy(entry, after)).not.toThrow()
+
+  unsubscribe?.()
+  refreshNativeModelPolicy()
+  expect(notify).toHaveBeenCalledTimes(1)
+})

@@ -14,6 +14,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
   "binarySha256": "2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10",
   "platform": "linux",
   "modules": {
+    "chunk-p88y3pzf.js": { "module": "chunk-p88y3pzf.js", "exports": { "Dt": "Dt" } },
     "chunk-gmjteq1y.js": { "module": "chunk-d5m84ctz.js", "exports": { "Bvn": "xkn" } },
     "chunk-mjk0wq49.js": { "module": "chunk-00znfmrx.js", "exports": { "co": "co" } },
     "chunk-sp5b4hyj.js": { "module": "chunk-w85ffhh5.js", "exports": { "cD": "iN" } },

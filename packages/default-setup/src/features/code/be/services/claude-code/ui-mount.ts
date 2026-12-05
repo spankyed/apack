@@ -275,6 +275,7 @@ export function mountClaudeUi(options: {
       void offerPrediction(event.text, predictionSource.revision, signal).catch(() => {})
     }) ?? (() => {})
   }
+  let managedModelRefresh = 0
   unsubscribe = owner.subscribe(event => {
     const line = event as Record<string, unknown>
     if (current() && line.type === 'system' && ['apack_native_editor_changed', 'apack_native_editor_failed'].includes(String(line.subtype))) {
@@ -289,6 +290,22 @@ export function mountClaudeUi(options: {
           state.settings = {requestId, status: result.problem ? 'error' : 'ready', ...result}; publish(lastState)
         }, error => {
           if (current() && agentInput === state && state.settings?.requestId === requestId && state.settings.status !== 'pending') {state.settings = {...state.settings, status: 'error', problem: error instanceof Error ? error.message : 'Native environment editor could not refresh'}; publish(lastState)}
+        })
+      }
+    }
+    if (current() && line.type === 'system' && line.subtype === 'ui_invalidate' && line.managed_settings_diagnostics === true) {
+      const state = agentInput
+      if (state?.status === 'panel' && state.panel?.commandName === 'model' && state.settings?.status !== 'pending' && state.settings?.snapshot) {
+        const {requestId} = state.settings
+        const refresh = ++managedModelRefresh
+        void owner.handle.ui.settings({client_id: client.client_id, panel_id: state.panel.id, action: {kind: 'read'}}).then(result => {
+          if (!current() || agentInput !== state || state.settings?.requestId !== requestId || state.settings.status === 'pending' || managedModelRefresh !== refresh) return
+          state.settings = {requestId, status: result.problem ? 'error' : 'ready', ...result}
+          publish(lastState)
+        }, () => {
+          if (!current() || agentInput !== state || state.settings?.requestId !== requestId || state.settings.status === 'pending' || managedModelRefresh !== refresh) return
+          state.settings = {requestId, status: 'error', problem: 'Claude Code model options changed. Refresh to load the current options.'}
+          publish(lastState)
         })
       }
     }

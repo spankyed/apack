@@ -5,14 +5,15 @@ const agentCommandHosts=new WeakMap(),agentCommandDialogs=new Map();
 function installAgentCommandObserver(context){
  const host=context.localJsx;if(!host||typeof host.show!=='function'||agentCommandHosts.has(host))return;
  const original=host.show;
- host.show=function(element,options){
+ host.show=function(element,options,...rest){
   const request=agentDispatch,props=element?.props,matching=request?.commandName!==undefined&&request.commandName===options?.commandName;
   const capture=matching&&!request.dialog&&typeof props?.title==='string'&&typeof props?.confirmLabel==='string'&&typeof props?.onConfirm==='function'&&typeof props?.onCancel==='function';
-  const handle=Reflect.apply(original,this,arguments);
+  const model=matching&&!request.dialog&&options.commandName==='model'&&nativeModelPanelHashes.root.includes(nativeModelFunctionHash(element?.type));
+  const handle=Reflect.apply(original,this,model?[wrapNativeModelPolicy(request.native,element),options,...rest]:arguments);
   const dialog=context.dialogStore?.getState?.().open?.find(item=>item.kind==='local_jsx'&&item.payload?.nodeId===handle?.nodeId);
   const panel=matching&&!request.dialog&&!capture&&typeof options?.commandName==='string'&&dialog&&typeof context.dialogStore.dismiss==='function';
   if(capture||panel){
-   const entry={context,originalProps:props,originalType:element.type,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
+   const entry={context,originalProps:props,originalType:element.type,modelPolicyWrapped:model,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
    if(panel&&options.commandName==='workflows'&&request.parentTicket?.workflowResumeTaskId&&typeof props?.onDone==='function')entry.workflowDone=props.onDone;
    request.dialog=entry;agentCommandDialogs.set(entry.id,entry);
    entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel')agentCommandDialogs.delete(entry.id);});
@@ -48,6 +49,7 @@ async function nativeAgentPanel(n,request){
   return {open:false};
  }
  if(request.operation!=='input'||typeof request.text!=='string'||!request.text.length||request.text.length>4096)throw Error('Invalid native panel input');
+ if(entry.modelPolicyWrapped)nativeModelPanelFrame(n,entry);
  // Deliver synchronously to the original mounted terminal listeners after checking its live dialog.
  process.stdin.unshift(request.text);process.stdin.emit('readable');
  return {open:!entry.closed};

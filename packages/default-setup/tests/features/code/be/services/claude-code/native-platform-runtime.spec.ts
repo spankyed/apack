@@ -225,7 +225,8 @@ it('runs the original managed ConfigChange gate before notifying and refuses a s
     nativeManagedFileStamp: stamp,
     publish,
   })
-  observe(detector)
+  const refreshModelPolicy = vi.fn()
+  observe(detector, refreshModelPolicy)
   const native = {gate: {_Jo: async () => {}}}
   hook.mockImplementationOnce(async () => { facts.sequence++; return false })
   await expect(run(native, request, new AbortController())).rejects.toThrow('owner changed')
@@ -242,6 +243,7 @@ it('runs the original managed ConfigChange gate before notifying and refuses a s
   expect(producer).toHaveBeenLastCalledWith(context.session, context.storageV5, context.credentials)
   expect(hook).toHaveBeenLastCalledWith('policy_settings', file)
   expect(notifyChange).toHaveBeenCalledExactlyOnceWith('policySettings')
+  expect(refreshModelPolicy).toHaveBeenCalledOnce()
   expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({managed_settings_diagnostics: true}))
 
   facts.view = {kind: 'agent', taskId: 'selected'}

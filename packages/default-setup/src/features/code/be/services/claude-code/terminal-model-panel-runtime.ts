@@ -11,6 +11,26 @@ const nativeModelPanelHashes={
  credits:['504f383e60d828a4e21a6d606ae63de22de7bee656f5ce384a7ba423d91f83cf','385e89b554a9d862cc9899123dff7b2f50cbb75e2949cd1a0d1068428066d513'],
  choice:['e4dae558e89660907f9bba0c9481fcbc49b0b2efb6c32e5695b4799212e419a5','0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3'],
 };
+let nativeModelPolicyRevision=0;
+const nativeModelPolicyListeners=new Set();
+function refreshNativeModelPolicy(){
+ nativeModelPolicyRevision++;
+ for(const listener of nativeModelPolicyListeners)listener();
+}
+function watchNativeModelPolicy(listener){
+ nativeModelPolicyListeners.add(listener);
+ return ()=>nativeModelPolicyListeners.delete(listener);
+}
+function nativeModelPolicyKey(){return String(nativeModelPolicyRevision);}
+function NativePolicyModel({n,element}){
+ const key=n.modelPolicyStore.Dt(watchNativeModelPolicy,nativeModelPolicyKey,nativeModelPolicyKey);
+ // The original picker memoizes its catalog. A policy change also retires any in-flight decision UI.
+ return n.jsx.e(element.type,element.props,key);
+}
+function wrapNativeModelPolicy(n,element){return n.jsx.e(NativePolicyModel,{n,element},element.key??undefined);}
+function checkNativeModelPolicy(entry,owner){
+ if(entry.modelPolicyWrapped&&owner.key!==nativeModelPolicyKey())throw Error('Native model policy is changing');
+}
 const nativeModelPanelFunctionHashes=new WeakMap();
 function nativeModelFunctionHash(fn){if(typeof fn!=='function')return;let hash=nativeModelPanelFunctionHashes.get(fn);if(!hash){hash=createHash('sha256').update(Function.prototype.toString.call(fn)).digest('hex');nativeModelPanelFunctionHashes.set(fn,hash);}return hash;}
 function nativeModelFibers(root){
@@ -26,6 +46,7 @@ function nativeModelPanelFrame(n,entry){
  const root=n.themeRoots.ai().get(process.stdout)?.container?.current;
  const owners=nativeModelFibers(root).filter(fiber=>fiber.type===entry.originalType&&fiber.memoizedProps?.onDone===entry.originalProps.onDone);
  if(owners.length!==1)throw Error('Native model panel is not uniquely mounted');
+ checkNativeModelPolicy(entry,owners[0]);
  return owners[0];
 }
 ${claudeTerminalModelCreditRuntime}
@@ -66,7 +87,7 @@ async function readNativeModelPanel(n,entry,signal){
  signal?.throwIfAborted();const current=nativeModelPanelFrame(n,entry),live=currentNativeSettingsFiber(current,match.fiber);
  if(!sameNativeSettingsFiber(current,owner)||live.memoizedProps!==p)throw Error('Native model changed while reading');
  credit?.current(current);
- const revision=createHash('sha256').update(JSON.stringify({editor,refreshPending,...credit?{dismissible:credit.dismissible}:{}})).digest('hex');
+ const revision=createHash('sha256').update(JSON.stringify({editor,refreshPending,...entry.modelPolicyWrapped?{policy:owner.key}:{},...credit?{dismissible:credit.dismissible}:{}})).digest('hex');
  return {snapshot:{revision,rows:[],editor:{...editor,revision},...refreshPending?{refreshPending:true}:{},...credit?{dismissible:credit.dismissible}:{}},owner,fiber:live,props:p,controls,modelControl,cancel,confirm,credit};
 }
 async function nativeModelPanel(n,entry,request,abort){
@@ -77,9 +98,13 @@ async function nativeModelPanel(n,entry,request,abort){
 }
 async function nativeModelPanelOperation(n,entry,request,abort){
  let before;const mountedUntil=Date.now()+1500;
- while(!before){try{before=await readNativeModelPanel(n,entry,abort.signal);}catch(error){abort.signal.throwIfAborted();entry.current();if(entry.closed||Date.now()>=mountedUntil||!String(error.message).includes('not uniquely mounted')&&!String(error.message).includes('not ready or supported')&&!nativeModelReadRetryable(error))throw error;await new Promise(resolve=>setTimeout(resolve,20));}}
+ while(!before){try{before=await readNativeModelPanel(n,entry,abort.signal);}catch(error){abort.signal.throwIfAborted();entry.current();if(entry.closed||Date.now()>=mountedUntil||!String(error.message).includes('not uniquely mounted')&&!String(error.message).includes('not ready or supported')&&error.message!=='Native model policy is changing'&&!nativeModelReadRetryable(error))throw error;await new Promise(resolve=>setTimeout(resolve,20));}}
  if(request.operation==='read')return {snapshot:before.snapshot};
- if(request.operation!=='editor'||request.revision!==before.snapshot.revision||request.editor_revision!==before.snapshot.editor.revision)throw Error('Native model changed; refresh before editing');
+ if(request.operation!=='editor')throw Error('Native model action is unavailable');
+ if(request.revision!==before.snapshot.revision||request.editor_revision!==before.snapshot.editor.revision){
+  if(entry.modelPolicyWrapped)return {snapshot:before.snapshot,problem:'Native model changed; refresh before editing'};
+  throw Error('Native model changed; refresh before editing');
+ }
  const command=request.command,editor=before.snapshot.editor;let callback,args=[];
  if(command?.action==='cancel'){if(before.credit?.refuseInput?.())throw Error('Claude Code is not accepting this model decision yet');callback=before.cancel;}
  else if(command?.action==='select'&&editor.kind==='choice'){
