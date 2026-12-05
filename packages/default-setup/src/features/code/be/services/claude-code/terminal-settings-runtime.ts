@@ -77,9 +77,18 @@ async function remountNativeSettingsModel(n,entry,signal){
   await new Promise(resolve=>setTimeout(resolve,20));
  }
  const fresh=await readNativeSettings(n,entry,signal);
- if(!fresh.snapshot.rows.some(row=>row.key==='model'&&row.editorAvailable&&!row.isLocked))return;
+ const row=fresh.snapshot.rows.find(row=>row.key==='model'&&row.editorAvailable&&!row.isLocked);
+ if(!row)return;
+ entry.settingsEditorLabel=row.label;
  entry.settingsModelPolicy=nativeModelPolicyKey();
- await activateNativeSettingsEditor(n,entry,'model',new Set(['model']),signal);
+ await activateNativeSettingsEditor(n,entry,'model',new Set([row.key]),signal);
+ const mountUntil=Date.now()+1500;
+ while(!nativeSettingsFrame(n,entry).panel.hidden){
+  signal.throwIfAborted();entry.current();
+  if(Date.now()>=mountUntil)throw Error('Native Settings Model did not reopen after managed policy refresh');
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ if(!(await waitForNativeSettingsEditor(n,entry,signal))?.modelControl)throw Error('Native Settings Model was replaced during managed policy refresh');
 }
 async function nativeSettings(n,request,abort){
  await n.gate._Jo('desktop');
