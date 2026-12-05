@@ -885,7 +885,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
     BEGIN_RESTART: ({ terminalId, done }, { data }) => {
       const terminal = data.terminals[terminalId];
-      if (!terminal || terminal.state.kind === 'closing') {
+      if (!terminal || terminal.state.kind === 'closing' || (terminal.state.kind === 'exited' && terminal.state.closing)) {
         done({ missing: true });
         return;
       }
@@ -910,7 +910,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
     ATTACH_RESTARTED: ({ terminalId, sessionId, opening, done }, { data }) => {
       const terminal = data.terminals[terminalId];
-      if (!terminal || terminal.state.kind === 'closing') {
+      if (!terminal || terminal.state.kind === 'closing' || (terminal.state.kind === 'exited' && terminal.state.closing)) {
         done({ removed: true });
         return;
       }
@@ -972,6 +972,10 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         return;
       }
       if (terminal.state.kind === 'exited') {
+        if (terminal.state.closing) {
+          done({ outcome: 'closed' });
+          return;
+        }
         if (terminal.state.unreached && terminal.resumes !== undefined && terminal.info.target) {
           done({
             outcome: 'closed',
@@ -981,7 +985,15 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
               session: terminal.resumes,
             },
           });
-          return;
+          const updated: TerminalRecord = {
+            ...(terminal as TerminalRecord),
+            state: { ...terminal.state, closing: true },
+          };
+          return {
+            data: {
+              terminals: { ...data.terminals, [terminalId]: updated },
+            },
+          };
         }
         const nextTerminals = { ...data.terminals };
         delete nextTerminals[terminalId];

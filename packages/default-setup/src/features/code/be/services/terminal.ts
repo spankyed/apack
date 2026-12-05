@@ -42,7 +42,7 @@ export interface TerminalGrid {
 export type TerminalShellState =
   | { readonly kind: 'live'; readonly sessionId: string; readonly opening: number }
   | { readonly kind: 'closing'; readonly sessionId: string; readonly opening: number }
-  | { readonly kind: 'exited'; readonly code: number | null; readonly unreached?: true };
+  | { readonly kind: 'exited'; readonly code: number | null; readonly unreached?: true; readonly closing?: true };
 
 /** Plain serializable record held per terminal in `terminalSystem.data.terminals`. */
 export interface TerminalRecord {
