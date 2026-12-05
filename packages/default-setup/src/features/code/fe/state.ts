@@ -42,6 +42,7 @@ import {
   nextActiveFromHistory,
   removeTabs,
   renameInTabViewHistory,
+  reorderTabs,
 } from './utils/tab-management.ts';
 import { diffTab, diffTabPath, refreshedDiffTab } from './utils/diff-tabs.ts';
 import { imageExtensions, videoExtensions } from './utils/file-icons.ts';
@@ -382,7 +383,11 @@ export type CodeEvent =
   | { type: 'SURFACE_ACTIVATED' }
   | { type: 'SURFACE_DEACTIVATED' }
   | { type: 'SURFACE_STARTED'; ownsAppLayout?: boolean }
-  | { type: 'SELECT_PANEL'; panel: PanelType }
+  | { type: 'REVEAL_LINE'; filePath: string; line: number; column: number; lineText?: string }
+  | { type: 'CLEAR_REVEAL_LINE' }
+  | { type: 'SELECT_TAB'; path: string }
+  | { type: 'UPDATE_TAB_CONTENT'; path: string; content: string }
+  | { type: 'REORDER_TABS'; fromIndex: number; toIndex: number }
   // Tab pinning events
   | { type: 'PIN_TAB'; path: string }
   | { type: 'UNPIN_TAB'; path: string }
@@ -417,6 +422,8 @@ export type CodeEvent =
   | { type: 'SAVE_ACTIVE_FILE' }
   | { type: 'CLOSE_ACTIVE_TAB' }
   | { type: 'CLOSE_TAB'; path: string }
+  | { type: 'CONFIRM_CLOSE_TERMINAL' }
+  | { type: 'CANCEL_CLOSE_TERMINAL' }
   | { type: 'KILL_TERMINAL'; path: string }
   | { type: 'PROMOTE_PREVIEW_TAB'; path: string }
   // Panel terminal events
@@ -490,6 +497,7 @@ const codeState = state<CodeShape, CodeEvent>()({
     panelTerminalId: null,
     panelTerminalExpanded: false,
     pendingTerminalTabIds: undefined,
+    pendingTerminalClose: null,
     panelNavHistory: createNavHistory('explorer' as PanelType),
   },
   starts: () => ({
@@ -1124,46 +1132,45 @@ const codeState = state<CodeShape, CodeEvent>()({
       saveTabs(next);
       return { data: patch };
     },
-    UPDATE_STATE: ({ updates }, { data, tell, child }) => {
-      const merged: Record<string, any> = { ...data, ...updates };
+    REVEAL_LINE: ({ filePath, line, column, lineText }) => ({
+      data: { pendingRevealLine: { filePath, line, column, ...(lineText !== undefined ? { lineText } : {}) } },
+    }),
+    CLEAR_REVEAL_LINE: () => ({ data: { pendingRevealLine: null } }),
+    SELECT_TAB: ({ path }, { data }) => {
+      if (path === data.activeFilePath) return;
+      const tabViewHistory = pushTabViewHistory(data.tabViewHistory, path);
+      const next = { ...data, activeFilePath: path, tabViewHistory };
+      saveTabs(next);
+      return { data: { activeFilePath: path, tabViewHistory } };
+    },
+    UPDATE_TAB_CONTENT: ({ path, content }, { data }) => {
+      const openFiles = (data.openFiles as CodeTab[]).map((f) => {
+        if (f.path !== path) return f;
+        if (!('originalContent' in f)) return { ...f, content, modified: true };
 
-      if (updates.baseDirectory && updates.baseDirectory !== data.baseDirectory) {
-        merged.recentlyOpenedFiles = loadRecentFiles(updates.baseDirectory);
-        tell(child('search'), { type: 'search.DIRECTORY_CHANGED', baseDirectory: updates.baseDirectory });
-        tell(child('terminal'), { type: 'SYNC_BASE_DIRECTORY', baseDirectory: updates.baseDirectory });
-        tell(child('pr'), { type: 'SYNC_BASE_DIRECTORY', baseDirectory: updates.baseDirectory });
-      }
+        const isModified = content !== f.originalContent;
 
-      if (updates.selectedPanel !== undefined && updates.selectedPanel !== data.selectedPanel) {
-        tell(child('pr'), { type: 'SYNC_PANEL_SHOWN', isPanelShown: updates.selectedPanel === 'pr' });
-      }
-
-      if (updates.openFiles && updates.openFiles.length < data.openFiles.length) {
-        const openPaths = new Set(merged.openFiles.map((f: any) => f.path));
-        merged.tabViewHistory = (merged.tabViewHistory ?? data.tabViewHistory).filter((p: string) =>
-          openPaths.has(p),
-        );
-      }
-
-      if (merged.activeFilePath && merged.activeFilePath !== data.activeFilePath) {
-        if (!updates.tabViewHistory) {
-          merged.tabViewHistory = pushTabViewHistory(
-            merged.tabViewHistory ?? data.tabViewHistory,
-            merged.activeFilePath,
-          );
+        // Tiptap normalizes markdown on mount — update baseline once, skip promotion
+        if (!f.modified && f.isRichText && isModified && !f._richTextBaselineSet) {
+          return { ...f, content, originalContent: content, modified: false, _richTextBaselineSet: true };
         }
-      }
 
-      if (merged.tabsRestored && merged.pendingTabOrder === undefined) {
-        merged.tabGroups = pruneEmptyTabGroups(merged.openFiles, merged.tabGroups, merged.pendingPersistedMetadata);
-      }
-
-      if (updates.openFiles !== undefined) {
-        tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(merged.openFiles) });
-      }
-
-      saveTabs(merged as Read<CodeContext>);
-      return { data: merged as CodeContext };
+        return {
+          ...f,
+          content,
+          modified: isModified,
+          ...(f.isPreview && isModified ? { isPreview: false } : {}),
+        };
+      });
+      const next = { ...data, openFiles };
+      saveTabs(next);
+      return { data: { openFiles } };
+    },
+    REORDER_TABS: ({ fromIndex, toIndex }, { data }) => {
+      const openFiles = reorderTabs(data.openFiles as CodeTab[], fromIndex, toIndex);
+      const next = { ...data, openFiles };
+      saveTabs(next);
+      return { data: { openFiles } };
     },
 
     SELECT_PANEL: ({ panel }, { data, tell, child }) => {
@@ -1280,7 +1287,7 @@ const codeState = state<CodeShape, CodeEvent>()({
       saveTabs({ ...data, openFiles, tabGroups });
       return { data: { openFiles, tabGroups } };
     },
-    CREATE_GROUP: ({ name, tabPaths }, { data }) => {
+    CREATE_GROUP: ({ name, tabPaths }, { data, now }) => {
       let shouldPinGroup = false;
       if (tabPaths && tabPaths.length > 0) {
         const tabsToAdd = data.openFiles.filter((f) => tabPaths.includes(f.path));
@@ -1288,7 +1295,7 @@ const codeState = state<CodeShape, CodeEvent>()({
       }
       const color = getNextAvailableColor(data.tabGroups as TabGroup[], shouldPinGroup);
       const newGroup: TabGroup = {
-        id: `group-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        id: `group-${now}-${Math.random().toString(36).substr(2, 9)}`,
         name,
         color,
         isCollapsed: false,
@@ -1587,7 +1594,7 @@ const codeState = state<CodeShape, CodeEvent>()({
         if (data.settings?.confirmTerminalClose ?? true) {
           const terminalInfo = (file as Read<TerminalTab>).terminalInfo;
           const name = terminalInfo.customTitle || terminalNameFor(terminalInfo.cwd) || terminalInfo.title;
-          if (!confirm(`Close terminal "${name}"?`)) return;
+          return { data: { pendingTerminalClose: { path, name } } };
         }
         if (data.settings?.closeTerminalOnTabClose ?? true) {
           tell(child('terminal'), { type: 'terminal.CLOSE', terminalId: (file as Read<TerminalTab>).terminalInfo.id });
@@ -1598,7 +1605,12 @@ const codeState = state<CodeShape, CodeEvent>()({
       const next = { ...data, ...patch };
       tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(next.openFiles) });
       saveTabs(next, true);
-      return { data: patch };
+      return {
+        data: {
+          ...patch,
+          ...(data.pendingTerminalClose?.path === path ? { pendingTerminalClose: null } : {}),
+        },
+      };
     },
     CLOSE_TAB: ({ path }, { data, tell, child }) => {
       const file = data.openFiles.find((f) => f.path === path);
@@ -1606,7 +1618,7 @@ const codeState = state<CodeShape, CodeEvent>()({
         if (data.settings?.confirmTerminalClose ?? true) {
           const terminalInfo = (file as Read<TerminalTab>).terminalInfo;
           const name = terminalInfo.customTitle || terminalNameFor(terminalInfo.cwd) || terminalInfo.title;
-          if (!confirm(`Close terminal "${name}"?`)) return;
+          return { data: { pendingTerminalClose: { path, name } } };
         }
         if (data.settings?.closeTerminalOnTabClose ?? true) {
           tell(child('terminal'), { type: 'terminal.CLOSE', terminalId: (file as Read<TerminalTab>).terminalInfo.id });
@@ -1617,8 +1629,29 @@ const codeState = state<CodeShape, CodeEvent>()({
       const next = { ...data, ...patch };
       tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(next.openFiles) });
       saveTabs(next, true);
-      return { data: patch };
+      return {
+        data: {
+          ...patch,
+          ...(data.pendingTerminalClose?.path === path ? { pendingTerminalClose: null } : {}),
+        },
+      };
     },
+    CONFIRM_CLOSE_TERMINAL: (_event, { data, tell, child }) => {
+      const pending = data.pendingTerminalClose;
+      if (!pending) return;
+      const { path } = pending;
+      const file = data.openFiles.find((f) => f.path === path);
+      if (file && 'isTerminal' in file && file.isTerminal && (data.settings?.closeTerminalOnTabClose ?? true)) {
+        tell(child('terminal'), { type: 'terminal.CLOSE', terminalId: (file as Read<TerminalTab>).terminalInfo.id });
+      }
+      tell(child('explorer'), { type: 'explorer.CLOSE_FILE', path });
+      const patch = removeTabPatch(data, path);
+      const next = { ...data, ...patch, pendingTerminalClose: null };
+      tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(next.openFiles) });
+      saveTabs(next, true);
+      return { data: { ...patch, pendingTerminalClose: null } };
+    },
+    CANCEL_CLOSE_TERMINAL: () => ({ data: { pendingTerminalClose: null } }),
     KILL_TERMINAL: ({ path }, { data, tell, child }) => {
       const file = data.openFiles.find((f) => f.path === path);
       if (!file || !('isTerminal' in file)) return;
@@ -1628,7 +1661,12 @@ const codeState = state<CodeShape, CodeEvent>()({
       const next = { ...data, ...patch };
       tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(next.openFiles) });
       saveTabs(next, true);
-      return { data: patch };
+      return {
+        data: {
+          ...patch,
+          ...(data.pendingTerminalClose?.path === path ? { pendingTerminalClose: null } : {}),
+        },
+      };
     },
     /**
      * **Settling writes nothing to storage.** Every real change persists through `saveTabs`, so leaving storage

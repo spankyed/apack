@@ -41,9 +41,9 @@ export const notesSystem = state<
     logger.info(`Cleaned up ${expired.length} expired soft-deleted notes`);
   },
   on: {
-    VIEW_NOTE: (ev) => {
+    VIEW_NOTE: (ev, { now }) => {
       if (!repository.noteQueries.byId(ev.id as EARS.EntityId)) return;
-      repository.noteCommands.update(ev.id as EARS.EntityId, { lastSeen: Date.now() }, true);
+      repository.noteCommands.update(ev.id as EARS.EntityId, { lastSeen: now }, true);
     },
   },
   answers: {
@@ -72,10 +72,10 @@ export const notesSystem = state<
       // Only the window that asked opens it; every window's tree has it through the tree view
       return summary ? { note: summary } : {};
     },
-    UPDATE_NOTE: (args) => {
+    UPDATE_NOTE: (args, { refuse }) => {
       const noteId = args.id as EARS.EntityId;
       const noteBeforeUpdate = repository.noteQueries.byId(noteId) as NoteEntity | undefined;
-      if (!noteBeforeUpdate) throw new Error(`No note ${noteId}`);
+      if (!noteBeforeUpdate) throw refuse('not-found', `No note ${noteId}`);
       const updates: Record<string, any> = {};
 
       if (args.title !== undefined) updates.title = args.title;
@@ -227,9 +227,9 @@ export const notesSystem = state<
       }
     },
     EXPORT_NOTES: ({ directory, format }) => exportNotes(directory, format),
-    IMPORT_NOTES: ({ directory }) => {
+    IMPORT_NOTES: ({ directory }, { refuse }) => {
       const result = importNotes(directory);
-      if (result.created === 0 && result.errors.length > 0) throw new Error(result.errors.join('\n'));
+      if (result.created === 0 && result.errors.length > 0) throw refuse('invalid', result.errors.join('\n'));
       return { count: result.created, ...(result.errors.length > 0 ? { errors: result.errors } : {}) };
     },
   },

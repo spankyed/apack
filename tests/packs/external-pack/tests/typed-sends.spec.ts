@@ -60,8 +60,8 @@ describe('typed sends to systems', () => {
       broadcast('default-setup/logs', { type: 'LOG_ADDED', log: { id: '1', timestamp: 0, level: 'info', source: 'memos', message: 'hi' } });
       // @ts-expect-error `pack`: opening a note is default-setup's own features' to ask for, not a dependent's
       broadcast('default-setup/notes', { type: 'NOTE.OPEN', noteId: 'Note-1' });
-      // @ts-expect-error `pack`: so is writing the code surface's state
-      broadcast('default-setup/code', { type: 'UPDATE_STATE', updates: { baseDirectory: '/tmp' } });
+      // @ts-expect-error `pack`: so is selecting the code surface's panel
+      broadcast('default-setup/code', { type: 'SELECT_PANEL', panel: 'explorer' });
       // @ts-expect-error and so is opening one of its terminals
       broadcast('default-setup/code', { type: 'terminal.CREATE', target: 'x', command: 'ls' });
     };

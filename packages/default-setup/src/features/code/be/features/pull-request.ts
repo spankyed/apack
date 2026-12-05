@@ -137,16 +137,16 @@ async function shown<T extends { body: string; rawBody?: string }>(github: GitHu
 }
 
 /** A pull request's details once GitHub has worked out whether it can merge, with the images in it loadable */
-async function settledDetails(github: GitHubApi, number: number): Promise<PRDetails> {
+async function settledDetails(github: GitHubApi, number: number, now: number): Promise<PRDetails> {
   const { comments = [], ...pr } = await github.fetchPRDetailsSettled(number);
   await shown(github, pr);
   for (const comment of comments) await shown(github, comment);
-  return { pr, comments, fetchedAt: Date.now() };
+  return { pr, comments, fetchedAt: now };
 }
 
 /** Those details where GitHub gives them: a write that succeeded is not refused for a read after it that did not */
-const detailsIfRead = (github: GitHubApi, number: number): Promise<PRDetails | undefined> =>
-  settledDetails(github, number).catch(() => undefined);
+const detailsIfRead = (github: GitHubApi, number: number, now: number): Promise<PRDetails | undefined> =>
+  settledDetails(github, number, now).catch(() => undefined);
 
 /**
  * The remotes a comparison fetches from: the head's, and the base's, which is where GitHub keeps a pull request's
@@ -256,8 +256,8 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
   },
   on: {
     // News for every window: the repository's commits or branches moved under them
-    'pr.GIT_STATUS_CHANGED': (_event, { broadcast }) => {
-      broadcast('code', { type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    'pr.GIT_STATUS_CHANGED': (_event, { broadcast, now }) => {
+      broadcast('code', { type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date(now) } });
     },
     // The folder moved: its repository is the one asked from here on, and nothing compared in the last one is kept
     'pr.UPDATE_BASE_DIRECTORY': ({ gitRepository }, { data }) => ({
@@ -404,8 +404,8 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       return { number, branch, checkout };
     },
 
-    'pr.SELECT_PR': ({ number }, { data, refuse }) =>
-      onGitHub(data.gitRepository, refuse, (github) => settledDetails(github, number)),
+    'pr.SELECT_PR': ({ number }, { data, refuse, now }) =>
+      onGitHub(data.gitRepository, refuse, (github) => settledDetails(github, number, now)),
 
     'pr.CREATE_PR': (args, { data, refuse }) =>
       onGitHub(
@@ -432,14 +432,14 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
      * A refused merge carries the pull request read again, so the panel reflects the check, review and mergeability
      * state the user is actually facing rather than whatever stale data led to the click
      */
-    'pr.MERGE_PR': async ({ number, method, sha }, { data, refuse }) => {
+    'pr.MERGE_PR': async ({ number, method, sha }, { data, refuse, now }) => {
       const repo = gitRepositoryOf(data.gitRepository);
       const { github } = await gitHubOf(repo).catch(refusedBy(refuse));
       try {
         await github.mergePR(number, method, sha);
       } catch (error) {
         if (!(error instanceof GitHubApiError)) throw error;
-        const details = await detailsIfRead(github, number);
+        const details = await detailsIfRead(github, number, now);
         throw refuse('github', error.message, { reason: error.reason, ...(details && { details }) });
       }
       // GitHub moved the base: it is fetched, and every window shown what moved
@@ -452,7 +452,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       return { number };
     },
 
-    'pr.TOGGLE_DRAFT': ({ number, isDraft }, { data, refuse }) =>
+    'pr.TOGGLE_DRAFT': ({ number, isDraft }, { data, refuse, now }) =>
       onGitHub(data.gitRepository, refuse, async (github) => {
         // `isDraft` is what it is now, so true = draft → ready, false = ready → draft.
         if (!isDraft) {
@@ -462,7 +462,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         await github.markReady(number);
         // Marking a draft ready is GitHub's trigger to start computing mergeability: its details are read once
         // settled, so the Merge button lands on the real state instead of stuck on UNKNOWN
-        const details = await detailsIfRead(github, number);
+        const details = await detailsIfRead(github, number, now);
         return { number, isDraft: false, ...(details && { details }) };
       }),
 
@@ -491,12 +491,12 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       }
     },
 
-    'pr.UPDATE_PR': ({ number, title, body, base }, { data, refuse }) =>
+    'pr.UPDATE_PR': ({ number, title, body, base }, { data, refuse, now }) =>
       onGitHub(data.gitRepository, refuse, async (github) => {
         await github.updatePR(number, { title, body, base });
         // Base changes cause GitHub to recompute mergeability asynchronously — its details are read once settled so the
         // Merge button settles correctly. Title / body edits don't affect mergeability, so skip the extra round-trip
-        const details = base ? await detailsIfRead(github, number) : undefined;
+        const details = base ? await detailsIfRead(github, number, now) : undefined;
         return { number, title, body, base, ...(details && { details }) };
       }),
 

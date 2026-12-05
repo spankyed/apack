@@ -261,6 +261,6 @@ describe('generating a query', () => {
     await app.connect()
 
     expect(await app.ask('database', { type: 'GENERATE_AI_QUERY', prompt: '  ' }, { client: WINDOW }))
-      .toMatchObject({ ok: false, failure: { kind: 'failed', message: 'Please provide a valid prompt' } })
+      .toMatchObject({ ok: false, failure: { kind: 'invalid', message: 'Please provide a valid prompt' } })
   })
 })

@@ -1,7 +1,7 @@
 // The logs system collects what any code logs, through onLog, and broadcasts each entry to its surface.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { system } from '@apackdev/state';
-import { defectGuard } from '@apackdev/state/testing';
+import { defectGuard, manualClock } from '@apackdev/state/testing';
 import { createLogger } from '@apackdev/sdk/logger';
 import { featureSettings } from '#generated/settings.ts';
 import logsSystem from '#features/logs/be/system.ts';
@@ -16,7 +16,7 @@ describe('logs system', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const toSurface: Array<{ to: string; event: unknown }> = [];
     using guard = defectGuard();
-    using sys = system({ side: 'backend', onDefect: guard.onDefect });
+    using sys = system({ side: 'backend', clock: manualClock(), onDefect: guard.onDefect });
     sys.attach({
       tell: (to, event) => { toSurface.push({ to, event }); },
       ask: (_to, _name, _args, _progress, done) => {
@@ -79,7 +79,7 @@ describe('logs system', () => {
     }) as typeof featureSettings.forFeature);
 
     using guard = defectGuard();
-    using sys = system({ side: 'backend', onDefect: guard.onDefect });
+    using sys = system({ side: 'backend', clock: manualClock(), onDefect: guard.onDefect });
     sys.attach({
       tell: () => {},
       ask: (_to, _name, _args, _progress, done) => {

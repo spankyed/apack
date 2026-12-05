@@ -672,13 +672,13 @@ export type ThreadsAsks = {
   SET_THREAD_PARENT: { args: { childIds: string[]; parentId: string } };
   EXPORT_THREADS: { args: { directory: string }; answer: { filePath: string; threadCount: number } };
   /** Imported with what could not be, unless nothing could, which fails */
-  IMPORT_THREADS: { args: { directory: string }; answer: { count: number; errors?: string[] } };
+  IMPORT_THREADS: { args: { directory: string }; answer: { count: number; errors?: string[] }; refuses: { invalid: {} } };
   /** A thread opened in the chat, and marked visited; one that is gone fails, naming it */
   OPEN_THREAD_CHAT: { args: { threadId: string; restore?: boolean }; refuses: { 'not-found': { threadId: string } } };
   USER_MSG: { args: UserMessage; answer: MessageSent };
   USER_COMMAND: { args: UserCommand; answer: MessageSent };
   /** A thread forked from a message, which every window is told to show */
-  FORK_THREAD: { args: { messageId: string; threadId?: string; threadTopic?: string }; answer: { threadId: EARS.EntityId } };
+  FORK_THREAD: { args: { messageId: string; threadId?: string; threadTopic?: string }; answer: { threadId: EARS.EntityId }; refuses: { invalid: {}; 'not-created': {} } };
   /** What a window's chat starts from */
   GET_CHAT_START: { answer: ChatStart };
 };

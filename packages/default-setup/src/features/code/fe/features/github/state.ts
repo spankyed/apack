@@ -37,6 +37,7 @@ type CodeGitHubShape = {
     signingIn: {
       calls: {
         signIn: 'single';
+        handOver: { readonly single: GitHubSignInCode };
       };
     };
   };
@@ -44,16 +45,6 @@ type CodeGitHubShape = {
 
 /** The reasons a sign-in says it ended without an account; anything else it ended with is shown as a failure */
 const SIGN_IN_REFUSALS: readonly string[] = ['unconfigured', 'denied', 'expired', 'cancelled'] satisfies GitHubSignInFailure[];
-
-/**
- * Copies the code and opens GitHub's page for it in the system browser, where the user is signed in to GitHub:
- * the click on Sign in asked to go there. The window still shows both, for a browser that did not open.
- */
-function handOverCode(code: { userCode: string; verificationUri: string }): void {
-  const bridge = globalThis.window?.electronAPI;
-  void bridge?.clipboard.writeText(code.userCode);
-  void bridge?.shell.openExternal(code.verificationUri);
-}
 
 export const githubState = state<CodeGitHubShape, CodeGitHubEvent>()({
   initial: 'idle',
@@ -92,10 +83,10 @@ export const githubState = state<CodeGitHubShape, CodeGitHubEvent>()({
     signingIn: {
       calls: ({ single }) => ({
         signIn: single('code', 'github.SIGN_IN', {
-          progress: (updates) => {
+          progress: (updates, { call }) => {
             const latest = updates.at(-1);
             if (!latest) return;
-            handOverCode(latest);
+            call('handOver', latest);
             return { data: { code: latest } };
           },
           done: (outcome) => {
@@ -114,6 +105,21 @@ export const githubState = state<CodeGitHubShape, CodeGitHubEvent>()({
               },
             };
           },
+        }),
+        /**
+         * Copies the code and opens GitHub's page for it in the system browser, where the user is signed in to GitHub:
+         * the click on Sign in asked to go there. The window still shows both, for a browser that did not open.
+         */
+        handOver: single({
+          whenPending: 'restart',
+          work: async (code) => {
+            const bridge = globalThis.window?.electronAPI;
+            await Promise.all([
+              bridge?.clipboard.writeText(code.userCode),
+              bridge?.shell.openExternal(code.verificationUri),
+            ]);
+          },
+          done: () => {},
         }),
       }),
       run: ({ call }) => {

@@ -165,7 +165,7 @@ const defaultChatThread: AgentThreadData = {
   topic: '',
   instructions: '',
   status: 'backlog',
-  timestamp: Date.now(),
+  timestamp: 0,
   messages: [],
   artifacts: [],
 };

@@ -71,10 +71,10 @@ export const promptsSystem = state<
     DELETE_PROMPT: (args) => {
       repository.promptCommands.delete(args.promptId as EARS.EntityId);
     },
-    IMPORT_PROMPTS: ({ prompts: importData }) => {
+    IMPORT_PROMPTS: ({ prompts: importData }, { refuse }) => {
       logger.info('Importing prompts', { count: Array.isArray(importData) ? importData.length : 0 });
 
-      if (!Array.isArray(importData)) throw new Error('Invalid import data: expected an array of prompts');
+      if (!Array.isArray(importData)) throw refuse('invalid', 'Invalid import data: expected an array of prompts');
 
       const errors: string[] = [];
       let count = 0;
@@ -101,7 +101,7 @@ export const promptsSystem = state<
         }
       }
 
-      if (count === 0 && errors.length > 0) throw new Error(errors.join('\n'));
+      if (count === 0 && errors.length > 0) throw refuse('invalid', errors.join('\n'));
 
       logger.info('Prompts import complete', { count, errors: errors.length });
       return { count, ...(errors.length > 0 ? { errors } : {}) };

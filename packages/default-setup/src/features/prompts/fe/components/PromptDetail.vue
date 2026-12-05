@@ -185,7 +185,7 @@ function openInEditor() {
 
   // The code surface routes a codePrompts.* event to its prompts panel
   openSurface('code', [
-    { type: 'UPDATE_STATE', updates: { selectedPanel: 'prompts' } },
+    { type: 'SELECT_PANEL', panel: 'prompts' },
     { type: 'codePrompts.OPEN_PROMPT', promptId: props.prompt.id },
   ]);
 }

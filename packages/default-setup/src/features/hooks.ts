@@ -1,11 +1,7 @@
 import { clearAllSchedules } from './brain/be/services/scheduler.ts';
 import { services } from '#generated/services.ts';
-import { startTerminalSizing } from './code/be/features/terminal.ts';
 import { endAllTurns as endClaudeTurns } from './code/be/services/claude-code/handle-store.ts';
 import { stopCodex } from './code/be/services/codex/index.ts';
-
-/** What the pack's backend follows for as long as it runs */
-let stopTerminalSizing: (() => void) | undefined;
 
 /**
  * The pack's backend started.
@@ -20,8 +16,6 @@ let stopTerminalSizing: (() => void) | undefined;
  * index for good.
  */
 export const onInit = () => {
-  // A terminal's grid is the smallest fit of the windows showing it, so it has to hear when one goes
-  stopTerminalSizing = startTerminalSizing();
   const folded = services.repository.chatCommands.foldStrandedMessageText();
   if (folded > 0) services.logger.info('folded the text of messages a turn left unfinished', { messages: folded });
 };
@@ -46,7 +40,5 @@ export const onShutdown = () => {
   // a process that goes on, where a child they started would run on with nothing left to end it.
   endClaudeTurns();
   stopCodex();
-  stopTerminalSizing?.();
-  stopTerminalSizing = undefined;
   clearAllSchedules();
 };

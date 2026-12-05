@@ -132,6 +132,10 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
 /** A backend `@apackdev/state` system module or feature sub-handler, whose steps already run inside `host.transact`. */
 const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/((?:[^/]+-)?system\.ts|features\/[^/]+\.ts)$/;
+/** Any `@apackdev/state` backend or frontend machine module (systems, feature sub-handlers, FE state machines). */
+const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|features\/[^/]+\.ts|[^/]+-actor\.ts)|fe\/(?:(?:features\/[^/]+\/)?state\.ts|machine\.ts)|state\.ts)$/;
+/** A feature's frontend contract module, where inbox events are declared. */
+const FE_CONTRACT_PATH = /^features\/[^/]+\/fe\/contract\.ts$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
 
 /** Flags direct `transact()` imports or calls inside backend state modules (`be/*system.ts`, `be/features/*.ts`). */
@@ -158,6 +162,116 @@ function stateTransactUse(node: ts.Node): string[] | undefined {
     && imported.names.includes('transact')
   ) {
     return [`transact from ${imported.module}`];
+  }
+  return undefined;
+}
+
+const EVENTS_MODULE = /^(?:#generated\/events(?:\.ts)?|.*\/events(?:\.ts)?)$/;
+const DIALOG_GLOBALS: ReadonlySet<string> = new Set(['confirm', 'alert', 'prompt']);
+
+/** Flags value imports of module-level `tell` / `broadcast` from an `events` facade inside state machine modules. */
+function stateModuleSends(node: ts.Node): string[] | undefined {
+  if (ts.isImportDeclaration(node)) {
+    if (node.importClause?.isTypeOnly) return undefined;
+    const module = moduleOf(node);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    const bindings = node.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) return undefined;
+    const found: string[] = [];
+    for (const el of bindings.elements) {
+      if (el.isTypeOnly) continue;
+      const importedName = (el.propertyName ?? el.name).text;
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
+    const call = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
+    const module = moduleOf(call);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    const found: string[] = [];
+    for (const el of node.name.elements) {
+      const importedName = (el.propertyName ?? el.name).getText();
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  return undefined;
+}
+
+const isDateGlobal = (expr: ts.Expression): boolean => {
+  const inner = ts.isParenthesizedExpression(expr) ? expr.expression : expr;
+  return (ts.isIdentifier(inner) && inner.text === 'Date')
+    || (ts.isPropertyAccessExpression(inner)
+      && ts.isIdentifier(inner.expression)
+      && WINDOW_GLOBALS.has(inner.expression.text)
+      && inner.name.text === 'Date');
+};
+
+/** Flags `Date.now()` and zero-argument `new Date()` inside state machine modules (use `scope.now`). */
+function stateWallClock(node: ts.Node): string[] | undefined {
+  if (ts.isCallExpression(node)) {
+    const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'now' && isDateGlobal(callee.expression)) {
+      return ['Date.now()'];
+    }
+    return undefined;
+  }
+  if (ts.isNewExpression(node) && (node.arguments === undefined || node.arguments.length === 0)) {
+    if (isDateGlobal(node.expression)) return ['new Date()'];
+  }
+  return undefined;
+}
+
+/** Flags `UPDATE_STATE` partial-context backdoors in state machines and FE contracts. */
+function stateUpdateBackdoor(node: ts.Node): string[] | undefined {
+  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
+    const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined;
+    if (name === 'UPDATE_STATE') return ['UPDATE_STATE:'];
+    if (
+      ts.isPropertyAssignment(node)
+      && name === 'type'
+      && ts.isStringLiteralLike(node.initializer)
+      && node.initializer.text === 'UPDATE_STATE'
+    ) {
+      return ["type: 'UPDATE_STATE'"];
+    }
+    return undefined;
+  }
+  if (ts.isPropertySignature(node)) {
+    const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined;
+    if (name === 'UPDATE_STATE') return ['UPDATE_STATE:'];
+    if (
+      name === 'type'
+      && node.type
+      && ts.isLiteralTypeNode(node.type)
+      && ts.isStringLiteralLike(node.type.literal)
+      && node.type.literal.text === 'UPDATE_STATE'
+    ) {
+      return ["type: 'UPDATE_STATE'"];
+    }
+  }
+  return undefined;
+}
+
+/** Flags blocking browser dialogs (`confirm`, `alert`, `prompt`) inside state machine modules. */
+function blockingBrowserDialog(node: ts.Node): string[] | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+  if (ts.isIdentifier(callee) && DIALOG_GLOBALS.has(callee.text)) {
+    return [`${callee.text}(...)`];
+  }
+  if (
+    ts.isPropertyAccessExpression(callee)
+    && DIALOG_GLOBALS.has(callee.name.text)
+    && ts.isIdentifier(callee.expression)
+    && WINDOW_GLOBALS.has(callee.expression.text)
+  ) {
+    return [`${callee.getText()}(...)`];
   }
   return undefined;
 }
@@ -494,6 +608,42 @@ const RULE_LIST = [
     check(view, place) {
       if (place.generated || place.packRelative.startsWith('tests/') || !STATE_SYSTEM_PATH.test(place.inRoot)) return [];
       return view.visit(stateTransactUse);
+    },
+  },
+  {
+    key: 'state-module-sends',
+    rule: 'State machine modules send to peers and broadcast through `scope.tell` and `scope.broadcast`, never '
+      + 'module-level `tell` / `broadcast` imported from `#generated/events.ts`: scoped sends stay traceable '
+      + 'through the step, carry the sender and work in isolated machine tests without ambient host globals',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_MACHINE_PATH.test(place.inRoot)) return [];
+      return view.visit(stateModuleSends);
+    },
+  },
+  {
+    key: 'state-wall-clock',
+    rule: 'State machine modules read time from `scope.now` rather than `Date.now()` or zero-argument `new Date()`: '
+      + 'the engine owns the clock so steps remain deterministic and testable under fake clocks',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_MACHINE_PATH.test(place.inRoot)) return [];
+      return view.visit(stateWallClock);
+    },
+  },
+  {
+    key: 'state-update-backdoor',
+    rule: 'State machines and FE contracts must not expose `UPDATE_STATE` partial-context backdoors or call '
+      + 'blocking browser dialogs (`confirm`, `alert`, `prompt`) inside transitions: model explicit domain events '
+      + 'and confirmation state instead',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/')) return [];
+      const isMachine = STATE_MACHINE_PATH.test(place.inRoot);
+      const isContract = FE_CONTRACT_PATH.test(place.inRoot);
+      if (!isMachine && !isContract) return [];
+      return view.visit((node) => {
+        const backdoor = stateUpdateBackdoor(node);
+        if (backdoor) return backdoor;
+        return isMachine ? blockingBrowserDialog(node) : undefined;
+      });
     },
   },
 ] as const satisfies readonly Omit<PackRule, 'switchable'>[];

@@ -15,7 +15,7 @@ export type PromptAsks = {
   UPDATE_PROMPT: { args: { promptId: string; label?: string; inputs?: Record<string, any>; templateFn?: string; outputSchema?: any; description?: string; category?: string } }
   DELETE_PROMPT: { args: { promptId: string } }
   /** Imported with what could not be, unless nothing could, which fails */
-  IMPORT_PROMPTS: { args: { prompts: any }; answer: { count: number; errors?: string[] } }
+  IMPORT_PROMPTS: { args: { prompts: any }; answer: { count: number; errors?: string[] }; refuses: { invalid: {} } }
   EXPORT_PROMPTS: { args: { directory: string }; answer: { filePath: string; promptCount: number } }
 }
 

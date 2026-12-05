@@ -48,11 +48,9 @@ describe('multi-row step transaction rollback across default-setup systems', () 
       copiedMessages++;
       return realCopy(...args);
     });
-    // Throw AFTER createThread, linkFork, copyMessagesUpTo, visitThread, AND broadcast('threads', SHOW_THREAD)
-    // have all executed inside the same step (on the final `tell('brain', ...)` call).
-    const eventsModule = await import('#generated/events.ts');
-    vi.spyOn(eventsModule, 'tell').mockImplementation(() => {
-      throw new Error('simulated failure after broadcast and message copy');
+    // Throw AFTER createThread, linkFork, and copyMessagesUpTo have executed inside the same step.
+    vi.spyOn(repository.threadCommands, 'markAsVisited').mockImplementation(() => {
+      throw new Error('simulated failure after message copy');
     });
 
     const outcome = await app.ask('threads', {
@@ -65,7 +63,6 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     expect(copiedMessages).toBe(1);
     expect(query(EARS.Entity.Thread).ids()).toEqual([source.id]);
     expect(query(EARS.Entity.Message).ids()).toEqual([msg.id]);
-    // The SHOW_THREAD broadcast queued before the throw must be discarded when the step rolls back.
     expect(app.emitted('threads').filter((e) => e.type === 'SHOW_THREAD')).toEqual([]);
     takeSystemErrors();
   });

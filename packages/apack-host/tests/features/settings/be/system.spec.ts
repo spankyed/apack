@@ -4,7 +4,7 @@ import { defectGuard } from '@apackdev/state/testing';
 import { isState } from '@apackdev/sdk/framework';
 import { boundEars } from '@apackdev/sdk/ears';
 import { AppDataBusyError } from '@apackdev/sdk/services';
-import { resetTestData, startTestRuntime, testRootEvents } from '@apackdev/sdk/testing';
+import { resetTestData, startTestRuntime } from '@apackdev/sdk/testing';
 import { createNativePackTestRegistry } from '@apackdev/host/testing';
 import { HOST_ENTITY_TYPES } from '../../../../src/app-state/index.ts';
 import { createSettingsStore } from '../../../../src/features/settings/be/store.ts';
@@ -39,6 +39,8 @@ type SentPeer = { peer: string; event: { type: string; [key: string]: unknown } 
 function runSettingsSystem() {
   const broadcasts: SentBroadcast[] = [];
   const peers: SentPeer[] = [];
+  const featureTells: Array<{ to: string; event: Record<string, unknown> }> = [];
+  const featureBroadcasts: Array<{ to: string; event: Record<string, unknown> }> = [];
   const guard = defectGuard();
   const sys = createStateSystem({ side: 'backend', onDefect: guard.onDefect });
   sys.attach({
@@ -55,6 +57,13 @@ function runSettingsSystem() {
   sys.peer('role:brain', {
     tell: (peer, event) => { peers.push({ peer, event: event as SentPeer['event'] }); },
   });
+  sys.peer('feature', {
+    tell: (_peer, raw) => {
+      const msg = raw as { type: 'TELL' | 'BROADCAST'; to: string; event: Record<string, unknown> };
+      if (msg.type === 'BROADCAST') featureBroadcasts.push({ to: msg.to, event: msg.event });
+      else featureTells.push({ to: msg.to, event: msg.event });
+    },
+  });
   expect(isState(settingsSystem)).toBe(true);
   const handle = sys.start(HOST.settings, settingsSystem);
   const stop = () => {
@@ -62,7 +71,7 @@ function runSettingsSystem() {
     guard.assertNone();
     guard[Symbol.dispose]();
   };
-  return { sys, handle, broadcasts, peers, stop };
+  return { sys, handle, broadcasts, peers, featureTells, featureBroadcasts, stop };
 }
 
 const featureDef = {
@@ -113,42 +122,31 @@ describe('host settings system (@apackdev/state)', () => {
   });
 
   it('notifies changed features on settings writes and unsubscribes on exit', () => {
-    const featureTells: Array<{ to: string; event: Record<string, unknown> }> = [];
-    const featureBroadcasts: Array<{ to: string; event: Record<string, unknown> }> = [];
-    const stopIn = testRootEvents.onIncoming((msg) => featureTells.push({ to: msg.to, event: msg.event }));
-    const stopOut = testRootEvents.onSurfaceSend((msg) => featureBroadcasts.push({ to: msg.to, event: msg.event }));
     const run = runSettingsSystem();
-    try {
-      admin.set({ kind: 'feature', featureRef: 'demo/panel' }, ['count'], 2);
+    admin.set({ kind: 'feature', featureRef: 'demo/panel' }, ['count'], 2);
 
-      expect(run.broadcasts.map((b) => [b.to, b.event.type])).toEqual([
-        [HOST.settings, 'SETTINGS_UPDATED'],
-        [HOST.application, 'APPLICATION_HOTKEYS'],
-      ]);
-      expect(featureTells).toContainEqual({
-        to: 'demo/panel',
-        event: expect.objectContaining({ type: 'FEATURE_SETTINGS_UPDATED', settings: { count: 2 } }),
-      });
-      expect(featureBroadcasts).toContainEqual({
-        to: 'demo/panel',
-        event: { type: 'FEATURE_SETTINGS_UPDATED', settings: { count: 2 } },
-      });
+    expect(run.broadcasts.map((b) => [b.to, b.event.type])).toEqual([
+      [HOST.settings, 'SETTINGS_UPDATED'],
+      [HOST.application, 'APPLICATION_HOTKEYS'],
+    ]);
+    expect(run.featureTells).toContainEqual({
+      to: 'demo/panel',
+      event: expect.objectContaining({ type: 'FEATURE_SETTINGS_UPDATED', settings: { count: 2 } }),
+    });
+    expect(run.featureBroadcasts).toContainEqual({
+      to: 'demo/panel',
+      event: { type: 'FEATURE_SETTINGS_UPDATED', settings: { count: 2 } },
+    });
 
-      run.stop();
-      run.broadcasts.length = 0;
-      featureTells.length = 0;
-      admin.set({ kind: 'feature', featureRef: 'demo/panel' }, ['count'], 3);
-      expect(run.broadcasts).toEqual([]);
-      expect(featureTells).toEqual([]);
-    } finally {
-      stopIn();
-      stopOut();
-    }
+    run.stop();
+    run.broadcasts.length = 0;
+    run.featureTells.length = 0;
+    admin.set({ kind: 'feature', featureRef: 'demo/panel' }, ['count'], 3);
+    expect(run.broadcasts).toEqual([]);
+    expect(run.featureTells).toEqual([]);
   });
 
   it('refuses mutations and resets while replacing data, then broadcasts every feature with changes: null once replaced', async () => {
-    const featureTells: Array<{ to: string; event: Record<string, unknown> }> = [];
-    const stopIn = testRootEvents.onIncoming((msg) => featureTells.push({ to: msg.to, event: msg.event }));
     const run = runSettingsSystem();
     try {
       let release!: () => void;
@@ -184,13 +182,12 @@ describe('host settings system (@apackdev/state)', () => {
       await replacing;
 
       expect(run.sys.read(run.handle).at).toBe('idle');
-      expect(featureTells).toContainEqual({
+      expect(run.featureTells).toContainEqual({
         to: 'demo/panel',
         event: { type: 'FEATURE_SETTINGS_UPDATED', settings: { count: 1 }, changes: null },
       });
     } finally {
       run.stop();
-      stopIn();
     }
   });
 
@@ -260,8 +257,6 @@ describe('host settings system (@apackdev/state)', () => {
   });
 
   it('reconciles PACK_CHANGED arriving during resetting when AppDataBusyError returns to idle', async () => {
-    const featureTells: Array<{ to: string; event: Record<string, unknown> }> = [];
-    const stopIn = testRootEvents.onIncoming((msg) => featureTells.push({ to: msg.to, event: msg.event }));
     const run = runSettingsSystem();
     try {
       let rejectBusy!: (err: Error) => void;
@@ -281,7 +276,7 @@ describe('host settings system (@apackdev/state)', () => {
         },
       });
       run.sys.send(run.handle, { type: 'PACK_CHANGED', packId: 'late-pack' });
-      expect(featureTells).toEqual([]);
+      expect(run.featureTells).toEqual([]);
 
       // Reset never started (AppDataBusyError): returning to idle reconciles the pack change
       rejectBusy(new AppDataBusyError('Another reset is running'));
@@ -289,13 +284,12 @@ describe('host settings system (@apackdev/state)', () => {
 
       expect(run.broadcasts).toContainEqual({ to: HOST.settings, event: { type: 'APP_RESET_FAILED', error: 'Another reset is running' } });
       expect(run.broadcasts.some((b) => b.event.type === 'SETTINGS_UPDATED')).toBe(true);
-      expect(featureTells).toContainEqual({
+      expect(run.featureTells).toContainEqual({
         to: 'late-pack/panel',
         event: expect.objectContaining({ type: 'FEATURE_SETTINGS_UPDATED', settings: { mode: 'fast' } }),
       });
     } finally {
       run.stop();
-      stopIn();
       if (registry.getPackRegistration('late-pack')) registry.unregisterPack('late-pack');
     }
   });

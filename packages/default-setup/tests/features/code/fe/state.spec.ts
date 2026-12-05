@@ -263,8 +263,7 @@ describe('an open diff read again', () => {
 
   it('keeps what was typed into it, and says the file changed under that', async () => {
     const h = await opened();
-    const typed = dataOf(h).openFiles.map((file) => file.path === 'diff:a.ts:unstaged' ? { ...file, content: 'typed, not saved\n', modified: true } : file);
-    h.send({ type: 'UPDATE_STATE', updates: { openFiles: typed as OpenFile[] } });
+    h.send({ type: 'UPDATE_TAB_CONTENT', path: 'diff:a.ts:unstaged', content: 'typed, not saved\n' });
 
     h.send({ type: 'REFRESH_DIFF_TAB', diff: unstaged('first edit\n', 'staged since\n') });
     expect(theTab(h), 'only the index moved: nothing to settle').toMatchObject({ content: 'typed, not saved\n', modified: true });
@@ -368,5 +367,46 @@ describe('toggling quick open', () => {
     expect(dataOf(h).quickOpenLoading).toBe(false);
     expect(first[0]!.stopped, 'closing quick open cancels the in-flight search').toBe(true);
     expect(h.asksOf('explorer.QUICK_OPEN_SEARCH'), 'closing quick open must not fire a new search').toHaveLength(1);
+  });
+});
+
+describe('closing a terminal tab without blocking confirm()', () => {
+  const terminalTab = (id = 'term-1') => ({
+    path: `terminal:${id}`,
+    isTerminal: true as const,
+    terminalInfo: { id, title: 'zsh', cwd: '/repo', status: 'running' as const },
+  });
+
+  it('records pendingTerminalClose on CLOSE_TAB / CLOSE_ACTIVE_TAB, cancels cleanly, and closes on CONFIRM_CLOSE_TERMINAL', () => {
+    const h = started();
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-1') });
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // Default confirmTerminalClose is true: CLOSE_TAB enters pendingTerminalClose without closing
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-1' });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-1', name: 'repo' });
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // Cancel clears pendingTerminalClose and leaves tab open
+    h.send({ type: 'CANCEL_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // CLOSE_ACTIVE_TAB also enters pendingTerminalClose; CONFIRM_CLOSE_TERMINAL closes tab & terminal
+    h.send({ type: 'CLOSE_ACTIVE_TAB' });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-1', name: 'repo' });
+    h.send({ type: 'CONFIRM_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles).toEqual([]);
+  });
+
+  it('closes immediately when confirmTerminalClose is false', () => {
+    const h = started();
+    h.send({ type: 'FEATURE_SETTINGS_UPDATED', settings: { confirmTerminalClose: false } as never });
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-2') });
+
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-2' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles).toEqual([]);
   });
 });

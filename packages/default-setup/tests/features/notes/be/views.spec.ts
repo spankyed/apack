@@ -86,7 +86,7 @@ describe('a write to a note', () => {
 
     expect(await app.ask('notes', { type: 'UPDATE_NOTE', id, title: 'Renamed' }, asked)).toEqual({ ok: true, value: undefined })
     expect(await app.ask('notes', { type: 'UPDATE_NOTE', id: 'Note-missing', title: 'Nothing' }, asked))
-      .toEqual({ ok: false, failure: { kind: 'failed', message: expect.stringContaining('Note-missing') } })
+      .toEqual({ ok: false, failure: { kind: 'not-found', message: expect.stringContaining('Note-missing') } })
 
     await app.send('notes', { type: 'UPDATE_NOTE', id, title: 'Renamed by nobody' })
     expect(repository.noteQueries.byId(id)?.title).toBe('Renamed by nobody')

@@ -1,7 +1,6 @@
 import { given } from '@apackdev/state';
 import { featureSettings } from '#generated/settings.ts';
-import type { OutgoingTerminalEvents, TerminalAsks } from '../contract.ts';
-import { broadcast as busBroadcast, tell as busTell } from '#generated/events.ts';
+import type { TerminalAsks } from '../contract.ts';
 import { state } from '#generated/state.ts';
 import {
   applyTerminalDbWrite,
@@ -71,54 +70,6 @@ export type Event =
   | { type: 'terminal.REWIND_RESIZE'; session: string; cols: number; rows: number }
   | { type: 'terminal.UPDATE_BASE_DIRECTORY'; path: string };
 
-/** A terminal's news, for every window showing the code surface: what its process did, never a listing */
-type TerminalNewsType =
-  | 'terminal.CWD_CHANGED'
-  | 'terminal.CLIPBOARD'
-  | 'terminal.BELL'
-  | 'terminal.NOTIFIED'
-  | 'terminal.PROGRESS'
-  | 'terminal.TITLED'
-  | 'terminal.CLOSED'
-  | 'terminal.CREATED'
-  | 'terminal.CRASHED'
-  | 'terminal.RESTARTED'
-  | 'terminal.RESIZED'
-  | 'terminal.KEPT'
-  | 'terminal.STATUS';
-type TerminalNews = Extract<OutgoingTerminalEvents, { type: TerminalNewsType }>;
-
-/** Tell every window showing the code surface what a terminal did */
-const emitToFrontend = (event: TerminalNews) => {
-  busBroadcast(surfaceId, event);
-};
-
-/**
- * Follows connections ending, so a terminal stops being held to the fit of a window that has gone.
- *
- * **A fit outlives its window otherwise, and nothing else can tell.** The connection id a window fits on is
- * minted per socket, so one that reloads, sleeps or drops comes back as a different window and can never
- * clear what the old one left; the grid would stay held down by a window nobody can see. This is the only
- * notice that it went.
- *
- * Taken from `boot.onInit` rather than at module scope — it reads the bound app, and a unit test importing
- * this module binds none — and disposed from `boot.onShutdown`.
- */
-export function startTerminalSizing(): () => void {
-  return onConnectionEnded((client) => {
-    void terminalService
-      .forgetClient(client)
-      .then((moved) => {
-        for (const { terminalId, grid } of moved) {
-          emitToFrontend({ type: 'terminal.RESIZED', data: { terminalId, cols: grid.cols, rows: grid.rows } });
-        }
-      })
-      .catch((error) => {
-        logger.error(`Could not release the fits of connection ${client}`, { error });
-      });
-  });
-}
-
 /**
  * The bells this backend process has emitted. The id is unique within a run, which is all a bell's identity needs:
  * the main process forgets a shown id within a minute, and no terminal keeps its id across a restart.
@@ -139,6 +90,7 @@ const nameOf = (terminalId: string) => terminalService.get(terminalId)?.info.tit
 
 type TerminalInternalEvent =
   | { type: 'INIT'; restore: RestoreGate; handlers: TerminalHandlers }
+  | { type: 'CLIENT_DISCONNECTED'; client: string }
   | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
   | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null }
   | { type: 'PERSIST_TERMINAL'; effect: TerminalPersistEffect; outcome?: { error?: unknown } };
@@ -146,6 +98,9 @@ type TerminalInternalEvent =
 type TerminalShape = {
   data: CodeTerminalSystemContext;
   internal: TerminalInternalEvent;
+  calls: {
+    forgetClient: { readonly many: string };
+  };
   states: {
     booting: {};
     initializing: {};
@@ -163,6 +118,11 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   setup: ({ raise }) => {
     let active = true;
     const restore = new RestoreGate();
+    // Follows connections ending, so a terminal stops being held to the fit of a window that has gone.
+    const stopSizing = onConnectionEnded((client) => {
+      if (!active) return;
+      raise({ type: 'CLIENT_DISCONNECTED', client });
+    });
     /**
      * Per-instance broker push callbacks wired to this `terminalSystem`'s `setup` scope.
      * Every push callback and DB persistence effect enters the system through `raise(...)` so DB writes,
@@ -196,15 +156,33 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     raise({ type: 'INIT', restore, handlers });
     return () => {
       active = false;
+      stopSizing();
       restore.open();
     };
   },
+  calls: ({ many }) => ({
+    forgetClient: many({
+      work: (client) => terminalService.forgetClient(client),
+      done: (outcome, { input: client, broadcast }) => {
+        if (!outcome.ok) {
+          logger.error(`Could not release the fits of connection ${client}`, { error: outcome.failure.message });
+          return;
+        }
+        for (const { terminalId, grid } of outcome.value) {
+          broadcast(surfaceId, { type: 'terminal.RESIZED', data: { terminalId, cols: grid.cols, rows: grid.rows } });
+        }
+      },
+    }),
+  }),
   internal: {
-    BROKER_EVENT: ({ terminalId, event }, { broadcast }) => {
+    CLIENT_DISCONNECTED: ({ client }, { call }) => {
+      call('forgetClient', client);
+    },
+    BROKER_EVENT: ({ terminalId, event }, { broadcast, tell }) => {
       switch (event.kind) {
         // A command that finished may have changed the repository or an open file with no file event for it
         case 'commandFinished':
-          busTell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+          tell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
           break;
         case 'cwdChanged': {
           // Shaped for this platform: an OSC 7 URL gives `/C:/Users/...` on Windows, which nothing can open
@@ -241,19 +219,16 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           if (!heard) break;
           broadcast(surfaceId, { type: 'terminal.STATUS', data: { terminalId, statuses: heard.after } });
           const { moves, leftWorking } = statusMoves(heard.before, heard.after);
-          if (leftWorking) busTell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+          if (leftWorking) tell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
           for (const { record, previous } of moves) {
             // A record naming a program that is not the one in front is drawn as such and tells no flow:
             // a flow acts on what it hears
             if (record.confirmed === 'mismatched') continue;
-            busTell(
-              { role: 'brain' },
-              {
-                type: 'TRIGGER_BRAIN_EVENT',
-                eventType: 'terminal.status',
-                payload: { terminalId, id: record.id, app: record.app, state: record.state, kind: record.kind, previous },
-              },
-            );
+            tell('brain', {
+              type: 'TRIGGER_BRAIN_EVENT',
+              eventType: 'terminal.status',
+              payload: { terminalId, id: record.id, app: record.app, state: record.state, kind: record.kind, previous },
+            });
           }
           break;
         }
@@ -342,10 +317,10 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   },
   answers: {
     // **The answer waits for the session**, because the process is the broker's and a socket away
-    'terminal.CREATE_TERMINAL': async (args, { data, signal }) => {
+    'terminal.CREATE_TERMINAL': async (args, { data, signal, refuse }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
-      if (!handlers) throw new Error('Terminal system is not initialized');
+      if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const cwd = args.cwd || data.baseDirectory;
       return await terminalService.create(
         {
@@ -360,28 +335,28 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       );
     },
 
-    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, signal }) => {
+    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, signal, refuse }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
-      if (!handlers) throw new Error('Terminal system is not initialized');
+      if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const info = await terminalService.restart(terminalId, handlers);
-      if (!info) throw new Error(`No terminal ${terminalId}`);
+      if (!info) throw refuse('not-found', `No terminal ${terminalId}`);
     },
 
-    'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, signal }) => {
+    'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, signal, refuse }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
-      if (!handlers) throw new Error('Terminal system is not initialized');
+      if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const terminalName = nameOf(terminalId);
       const outcome = await terminalService.kill(terminalId, handlers);
       // Only one of these is a terminal that was not there. A broker that would not end the session closed the
       // terminal all the same, so the user is told what happened rather than that they asked about something
       // that does not exist
-      if (outcome === 'unknown') throw new Error(`${terminalName} not found`);
-      if (outcome === 'refused') throw new Error(`The broker would not end ${terminalName}; it is closed here`);
+      if (outcome === 'unknown') throw refuse('not-found', `${terminalName} not found`);
+      if (outcome === 'refused') throw refuse('broker-refused', `The broker would not end ${terminalName}; it is closed here`);
     },
 
-    'terminal.RESIZE_TERMINAL': async (args, { broadcast }) => {
+    'terminal.RESIZE_TERMINAL': async (args, { broadcast, refuse }) => {
       const client = currentClient();
       // One cell in pixels, where the window measured one: what a program asking for the size in pixels is told
       const cell = args.cellWidth && args.cellHeight ? { width: args.cellWidth, height: args.cellHeight } : undefined;
@@ -390,7 +365,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       // one `(cols, rows)`, and the smallest fit is the one every window showing it can draw whole. `client` names
       // the connection the ask arrived on, which the API stamps and nobody can forge.
       const accepted = await terminalService.resize(args.terminalId, args.cols, args.rows, client, cell);
-      if (!accepted) throw new Error(`${terminalName} not found`);
+      if (!accepted) throw refuse('not-found', `${terminalName} not found`);
       const grid = { terminalId: args.terminalId, cols: accepted.cols, rows: accepted.rows };
       // **The grid moved, so every window showing this terminal needs it** — each renders the accepted one rather
       // than whatever it fitted for itself, which is what stops a second window drawing at a size nothing agreed to
@@ -399,8 +374,8 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       return accepted.cols !== args.cols || accepted.rows !== args.rows ? grid : null;
     },
 
-    'terminal.RENAME_TERMINAL': ({ terminalId, customTitle }, { broadcast }) => {
-      if (!terminalService.rename(terminalId, customTitle)) throw new Error(`${nameOf(terminalId)} not found`);
+    'terminal.RENAME_TERMINAL': ({ terminalId, customTitle }, { broadcast, refuse }) => {
+      if (!terminalService.rename(terminalId, customTitle)) throw refuse('not-found', `${nameOf(terminalId)} not found`);
       broadcast('code', { type: 'terminal.RENAMED', data: { terminalId, customTitle } });
     },
 
@@ -409,26 +384,26 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       return terminalService.list();
     },
 
-    'terminal.OPEN_TERMINAL_TAB': async ({ terminalId }, { data, signal }) => {
+    'terminal.OPEN_TERMINAL_TAB': async ({ terminalId }, { data, signal, refuse }) => {
       await awaitRestore(data.restore, signal);
       const terminal = terminalService.list().find((t) => t.id === terminalId);
-      if (!terminal) throw new Error('Terminal not found');
+      if (!terminal) throw refuse('not-found', 'Terminal not found');
       return terminal;
     },
 
     /** Every window showing the terminal marks it as one that keeps running, which is news rather than the answer */
-    'terminal.KEEP_TERMINAL': async ({ terminalId, kept }, { data, broadcast, signal }) => {
+    'terminal.KEEP_TERMINAL': async ({ terminalId, kept }, { data, broadcast, signal, refuse }) => {
       await awaitRestore(data.restore, signal);
-      if (!(await terminalService.keep(terminalId, kept))) throw new Error(`No running terminal ${terminalId}`);
+      if (!(await terminalService.keep(terminalId, kept))) throw refuse('not-found', `No running terminal ${terminalId}`);
       broadcast('code', { type: 'terminal.KEPT', data: { terminalId, kept } });
     },
 
     /** A recording is opened for the window that asked to look, and nobody else is looking */
-    'terminal.REWIND': async ({ terminalId, cols, rows }, { data, signal }) => {
+    'terminal.REWIND': async ({ terminalId, cols, rows }, { data, signal, refuse }) => {
       const client = currentClient();
       await awaitRestore(data.restore, signal);
       const opened = await terminalService.rewind(terminalId, { cols, rows }, client);
-      if (!opened) throw new Error(`No terminal ${terminalId}`);
+      if (!opened) throw refuse('not-found', `No terminal ${terminalId}`);
       return opened;
     },
 

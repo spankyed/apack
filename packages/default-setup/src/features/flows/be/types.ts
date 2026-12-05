@@ -76,7 +76,7 @@ export type FlowsAsks = {
   /** Makes a flow the root flow the brain runs (its root role), or, with null, leaves no flow the root */
   SET_ROOT_FLOW: { args: { flowId: string | null } }
   /** Answered with the flows it made; refused, with every reference it could not resolve, when one does not */
-  IMPORT_DSL: { args: { dsl: any }; answer: { flowIds: EARS.EntityId[] } }
+  IMPORT_DSL: { args: { dsl: any }; answer: { flowIds: EARS.EntityId[] }; refuses: { invalid: {} } }
   /** Every flow, or the one named, written to a file in `directory` */
   EXPORT_DSL: { args: { directory: string; flowId?: string }; answer: { filePath: string; flowCount: number; skipped: string[] } }
 }

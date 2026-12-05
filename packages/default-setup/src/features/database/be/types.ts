@@ -51,7 +51,7 @@ export type DatabaseAsks = {
   GET_NODE_DETAILS: { args: { nodeId: string }; answer: { nodeId: string; details: RunNode | null } }
   GET_BACKUP_INFO: { args: { path: string }; answer: { info: { timestamp: number; databases: string[]; size: number; hasMedia?: boolean } | null } }
   /** Refused for an empty prompt; otherwise the flow that writes the query has started */
-  GENERATE_AI_QUERY: { args: { prompt: string; mode?: 'query' | 'transaction' } }
+  GENERATE_AI_QUERY: { args: { prompt: string; mode?: 'query' | 'transaction' }; refuses: { invalid: {} } }
   /** Answered with the backup's path */
   EXPORT_DATABASE: { args: { path: string; name?: string; databases: ('lmdb' | 'runHistory')[] }; answer: { path: string } }
   /**

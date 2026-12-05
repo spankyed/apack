@@ -370,27 +370,39 @@ export type TerminalAsks = {
    * Answered with the terminal *you* asked for: its id does not exist until it is created, so nothing the asker sent
    * could identify it. Every window hears `terminal.CREATED` as well, and none of them opens it
    */
-  'terminal.CREATE_TERMINAL': { args: { title?: string; cwd?: string; shell?: string; cols?: number; rows?: number; target?: string }; answer: TerminalInfo }
-  'terminal.CLOSE_TERMINAL': { args: { terminalId: string } }
+  'terminal.CREATE_TERMINAL': {
+    args: { title?: string; cwd?: string; shell?: string; cols?: number; rows?: number; target?: string }
+    answer: TerminalInfo
+    refuses: { 'not-ready': {} }
+  }
+  'terminal.CLOSE_TERMINAL': { args: { terminalId: string }; refuses: { 'not-ready': {}; 'not-found': {}; 'broker-refused': {} } }
   /** Start a new shell under a terminal that already exists, keeping its id and everything attached to it */
-  'terminal.RESTART_TERMINAL': { args: { terminalId: string } }
+  'terminal.RESTART_TERMINAL': { args: { terminalId: string }; refuses: { 'not-ready': {}; 'not-found': {} } }
   /**
    * This window's fit. Answered with the grid the pty runs at when that is not the one asked for — another window's
    * smaller fit holds it — and `null` when it took
    */
-  'terminal.RESIZE_TERMINAL': { args: { terminalId: string; cols: number; rows: number; cellWidth?: number; cellHeight?: number }; answer: { terminalId: string; cols: number; rows: number } | null }
-  'terminal.RENAME_TERMINAL': { args: { terminalId: string; customTitle: string } }
+  'terminal.RESIZE_TERMINAL': {
+    args: { terminalId: string; cols: number; rows: number; cellWidth?: number; cellHeight?: number }
+    answer: { terminalId: string; cols: number; rows: number } | null
+    refuses: { 'not-found': {} }
+  }
+  'terminal.RENAME_TERMINAL': { args: { terminalId: string; customTitle: string }; refuses: { 'not-found': {} } }
   /** The running terminals */
   'terminal.REFRESH_LIST': { answer: TerminalInfo[] }
   /** A running terminal, to open as a tab */
-  'terminal.OPEN_TERMINAL_TAB': { args: { terminalId: string }; answer: TerminalInfo }
+  'terminal.OPEN_TERMINAL_TAB': { args: { terminalId: string }; answer: TerminalInfo; refuses: { 'not-found': {} } }
   /** Whether that terminal's shell goes on running when the app is not, to be taken up again at the next start */
-  'terminal.KEEP_TERMINAL': { args: { terminalId: string; kept: boolean } }
+  'terminal.KEEP_TERMINAL': { args: { terminalId: string; kept: boolean }; refuses: { 'not-found': {} } }
   /**
    * Open that terminal's recording to look back through, drawn at this size, for the window that asked: `session` is
    * what its view is drawn from, and it runs between `first` and `last`, in milliseconds since the Unix epoch
    */
-  'terminal.REWIND': { args: { terminalId: string; cols: number; rows: number }; answer: { terminalId: string; session: string; first: number; last: number } }
+  'terminal.REWIND': {
+    args: { terminalId: string; cols: number; rows: number }
+    answer: { terminalId: string; session: string; first: number; last: number }
+    refuses: { 'not-found': {} }
+  }
   /**
    * Show an open recording as it was at `at`, in milliseconds since the Unix epoch. Answered with the moment it
    * shows now, `null` where the recording is not open

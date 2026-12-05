@@ -1,7 +1,6 @@
 import { Cancelled, given, state as standaloneState, type Read } from '@apackdev/state';
 import type { CommitAsks, GitFailure } from '../contract.ts';
 import { featureSettings } from '#generated/settings.ts';
-import { tell as busTell } from '#generated/events.ts';
 import { state } from '#generated/state.ts';
 import { currentClient, type NormalizeAsks } from '@apackdev/sdk/events';
 
@@ -208,24 +207,6 @@ async function remoteRefusal(
 function repositoryIn(repository: Read<AppGitRepository> | null): AppGitRepository {
   if (!repository) throw new Error('No directory selected. Please select a directory first.');
   return repository as AppGitRepository;
-}
-
-/** Triggers the brain flow that generates a commit message (role-addressed so any pack providing brain handles it). */
-function triggerCommitGenerate(payload: {
-  diff: string;
-  branch: string;
-  repoName: string;
-  provider: string;
-  client?: string;
-}): void {
-  busTell(
-    { role: 'brain' },
-    {
-      type: 'TRIGGER_BRAIN_EVENT',
-      eventType: 'commit.generate',
-      payload,
-    },
-  );
 }
 
 // ── Write debounce + serialized status refresh child machines ─────────────────────────────────────
@@ -735,19 +716,19 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         return { paths };
       }),
 
-    'commit.REVERT_FILE': ({ path }, { data, tell, child, broadcast, refuse }) =>
+    'commit.REVERT_FILE': ({ path }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         const kept = await repository.revertFile(path);
         tell(child('statusRefresh'), { type: 'REFRESH', repository });
         broadcast('code', {
           type: 'explorer.FILE_CHANGED_EXTERNALLY',
-          data: { path, changeType: 'change', modifiedAt: new Date() },
+          data: { path, changeType: 'change', modifiedAt: new Date(now) },
         });
         return { path, kept };
       }),
 
-    'commit.REVERT_FILES': ({ paths }, { data, tell, child, broadcast, refuse }) =>
+    'commit.REVERT_FILES': ({ paths }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         const kept = await repository.revertFiles(paths);
@@ -755,7 +736,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         for (const path of paths) {
           broadcast('code', {
             type: 'explorer.FILE_CHANGED_EXTERNALLY',
-            data: { path, changeType: 'change', modifiedAt: new Date() },
+            data: { path, changeType: 'change', modifiedAt: new Date(now) },
           });
         }
         return { paths, kept };
@@ -978,7 +959,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * window what it made, or why it made nothing: a flow run has no return address, so the ask carries the window's
      * connection for the action to answer
      */
-    'commit.GENERATE_MESSAGE': (_args, { data, refuse }) => {
+    'commit.GENERATE_MESSAGE': (_args, { data, tell, refuse }) => {
       const client = currentClient();
       return git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
@@ -992,7 +973,11 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         const threadsSettings = featureSettings.forFeature('threads').get();
         const provider = threadsSettings?.chat?.defaultMode || 'Claude Code';
 
-        triggerCommitGenerate({ diff: truncatedDiff, branch, repoName, provider, ...(client && { client }) });
+        tell('brain', {
+          type: 'TRIGGER_BRAIN_EVENT',
+          eventType: 'commit.generate',
+          payload: { diff: truncatedDiff, branch, repoName, provider, ...(client && { client }) },
+        });
       });
     },
 
@@ -1079,7 +1064,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       }),
 
     /** Puts back what a discard kept: a write like the discard it undoes, announced the same way */
-    'commit.RESTORE_DISCARDED': ({ id }, { data, tell, child, broadcast, refuse }) =>
+    'commit.RESTORE_DISCARDED': ({ id }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         // A discard is in the engine's journal, and undoing it is what puts it back
@@ -1089,7 +1074,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         for (const path of restored.restored) {
           broadcast('code', {
             type: 'explorer.FILE_CHANGED_EXTERNALLY',
-            data: { path, changeType: 'change', modifiedAt: new Date() },
+            data: { path, changeType: 'change', modifiedAt: new Date(now) },
           });
         }
         return { id, ...restored };

@@ -29,6 +29,7 @@ import { _askOverClient, _CALL_KEY, newCall, senderSuffix, type Message } from '
 import { reportError } from '@apackdev/sdk/logger';
 import { _isFeHostBound } from '@apackdev/sdk/runtime';
 import { isPlainObject } from '@apackdev/sdk/utils/pure';
+import { wallClock } from './clock.ts';
 import {
   selectDefaultSurfaceDeclaration,
   getEligibleSurface,
@@ -122,14 +123,6 @@ function refusal({ surface, select, sender }: SurfaceRequest, detail?: string): 
   const suffix = senderSuffix(sender);
   return [`Couldn't ${select ? 'open' : 'reach'} ${surface}`, `${detail ?? `No surface is declared at "${surface}".`}${suffix && ` Sent${suffix}.`}`];
 }
-
-const wallClock: Clock = {
-  now: () => Date.now(),
-  after: (ms, fn) => {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
-  },
-};
 
 function resolveWindowClock(override?: Clock): Clock {
   if (override) return override;
