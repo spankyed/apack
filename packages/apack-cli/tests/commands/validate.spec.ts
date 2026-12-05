@@ -74,7 +74,7 @@ describe('pack authoring validation', () => {
     fs.writeFileSync(path.join(root, 'apack.json'), '{');
     expect(await validatePack(root)).toMatchObject({
       status: 'invalid', diagnostics: [expect.objectContaining({ code: 'manifest.json' })],
-      skippedChecks: [{ check: 'declared-sources' }, { check: 'dependencies' }, { check: 'codegen' }, { check: 'source-rules' }],
+      skippedChecks: [{ check: 'declared-sources' }, { check: 'dependencies' }, { check: 'codegen' }, { check: 'state-graph' }, { check: 'source-rules' }],
     });
     expect(inspectDependencies).not.toHaveBeenCalled();
     expect(generatePackFiles).not.toHaveBeenCalled();
@@ -179,5 +179,21 @@ describe('pack authoring validation', () => {
       code: 'state-graph.defect',
       severity: 'error',
     }));
+
+    // Malformed tsconfig fails state-graph isolation cleanly without misreporting codegen.failed
+    fs.writeFileSync(path.join(root, 'tsconfig.json'), '{ broken');
+    const graphErrorReport = await validatePack(root);
+    expect(graphErrorReport.status).toBe('invalid');
+    expect(graphErrorReport.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.failed',
+      severity: 'error',
+    }));
+    expect(graphErrorReport.diagnostics.some(d => d.code === 'codegen.failed')).toBe(false);
+
+    // When codegen fails on a pack with declared states, state-graph is explicitly listed in skippedChecks
+    vi.mocked(generatePackFiles).mockImplementationOnce(() => { throw new Error('Bad export'); });
+    const codegenErrorReport = await validatePack(root);
+    expect(codegenErrorReport.status).toBe('invalid');
+    expect(codegenErrorReport.skippedChecks).toContainEqual(expect.objectContaining({ check: 'state-graph' }));
   });
 });

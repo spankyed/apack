@@ -16,19 +16,30 @@ import { findSourceModule, SCRIPT_MODULE_EXTENSIONS } from './source-module.ts';
 interface GraphEntry {
   readonly file: string;
   readonly ref: string;
-  readonly exportName?: string;
+  readonly exportName: string;
   readonly manifestPath: readonly string[];
 }
 
 const TS_SOURCE_EXT = /\.(?:ts|mts|cts)$/;
+const TS_DECL_EXT = /\.d\.(?:ts|mts|cts)$/;
+const GENERATED_STATE_SPECIFIER = /^#generated\/state(?:\.[cm]?[jt]s)?$/;
 
 function toPosix(filePath: string): string {
   return filePath.split(path.sep).join('/');
 }
 
-function relativeLocation(packRoot: string, finding: GraphFinding): string {
-  const rel = path.relative(packRoot, finding.file);
-  const display = rel && !rel.startsWith('..') ? toPosix(rel) : toPosix(finding.file);
+function canonicalPath(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
+function relativeLocation(realPackRoot: string, finding: GraphFinding): string {
+  const rel = path.relative(realPackRoot, canonicalPath(finding.file));
+  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  const display = inside ? toPosix(rel) : toPosix(finding.file);
   return `${display}:${finding.line}:${finding.column}`;
 }
 
@@ -40,8 +51,9 @@ function collectDeclaredEntries(packRoot: string, manifest: Partial<PackManifest
       const resolved = findSourceModule(packRoot, source, SCRIPT_MODULE_EXTENSIONS, `Feature "${feature.id}": system.entry`);
       if (resolved && TS_SOURCE_EXT.test(resolved)) {
         entries.push({
-          file: path.resolve(resolved),
+          file: canonicalPath(resolved),
           ref: feature.id,
+          exportName: 'default',
           manifestPath: ['features', feature.id, 'system', 'entry'],
         });
       }
@@ -51,9 +63,9 @@ function collectDeclaredEntries(packRoot: string, manifest: Partial<PackManifest
       const resolved = findSourceModule(packRoot, parsed.source, SCRIPT_MODULE_EXTENSIONS, `Feature "${feature.id}": surface.state`);
       if (resolved && TS_SOURCE_EXT.test(resolved)) {
         entries.push({
-          file: path.resolve(resolved),
+          file: canonicalPath(resolved),
           ref: `surface:${feature.id}`,
-          exportName: parsed.exportName === 'default' ? undefined : parsed.exportName,
+          exportName: parsed.exportName,
           manifestPath: ['features', feature.id, 'surface', 'state'],
         });
       }
@@ -62,39 +74,40 @@ function collectDeclaredEntries(packRoot: string, manifest: Partial<PackManifest
   return entries;
 }
 
-function loadCompilerOptions(packRoot: string, tsconfigPath: string | undefined): ts.CompilerOptions {
-  if (tsconfigPath) {
-    const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
-    if (!read.error) {
-      const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(tsconfigPath));
-      return parsed.options;
-    }
+function loadCompilerOptions(tsconfigPath: string): ts.CompilerOptions {
+  const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+  if (read.error) {
+    throw new Error(`Invalid tsconfig.json: ${ts.flattenDiagnosticMessageText(read.error.messageText, '\n')}`);
   }
-  return {
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    allowImportingTsExtensions: true,
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.ESNext,
-  };
+  const parseHost: ts.ParseConfigHost = { ...ts.sys, readDirectory: () => [] };
+  const parsed = ts.parseJsonConfigFileContent(read.config, parseHost, path.dirname(tsconfigPath));
+  return parsed.options;
+}
+
+interface DiscoveredFiles {
+  readonly files: string[];
+  readonly usesGeneratedState: boolean;
 }
 
 /**
- * Walks local TypeScript imports reachable from declared system/surface entry files within `packRoot`
- * (excluding `src/__generated__` and `node_modules`) so orthogonal child state files are analysed and
- * composed alongside their parent entries.
+ * Walks local TypeScript imports reachable from declared system/surface entry files within `realPackRoot`
+ * (enforcing symlink containment and excluding `src/__generated__` and `node_modules`) so orthogonal child
+ * state files are analysed and composed alongside their parent entries.
  */
 function discoverReachableStateFiles(
-  packRoot: string,
+  realPackRoot: string,
   entryFiles: readonly string[],
-  tsconfigPath: string | undefined,
-): string[] {
-  const options = loadCompilerOptions(packRoot, tsconfigPath);
+  tsconfigPath: string,
+): DiscoveredFiles {
+  const options = loadCompilerOptions(tsconfigPath);
   const host = ts.createCompilerHost(options);
-  const rootPrefix = path.resolve(packRoot) + path.sep;
-  const generatedPrefix = path.resolve(packRoot, 'src', '__generated__') + path.sep;
+  const rootPrefix = realPackRoot + path.sep;
+  const generatedPrefix = path.join(realPackRoot, 'src', '__generated__') + path.sep;
+  const generatedStateFile = path.join(realPackRoot, 'src', '__generated__', 'state.ts');
   const nodeModulesSegment = `${path.sep}node_modules${path.sep}`;
   const visited = new Set<string>();
   const queue = [...entryFiles];
+  let usesGeneratedState = false;
 
   while (queue.length > 0) {
     const file = queue.pop()!;
@@ -104,14 +117,25 @@ function discoverReachableStateFiles(
     if (!text) continue;
     const info = ts.preProcessFile(text, true, true);
     for (const imported of info.importedFiles) {
+      if (GENERATED_STATE_SPECIFIER.test(imported.fileName)) {
+        usesGeneratedState = true;
+        continue;
+      }
       const resolved = ts.resolveModuleName(imported.fileName, file, options, host).resolvedModule;
-      if (!resolved) continue;
-      const target = path.resolve(resolved.resolvedFileName);
+      if (!resolved) {
+        if (imported.fileName.includes('__generated__/state')) usesGeneratedState = true;
+        continue;
+      }
+      const target = canonicalPath(resolved.resolvedFileName);
+      if (target === generatedStateFile) {
+        usesGeneratedState = true;
+        continue;
+      }
       if (
         !target.startsWith(rootPrefix)
         || target.startsWith(generatedPrefix)
         || target.includes(nodeModulesSegment)
-        || target.endsWith('.d.ts')
+        || TS_DECL_EXT.test(target)
         || !TS_SOURCE_EXT.test(target)
       ) {
         continue;
@@ -120,17 +144,95 @@ function discoverReachableStateFiles(
     }
   }
 
-  return [...visited];
+  return { files: [...visited], usesGeneratedState };
+}
+
+interface LineSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+function lineSpanOf(sf: ts.SourceFile, node: ts.Node): LineSpan {
+  return {
+    start: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
+    end: sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1,
+  };
+}
+
+function findExportLineSpan(file: string, exportName: string): LineSpan | undefined {
+  const text = ts.sys.readFile(file);
+  if (!text) return undefined;
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const localDecls = new Map<string, LineSpan>();
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) localDecls.set(decl.name.text, lineSpanOf(sf, decl));
+      }
+    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      localDecls.set(stmt.name.text, lineSpanOf(sf, stmt));
+    }
+  }
+
+  for (const stmt of sf.statements) {
+    if (exportName === 'default' && ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+      if (ts.isIdentifier(stmt.expression) && localDecls.has(stmt.expression.text)) {
+        return localDecls.get(stmt.expression.text);
+      }
+      return lineSpanOf(sf, stmt.expression);
+    }
+    if (
+      exportName !== 'default'
+      && ts.isVariableStatement(stmt)
+      && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.name.text === exportName) {
+          return lineSpanOf(sf, decl);
+        }
+      }
+    }
+    if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+      for (const spec of stmt.exportClause.elements) {
+        if (spec.name.text === exportName) {
+          const local = (spec.propertyName ?? spec.name).text;
+          return localDecls.get(local);
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function selectGraphForEntry(entry: GraphEntry, graphs: readonly StateGraph[]): StateGraph | undefined {
+  if (graphs.length === 0) return undefined;
+  if (graphs.length === 1) return graphs[0];
+
+  const span = findExportLineSpan(entry.file, entry.exportName);
+  if (span) {
+    const inSpan = graphs.find(
+      graph => graph.location !== undefined && graph.location.line >= span.start && graph.location.line <= span.end,
+    );
+    if (inSpan) return inSpan;
+  }
+  if (entry.exportName !== 'default') {
+    const byTitle = graphs.find(graph => graph.title === entry.exportName);
+    if (byTitle) return byTitle;
+  }
+  const started = new Set(graphs.flatMap(graph => graph.startedChildren ?? []));
+  const roots = graphs.filter(graph => !started.has(graph.title));
+  return (roots.length > 0 ? roots : graphs).at(-1);
 }
 
 /**
- * Assigns canonical titles matching `composeGraphs`'s `bindStates` numbering (`Title`, `Title (2)`, ...)
- * and picks the root state of each declared feature entry file for `wiring`.
+ * Assigns canonical titles matching `composeGraphs`'s `bindStates` numbering (`Title`, `Title (2)`, ...),
+ * wires each declared feature entry ref to its resolved root graph, and maps each resolved root graph
+ * back to its declaring manifest path.
  */
 function buildWiring(
   entries: readonly GraphEntry[],
   byFile: ReadonlyMap<string, readonly StateGraph[]>,
-): Record<string, string> {
+): { wiring: Record<string, string>; manifestPathByGraph: Map<StateGraph, readonly string[]> } {
   const used = new Set<string>();
   const canonicalTitle = new Map<StateGraph, string>();
   for (const graphs of byFile.values()) {
@@ -147,38 +249,28 @@ function buildWiring(
   }
 
   const wiring: Record<string, string> = {};
+  const manifestPathByGraph = new Map<StateGraph, readonly string[]>();
   for (const entry of entries) {
     const graphs = byFile.get(entry.file);
     if (!graphs || graphs.length === 0) continue;
-    let chosen: StateGraph | undefined;
-    if (graphs.length === 1) {
-      chosen = graphs[0];
-    } else {
-      if (entry.exportName) {
-        chosen = graphs.find(graph => graph.title === entry.exportName);
-      }
-      if (!chosen) {
-        const started = new Set(graphs.flatMap(graph => graph.startedChildren ?? []));
-        const roots = graphs.filter(graph => !started.has(graph.title));
-        chosen = (roots.length > 0 ? roots : graphs).at(-1);
-      }
-    }
+    const chosen = selectGraphForEntry(entry, graphs);
     if (chosen) {
       const title = canonicalTitle.get(chosen);
       if (title) wiring[entry.ref] = title;
+      if (!manifestPathByGraph.has(chosen)) manifestPathByGraph.set(chosen, entry.manifestPath);
     }
   }
-  return wiring;
+  return { wiring, manifestPathByGraph };
 }
 
 function diagnosticFromFinding(
-  packRoot: string,
+  realPackRoot: string,
   packId: string | undefined,
   manifestPath: readonly string[],
   finding: GraphFinding,
   graphTitle?: string,
 ): PackDiagnostic {
-  const location = relativeLocation(packRoot, finding);
+  const location = relativeLocation(realPackRoot, finding);
   const code = finding.kind === 'defect'
     ? 'state-graph.defect'
     : finding.kind === 'uncertain'
@@ -196,26 +288,78 @@ function diagnosticFromFinding(
   };
 }
 
+/** Whether the manifest declares at least one feature system or surface state entry. */
+export function hasDeclaredStateEntries(manifest: Partial<PackManifest>): boolean {
+  return packFeatures(manifest).some(feature => Boolean(feature.system?.entry || feature.surface?.state));
+}
+
 /**
  * Read-only static state-graph analysis and whole-pack composition (`analyseGraphs` + `composeGraphs`).
- * Defects invalidate the pack; uncertain readings and structural advisories surface as warnings.
+ * Defects invalidate the pack; uncertain readings and structural advisories surface as warnings;
+ * missing `tsconfig.json` or absent `src/__generated__/state.ts` (when imported) is reported as skipped.
  */
 export function validatePackGraphs(packRoot: string, manifest: Partial<PackManifest>): PackValidation {
-  const entries = collectDeclaredEntries(packRoot, manifest);
-  if (entries.length === 0) return packValidation([]);
-
-  const tsconfigCandidate = path.resolve(packRoot, 'tsconfig.json');
-  const tsconfig = fs.existsSync(tsconfigCandidate) ? tsconfigCandidate : undefined;
-  const entryFileSet = [...new Set(entries.map(entry => entry.file))];
-  const manifestPathByFile = new Map<string, readonly string[]>();
-  for (const entry of entries) {
-    if (!manifestPathByFile.has(entry.file)) manifestPathByFile.set(entry.file, entry.manifestPath);
-  }
-
-  let byFile: ReadonlyMap<string, readonly StateGraph[]>;
   try {
-    const files = discoverReachableStateFiles(packRoot, entryFileSet, tsconfig);
-    byFile = analyseGraphs(files, { tsconfig });
+    const entries = collectDeclaredEntries(packRoot, manifest);
+    if (entries.length === 0) return packValidation([]);
+
+    const realPackRoot = canonicalPath(packRoot);
+    const tsconfigPath = path.join(realPackRoot, 'tsconfig.json');
+    if (!fs.existsSync(tsconfigPath)) {
+      return packValidation([], [{
+        check: 'state-graph',
+        reason: 'Missing tsconfig.json; cannot resolve state-graph types for declared features.',
+      }]);
+    }
+
+    const entryFileSet = [...new Set(entries.map(entry => entry.file))];
+    const { files, usesGeneratedState } = discoverReachableStateFiles(realPackRoot, entryFileSet, tsconfigPath);
+    if (usesGeneratedState && !fs.existsSync(path.join(realPackRoot, 'src', '__generated__', 'state.ts'))) {
+      return packValidation([], [{
+        check: 'state-graph',
+        reason: 'Generated state bindings (src/__generated__/state.ts) are absent; run "apack pack generate-entries" first.',
+      }]);
+    }
+
+    const skippedFindings: GraphFinding[] = [];
+    const byFile = analyseGraphs(files, {
+      tsconfig: tsconfigPath,
+      onSkipped: (finding) => { skippedFindings.push(finding); },
+    });
+
+    const entriesByFile = new Map<string, GraphEntry[]>();
+    for (const entry of entries) {
+      const list = entriesByFile.get(entry.file);
+      if (list) list.push(entry);
+      else entriesByFile.set(entry.file, [entry]);
+    }
+    const uniqueFilePath = (file: string): readonly string[] => {
+      const list = entriesByFile.get(canonicalPath(file));
+      return list && list.length === 1 ? list[0].manifestPath : [];
+    };
+
+    const { wiring, manifestPathByGraph } = buildWiring(entries, byFile);
+    const diagnostics: PackDiagnostic[] = [];
+
+    for (const finding of skippedFindings) {
+      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, uniqueFilePath(finding.file), finding));
+    }
+
+    for (const [file, graphs] of byFile) {
+      for (const graph of graphs) {
+        const manifestPath = manifestPathByGraph.get(graph) ?? uniqueFilePath(file);
+        for (const finding of graph.findings) {
+          diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, manifestPath, finding, graph.title));
+        }
+      }
+    }
+
+    const composed = composeGraphs(byFile, { wiring });
+    for (const finding of composed.findings) {
+      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, uniqueFilePath(finding.file), finding));
+    }
+
+    return packValidation(diagnostics);
   } catch (error) {
     return packValidation([{
       code: 'state-graph.failed',
@@ -225,23 +369,4 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
       message: `State graph analysis failed: ${errorMessage(error)}`,
     }]);
   }
-
-  const diagnostics: PackDiagnostic[] = [];
-  for (const [file, graphs] of byFile) {
-    const manifestPath = manifestPathByFile.get(file) ?? [];
-    for (const graph of graphs) {
-      for (const finding of graph.findings) {
-        diagnostics.push(diagnosticFromFinding(packRoot, manifest.id, manifestPath, finding, graph.title));
-      }
-    }
-  }
-
-  const wiring = buildWiring(entries, byFile);
-  const composed = composeGraphs(byFile, { wiring });
-  for (const finding of composed.findings) {
-    const manifestPath = manifestPathByFile.get(path.resolve(finding.file)) ?? [];
-    diagnostics.push(diagnosticFromFinding(packRoot, manifest.id, manifestPath, finding));
-  }
-
-  return packValidation(diagnostics);
 }

@@ -2,7 +2,7 @@ import { _packServiceSelection } from '@apackdev/pack-format';
 import { _parseServiceReference } from '@apackdev/sdk/framework';
 import { HOST_PACK_ID } from '@apackdev/sdk/ids';
 import * as path from 'node:path';
-import { generatePackFiles, validateManifest, validatePackGraphs, validatePackSources } from '@apackdev/pack-build';
+import { generatePackFiles, hasDeclaredStateEntries, validateManifest, validatePackGraphs, validatePackSources } from '@apackdev/pack-build';
 import { packValidation, type PackDiagnostic, type PackValidation, type SkippedPackCheck } from '@apackdev/pack-format';
 import { compileSettingsDefinition, settingsDeclarationDiagnostics } from '@apackdev/host/packs';
 import { dependencyTypes, type ResolvedDeps } from './generate';
@@ -63,9 +63,14 @@ export async function validatePack(root: string): Promise<PackValidation & { dep
       }
     }
 
+    const hasStates = hasDeclaredStateEntries(manifest);
     if (sources.status !== 'valid' || !resolved) {
       skippedChecks.push({ check: 'codegen', reason: 'Requires valid declared sources and resolved dependencies.' });
+      if (hasStates) {
+        skippedChecks.push({ check: 'state-graph', reason: 'Requires valid declared sources and resolved dependencies.' });
+      }
     } else {
+      let codegenOk = false;
       try {
         // Generates in memory: checks exports, contracts and content without writing generated files.
         await generatePackFiles(manifest, {
@@ -74,16 +79,22 @@ export async function validatePack(root: string): Promise<PackValidation & { dep
           depSnapshots: resolved.depSnapshots,
           validateSettings: compileSettingsDefinition,
         });
-        const graphs = validatePackGraphs(root, manifest);
-        diagnostics.push(...graphs.diagnostics);
-        skippedChecks.push(...graphs.skippedChecks);
+        codegenOk = true;
       } catch (err) {
         diagnostics.push({ code: 'codegen.failed', severity: 'error', packId, path: [], message: errorMessage(err) });
         skippedChecks.push({ check: 'remaining-codegen', reason: 'Code generation stopped at its first error.' });
+        if (hasStates) {
+          skippedChecks.push({ check: 'state-graph', reason: 'Requires passing codegen.' });
+        }
+      }
+      if (codegenOk) {
+        const graphs = validatePackGraphs(root, manifest);
+        diagnostics.push(...graphs.diagnostics);
+        skippedChecks.push(...graphs.skippedChecks);
       }
     }
   } else {
-    for (const check of ['declared-sources', 'dependencies', 'codegen', 'source-rules']) {
+    for (const check of ['declared-sources', 'dependencies', 'codegen', 'state-graph', 'source-rules']) {
       skippedChecks.push({ check, reason: 'Requires a valid manifest.' });
     }
     return { ...packValidation(diagnostics, skippedChecks), dependencies };
