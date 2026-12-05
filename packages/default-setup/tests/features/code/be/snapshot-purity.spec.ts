@@ -269,13 +269,19 @@ describe('state snapshot plain-data purity', () => {
   });
 
   it('cancels in-flight and mid-ask postWriteFetch when pr.UPDATE_BASE_DIRECTORY switches repositories', async () => {
+    let markMergeEntered!: () => void;
+    const mergeEntered = new Promise<void>((resolve) => { markMergeEntered = resolve; });
     let releaseMerge!: () => void;
     const mergeGate = new Promise<void>((resolve) => { releaseMerge = resolve; });
-    const fetchA = vi.fn(async () => {});
+    let resolveInFlightFetch!: () => void;
+    const fetchA = vi.fn(() => new Promise<void>((resolve) => { resolveInFlightFetch = resolve; }));
     const fetchB = vi.fn(async () => {});
+    const fetchC = vi.fn(async () => {});
     const api = await startGitHubApiStandIn({
       rest: {
+        'PUT /repos/octo/repo/pulls/98/merge': async () => ({ body: { merged: true } }),
         'PUT /repos/octo/repo/pulls/99/merge': async () => {
+          markMergeEntered();
           await mergeGate;
           return { body: { merged: true } };
         },
@@ -290,6 +296,13 @@ describe('state snapshot plain-data purity', () => {
     } as unknown as AppGitRepository;
     const repoB = {
       fetch: fetchB,
+      readRemotes: async () => [{ name: 'origin', url: 'https://github.com/octo/repo.git' }],
+      readRemote: async () => ({ name: 'origin', url: 'https://github.com/octo/repo.git' }),
+      readCurrentBranch: async () => 'feature/test',
+      refsModel: async () => ({ branches: [], tags: [] }),
+    } as unknown as AppGitRepository;
+    const repoC = {
+      fetch: fetchC,
       readRemotes: async () => [{ name: 'origin', url: 'https://github.com/octo/other.git' }],
       readRemote: async () => ({ name: 'origin', url: 'https://github.com/octo/other.git' }),
       readCurrentBranch: async () => 'main',
@@ -302,6 +315,7 @@ describe('state snapshot plain-data purity', () => {
 
     const handleA = registerRepository(repoA);
     const handleB = registerRepository(repoB);
+    const handleC = registerRepository(repoC);
     const reports: PullRequestReport[] = [];
     const parent = state<
       { starts: { pr: typeof pullRequestSystem } },
@@ -329,23 +343,33 @@ describe('state snapshot plain-data purity', () => {
       const root = sys.start('default-setup/code', parent);
       const prHandle = sys.child(root, 'pr');
 
-      // Start MERGE_PR on repo A, then switch to repo B while merge is in flight
-      const mergePromise = sys.ask(prHandle, 'pr.MERGE_PR', { number: 99 });
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      // 1. In-flight postWriteFetch on repo A is cancelled when switching to repo B
+      expect(await sys.ask(prHandle, 'pr.MERGE_PR', { number: 98 })).toEqual({ ok: true, value: { number: 98 } });
+      await expect.poll(() => fetchA.mock.calls.length).toBe(1);
       sys.send(prHandle, { type: 'pr.UPDATE_BASE_DIRECTORY', path: '/repo-b', gitRepository: handleB });
       unregisterRepository(handleA);
+      resolveInFlightFetch();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(reports).toEqual([]);
 
-      // Completing repo A's merge must NOT start postWriteFetch or report COMMIT_GIT_STATUS_CHANGED for repo B
+      // 2. Mid-ask MERGE_PR on repo B does not launch postWriteFetch after switching to repo C
+      const mergePromise = sys.ask(prHandle, 'pr.MERGE_PR', { number: 99 });
+      await mergeEntered;
+      sys.send(prHandle, { type: 'pr.UPDATE_BASE_DIRECTORY', path: '/repo-c', gitRepository: handleC });
+      unregisterRepository(handleB);
+
       releaseMerge();
       expect(await mergePromise).toEqual({ ok: true, value: { number: 99 } });
       await Promise.resolve();
       await Promise.resolve();
-      expect(fetchA).not.toHaveBeenCalled();
       expect(fetchB).not.toHaveBeenCalled();
+      expect(fetchC).not.toHaveBeenCalled();
       expect(reports).toEqual([]);
     } finally {
       unregisterRepository(handleA);
       unregisterRepository(handleB);
+      unregisterRepository(handleC);
       await api.close();
     }
   });
