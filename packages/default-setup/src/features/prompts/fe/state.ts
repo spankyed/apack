@@ -19,11 +19,6 @@ type UIEvent =
   | PromptsInboxEvent
   | { type: 'PROMPT.CREATE' }
   | { type: 'PROMPT.SAVE' }
-  /**
-   * What the open prompt's view read, which the canvas hands on: the prompt, or `null` once it's gone (deleted here
-   * or in another window). About the UI, not the data — it fills the form once and keeps the breadcrumb's label.
-   */
-  | { type: 'PROMPT.LOADED'; promptId: EARS.EntityId; prompt: PromptEntity | null }
   | { type: 'PROMPTS.LOAD_MORE' }
   | { type: 'FORM.UPDATE_CATEGORY'; category: string }
   | { type: 'FORM.UPDATE_LABEL'; label: string }
@@ -43,11 +38,15 @@ type UIEvent =
   | { type: 'PROMPTS.EXPORT'; directory: string }
   | { type: 'PROMPTS.FORGET_EXPORT' };
 
-/** What the machine holds: what the surface publishes, and how the last import and export ended */
+/** What the machine holds: what the surface publishes, the followed views, and how the last import and export ended */
 type PromptsData = Omit<PromptsContext, 'selectedPromptId' | 'selectedLabel' | 'formFor'> & {
   selectedPromptId: EARS.EntityId | undefined;
+  selectedPrompt: PromptEntity | undefined;
   selectedLabel: string | undefined;
   formFor: EARS.EntityId | undefined;
+  listPrompts: PromptEntity[];
+  listTotalCount: number;
+  listLoading: boolean;
   /** How the last import ended, until another file is picked */
   imported: OutcomeOf<PromptsAsks['IMPORT_PROMPTS']> | undefined;
   /** How the last export ended, until another is made */
@@ -75,6 +74,7 @@ export type PromptsEvents = OpenEntity | UIEvent | TrailClickEvent;
 // The list shows no prompt, so reopening one fills its form afresh from what its view reads then
 const CLEAR_SELECTED = {
   selectedPromptId: undefined,
+  selectedPrompt: undefined,
   selectedLabel: undefined,
   formFor: undefined,
 } as const;
@@ -90,7 +90,7 @@ const CREATE_FORM_DATA = {
 
 function selectPromptData(currentId: EARS.EntityId | undefined, promptId: EARS.EntityId) {
   if (currentId === promptId) return undefined;
-  return { selectedPromptId: promptId, selectedLabel: undefined, formFor: undefined };
+  return { selectedPromptId: promptId, selectedPrompt: undefined, selectedLabel: undefined, formFor: undefined };
 }
 
 const formUpdateHandlers = {
@@ -145,8 +145,12 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
   initial: 'list',
   data: {
     selectedPromptId: undefined,
+    selectedPrompt: undefined,
     selectedLabel: undefined,
     formFor: undefined,
+    listPrompts: [],
+    listTotalCount: 0,
+    listLoading: true,
     imported: undefined,
     exported: undefined,
     listLimit: PROMPTS_PAGE_SIZE,
@@ -212,7 +216,7 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
       data: { formData: { ...data.formData, metadataExpanded: event.show } },
     }),
     'PROMPTS.LOAD_MORE': (_event, { data }) => ({
-      data: { listLimit: data.listLimit + PROMPTS_PAGE_SIZE },
+      data: { listLimit: data.listLimit + PROMPTS_PAGE_SIZE, listLoading: true },
     }),
     'FILTER.TOGGLE_CATEGORY': (event, { data }) => {
       const categoryName = event.categoryName;
@@ -222,10 +226,11 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
           selectedCategories: isSelected
             ? data.selectedCategories.filter(c => c !== categoryName)
             : [...data.selectedCategories, categoryName],
+          listLoading: true,
         },
       };
     },
-    'FILTER.CLEAR': () => ({ data: { selectedCategories: [] } }),
+    'FILTER.CLEAR': () => ({ data: { selectedCategories: [], listLoading: true } }),
     'PROMPT.UPDATE_INPUTS': (event, { call }) => {
       call('updatePrompt', { promptId: event.promptId, inputs: event.inputs });
     },
@@ -243,6 +248,18 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
   },
   states: {
     list: {
+      follows: (follow) => ({
+        list: follow('prompts', 'list', {
+          from: ['listLimit', 'selectedCategories'],
+          args: ({ listLimit, selectedCategories }) => ({ limit: listLimit, categories: [...selectedCategories] }),
+          updated: (update) => {
+            if (!update.ok) return { data: { listLoading: false } };
+            return {
+              data: { listPrompts: update.value.prompts, listTotalCount: update.value.totalCount, listLoading: false },
+            };
+          },
+        }),
+      }),
       on: {
         'PROMPT.CREATE': () => ({
           at: 'create',
@@ -267,29 +284,39 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
       },
     },
     detail: {
-      on: {
-        // The open prompt deleted, here or in another window: there is nothing left to show
-        'PROMPT.LOADED': (event, { data }) => {
-          if (event.promptId !== data.selectedPromptId) return;
-          if (event.prompt === null) return { at: 'list', data: CLEAR_SELECTED };
-          // The form is filled once per opening: a change the view brings later (another window's edit) leaves what the
-          // user is typing alone, and saving writes the form as it stands
-          if (data.formFor === event.promptId) return { data: { selectedLabel: event.prompt.label } };
-          return {
-            data: {
-              selectedLabel: event.prompt.label,
-              formFor: event.promptId,
-              formData: {
-                label: event.prompt.label,
-                description: event.prompt.description,
-                category: event.prompt.category,
-                inputs: event.prompt.inputs,
-                templateFn: event.prompt.templateFn,
-                outputSchema: event.prompt.outputSchema,
+      follows: (follow) => ({
+        open: follow('prompts', 'byId', {
+          from: ['selectedPromptId'],
+          args: ({ selectedPromptId }) => (selectedPromptId ? { id: selectedPromptId } : null),
+          updated: (update, { data }) => {
+            if (!update.ok) return;
+            const prompt = update.value;
+            // The open prompt deleted, here or in another window: there is nothing left to show
+            if (prompt === null) return { at: 'list', data: CLEAR_SELECTED };
+            // The form is filled once per opening: a change the view brings later (another window's edit) leaves what the
+            // user is typing alone, and saving writes the form as it stands
+            if (data.formFor === data.selectedPromptId) {
+              return { data: { selectedPrompt: prompt, selectedLabel: prompt.label } };
+            }
+            return {
+              data: {
+                selectedPrompt: prompt,
+                selectedLabel: prompt.label,
+                formFor: data.selectedPromptId,
+                formData: {
+                  label: prompt.label,
+                  description: prompt.description,
+                  category: prompt.category,
+                  inputs: prompt.inputs,
+                  templateFn: prompt.templateFn,
+                  outputSchema: prompt.outputSchema,
+                },
               },
-            },
-          };
-        },
+            };
+          },
+        }),
+      }),
+      on: {
         ...formUpdateHandlers,
         'PROMPT.SAVE': (_event, { data, call }) => {
           if (!data.selectedPromptId) call('createPrompt', data.formData);

@@ -243,14 +243,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { FieldContent, ListContent, MarkdownContent, TextContent } from '#features/library/be/types.ts'
-import { useView } from '#generated/fe.ts'
 import { useState } from '#generated/state-fe.ts'
 
 const { state: library } = useState('library')
 
-// Individual selectors for each context property
-const indexView = useView('library', 'index')
-const index = computed(() => indexView.data ?? { documents: [], folders: [] })
+const index = computed(() => library.value.data.index)
 // [SEARCH_INDEX_FF] const searchIndices = useSelector(actor, (state) => state.context.searchIndices)
 
 const allVisibleItems = computed(() => {

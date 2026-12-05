@@ -569,23 +569,26 @@ again, and `null` or `undefined` leaves the view idle. The subscription ends wit
 - `untypedUseView(ref, view, args?)` from `@apackdev/sdk/fe` is the escape hatch, for a view named by data or another
   pack's.
 
-**A surface drawn in more than one place follows its views from its machine.** A component's `useView` lives as long as
-the component, so a surface whose canvas routes and chat area come and go has no one component that holds a view for
-all of them. `fromView` (`#generated/fe`) is the view as actor logic: the machine spawns it with the view's arguments,
-gets the event it builds from each result, and stops or replaces it when it wants something else.
+**A surface follows state-driving views directly from its machine (`follows`).** A component's `useView` lives as long
+as the component, so a surface whose canvas routes and panels come and go — or whose machine owns the data — declares
+its views in `follows` instead of bouncing `useView` updates through synthetic events. The runtime subscribes whenever
+`args` returns a non-null value, re-subscribes when `args` changes, and calls `updated` (or `failed`) inside a normal
+machine step:
 
 ```typescript
-import { fromView } from '#generated/fe.ts';
-
-const surface = setup({
-  actors: {
-    page: fromView('bookmarks', 'page', (update, args) =>
-      (update.ok ? { type: 'PAGE.READ', page: args.page, rows: update.value } : { type: 'PAGE.FAILED', error: update.error })),
+const surface = state<BookmarksData, BookmarksEvent>()({
+  follows: {
+    page: {
+      view: ['bookmarks', 'page'],
+      from: ['page'],
+      args: (data) => ({ page: data.page }),
+      updated: (rows) => ({ data: { rows } }),
+      failed: (error) => ({ data: { error: error.message } }),
+    },
   },
-}).createMachine({ /* spawnChild('page', { id: 'page', input: { page: 0 } }) where the surface wants it */ });
+  // ...
+});
 ```
-
-`untypedFromView(ref, view, read)` from `@apackdev/sdk/fe` is its escape hatch.
 
 **What a view cannot read is asked for.** A file on disk, the run history and a walk over the whole store are not
 views: the first two are outside the engine, and the third would re-run on every commit anyone makes. The system

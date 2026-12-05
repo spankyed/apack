@@ -3,7 +3,7 @@
 // A leaf: it imports no machine, no other feature and nothing from `#generated/*` but `types` and `ears`, which is
 // what lets codegen read the contract without resolving the machine — whose own imports cycle back through
 // `#generated/events`. `apack.json` names it at `features[].surface.contract`.
-import type { NavHistory, SurfaceInbox, ViewWrites } from '@apackdev/sdk/fe'
+import type { NavHistory, SurfaceInbox } from '@apackdev/sdk/fe'
 import type { NoteSummary } from '#generated/types.ts'
 
 export interface NotesContext {
@@ -14,12 +14,6 @@ export interface NotesContext {
    * result, with this window's typing on top
    */
   contents: Record<string, string>
-  /**
-   * This window's writes, and the notes views' results held behind those still unanswered (`ViewWrites`,
-   * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads its views
-   * again on each of its `refreshes`.
-   */
-  writes: ViewWrites
   /** The note this window last created, which opens with its title selected */
   createdNoteId: string | null
   currentNoteId: string | null

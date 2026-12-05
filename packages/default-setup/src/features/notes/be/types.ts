@@ -55,8 +55,8 @@ export type RecentNote = Pick<NoteDTO, 'id' | 'title' | 'icon' | 'noteType' | 'u
 export type NotesSettings = import('#generated/settings.ts').SettingsOf<'notes'>;
 
 /**
- * A window's writes to its notes, each answered once: the surface applies its own edits at once and holds the notes'
- * views while any of its writes is unanswered (`ViewWrites`), so every write is an ask. Creating one answers with the
+ * A window's writes to its notes, each answered once: the surface applies its own edits at once and buffers `follows`
+ * view updates while any of its writes is unanswered, so every write is an ask. Creating one answers with the
  * note it made, for the window that asked to open; an import or an export answers with what it did.
  */
 export type NoteAsks = {

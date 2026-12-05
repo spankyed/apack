@@ -1,7 +1,8 @@
-// The notes surface over its views. The canvas hands it the tree view's results (`NOTES.READ`) and each open note's
-// (`NOTE.READ`); it applies them, or holds them behind this window's unanswered writes — a result from before a write
-// would put old text back under the user's typing — and asks for them again (`writes.refreshes`) once the last write
-// has ended. The note this window creates opens here and nowhere else.
+// The notes surface follows `notes/tree`, `notes/note` (for the open note and selected task), and `notes/recent`
+// directly in `@apackdev/state`: no Vue bounce events and no `writes.refreshes` re-subscriptions. While any optimistic
+// write is unanswered, view updates are buffered rather than undoing edits on screen; once the last write settles,
+// buffered updates (delivered before `ASK_ANSWERED` by the server's `caughtUp` barrier) or rollback snapshots on
+// refusal are applied immediately.
 import { expect, it } from 'vitest';
 import { system, type EventsOf, type Outcome } from '@apackdev/state';
 import { defectGuard } from '@apackdev/state/testing';
@@ -13,6 +14,14 @@ interface RecordedAsk {
   done: (outcome: Outcome<unknown>) => void;
 }
 
+interface FollowSub {
+  feature: string;
+  view: string;
+  args: unknown;
+  updated: (value: unknown) => void;
+  stopped: boolean;
+}
+
 const summary = (id: string, title = id, parentId: string | null = null): NoteSummary => ({
   id, parentId, title, icon: null, noteType: 'document', completed: false, hideCompletedChildren: false,
   displayOrder: 0, savedDisplayOrder: null, childCount: 0, createdAt: 1, favorite: false,
@@ -21,6 +30,7 @@ const full = (id: string, content: string): NoteDTO => ({ ...summary(id), conten
 
 function start() {
   const asks: RecordedAsk[] = [];
+  const follows: FollowSub[] = [];
   const guard = defectGuard();
   const sys = system({ side: 'window', onDefect: guard.onDefect });
   sys.attach({
@@ -29,21 +39,38 @@ function start() {
       asks.push({ name, done });
       return () => {};
     },
-    follow: (_feature, _view, _args, _updated, failed) => {
-      failed({ kind: 'unavailable', message: 'not used' });
-      return { stop: () => {} };
+    follow: (feature, view, args, updated) => {
+      const sub: FollowSub = { feature, view, args, updated, stopped: false };
+      follows.push(sub);
+      return { stop: () => { sub.stopped = true; } };
     },
   });
   const handle = sys.start('default-setup/notes', notesState);
 
+  const pushTree = (notes: NoteSummary[]) => {
+    const sub = [...follows].reverse().find(f => f.view === 'tree' && !f.stopped);
+    if (!sub) throw new Error('No active notes/tree follow');
+    sub.updated({ ok: true, value: notes });
+  };
+  const pushNote = (noteId: string, note: NoteDTO | null) => {
+    const sub = [...follows].reverse().find(
+      f => f.view === 'note' && !f.stopped && (f.args as { id?: string } | undefined)?.id === noteId,
+    );
+    if (!sub) throw new Error(`No active notes/note follow for ${noteId}`);
+    sub.updated({ ok: true, value: note });
+  };
+
   return {
     asks,
+    follows,
+    pushTree,
+    pushNote,
     read: () => sys.read(handle),
     data: () => sys.read(handle).data,
     send: (event: EventsOf<typeof notesState>) => sys.send(handle, event),
     end: async (name: string, outcome: Outcome<unknown>, nth = 0) => {
       asks.filter(each => each.name === name)[nth].done(outcome);
-      await sys.idle();
+      await Promise.resolve();
     },
     cleanup: () => {
       guard.assertNone();
@@ -56,9 +83,9 @@ function start() {
 /** A note open in the editor, its text read */
 function open(id = 'Note-a', text = 'stored') {
   const ctx = start();
-  ctx.send({ type: 'NOTES.READ', notes: [summary(id)] });
+  ctx.pushTree([summary(id)]);
   ctx.send({ type: 'NOTE.SELECT', noteId: id });
-  ctx.send({ type: 'NOTE.READ', noteId: id, note: full(id, text) });
+  ctx.pushNote(id, full(id, text));
   return ctx;
 }
 
@@ -73,19 +100,21 @@ it('opens a note from the tree and takes its text from its view', () => {
   }
 });
 
-it('holds a read behind an unanswered write, and reads again once the write is answered', async () => {
+it('holds a read behind an unanswered write, and applies the buffered update once the write is answered', async () => {
   const ctx = open();
   try {
     ctx.send({ type: 'NOTE.UPDATE_CONTENT', noteId: 'Note-a', content: 'typed' });
-    // A read from before the write landed would put the old text back under the typing
-    ctx.send({ type: 'NOTE.READ', noteId: 'Note-a', note: full('Note-a', 'stored') });
+    // A read arriving while the write is unanswered is buffered rather than undoing optimistic typing
+    ctx.pushNote('Note-a', full('Note-a', 'stored'));
     expect(ctx.data().contents['Note-a']).toBe('typed');
 
-    const before = ctx.data().writes.refreshes;
-    await ctx.end('UPDATE_NOTE', { ok: true, value: undefined });
-    expect(ctx.data().writes.refreshes).toBe(before + 1);
-    ctx.send({ type: 'NOTE.READ', noteId: 'Note-a', note: full('Note-a', 'typed') });
+    // Server's caughtUp barrier flushes the committed view before answering the ask
+    ctx.pushNote('Note-a', full('Note-a', 'typed (server)'));
     expect(ctx.data().contents['Note-a']).toBe('typed');
+
+    await ctx.end('UPDATE_NOTE', { ok: true, value: undefined });
+    expect(ctx.data().contents['Note-a']).toBe('typed (server)');
+    expect(ctx.data().pendingWrites).toEqual({});
   } finally {
     ctx.cleanup();
   }
@@ -94,10 +123,10 @@ it('holds a read behind an unanswered write, and reads again once the write is a
 it('follows the tree: a rename elsewhere reaches the open note, and its deletion returns to the welcome page', () => {
   const ctx = open();
   try {
-    ctx.send({ type: 'NOTES.READ', notes: [summary('Note-a', 'renamed elsewhere')] });
+    ctx.pushTree([summary('Note-a', 'renamed elsewhere')]);
     expect(ctx.data().currentNote?.title).toBe('renamed elsewhere');
 
-    ctx.send({ type: 'NOTES.READ', notes: [] });
+    ctx.pushTree([]);
     expect(ctx.read().at).toBe('welcome');
     expect(ctx.data().currentNoteId).toBeNull();
   } finally {
@@ -108,26 +137,27 @@ it('follows the tree: a rename elsewhere reaches the open note, and its deletion
 it('opens the note this window created, by the answer, once, and marks it new', async () => {
   const ctx = start();
   try {
-    ctx.send({ type: 'NOTES.READ', notes: [] });
+    ctx.pushTree([]);
     ctx.send({ type: 'NOTE.CREATE' });
     await ctx.end('CREATE_NOTE', { ok: true, value: { note: summary('Note-new', 'Untitled') } });
     expect(ctx.read().at).toBe('editor');
     expect(ctx.data()).toMatchObject({ currentNoteId: 'Note-new', createdNoteId: 'Note-new' });
 
-    ctx.send({ type: 'NOTES.READ', notes: [summary('Note-new', 'Untitled')] });
+    ctx.pushTree([summary('Note-new', 'Untitled')]);
     expect(ctx.data().notes.map(each => each.id), 'listed once').toEqual(['Note-new']);
   } finally {
     ctx.cleanup();
   }
 });
 
-it('reads again after a refused write, which left an edit on screen that is not stored', async () => {
+it('rolls back immediately after a refused write from the last authoritative server snapshot', async () => {
   const ctx = open();
   try {
     ctx.send({ type: 'NOTE.UPDATE_TITLE', noteId: 'Note-a', title: 'refused' });
-    const before = ctx.data().writes.refreshes;
+    expect(ctx.data().currentNote?.title).toBe('refused');
     await ctx.end('UPDATE_NOTE', { ok: false, failure: { kind: 'failed', message: 'No note' } });
-    expect(ctx.data().writes.refreshes).toBe(before + 1);
+    expect(ctx.data().currentNote?.title, 'reverts to authoritative serverTree without re-subscribing').toBe('Note-a');
+    expect(ctx.data().pendingWrites).toEqual({});
   } finally {
     ctx.cleanup();
   }
@@ -138,15 +168,15 @@ it('holds its views until the last of several writes has ended, however each end
   try {
     ctx.send({ type: 'NOTE.UPDATE_TITLE', noteId: 'Note-a', title: 'one' });
     ctx.send({ type: 'NOTE.UPDATE_CONTENT', noteId: 'Note-a', content: 'two' });
-    const before = ctx.data().writes.refreshes;
 
     await ctx.end('UPDATE_NOTE', { ok: false, failure: { kind: 'failed', message: 'No note' } }, 0);
-    ctx.send({ type: 'NOTE.READ', noteId: 'Note-a', note: full('Note-a', 'stored') });
+    ctx.pushNote('Note-a', full('Note-a', 'stored'));
     expect(ctx.data().contents['Note-a'], 'still held behind the second write').toBe('two');
-    expect(ctx.data().writes.refreshes).toBe(before);
+    expect(ctx.data().currentNote?.title, 'title rollback waits for second write too').toBe('one');
 
     await ctx.end('UPDATE_NOTE', { ok: true, value: undefined }, 1);
-    expect(ctx.data().writes.refreshes).toBe(before + 1);
+    expect(ctx.data().currentNote?.title, 'refused title write rolls back once batch settles').toBe('Note-a');
+    expect(ctx.data().contents['Note-a']).toBe('stored');
     expect(Object.keys(ctx.read().pending.updateNote), 'no ask that ended is kept').toEqual([]);
   } finally {
     ctx.cleanup();
@@ -156,7 +186,7 @@ it('holds its views until the last of several writes has ended, however each end
 it('ties pendingSubDocumentInsert to its createNote key, clears on failure/navigation, and never drops valid created notes', async () => {
   const ctx = open('Note-parent', 'hello');
   try {
-    ctx.send({ type: 'NOTES.READ', notes: [summary('Note-parent'), summary('Note-other')] });
+    ctx.pushTree([summary('Note-parent'), summary('Note-other')]);
 
     // 1. Failed sub-document insert clears pendingSubDocumentInsert
     ctx.send({ type: 'NOTE.REQUEST_DOCUMENT_INSERT', parentId: 'Note-parent', cursorPos: 5 });

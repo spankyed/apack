@@ -15,17 +15,16 @@ import {
 import { Trash2 } from 'lucide-vue-next';
 import type { EARS } from '#generated/ears.ts';
 import { state, type PackNet } from '#generated/state.ts';
-import type { DocumentDTO, DocumentItem, DocumentView, FolderContents, FolderView, LibraryIndex, LibraryItem } from '#generated/types.ts';
+import type { DocumentDTO, DocumentItem, FolderContents, LibraryIndex, LibraryItem } from '#generated/types.ts';
 import type { ContentSection, OutgoingLibraryEvents } from '#features/library/be/types.ts';
 import type { Contract, LibraryContext, LibraryInboxEvent } from './contract.ts';
 import { tagStorage } from './services/tagStorage.ts';
 
-// The library surface over its views. The canvas holds a `folder` view for the folder shown and for each one expanded
-// in the tree, the `document` view for the document open, and the `index` view, and hands each result here
-// (`FOLDER.READ`, `DOCUMENT.READ`, `INDEX.READ`). What is on disk under a symlinked folder no view can see, so a
-// result saying so (`onDisk`) is fetched instead (`GET_FOLDER_CONTENTS`, `GET_DOCUMENT`), and fetched again when the
-// system says a folder on disk changed (`FOLDER_CHANGED`). Every answer lands in the slot its folder or document
-// names, so a late answer for a folder left behind writes nothing that is shown.
+// The library surface over its views. The machine follows `library/folder` for the open folder and each expanded
+// folder (`shownFolderKeys`), `library/document` while in `edit`, and `library/index`. What is on disk under a
+// symlinked folder no view can see, so a result saying so (`onDisk`) is fetched instead (`GET_FOLDER_CONTENTS`,
+// `GET_DOCUMENT`), and fetched again when the system says a folder on disk changed (`FOLDER_CHANGED`). Every answer
+// lands in the slot its folder or document names, so a late answer for a folder left behind writes nothing that is shown.
 //
 // A document is fetched by the `edit.fetching` state that shows it. Everything else this window asks — a folder's
 // contents, whether its symlinks are broken, each write — is declared under `calls`, so several run at once and how
@@ -76,6 +75,14 @@ function findItemById(
 /** The folders this window shows: the one open, and each one expanded in the tree */
 function shownFolders(data: Read<LibraryData>): (EARS.EntityId | null)[] {
   return [data.currentFolderId, ...data.expandedFolderIds.filter(each => each !== data.currentFolderId)];
+}
+
+/** Stable keys driving `follows.folders` (`''` represents the root folder `null`). */
+function shownFolderKeysOf(
+  currentFolderId: EARS.EntityId | null,
+  expandedFolderIds: readonly EARS.EntityId[],
+): string[] {
+  return [...new Set([currentFolderId ?? '', ...expandedFolderIds])];
 }
 
 /**
@@ -150,7 +157,6 @@ function folderShown(context: Read<LibraryData>, data: Read<FolderContents>): Pa
   return {
     ...shown,
     items,
-    currentFolderId: folderId,
     currentPath: data.currentPath ? [...data.currentPath] : [],
     breadcrumbs: data.breadcrumbs ? [...data.breadcrumbs] : [],
     searchIndices: data.searchIndices ? [...data.searchIndices] : [],
@@ -198,10 +204,6 @@ export type LibraryEvents =
   | { type: 'REFRESH_FOLDER'; folderId: EARS.EntityId }
   | { type: 'RELINK_SYMLINK'; collectionId: EARS.EntityId; newPath: string }
   | { type: 'REMOVE_BROKEN_SYMLINK'; collectionId: EARS.EntityId }
-  // View results, from the canvas
-  | { type: 'FOLDER.READ'; folderId: EARS.EntityId | null; folder: FolderView }
-  | { type: 'DOCUMENT.READ'; documentId: EARS.EntityId; document: DocumentView }
-  | { type: 'INDEX.READ'; index: LibraryIndex }
   | { type: 'CLEAR_WRITE_ERROR' }
   | { type: 'NAVIGATE_BACK' }
   | { type: 'NAVIGATE_FORWARD' }
@@ -225,6 +227,10 @@ type LibraryData = Omit<
   editingIndex: LibraryContext['editingIndex'];
   testingIndexId: string | undefined;
   testingIndex: LibraryContext['testingIndex'];
+  /** Keys for `follows.folders`: open folder (`''` for root) plus expanded folders */
+  shownFolderKeys: string[];
+  /** Latest `library/index` snapshot (documents and folders) */
+  index: LibraryIndex;
   /** How the last import ended, until another folder is picked */
   imported: OutcomeOf<LibraryAsks['IMPORT_LIBRARY']> | undefined;
   /** How the last export ended, until another is made */
@@ -265,6 +271,7 @@ function navigateData(data: Read<LibraryData>, folderId: EARS.EntityId | null): 
   }
   return {
     currentFolderId: folderId,
+    shownFolderKeys: shownFolderKeysOf(folderId, data.expandedFolderIds),
     newItemId: null,
     navHistory: pushNavHistory(data.navHistory as NavHistory<EARS.EntityId | null>, folderId),
     selectedItems: [],
@@ -350,10 +357,50 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
     isBroken: false,
     lastKnownPath: null,
     writeError: null,
+    shownFolderKeys: [''],
+    index: { documents: [], folders: [] },
     imported: undefined,
     exported: undefined,
     navHistory: createNavHistory<EARS.EntityId | null>(null),
   },
+  follows: (follow) => ({
+    folders: follow('library', 'folder', {
+      each: 'shownFolderKeys',
+      args: (key) => ({ folderId: key === '' ? null : (key as EARS.EntityId) }),
+      updated: (update, { key, data, call, cancel }) => {
+        if (!update.ok) return;
+        const folder = update.value;
+        const folderId = key === '' ? null : (key as EARS.EntityId);
+        if (folder.onDisk) {
+          const cKey = contentsKey(folderId);
+          cancel('contents', cKey);
+          call('contents', cKey, { folderId });
+          if (!data.diskFolderIds.includes(folderId)) {
+            return { data: { diskFolderIds: [...data.diskFolderIds, folderId] } };
+          }
+          return;
+        }
+        const symlinks = symlinksIn(folder.contents);
+        if (symlinks.length > 0) call('symlinks', { ids: symlinks });
+        return {
+          data: {
+            ...(data.diskFolderIds.includes(folderId)
+              ? { diskFolderIds: data.diskFolderIds.filter(each => each !== folderId) }
+              : {}),
+            ...folderShown(data, folder.contents),
+          },
+        };
+      },
+    }),
+    index: follow('library', 'index', {
+      updated: (update) => {
+        if (!update.ok) return;
+        const index = update.value;
+        tagStorage.updateTagsFromDocuments(index.documents);
+        return { data: { index } };
+      },
+    }),
+  }),
   calls: ({ single, each, many }) => ({
     contents: each('library', 'GET_FOLDER_CONTENTS', {
       args: (_key, input) => input,
@@ -451,31 +498,6 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
       at: 'edit',
       data: editingDocumentData(data, event.documentId),
     }),
-    'FOLDER.READ': (event, { data, call, cancel }) => {
-      const { folderId, folder } = event;
-      if (folder.onDisk) {
-        const key = contentsKey(folderId);
-        cancel('contents', key);
-        call('contents', key, { folderId });
-        if (!data.diskFolderIds.includes(folderId)) {
-          return { data: { diskFolderIds: [...data.diskFolderIds, folderId] } };
-        }
-        return;
-      }
-      const symlinks = symlinksIn(folder.contents);
-      if (symlinks.length > 0) call('symlinks', { ids: symlinks });
-      return {
-        data: {
-          ...(data.diskFolderIds.includes(folderId)
-            ? { diskFolderIds: data.diskFolderIds.filter(each => each !== folderId) }
-            : {}),
-          ...folderShown(data, folder.contents),
-        },
-      };
-    },
-    'INDEX.READ': (event) => {
-      tagStorage.updateTagsFromDocuments(event.index.documents);
-    },
     FOLDER_CHANGED: (event, { data, call, cancel }) => {
       for (const folderId of shownFolders(data)) {
         if (!data.diskFolderIds.includes(folderId)) continue;
@@ -516,6 +538,7 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
         data: {
           navHistory: result.history,
           currentFolderId: result.entry,
+          shownFolderKeys: shownFolderKeysOf(result.entry, data.expandedFolderIds),
           selectedItems: [],
           selectedDocument: null,
         },
@@ -529,6 +552,7 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
         data: {
           navHistory: result.history,
           currentFolderId: result.entry,
+          shownFolderKeys: shownFolderKeysOf(result.entry, data.expandedFolderIds),
           selectedItems: [],
           selectedDocument: null,
         },
@@ -589,19 +613,25 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
       const { folderId } = event;
       if (data.expandedFolderIds.includes(folderId)) return;
       const isCached = folderId in data.expandedFolderChildren;
+      const expandedFolderIds = [...data.expandedFolderIds, folderId];
       return {
         data: {
-          expandedFolderIds: [...data.expandedFolderIds, folderId],
+          expandedFolderIds,
+          shownFolderKeys: shownFolderKeysOf(data.currentFolderId, expandedFolderIds),
           loadingFolderIds: isCached ? data.loadingFolderIds : [...data.loadingFolderIds, folderId],
         },
       };
     },
-    COLLAPSE_FOLDER: (event, { data }) => ({
-      data: {
-        expandedFolderIds: data.expandedFolderIds.filter(each => each !== event.folderId),
-        loadingFolderIds: data.loadingFolderIds.filter(each => each !== event.folderId),
-      },
-    }),
+    COLLAPSE_FOLDER: (event, { data }) => {
+      const expandedFolderIds = data.expandedFolderIds.filter(each => each !== event.folderId);
+      return {
+        data: {
+          expandedFolderIds,
+          shownFolderKeys: shownFolderKeysOf(data.currentFolderId, expandedFolderIds),
+          loadingFolderIds: data.loadingFolderIds.filter(each => each !== event.folderId),
+        },
+      };
+    },
     CREATE_SYMLINK: (event, { data, call }) => {
       const pathParts = event.symlinkPath.split(/[/\\]/).filter(Boolean);
       call('createSymlinkCollection', {
@@ -665,6 +695,29 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
     },
     edit: {
       initial: 'ready',
+      follows: (follow) => ({
+        editing: follow('library', 'document', {
+          from: ['editingDocumentId'],
+          args: ({ editingDocumentId }) => (editingDocumentId ? { id: editingDocumentId } : null),
+          updated: (update, { data, snapshot }) => {
+            if (!update.ok) return;
+            const doc = update.value;
+            if (!doc.onDisk && doc.document === null) {
+              return {
+                at: 'browser',
+                data: { currentView: 'browser', editingDocument: undefined, editingDocumentId: undefined },
+              };
+            }
+            if (doc.onDisk && !data.editingDocument) {
+              if (snapshot.at === 'edit.fetching') return;
+              return { at: 'edit.fetching' };
+            }
+            if (!doc.onDisk && doc.document) {
+              return { data: { editingDocument: doc.document } };
+            }
+          },
+        }),
+      }),
       states: {
         ready: {},
         fetching: {
@@ -694,22 +747,6 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
         },
       },
       on: {
-        'DOCUMENT.READ': (event, { data, snapshot }) => {
-          if (event.documentId !== data.editingDocumentId) return;
-          if (!event.document.onDisk && event.document.document === null) {
-            return {
-              at: 'browser',
-              data: { currentView: 'browser', editingDocument: undefined, editingDocumentId: undefined },
-            };
-          }
-          if (event.document.onDisk && !data.editingDocument) {
-            if (snapshot.at === 'edit.fetching') return;
-            return { at: 'edit.fetching' };
-          }
-          if (!event.document.onDisk && event.document.document) {
-            return { data: { editingDocument: event.document.document } };
-          }
-        },
         SAVE_DOCUMENT: (event, { data, call }) => {
           if (data.editingDocument) {
             const oldTags = data.editingDocument.tags || [];

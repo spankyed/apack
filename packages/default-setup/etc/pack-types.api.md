@@ -11,7 +11,7 @@ import * as _apackdev_sdk_ears from '@apackdev/sdk/ears';
 import * as _elmdb_ears from '@apackdev/sdk/ears';
 import { ShortCode } from '@apackdev/sdk/ears';
 import { ContractAsks, HostSurfaceEvents, HostSystemEvents, IncomingEventsOf, OutgoingEventsOf, PublicSurfaceInboxOf, Qualified, SurfaceInboxOf, TypedSendToSurface, TypedSendToWindow, TypedTell } from '@apackdev/sdk/events';
-import { HotkeysMap, NavHistory, SurfaceInbox, SurfaceStateOf, TabGroup, ViewWrites } from '@apackdev/sdk/fe';
+import { HotkeysMap, NavHistory, SurfaceInbox, SurfaceStateOf, TabGroup } from '@apackdev/sdk/fe';
 import { Simplify as Simplify$1 } from '@apackdev/sdk/helpers';
 import { ModelCatalogEntry, ModelId } from '@apackdev/sdk/models';
 import * as _apackdev_sdk_repositories from '@apackdev/sdk/repositories';
@@ -2635,12 +2635,6 @@ interface FlowsContext {
             y: number;
         }>;
     };
-    /**
-     * The editor's graph writes, and the graph view's results held behind those still unanswered (`ViewWrites`,
-     * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads the view
-     * again on each of its `refreshes`.
-     */
-    writes: ViewWrites;
     /** The models a node may name, which the flows system sends when it publishes */
     models: ModelCatalogEntry[];
     tempIdMap: Record<string, string>;
@@ -3609,8 +3603,8 @@ interface NormalizedRunNodeTree {
 }
 
 /**
- * A window's writes to its notes, each answered once: the surface applies its own edits at once and holds the notes'
- * views while any of its writes is unanswered (`ViewWrites`), so every write is an ask. Creating one answers with the
+ * A window's writes to its notes, each answered once: the surface applies its own edits at once and buffers `follows`
+ * view updates while any of its writes is unanswered, so every write is an ask. Creating one answers with the
  * note it made, for the window that asked to open; an import or an export answers with what it did.
  */
 type NoteAsks = {
@@ -3750,12 +3744,6 @@ interface NotesContext {
      * result, with this window's typing on top
      */
     contents: Record<string, string>;
-    /**
-     * This window's writes, and the notes views' results held behind those still unanswered (`ViewWrites`,
-     * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads its views
-     * again on each of its `refreshes`.
-     */
-    writes: ViewWrites;
     /** The note this window last created, which opens with its title selected */
     createdNoteId: string | null;
     currentNoteId: string | null;
@@ -6164,8 +6152,6 @@ interface ThreadsContext {
     openedThreadId: string | null;
     /** The threads this window just created, marked new in the list for its animation */
     freshThreadIds: string[];
-    /** This window's thread writes, which hold the views back until they are answered */
-    writes: ViewWrites;
     /** The ask the link form's last save is, by the key it was made under, until it ends, and why that save was refused, if it was */
     linkSave: string | null;
     linkRefusal: string | null;

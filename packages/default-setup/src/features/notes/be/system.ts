@@ -19,9 +19,9 @@ const wouldNestInItself = (noteId: EARS.EntityId, newParentId: EARS.EntityId) =>
 /**
  * A window's writes to its notes and its imports and exports, each answered to whoever asked: with the note it made,
  * what it imported or exported, or that it landed, or why it was refused. The surface applies its own edits at once
- * and holds the notes' views while any of its writes is unanswered (`ViewWrites`, `@apackdev/sdk/fe`), which the
- * table holds whichever way a handler ends. The write runs
- * whether or not anybody asked: an applier's or a migration's has none, and its refusal is reported.
+ * and buffers `follows` view updates while any of its writes is unanswered, which the table holds whichever way a
+ * handler ends. The write runs whether or not anybody asked: an applier's or a migration's has none, and its refusal
+ * is reported.
  */
 export const notesSystem = state<
   {},

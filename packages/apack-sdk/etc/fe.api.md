@@ -1040,12 +1040,6 @@ export interface ViewDiagnostics {
 }
 
 // @public
-export function viewRead(writes: ViewWrites): {
-    writes: ViewWrites;
-    apply: boolean;
-};
-
-// @public
 export interface ViewRequest {
     args?: unknown;
     diagnostics?: PerformanceCarrier;
@@ -1074,25 +1068,6 @@ export type ViewUpdate<Result = unknown> = {
     commit: number;
     diagnostics?: ViewDiagnostics;
 };
-
-// @public
-export interface ViewWrites {
-    readonly pending: Readonly<Record<string, true>>;
-    readonly refreshes: number;
-    readonly stale: boolean;
-}
-
-// @public
-export const viewWrites: () => ViewWrites;
-
-// @public
-export function writeEnded(writes: ViewWrites, write: string, refused?: boolean): ViewWrites;
-
-// @public
-export const writeSent: (writes: ViewWrites, write: string) => ViewWrites;
-
-// @public
-export const writing: (writes: ViewWrites) => boolean;
 
 // (No @packageDocumentation comment for this package)
 
