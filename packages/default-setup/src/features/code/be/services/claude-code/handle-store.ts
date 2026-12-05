@@ -207,12 +207,14 @@ export async function getNativeLaunch(key: string): Promise<ClaudeNativeLaunch |
   return snapshotClaudeNativeLaunch({...launch, sessionId: prior.owner.sessionId!, cwd: prior.owner.sessionCwd ?? launch.cwd, model: prior.owner.modelSelection ?? launch.model, permissionMode})
 }
 
-/** Cancel read-only controls without killing the still-idle print owner. */
-function readUntilAborted<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new Error('Native terminal startup was cancelled'))
+/** Cancel this opening's wait without interrupting the shared work or the idle print owner. */
+async function waitForHandoff<T>(start: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new Error('Native terminal startup was cancelled')
   let cancel!: () => void
-  const aborted = new Promise<never>((_, reject) => { cancel = () => reject(new Error('Native terminal startup was cancelled')); signal.addEventListener('abort', cancel, {once: true}) })
-  return Promise.race([read(), aborted]).finally(() => signal.removeEventListener('abort', cancel))
+  const aborted = new Promise<never>((_, reject) => { cancel = () => reject(new Error('Native terminal startup was cancelled')) })
+  signal.addEventListener('abort', cancel, { once: true })
+  try { return await Promise.race([start(), aborted]) }
+  finally { signal.removeEventListener('abort', cancel) }
 }
 
 /** Explicit handoff/reopen; reservation and a fresh settings probe keep one session writer. */
@@ -230,13 +232,15 @@ export async function openNativeTerminal(key: string, options: ClaudeNativeTermi
   let published = false
   const current = () => !abort.signal.aborted && starting.get(key) === ticket && (previous ? conversations.get(key) === previous && !previous.owner.busy : terminalResumes.get(key) === retained)
   try {
-    await draining.get(key)
-    await backgroundRestores.get(key)?.promise
+    const drain = draining.get(key)
+    if (drain) await waitForHandoff(() => drain, abort.signal)
+    const restore = backgroundRestores.get(key)
+    if (restore) await waitForHandoff(() => restore.promise, abort.signal)
     if (!current()) throw new Error('Claude conversation changed during native terminal handoff')
     let launch: Omit<ClaudeNativeTerminalOptions, 'settings' | 'signal'>, settings: ClaudeNativeTerminalOptions['settings']
     if (previous) {
-      settings = await readUntilAborted(() => previous.owner.handle.getSettings(), abort.signal)
-      const permissionMode = await readUntilAborted(() => previous.owner.handle.getPermissionMode(), abort.signal)
+      settings = await waitForHandoff(() => previous.owner.handle.getSettings(), abort.signal)
+      const permissionMode = await waitForHandoff(() => previous.owner.handle.getPermissionMode(), abort.signal)
       if (!permissionMode) throw new Error('Native permission mode has not been acknowledged')
       const prior = JSON.parse(previous.launchKey) as Omit<ClaudeNativeTerminalOptions, 'settings' | 'sessionId'>
       if (resume && (resume.sessionId !== previous.owner.sessionId || resume.cwd !== (previous.owner.sessionCwd ?? prior.cwd))) throw new Error('Staged native launch no longer matches the active session')

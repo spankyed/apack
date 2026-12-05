@@ -1,6 +1,9 @@
 import { PassThrough } from 'node:stream'
 import { runThreadTeardown } from '#features/threads/be/thread-teardown.ts'
-import { getNativeBackgroundDesktopOwner, prepareNativeBackgroundDesktop, getNativeBackgroundStatus, storeHandle, clearHandle, openConversation, getNativeLaunch, openNativeTerminal, getNativeTerminal, getConversation, isConversationBusy, killAllHandles } from '#features/code/be/services/claude-code/handle-store.ts'
+import { createClaudeTerminalViews, type ClaudeTerminalViewReply } from '#features/threads/be/claude-terminal-views.ts'
+import * as checkpoint from '#features/code/be/services/claude-code/background-observer-checkpoint.ts'
+import * as cliPath from '#features/code/be/utils/resolve-cli.ts'
+import { getNativeBackgroundDesktopOwner, prepareNativeBackgroundDesktop, getNativeBackgroundStatus, restoreNativeBackgroundStatus, storeHandle, clearHandle, openConversation, getNativeLaunch, openNativeTerminal, getNativeTerminal, getConversation, isConversationBusy, killAllHandles } from '#features/code/be/services/claude-code/handle-store.ts'
 import type { QueryHandle } from '#features/code/be/services/claude-code/query.ts'
 import type { ClaudeNativeTerminalOwner } from '#features/code/be/services/claude-code/terminal-owner.ts'
 const mocks = { prepare: vi.fn() }
@@ -83,6 +86,88 @@ it('drains the detached native owner before a replacement print process can spaw
   expect(spawn).toHaveBeenCalledOnce();await owner.close()
 })
 
+
+it('cancels a reopen waiting for the previous terminal to finish without admitting a competing writer', async () => {
+  await printOwner()
+  const previous = terminal(), next = terminal()
+  previous.kill.mockImplementation(() => {})
+  mocks.prepare.mockResolvedValueOnce({ start: async () => previous, dispose: async () => {} })
+    .mockResolvedValueOnce({ start: async () => next, dispose: async () => {} })
+  await openNativeTerminal('thread', {}, mocks.prepare)
+  const resume = (await getNativeLaunch('thread'))!
+  runThreadTeardown('thread')
+
+  const controller = new AbortController()
+  const read = vi.fn(async () => ({ settings: { effective: {}, sources: [] }, permissionMode: 'plan' as const }))
+  const cancelled = vi.fn()
+  const opening = openNativeTerminal('thread', { resume, signal: controller.signal }, mocks.prepare, read)
+    .catch(error => cancelled(error))
+  try {
+    expect(isConversationBusy('thread')).toBe(true)
+    controller.abort()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(cancelled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Native terminal startup was cancelled' }))
+    expect(isConversationBusy('thread')).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    expect(previous.kill).toHaveBeenCalledOnce()
+    expect(getNativeTerminal('thread')).toBeUndefined()
+
+    const retry = openNativeTerminal('thread', { resume }, mocks.prepare, read)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(read).not.toHaveBeenCalled()
+    await previous.close()
+    expect(await retry).toBe(next)
+    expect(read).toHaveBeenCalledOnce()
+  } finally {
+    await previous.close()
+    await opening
+  }
+})
+
+it('clears the window startup after cancel while shared background recovery still runs', async () => {
+  const first = await printOwner(), next = terminal()
+  let release!: (path: string) => void
+  const executable = new Promise<string>(resolve => { release = resolve })
+  const resolveCli = vi.spyOn(cliPath, 'resolveForService').mockReturnValueOnce(executable)
+  const claim = vi.spyOn(checkpoint, 'claimClaudeBackgroundCheckpoint').mockResolvedValueOnce(undefined)
+  const continuation = { sessionId: session, continuedInSessionId: '22222222-2222-4222-8222-222222222222', timestamp: '2026-10-30T00:00:00Z' }
+  const restore = restoreNativeBackgroundStatus('thread', continuation, '/native-cwd')
+  mocks.prepare.mockResolvedValueOnce({ start: async () => next, dispose: async () => {} })
+  const views = createClaudeTerminalViews({
+    get: getNativeTerminal,
+    open: (threadId, signal) => openNativeTerminal(threadId, { signal }, mocks.prepare),
+    restoreBackground: () => restore,
+  })
+  const mount = { type: 'CLAUDE_TERMINAL_MOUNT', threadId: 'thread', mountId: '33333333-3333-4333-8333-333333333333' } as const
+  const send = vi.fn<(state: ClaudeTerminalViewReply) => void>()
+  try {
+    views.handle(mount, 'window', send)
+    views.handle({ ...mount, type: 'CLAUDE_TERMINAL_OPEN' }, 'window', send)
+    const openingId = send.mock.calls.at(-1)![0].openingId!
+    expect(openingId).toBeTruthy()
+    views.handle({ ...mount, type: 'CLAUDE_TERMINAL_CANCEL_OPEN', openingId }, 'window', send)
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)![0]).toMatchObject({ opening: false, problem: 'Native startup cancelled' }))
+    expect(claim).not.toHaveBeenCalled()
+    expect(first.handle.close).not.toHaveBeenCalled()
+    expect(getConversation('thread')?.owner).toBe(first.owner)
+
+    views.handle({ ...mount, type: 'CLAUDE_TERMINAL_OPEN' }, 'window', send)
+    expect(send.mock.calls.at(-1)![0].openingId).not.toBe(openingId)
+    expect(mocks.prepare).not.toHaveBeenCalled()
+    release('/fixture/claude')
+    await restore
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)![0]).toMatchObject({ opening: false, state: { sessionId: session } }))
+    expect(claim).toHaveBeenCalledOnce()
+    expect(mocks.prepare).toHaveBeenCalledOnce()
+    expect(getNativeTerminal('thread')).toBe(next)
+  } finally {
+    release('/fixture/claude')
+    await restore
+    views.clear()
+    claim.mockRestore()
+    resolveCli.mockRestore()
+  }
+})
 
 it('reopens a stopped native session only after fresh settings preflight finishes', async () => {
   await printOwner(); const first = terminal(), second = terminal()
