@@ -488,7 +488,7 @@ const RULE_LIST = [
   },
   {
     key: 'state-transact',
-    rule: 'Backend state modules (`features/*/be/system.ts`, `features/*/be/features/*.ts`) already run every '
+    rule: 'Backend state modules (`features/*/be/*system.ts`, `features/*/be/features/*.ts`) already run every '
       + 'synchronous step inside `host.transact`: do not call `transact()` inside a state module, and never '
       + 'wrap post-`await` DB writes with `transact()` instead of raising an internal commit event',
     check(view, place) {

@@ -34,7 +34,7 @@ The brain system starts in `running` and creates the root flow actor on entry.
 2. `START_BRAIN` or entering `running` calls `startBrain`.
 3. `startBrain` calls `createFlowNodeSystem()` with no flow id, which creates the session's root flow RunNode (a new one each start, held as `rootRunId`) and root flow actor.
 4. The root flow actor enters `active`, registers itself in the flow actor registry, registers schedule jobs for its schedule nodes, then raises `flow.entry`.
-5. `KILL_BRAIN` stops the root actor, marks the session's running RunNodes `stopped`, removes ad-hoc listeners, clears all cron schedules, clears the flow actor registry, and notifies the frontend.
+5. `KILL_BRAIN` stops the root actor, marks the session's running RunNodes `stopped`, clears all cron schedules, clears the flow actor registry, and notifies the frontend.
 6. `RESTART_BRAIN` does the same cleanup and then starts a fresh root flow actor.
 
 When the root flow actor completes naturally, it sends `CHILD_COMPLETED` to the brain system. The brain treats that as root completion and kills the brain.
@@ -247,4 +247,4 @@ At runtime, the compiled graph is executed through the same flow actor machinery
 - Local events target a runtime flow RunNode id, not a blueprint flow id.
 - Global events broadcast to all registered runtime flow actors.
 - Completing the root flow kills the brain.
-- Killing or restarting the brain marks the session's running nodes `stopped` and clears schedules, ad-hoc listeners, and actor registry entries.
+- Killing or restarting the brain marks the session's running nodes `stopped` and clears schedules and actor registry entries.

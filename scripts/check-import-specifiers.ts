@@ -210,7 +210,7 @@ export function findReservedEventKeys(dirs: readonly string[] = PACK_CODE_DIRS, 
   return packRule('reserved-event-keys', dirs, root);
 }
 
-/** `file:line: what` for each `transact()` import or call in a backend state module (`features/*\/be/system.ts`, `features/*\/be/features/*.ts`). */
+/** `file:line: what` for each `transact()` import or call in a backend state module (`features/*\/be/*system.ts`, `features/*\/be/features/*.ts`). */
 export function findStateTransact(dirs: readonly string[] = packageSourceDirs(), root = repoRoot): string[] {
   return packRule('state-transact', dirs, root);
 }

@@ -1012,6 +1012,9 @@ export function createPacksSystem(registry: PackRegistry) {
             );
             if (!outcome.ok) throw refuse('refused', outcome.problem);
             return { packId: prepared.id };
+          } catch (err) {
+            prepared.abort();
+            throw err;
           } finally {
             prepared.release();
           }

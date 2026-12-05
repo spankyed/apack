@@ -888,7 +888,8 @@ export function createBus(options: BusOptions): BackendBus {
     if (event.type === 'INCOMING') {
       const msg = (event as Extract<BackendEvents, { type: 'INCOMING' }>).message;
       const observer = incomingAskObservers.get(msg.event);
-      if (observer && handles.has(msg.to)) {
+      if (observer) {
+        if (!handles.has(msg.to)) return;
         if (draining || kernelStepDepth > 0) {
           // Cannot re-enter the state kernel synchronously while a step is draining or running
           // (including async call/run/arm settlement callbacks). Refuse synchronously if

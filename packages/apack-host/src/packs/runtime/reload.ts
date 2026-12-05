@@ -184,8 +184,12 @@ export async function preparePackReload(
     },
     abort() {
       if (committed) return;
+      committed = true;
       registry.runShutdownHooksForKey(packId);
       drainPendingDisposers();
+      if (!previous && registry.getPackRegistration(packId)) {
+        registry.unregisterPack(packId);
+      }
     },
   };
 }

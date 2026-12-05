@@ -7,6 +7,7 @@ import { _observeIncomingAsk } from '../bus/bus.ts';
 import { bindSettingsRequest } from '../features/settings/be/access.ts';
 import { SettingsRefusedError } from '../features/settings/document.ts';
 import { HOST } from '../refs.ts';
+import { isInSettingsReplacementScope } from '../services/settings.ts';
 
 type Selection = ReturnType<typeof _packServiceSelection>;
 interface ProviderService {
@@ -37,6 +38,13 @@ export function createPackServiceBinding({ caller, selection, settings, provider
     fallback: () => void,
   ): void => {
     assertCaller();
+    // Host-owned `whileReplacingData` scopes (pack `onInit()` and migrations run by `appData.reset()` /
+    // `appData.importBackup()`) are explicitly permitted to write settings while `settingsSystem` is in
+    // `replacingData` / `resetting`, and `settingsSystem` re-baselines all features when replacement ends.
+    if (isInSettingsReplacementScope(settings)) {
+      host.ears().transact(fallback);
+      return;
+    }
     let outcome: PortOutcome | undefined;
     bindSettingsRequest(event, () => ({ kind: 'pack', service: settings }));
     const observed = _observeIncomingAsk(event, (result) => { outcome = result; });

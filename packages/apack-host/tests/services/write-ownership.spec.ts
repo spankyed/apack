@@ -153,10 +153,23 @@ describe('host write ownership under enforced bare-write guard', () => {
     expect(actionServices.settings.get<{ count: number }>(target)).toEqual({ count: 1 });
     expect(env.steps).toContainEqual({ target: 'host/settings', event: 'RESET_SETTINGS' });
 
-    // While settingsSystem is in replacingData, action writes are refused by settingsSystem (not bypassed).
-    await env.runtime.services.settings.whileReplacingData(async () => {
-      expect(() => actionServices.settings.set(target, ['count'], 99)).toThrow(SettingsRefusedError);
+    // While settingsSystem is in replacingData:
+    // 1. Host-owned initialization/migration writes inside the active `whileReplacingData` scope succeed.
+    // 2. Unrelated callers outside the replacement scope are refused by settingsSystem with SettingsRefusedError.
+    let releaseReplacement!: () => void;
+    let enteredReplacement!: () => void;
+    const replacementEntered = new Promise<void>((resolve) => { enteredReplacement = resolve; });
+    const replacementGate = new Promise<void>((resolve) => { releaseReplacement = resolve; });
+    const replacing = env.runtime.services.settings.whileReplacingData(async () => {
+      actionServices.settings.set(target, ['count'], 55);
+      enteredReplacement();
+      await replacementGate;
     });
+    await replacementEntered;
+    expect(() => actionServices.settings.set(target, ['count'], 99)).toThrow(SettingsRefusedError);
+    releaseReplacement();
+    await replacing;
+    expect(actionServices.settings.get<{ count: number }>(target)).toEqual({ count: 55 });
 
     // Category B action repository calls execute inside an explicit transact() unit...
     const widgetId = actionServices.repository.widgetCommands.createWidget('from-action');
@@ -280,8 +293,12 @@ describe('host write ownership under enforced bare-write guard', () => {
     expect(invalid.ok).toBe(false);
     expect(generated.services.settings.get<{ count: number }>(target)).toEqual({ count: 7 });
 
-    // During replacingData, a re-entrant settings write is refused synchronously (not enqueued/bypassed).
-    await env.runtime.services.settings.whileReplacingData(async () => {
+    // During replacingData, an unrelated re-entrant settings write (outside the replacement scope)
+    // is refused synchronously (not enqueued/bypassed).
+    let releaseReplacement!: () => void;
+    const replacementGate = new Promise<void>((resolve) => { releaseReplacement = resolve; });
+    const replacing = env.runtime.services.settings.whileReplacingData(() => replacementGate);
+    try {
       const duringReplace = await new Promise<any>((resolve) => {
         env.bus.ask({
           to: 'reentrant-pack/caller',
@@ -292,7 +309,10 @@ describe('host write ownership under enforced bare-write guard', () => {
         });
       });
       expect(duringReplace.ok).toBe(false);
-    });
+    } finally {
+      releaseReplacement();
+      await replacing;
+    }
     expect(generated.services.settings.get<{ count: number }>(target)).toEqual({ count: 7 });
 
     // Re-entrant services.onboarding.complete() commits inside the active outer step transaction.
