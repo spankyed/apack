@@ -795,6 +795,144 @@ describe('validatePackGraphs', () => {
     expect(result.diagnostics.some(d => d.message.includes("only handles event 'NOTIFIED'"))).toBe(false);
   });
 
+  it('does not misbind external namespace/member/factory or suppressed local factory exports onto a local helper state', () => {
+    const helperBlock = `
+      import { state } from '@apackdev/state';
+      type HelperShape = { states: { idle: {}; neverEntered: {} } };
+      export const helperChild = state<HelperShape, { type: 'NOTIFIED' }>()({
+        initial: 'idle',
+        states: { idle: {}, neverEntered: { on: { NOTIFIED: () => {} } } },
+      });
+    `;
+    const makeSys = (id: string) => `
+      import { forNet } from '@apackdev/state';
+      type Net = { systems: {}; surfaces: { ${id}: { type: 'NOTIFIED' } }; views: {} };
+      export default forNet<Net>()<{}, { type: 'GO' }>()({
+        on: { GO: (_ev, { broadcast }) => { broadcast('${id}', { type: 'NOTIFIED' }); } },
+      });
+    `;
+    const root = makePack({
+      'src/features/extNs/be/system.ts': makeSys('extNs'),
+      'src/features/extNs/fe/state.ts': `
+        import * as shared from '@some-dep/shared';
+        ${helperBlock}
+        export default shared.externalSurface;
+      `,
+      'src/features/extMember/be/system.ts': makeSys('extMember'),
+      'src/features/extMember/fe/state.ts': `
+        import { shared } from '@some-dep/shared';
+        ${helperBlock}
+        export default shared.externalSurface;
+      `,
+      'src/features/extFactory/be/system.ts': makeSys('extFactory'),
+      'src/features/extFactory/fe/state.ts': `
+        import { makeSurface } from '@some-dep/shared';
+        ${helperBlock}
+        export default makeSurface();
+      `,
+      'src/features/suppressedFactory/be/system.ts': makeSys('suppressedFactory'),
+      'src/features/suppressedFactory/fe/state.ts': `
+        ${helperBlock}
+        type RootShape = { data: { n: number } };
+        function buildSurface() {
+          // @ts-expect-error deliberate suppression
+          return state<RootShape, never>()({ data: { n: 0 } });
+        }
+        export default buildSurface();
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        extNs: {
+          description: 'ExtNs',
+          system: { entry: 'src/features/extNs/be/system.ts' },
+          surface: { label: 'ExtNs', state: 'src/features/extNs/fe/state.ts', canvas: 'a.vue' },
+        },
+        extMember: {
+          description: 'ExtMember',
+          system: { entry: 'src/features/extMember/be/system.ts' },
+          surface: { label: 'ExtMember', state: 'src/features/extMember/fe/state.ts', canvas: 'b.vue' },
+        },
+        extFactory: {
+          description: 'ExtFactory',
+          system: { entry: 'src/features/extFactory/be/system.ts' },
+          surface: { label: 'ExtFactory', state: 'src/features/extFactory/fe/state.ts', canvas: 'c.vue' },
+        },
+        suppressedFactory: {
+          description: 'SuppressedFactory',
+          system: { entry: 'src/features/suppressedFactory/be/system.ts' },
+          surface: { label: 'SuppressedFactory', state: 'src/features/suppressedFactory/fe/state.ts', canvas: 'd.vue' },
+        },
+      },
+    });
+    expect(result.diagnostics.some(d => d.message.includes("only handles event 'NOTIFIED'"))).toBe(false);
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.uncertain',
+      path: ['features', 'suppressedFactory', 'surface', 'state'],
+    }));
+  });
+
+  it('wires local namespace imports and local/cross-file factory exports into composeGraphs', () => {
+    const netBlock = `
+      import { forNet } from '@apackdev/state';
+      type Net = {
+        systems: {
+          alpha: { events: never; asks: { PING: { args: {}; answer: { ok: true } } } };
+          beta: { events: never; asks: { PONG: { args: {}; answer: { ok: true } } } };
+        };
+        surfaces: {};
+        views: {};
+      };
+      const netState = forNet<Net>();
+    `;
+    const root = makePack({
+      'src/features/alpha/be/impl.ts': `
+        ${netBlock}
+        type AlphaMachine = {};
+        export const alphaMachine = netState<AlphaMachine, never, Net['systems']['alpha']['asks']>()({
+          answers: {
+            PING: async (_args, { ask }) => {
+              await ask('beta', 'PONG', {});
+              return { ok: true as const };
+            },
+          },
+        });
+      `,
+      'src/features/alpha/be/system.ts': `
+        import * as impl from './impl.ts';
+        export default impl.alphaMachine;
+      `,
+      'src/features/beta/be/factory.ts': `
+        ${netBlock}
+        type BetaMachine = {};
+        export function makeBeta() {
+          return netState<BetaMachine, never, Net['systems']['beta']['asks']>()({
+            answers: {
+              PONG: async (_args, { ask }) => {
+                await ask('alpha', 'PING', {});
+                return { ok: true as const };
+              },
+            },
+          });
+        }
+      `,
+      'src/features/beta/be/system.ts': `
+        import { makeBeta } from './factory.ts';
+        export default makeBeta();
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        alpha: { description: 'Alpha', system: { entry: 'src/features/alpha/be/system.ts' } },
+        beta: { description: 'Beta', system: { entry: 'src/features/beta/be/system.ts' } },
+      },
+    });
+    expect(result.status).toBe('invalid');
+    expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('ask cycle'))).toBe(true);
+  });
+
   it('marks state-graph skipped (incomplete) when #generated/state.ts is imported but absent on disk, and analyses it once present', () => {
     const root = makePack(
       {

@@ -178,6 +178,8 @@ interface ResolvedExportTarget {
   readonly exportName: string;
   readonly span?: SourceSpan;
   readonly external?: boolean;
+  readonly isFunction?: boolean;
+  readonly callee?: ResolvedExportTarget;
 }
 
 function sourceSpanOf(sf: ts.SourceFile, node: ts.Node): SourceSpan {
@@ -215,10 +217,14 @@ function unwrapExpr(expr: ts.Expression): ts.Expression {
   }
 }
 
+function isFunctionExpr(expr: ts.Expression): boolean {
+  return ts.isArrowFunction(expr) || ts.isFunctionExpression(expr);
+}
+
 /**
- * Resolves an exported state declaration `(file, exportName)` through local identifier aliases,
- * expression wrappers (`satisfies`/`as`/parens), imported bindings, and `export ... from` re-exports
- * within `realPackRoot` to the defining file and line span.
+ * Resolves an exported state declaration `(file, exportName)` through local aliases, expression
+ * wrappers (`satisfies`/`as`/parens), namespace member accesses, factory calls, imported bindings,
+ * and `export ... from` re-exports within `realPackRoot` to the defining file and source span.
  */
 function resolveExportTarget(
   file: string,
@@ -236,8 +242,9 @@ function resolveExportTarget(
   if (!text) return { file, exportName };
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
-  const localDecls = new Map<string, { span: SourceSpan; init?: ts.Expression }>();
+  const localDecls = new Map<string, { span: SourceSpan; init?: ts.Expression; isFunction?: boolean }>();
   const importedBindings = new Map<string, { specifier: string; importedName: string }>();
+  const namespaceImports = new Map<string, string>();
 
   for (const stmt of sf.statements) {
     if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.importClause) {
@@ -246,23 +253,28 @@ function resolveExportTarget(
       if (stmt.importClause.name) {
         importedBindings.set(stmt.importClause.name.text, { specifier, importedName: 'default' });
       }
-      if (stmt.importClause.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
-        for (const spec of stmt.importClause.namedBindings.elements) {
-          if (spec.isTypeOnly) continue;
-          importedBindings.set(spec.name.text, {
-            specifier,
-            importedName: (spec.propertyName ?? spec.name).text,
-          });
+      if (stmt.importClause.namedBindings) {
+        if (ts.isNamedImports(stmt.importClause.namedBindings)) {
+          for (const spec of stmt.importClause.namedBindings.elements) {
+            if (spec.isTypeOnly) continue;
+            importedBindings.set(spec.name.text, {
+              specifier,
+              importedName: (spec.propertyName ?? spec.name).text,
+            });
+          }
+        } else if (ts.isNamespaceImport(stmt.importClause.namedBindings)) {
+          namespaceImports.set(stmt.importClause.namedBindings.name.text, specifier);
         }
       }
     } else if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name)) {
-          localDecls.set(decl.name.text, { span: sourceSpanOf(sf, decl), init: decl.initializer });
+          const isFunction = Boolean(decl.initializer && isFunctionExpr(unwrapExpr(decl.initializer)));
+          localDecls.set(decl.name.text, { span: sourceSpanOf(sf, decl), init: decl.initializer, isFunction });
         }
       }
     } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-      localDecls.set(stmt.name.text, { span: sourceSpanOf(sf, stmt) });
+      localDecls.set(stmt.name.text, { span: sourceSpanOf(sf, stmt), isFunction: true });
     }
   }
 
@@ -271,12 +283,10 @@ function resolveExportTarget(
     localSeen.add(name);
     const local = localDecls.get(name);
     if (local) {
+      if (local.isFunction) return { file, exportName: name, span: local.span, isFunction: true };
       if (local.init) {
-        const inner = unwrapExpr(local.init);
-        if (ts.isIdentifier(inner)) {
-          const next = resolveLocalName(inner.text, localSeen);
-          if (next.span || next.external || next.file !== file) return next;
-        }
+        const next = resolveExpr(local.init, localSeen);
+        if (next.span || next.external || next.file !== file) return next;
       }
       return { file, exportName: name, span: local.span };
     }
@@ -291,11 +301,42 @@ function resolveExportTarget(
     return { file, exportName };
   };
 
-  const resolveExpr = (expr: ts.Expression): ResolvedExportTarget => {
+  const resolveExpr = (expr: ts.Expression, localSeen = new Set<string>()): ResolvedExportTarget => {
     const inner = unwrapExpr(expr);
     if (ts.isIdentifier(inner)) {
-      const resolved = resolveLocalName(inner.text);
+      const resolved = resolveLocalName(inner.text, localSeen);
       if (resolved.span || resolved.external || resolved.file !== file) return resolved;
+    }
+    if (ts.isPropertyAccessExpression(inner)) {
+      let rootBase = unwrapExpr(inner.expression);
+      let direct = true;
+      while (ts.isPropertyAccessExpression(rootBase)) {
+        direct = false;
+        rootBase = unwrapExpr(rootBase.expression);
+      }
+      if (ts.isIdentifier(rootBase)) {
+        const nsSpecifier = namespaceImports.get(rootBase.text);
+        if (nsSpecifier) {
+          const targetFile = resolveLocalModule(nsSpecifier, file, realPackRoot, options, host);
+          if (!targetFile) return { file, exportName, external: true };
+          if (direct) return resolveExportTarget(targetFile, inner.name.text, realPackRoot, options, host, seen);
+        } else {
+          const baseResolved = resolveLocalName(rootBase.text, localSeen);
+          if (baseResolved.external) return { file, exportName, external: true };
+        }
+      }
+    }
+    if (ts.isCallExpression(inner)) {
+      const callee = resolveExpr(inner.expression, localSeen);
+      return {
+        file,
+        exportName,
+        span: sourceSpanOf(sf, inner),
+        callee: callee.isFunction && callee.span && !callee.external ? callee : undefined,
+      };
+    }
+    if (isFunctionExpr(inner)) {
+      return { file, exportName, span: sourceSpanOf(sf, inner), isFunction: true };
     }
     return { file, exportName, span: sourceSpanOf(sf, inner) };
   };
@@ -304,6 +345,12 @@ function resolveExportTarget(
   for (const stmt of sf.statements) {
     if (exportName === 'default' && ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
       return resolveExpr(stmt.expression);
+    }
+    if (ts.isFunctionDeclaration(stmt) && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      const isDefault = stmt.modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword);
+      if ((exportName === 'default' && isDefault) || (exportName !== 'default' && !isDefault && stmt.name?.text === exportName)) {
+        return { file, exportName, span: sourceSpanOf(sf, stmt), isFunction: true };
+      }
     }
     if (
       exportName !== 'default'
@@ -364,26 +411,15 @@ function pickRootGraph(candidates: readonly StateGraph[], preferFirst: boolean):
   return preferFirst ? pool[0] : pool.at(-1);
 }
 
-function hasSkippedInSpan(
-  file: string,
-  span: SourceSpan,
-  skippedByFile: ReadonlyMap<string, readonly GraphFinding[]>,
-): boolean {
-  const list = skippedByFile.get(file);
-  if (!list) return false;
-  return list.some(finding => isInSpan(finding.line, finding.column, span));
-}
-
 /**
  * Assigns canonical titles matching `composeGraphs`'s `bindStates` numbering (`Title`, `Title (2)`, ...),
- * wires each declared feature entry ref to its resolved root graph in two passes (exact span matches
- * first, then safe fallback only against unclaimed graphs without stealing from other exports or
- * suppressed declarations), and maps graphs/findings back to their declaring manifest path.
+ * wires each declared feature entry ref to its resolved root graph (exact span matches first, falling
+ * back across unclaimed graphs only when the export's AST span could not be located), and maps
+ * graphs/findings back to their declaring manifest path.
  */
 function buildWiring(
   entries: readonly GraphEntry[],
   byFile: ReadonlyMap<string, readonly StateGraph[]>,
-  skippedFindings: readonly GraphFinding[],
   realPackRoot: string,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
@@ -408,14 +444,6 @@ function buildWiring(
     }
   }
 
-  const skippedByFile = new Map<string, GraphFinding[]>();
-  for (const finding of skippedFindings) {
-    const file = canonicalPath(finding.file);
-    const list = skippedByFile.get(file);
-    if (list) list.push(finding);
-    else skippedByFile.set(file, [finding]);
-  }
-
   const entriesByFile = new Map<string, Set<GraphEntry>>();
   const targetsByFile = new Map<string, Set<GraphEntry>>();
   const addToMapSet = (map: Map<string, Set<GraphEntry>>, file: string, entry: GraphEntry): void => {
@@ -433,6 +461,7 @@ function buildWiring(
     if (!target.external) {
       addToMapSet(entriesByFile, target.file, entry);
       addToMapSet(targetsByFile, target.file, entry);
+      if (target.callee) addToMapSet(entriesByFile, target.callee.file, entry);
     }
     return { entry, target };
   });
@@ -450,21 +479,24 @@ function buildWiring(
     if (!manifestPathByGraph.has(chosen)) manifestPathByGraph.set(chosen, entry.manifestPath);
   };
 
-  for (const { entry, target } of resolved) {
-    if (target.external || !target.span) continue;
-    const graphs = byFile.get(target.file);
-    if (!graphs || graphs.length === 0) continue;
-    const span = target.span;
+  const matchInSpan = (targetFile: string, span: SourceSpan): StateGraph | undefined => {
+    const graphs = byFile.get(targetFile);
+    if (!graphs || graphs.length === 0) return undefined;
     const inSpan = graphs.filter(
       graph => !claimed.has(graph) && graph.location !== undefined && isInSpan(graph.location.line, graph.location.column, span),
     );
-    const chosen = pickRootGraph(inSpan, true);
+    return pickRootGraph(inSpan, true);
+  };
+
+  for (const { entry, target } of resolved) {
+    if (target.external || !target.span) continue;
+    const chosen = matchInSpan(target.file, target.span)
+      ?? (target.callee?.span ? matchInSpan(target.callee.file, target.callee.span) : undefined);
     if (chosen) bind(entry, chosen);
   }
 
   for (const { entry, target } of resolved) {
-    if (target.external || matched.has(entry)) continue;
-    if (target.span && hasSkippedInSpan(target.file, target.span, skippedByFile)) continue;
+    if (target.external || target.span || matched.has(entry)) continue;
     const graphs = byFile.get(target.file);
     if (!graphs || graphs.length === 0) continue;
     const unclaimed = graphs.filter(graph => !claimed.has(graph));
@@ -487,10 +519,15 @@ function buildWiring(
     return only.manifestPath;
   };
 
+  const targetContains = (target: ResolvedExportTarget, file: string, line: number, column: number): boolean => (
+    (target.file === file && target.span !== undefined && isInSpan(line, column, target.span))
+    || (target.callee !== undefined && targetContains(target.callee, file, line, column))
+  );
+
   const pathForFinding = (finding: GraphFinding): readonly string[] => {
     const file = canonicalPath(finding.file);
     const spanMatches = resolved.filter(
-      ({ target }) => !target.external && target.file === file && target.span !== undefined && isInSpan(finding.line, finding.column, target.span),
+      ({ target }) => !target.external && targetContains(target, file, finding.line, finding.column),
     );
     if (spanMatches.length === 1) return spanMatches[0].entry.manifestPath;
     return uniqueFilePath(file);
@@ -566,7 +603,6 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
     const { wiring, manifestPathByGraph, uniqueFilePath, pathForFinding } = buildWiring(
       entries,
       byFile,
-      skippedFindings,
       realPackRoot,
       options,
       host,
