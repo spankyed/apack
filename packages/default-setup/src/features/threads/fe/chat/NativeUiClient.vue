@@ -1,5 +1,5 @@
 <template>
-  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel" @lostpointercapture="cancel">
+  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @focusout="restoreFocusAfterMove" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel" @lostpointercapture="cancel">
     <slot />
     <textarea v-if="visible && node.keys" :key="node.id" ref="textInput" :data-native-client-text-input="node.id" aria-label="Client text input" tabindex="-1" rows="1" maxlength="16384" autocomplete="off" autocapitalize="off" :spellcheck="false" class="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0" @compositionstart="compositionStart" @compositionupdate="compositionUpdate" @compositionend="compositionEnd" @input="textChanged" />
     <span v-if="compositionPreview" data-native-client-composition aria-hidden="true" class="pointer-events-none absolute bottom-0 left-0 max-w-full truncate rounded bg-neutral-800 px-1 text-neutral-100 underline decoration-blue-400">{{ compositionPreview }}</span>
@@ -19,6 +19,20 @@ const dimension=(value:number|string|undefined,unit:string)=>typeof value==='num
 const style=computed<CSSProperties>(()=>({width:dimension(props.node.layout?.width,'ch')??'fit-content',height:dimension(props.node.layout?.height,'lh'),flexGrow:props.node.layout?.flexGrow,maxWidth:'100%'}))
 let live=true,composing=false,compositionClient:string|undefined,completedComposition:string|undefined
 function focusKeyboard(){if(visible.value&&props.node.keys)textInput.value?.focus({preventScroll:true})}
+function restoreFocusAfterMove(event: FocusEvent) {
+ const element = region.value, target = event.target
+ if (event.relatedTarget || !element || target !== element && target !== textInput.value || !(target instanceof HTMLElement)) return
+ const parent = element.parentElement
+ const previous = element.previousElementSibling, next = element.nextElementSibling
+ // Chromium blurs the proxy when the same keyed Client moves to a new DOM position.
+ queueMicrotask(() => {
+  if (!live || !visible.value || !props.node.keys || region.value !== element || !target.isConnected
+    || element.parentElement !== parent || element.previousElementSibling === previous && element.nextElementSibling === next
+    || !document.hasFocus() || document.activeElement !== document.body) return
+  target.focus({ preventScroll: true })
+ })
+}
+
 function cancelComposition(){compositionPreview.value='';composing=false;compositionClient=undefined;completedComposition=undefined;if(textInput.value)textInput.value.value=''}
 function commitText(text:string){if(!live||!visible.value||!props.node.keys)return;for(const character of text)send?.(props.node.id,{kind:'key',key:character===' '?'space':character==='\n'?'return':character==='\t'?'tab':character})}
 // Late input and composition events belong to the textarea that owned the preedit.

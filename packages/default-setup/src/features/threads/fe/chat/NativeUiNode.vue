@@ -74,19 +74,17 @@ function childKey(child: ClaudeUiNode, index: number) {
   if (child.kind === 'input' || child.kind === 'select') return child.actionId ?? index
   return index
 }
-let movingFocus: HTMLElement | undefined
+let movingFocus: HTMLButtonElement | undefined
 onBeforeUpdate(() => {
   const active = document.activeElement
-  const retainable = active instanceof HTMLButtonElement || active instanceof HTMLElement
-    && active.matches('[data-native-client], [data-native-client-text-input]')
-  movingFocus = props.node.kind === 'box' && retainable && registeredElement?.contains(active) ? active : undefined
+  movingFocus = props.node.kind === 'box' && active instanceof HTMLButtonElement && registeredElement?.contains(active) ? active : undefined
 })
 onUpdated(() => {
   const target = movingFocus
   movingFocus = undefined
   // Moving a keyed DOM node can blur it in Chromium. Never reacquire a replaced control
   // or override focus deliberately moved elsewhere during the redraw.
-  if (target?.isConnected && !target.matches(':disabled') && registeredElement?.contains(target) && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
+  if (target?.isConnected && !target.disabled && registeredElement?.contains(target) && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
   surface?.refresh()
 })
 function childScopeEnabled(index: number): boolean {
