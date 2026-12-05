@@ -364,7 +364,10 @@ const isPrLoading = computed(() => {
   if (pr.pending.details) return true
   if (Object.keys(pr.pending.diff).length > 0) return true
   const hasDiff = Boolean(pr.data.diffsByRef[refKey(pr.data.prBaseBranch, selectedPR.value?.headRefName)])
-  if (!hasDiff && (within(pr, 'open.branchCheck.checking') || within(pr, 'open.branchCheck.resolvingBase'))) {
+  if (
+    !hasDiff &&
+    (within(pr, 'open.branchCheck.checking') || within(pr, 'open.branchCheck.resolvingBase') || pr.pending.branchPR)
+  ) {
     return true
   }
   return false
@@ -419,7 +422,7 @@ const isBaseBranch = computed(() => {
 const topRowStatus = computed(() => {
   const pr = openPr.value
   if (!pr) return 'hidden' as const
-  if (within(pr, 'open.branchCheck.checking')) return 'checking' as const
+  if (within(pr, 'open.branchCheck.checking') || (pr.pending.branchPR && pr.data.diffStale)) return 'checking' as const
   if (prAuth.value?.at !== 'ok') return 'hidden' as const
   if (isBaseBranch.value) return 'base-branch' as const
   if (!hasUpstream.value) return 'publish' as const

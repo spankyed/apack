@@ -229,12 +229,19 @@ describe('changing pull request', () => {
 });
 
 describe('creating a pull request', () => {
-  it('loads autofill on entering create, cancels it on leaving, and resets create fields on CODE_STARTED', async () => {
+  it('loads autofill on entering create, cancels an in-flight autofill on leaving, and resets create fields on CODE_STARTED', async () => {
     const h = started();
     h.send({ type: 'pr.NEW_PR' });
     expect(h.read().at).toBe('open.create');
-    expect(asked(h, 'pr.GET_PR_AUTOFILL')).toHaveLength(1);
+    const firstAutofill = h.latestAsk('pr.GET_PR_AUTOFILL');
+    expect(firstAutofill.stopped).toBe(false);
 
+    // Leaving create cancels an in-flight autofill ask
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(firstAutofill.stopped).toBe(true);
+
+    // Re-entering create starts a fresh autofill and applies it without clobbering typed title
+    h.send({ type: 'pr.NEW_PR' });
     h.send({ type: 'pr.UPDATE_CREATE_FIELD', field: 'title', value: 'half typed' });
     await answer(h, 'pr.GET_PR_AUTOFILL', { title: 'auto title', body: 'auto body' });
     const snap = h.read();
@@ -251,6 +258,88 @@ describe('creating a pull request', () => {
       createTitle: '',
       createBody: '',
     });
+  });
+
+  it('refreshes stale branch state or enters an externally created PR when returning to files from create', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main' });
+
+    // Case A: git refreshes while in create -> diffStale is true, Back to files re-checks branch
+    h.send({ type: 'pr.NEW_PR' });
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(h.read().at).toBe('open.create');
+    h.reset();
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    expect(asked(h, 'pr.CHECK_BRANCH_PR')).toHaveLength(1);
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main' });
+
+    // Case B: a PR is created externally and discovered via REFRESH_STATUS while in create -> Back to files enters it
+    h.send({ type: 'pr.NEW_PR' });
+    h.send({ type: 'pr.REFRESH_STATUS' });
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(42) });
+    expect(h.read().at).toBe('open.create');
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(selectedPR(h)?.number).toBe(42);
+    expect(selectedData(h).selectionMode).toBe('branch');
+  });
+});
+
+describe('failed manual selection and substate recovery', () => {
+  it('never deadlocks in branchCheck.checking after a failed manual PR pick', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 99 });
+    await refuse(h, 'pr.SELECT_PR', 'not found');
+    expect(openData(h).prError).toBe('not found');
+
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(h.read().at).toBe('open.branchCheck.resolvingBase');
+  });
+
+  it('keeps branch tracking mode if a manual pick fails while viewing the current branch PR', async () => {
+    const h = started();
+    await onBranchPR(h, pr(5));
+    expect(selectedData(h).selectionMode).toBe('branch');
+
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 99 });
+    await refuse(h, 'pr.SELECT_PR', 'not found');
+    expect(selectedPR(h)?.number).toBe(5);
+    expect(selectedData(h).selectionMode).toBe('branch');
+
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    expect(h.read().pending.branchPR).toBe(true);
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(10) });
+    expect(selectedPR(h)?.number).toBe(10);
+  });
+
+  it('cancels in-flight smartBase on REFRESH_STATUS and ignores duplicate MERGE while pending', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    const smartBaseAsk = h.latestAsk('pr.GET_SMART_BASE_BRANCH');
+    expect(h.read().at).toBe('open.branchCheck.resolvingBase');
+
+    h.send({ type: 'pr.REFRESH_STATUS' });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    expect(smartBaseAsk.stopped).toBe(true);
+
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(5) });
+    h.send({ type: 'pr.MERGE' });
+    await refuse(h, 'pr.GET_BRANCH_DIFF', 'diff failed');
+    expect(openData(h).prError).toBe('diff failed');
+    // Duplicate MERGE while already pending must be ignored without clearing prError
+    h.send({ type: 'pr.MERGE' });
+    expect(asked(h, 'pr.MERGE_PR')).toHaveLength(1);
+    expect(openData(h).prError).toBe('diff failed');
   });
 });
 
@@ -283,10 +372,7 @@ describe('another folder', () => {
 
     expect(h.read().at).toBe('open.branchCheck.checking');
     expect(selectedPR(h)).toBeNull();
-    expect(openData(h)).toMatchObject({
-      selectionMode: 'branch',
-      prError: null,
-    });
+    expect(openData(h).prError).toBeNull();
     expect(listData(h)).toMatchObject({ prs: [], read: false });
     expect(pendingMutations(h)).toBe(0);
     expect(h.read().pending.details, 'and its details are no longer waited on').toBe(false);

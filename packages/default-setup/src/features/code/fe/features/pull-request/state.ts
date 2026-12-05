@@ -1,4 +1,4 @@
-import { within, type Read } from '@apackdev/state';
+import { within, type HandleOf, type Read } from '@apackdev/state';
 import type { GitHubApiFailure, PRListState } from '#features/code/be/services/github-api.ts';
 import type { PRDetails, PRFileDiffWhere } from '#features/code/be/contract.ts';
 import type { GitStatusFile, GitDiff } from '../commit/state.ts';
@@ -164,8 +164,6 @@ const joined = (prs: readonly Read<GhPullRequest>[], more: readonly Read<GhPullR
   const seen = new Set(prs.map((pr) => pr.number));
   return [...(prs as GhPullRequest[]), ...(more as GhPullRequest[]).filter((pr) => !seen.has(pr.number))];
 };
-
-export type GitHubAccess = 'ok' | GitHubApiFailure;
 
 const ACCESS_FAILURES: readonly GitHubApiFailure[] = ['signed-out', 'not-github', 'missing-scope', 'sso'];
 
@@ -367,8 +365,7 @@ export interface CodePullRequestOpenData {
   selectedPrFile: GitStatusFile | null;
   branchPR: GhPullRequest | null;
   diffStale: boolean;
-  selectionMode: 'branch' | 'manual';
-  branchCheckEnabled: boolean;
+  autoCheckBranch: boolean;
   latestPrDetailsFetchedAt: Record<number, number>;
 }
 
@@ -385,27 +382,28 @@ export interface CodePullRequestCreateData {
 
 export interface CodePullRequestSelectedData {
   selectedPR: GhPullRequest;
+  selectionMode: 'branch' | 'manual';
   missingFileDiff: MissingFileDiff | null;
   prComments: GhPRComment[];
   reviewThreads: GhReviewThread[];
   confirmedComments: GhPRComment[];
   confirmedThreads: GhReviewThread[];
   commentsFor: number | null;
+  threadsFor: number | null;
   writes: Record<string, DiscussionWrite>;
   lastWriteAnswer: WriteAnswer | null;
   lastCheckout: { number: number; branch: string; checkout: PRBranchCheckout } | null;
   nextPlaceholderId: number;
 }
 
-const openStart = (branchCheckEnabled: boolean): CodePullRequestOpenData => ({
+const openStart = (autoCheckBranch: boolean): CodePullRequestOpenData => ({
   diffsByRef: {},
   prBaseBranch: '',
   prError: null,
   selectedPrFile: null,
   branchPR: null,
   diffStale: false,
-  selectionMode: 'branch',
-  branchCheckEnabled,
+  autoCheckBranch,
   latestPrDetailsFetchedAt: {},
 });
 
@@ -418,16 +416,19 @@ const createStart = (): CodePullRequestCreateData => ({
 
 const selectedStart = (
   pr: GhPullRequest,
+  selectionMode: 'branch' | 'manual',
   comments: readonly Read<GhPRComment>[] = [],
   commentsFor: number | null = null,
 ): CodePullRequestSelectedData => ({
   selectedPR: pr,
+  selectionMode,
   missingFileDiff: null,
   confirmedComments: comments as GhPRComment[],
   confirmedThreads: [],
   prComments: comments as GhPRComment[],
   reviewThreads: [],
   commentsFor,
+  threadsFor: commentsFor,
   writes: {},
   lastWriteAnswer: null,
   lastCheckout: null,
@@ -487,10 +488,8 @@ type CodePullRequestShape = {
         auth: typeof prAuthState;
         list: typeof prListState;
       };
-      loads: {
-        branchPR: 'single';
-      };
       calls: {
+        branchPR: 'single';
         diff: { readonly each: CodeAsks['pr.GET_BRANCH_DIFF']['args'] };
       };
       states: {
@@ -502,7 +501,9 @@ type CodePullRequestShape = {
           };
           states: {
             idle: {};
-            checking: {};
+            checking: {
+              loads: { initialBranchCheck: 'single' };
+            };
             resolvingBase: {
               loads: { smartBase: 'single' };
             };
@@ -551,10 +552,15 @@ type CodePullRequestShape = {
   };
 };
 
-type AuthTell = (target: any, event: PRAuthEvent) => void;
-type AuthChild = (name: 'auth') => any;
+type AuthHandle = HandleOf<typeof prAuthState>;
+type AuthTell = (target: AuthHandle, event: PRAuthEvent) => void;
+type AuthChild = (name: 'auth') => AuthHandle;
 
-const routeFailure = (failure: AskFailure, tell: AuthTell, child: AuthChild): Partial<CodePullRequestOpenData> => {
+const routeFailure = (
+  failure: AskFailure,
+  tell: AuthTell,
+  child: AuthChild,
+): Partial<CodePullRequestOpenData> => {
   const reason = accessFailureReason(failure);
   if (reason) {
     tell(child('auth'), { type: 'ACCESS_FAILED', reason, message: failure.message });
@@ -586,7 +592,7 @@ const enterSelectedWithDetails = (
   return {
     at: 'open.selected' as const,
     data: {
-      ...selectedStart(details.pr, details.comments, prNumber),
+      ...selectedStart(details.pr, 'manual', details.comments, prNumber),
       latestPrDetailsFetchedAt: { ...data.latestPrDetailsFetchedAt, [prNumber]: details.fetchedAt },
       prBaseBranch: details.pr.baseRefName,
     },
@@ -607,6 +613,7 @@ const applySamePrDetails = (
     selectedPR: details.pr,
     ...withWrites(data, data.writes as Record<string, DiscussionWrite>, { comments: details.comments }),
     commentsFor: prNumber,
+    threadsFor: prNumber,
     latestPrDetailsFetchedAt: { ...data.latestPrDetailsFetchedAt, [prNumber]: details.fetchedAt },
     prBaseBranch: details.pr.baseRefName,
   };
@@ -651,7 +658,10 @@ function endDiscussionWrite(
     answer ? { lastWriteAnswer: answer } : {},
   );
   if (comment) call('comments', { number: data.selectedPR.number });
-  if (thread) reload('threads');
+  if (thread) {
+    patch.threadsFor = data.selectedPR.number;
+    reload('threads');
+  }
   return patch;
 }
 
@@ -688,6 +698,63 @@ const handleFileDiffDone = (
   return undefined;
 };
 
+const handleBranchPRResult = (
+  incoming: GhPullRequest | null,
+  data: Read<CodePullRequestOpenData>,
+  snapshot: { readonly at: string; readonly data: unknown; readonly pending: { readonly details: boolean } },
+  call: (name: 'diff', key: string, input: CodeAsks['pr.GET_BRANCH_DIFF']['args']) => void,
+  fromBranchCheck: boolean,
+) => {
+  if (within(snapshot as { at: string }, 'open.create')) {
+    return { data: { branchPR: incoming } };
+  }
+  if (
+    within(snapshot as { at: string; data: { selectionMode?: 'branch' | 'manual' } }, 'open.selected') &&
+    (snapshot.data as Read<CodePullRequestSelectedData>).selectionMode === 'manual'
+  ) {
+    return { data: { branchPR: incoming } };
+  }
+  if (!incoming) {
+    return { at: 'open.branchCheck.resolvingBase' as const, data: { branchPR: null, missingFileDiff: null } };
+  }
+  // A manual PR pick is already in flight from branchCheck: leave checking so we never deadlock,
+  // but do not enter open.selected (which would exit open.branchCheck and cancel the pending pick).
+  if (fromBranchCheck && snapshot.pending.details) {
+    return { at: 'open.branchCheck.empty' as const, data: { branchPR: incoming, missingFileDiff: null } };
+  }
+  const key = refKey(incoming.baseRefName, incoming.headRefName);
+  const needsDiff = !data.diffsByRef[key] || data.diffStale;
+  if (needsDiff) {
+    call('diff', key, {
+      baseBranch: incoming.baseRefName,
+      ...(incoming.headRefName ? { headBranch: incoming.headRefName } : {}),
+      prNumber: incoming.number,
+    });
+  }
+  const prBasePatch = needsDiff ? { prBaseBranch: incoming.baseRefName } : {};
+  if (
+    within(snapshot as { at: string }, 'open.selected') &&
+    (snapshot.data as Read<CodePullRequestSelectedData>).selectedPR.number === incoming.number
+  ) {
+    const unchanged = (snapshot.data as Read<CodePullRequestSelectedData>).selectedPR.updatedAt === incoming.updatedAt;
+    return {
+      data: {
+        branchPR: incoming,
+        ...(unchanged ? {} : { selectedPR: incoming }),
+        ...prBasePatch,
+      },
+    };
+  }
+  return {
+    at: 'open.selected' as const,
+    data: {
+      branchPR: incoming,
+      ...prBasePatch,
+      ...selectedStart(incoming, 'branch'),
+    },
+  };
+};
+
 export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent>()({
   data: {
     baseDirectory: '',
@@ -700,7 +767,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       on: {
         SYNC_BASE_DIRECTORY: ({ baseDirectory }) =>
           baseDirectory
-            ? { at: 'open.branchCheck.idle', data: { baseDirectory, ...openStart(false), missingFileDiff: null } }
+            ? { at: 'open', data: { baseDirectory, ...openStart(false) } }
             : { data: { baseDirectory: '' } },
         CODE_STARTED: (event, { data }) => {
           const baseDirectory = event.baseDirectory !== undefined ? event.baseDirectory : data.baseDirectory;
@@ -719,10 +786,9 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
         auth: prAuthState,
         list: prListState,
       }),
-      loads: (load) => ({
-        branchPR: load('code', 'pr.CHECK_BRANCH_PR', {
-          from: ['branchCheckEnabled'],
-          args: ({ branchCheckEnabled }) => (branchCheckEnabled ? {} : null),
+      calls: ({ single, each }) => ({
+        branchPR: single('code', 'pr.CHECK_BRANCH_PR', {
+          whenPending: 'restart',
           done: (outcome, { data, snapshot, call, tell, child }) => {
             if (!outcome.ok) {
               const errPatch = routeFailure(outcome.failure, tell, child);
@@ -730,45 +796,9 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                 ? { at: 'open.branchCheck.failed', data: { ...errPatch, missingFileDiff: snapshot.data.missingFileDiff } }
                 : { data: errPatch };
             }
-            const incoming = outcome.value.pr;
-            if (within(snapshot, 'open.create') || data.selectionMode === 'manual') {
-              return { data: { branchPR: incoming } };
-            }
-            if (!incoming) {
-              return { at: 'open.branchCheck.resolvingBase', data: { branchPR: null, missingFileDiff: null } };
-            }
-            const key = refKey(incoming.baseRefName, incoming.headRefName);
-            const needsDiff = !data.diffsByRef[key] || data.diffStale;
-            if (needsDiff) {
-              call('diff', key, {
-                baseBranch: incoming.baseRefName,
-                ...(incoming.headRefName ? { headBranch: incoming.headRefName } : {}),
-                prNumber: incoming.number,
-              });
-            }
-            const prBasePatch = needsDiff ? { prBaseBranch: incoming.baseRefName } : {};
-            if (within(snapshot, 'open.selected') && snapshot.data.selectedPR.number === incoming.number) {
-              const unchanged = snapshot.data.selectedPR.updatedAt === incoming.updatedAt;
-              return {
-                data: {
-                  branchPR: incoming,
-                  ...(unchanged ? {} : { selectedPR: incoming }),
-                  ...prBasePatch,
-                },
-              };
-            }
-            return {
-              at: 'open.selected',
-              data: {
-                branchPR: incoming,
-                ...prBasePatch,
-                ...selectedStart(incoming),
-              },
-            };
+            return handleBranchPRResult(outcome.value.pr, data, snapshot, call, within(snapshot, 'open.branchCheck'));
           },
         }),
-      }),
-      calls: ({ each }) => ({
         diff: each('code', 'pr.GET_BRANCH_DIFF', {
           whenPending: 'restart',
           args: (_key, input) => input,
@@ -808,20 +838,18 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
         'pr.NEW_PR': () => ({
           at: 'open.create',
           data: {
-            selectionMode: 'branch',
             prError: null,
             ...createStart(),
           },
         }),
-        'pr.BACK_TO_BRANCH': (_event, { reload }) => {
-          reload('branchPR');
+        'pr.BACK_TO_BRANCH': (_event, { cancel }) => {
+          cancel('branchPR');
           return {
             at: 'open.branchCheck',
             data: {
-              selectionMode: 'branch',
               diffsByRef: {},
               diffStale: true,
-              branchCheckEnabled: true,
+              autoCheckBranch: true,
               prError: null,
               missingFileDiff: null,
             },
@@ -832,7 +860,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       states: {
         branchCheck: {
           data: { missingFileDiff: null },
-          initial: (data) => (data.branchCheckEnabled ? 'checking' : 'idle'),
+          initial: (data) => (data.autoCheckBranch ? 'checking' : 'idle'),
           calls: ({ single, each }) => ({
             details: single('code', 'pr.SELECT_PR', {
               whenPending: 'restart',
@@ -851,7 +879,6 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           on: {
             'pr.SELECT_PR_BY_NUMBER': ({ number }, { call }) => {
               call('details', { number });
-              return { data: { selectionMode: 'manual' } };
             },
             'pr.SELECT_FILE': ({ file }) => ({ data: { selectedPrFile: file, missingFileDiff: null } }),
             'pr.VIEW_DIFF': ({ path }, { data, call }) => {
@@ -867,31 +894,47 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { missingFileDiff: null } };
             },
-            'pr.REFRESH_STATUS': (_event, { data, reload }) => {
-              reload('branchPR');
+            'pr.REFRESH_STATUS': (_event, { data, call, cancel }) => {
               const hasDiff = Boolean(data.diffsByRef[refKey(data.prBaseBranch)]);
-              return hasDiff
-                ? { data: { prError: null, branchCheckEnabled: true } }
-                : { at: 'open.branchCheck.checking', data: { prError: null, branchCheckEnabled: true } };
-            },
-            'pr.GIT_STATUS_REFRESHED': (_event, { data, reload }) => {
-              if (!data.isPanelShown) {
-                return { at: 'open.branchCheck.idle', data: { diffStale: true, branchCheckEnabled: false } };
+              if (hasDiff) {
+                call('branchPR');
+                return { data: { prError: null } };
               }
-              reload('branchPR');
-              return { at: 'open.branchCheck.checking', data: { diffStale: true, branchCheckEnabled: true } };
+              cancel('branchPR');
+              return { at: 'open.branchCheck.checking', data: { prError: null } };
+            },
+            'pr.GIT_STATUS_REFRESHED': (_event, { data, cancel }) => {
+              cancel('branchPR');
+              if (!data.isPanelShown) {
+                return { at: 'open.branchCheck.idle', data: { diffStale: true } };
+              }
+              return { at: 'open.branchCheck.checking', data: { diffStale: true } };
             },
           },
           states: {
             idle: {
               on: {
-                'pr.REFRESH_STATUS': (_event, { reload }) => {
-                  reload('branchPR');
-                  return { at: 'open.branchCheck.checking', data: { prError: null, branchCheckEnabled: true } };
+                'pr.REFRESH_STATUS': (_event, { cancel }) => {
+                  cancel('branchPR');
+                  return { at: 'open.branchCheck.checking', data: { prError: null } };
                 },
               },
             },
-            checking: {},
+            checking: {
+              loads: (load) => ({
+                initialBranchCheck: load('code', 'pr.CHECK_BRANCH_PR', {
+                  done: (outcome, { data, snapshot, call, tell, child }) => {
+                    if (!outcome.ok) {
+                      return { at: 'open.branchCheck.failed', data: routeFailure(outcome.failure, tell, child) };
+                    }
+                    return handleBranchPRResult(outcome.value.pr, data, snapshot, call, true);
+                  },
+                }),
+              }),
+              on: {
+                'pr.REFRESH_STATUS': () => ({ at: 'open.branchCheck.checking', data: { prError: null } }),
+              },
+            },
             resolvingBase: {
               loads: (load) => ({
                 smartBase: load('code', 'pr.GET_SMART_BASE_BRANCH', {
@@ -908,13 +951,19 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                   },
                 }),
               }),
+              on: {
+                'pr.REFRESH_STATUS': (_event, { cancel }) => {
+                  cancel('branchPR');
+                  return { at: 'open.branchCheck.checking', data: { prError: null } };
+                },
+              },
             },
             empty: {},
             failed: {
               on: {
-                'pr.REFRESH_STATUS': (_event, { reload }) => {
-                  reload('branchPR');
-                  return { at: 'open.branchCheck.checking', data: { prError: null, branchCheckEnabled: true } };
+                'pr.REFRESH_STATUS': (_event, { cancel }) => {
+                  cancel('branchPR');
+                  return { at: 'open.branchCheck.checking', data: { prError: null } };
                 },
               },
             },
@@ -945,15 +994,14 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
             }),
             createPR: single('code', 'pr.CREATE_PR', {
               whenPending: 'ignore',
-              done: (outcome, { tell, child, reload }) => {
+              done: (outcome, { call, tell, child }) => {
                 if (!outcome.ok) return { data: routeFailure(outcome.failure, tell, child) };
-                reload('branchPR');
+                call('branchPR');
                 return {
                   at: 'open.selected.detail',
                   data: {
-                    selectionMode: 'branch',
-                    branchCheckEnabled: true,
-                    ...selectedStart(outcome.value.pr),
+                    branchPR: outcome.value.pr,
+                    ...selectedStart(outcome.value.pr, 'branch'),
                   },
                 };
               },
@@ -962,7 +1010,6 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           on: {
             'pr.SELECT_PR_BY_NUMBER': ({ number }, { call }) => {
               call('details', { number });
-              return { data: { selectionMode: 'manual' } };
             },
             'pr.UPDATE_CREATE_FIELD': ({ field, value }, { data }) => ({
               data: {
@@ -972,7 +1019,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                 createDraft: field === 'draft' ? value : data.createDraft,
               },
             }),
-            'pr.SUBMIT_CREATE': (_event, { data, call }) => {
+            'pr.SUBMIT_CREATE': (_event, { data, snapshot, call }) => {
+              if (snapshot.pending.createPR) return;
               call('createPR', {
                 title: data.createTitle,
                 body: data.createBody,
@@ -981,7 +1029,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { prError: null } };
             },
-            'pr.SUBMIT_CREATE_DRAFT': (_event, { data, call }) => {
+            'pr.SUBMIT_CREATE_DRAFT': (_event, { data, snapshot, call }) => {
+              if (snapshot.pending.createPR) return;
               call('createPR', {
                 title: data.createTitle,
                 body: data.createBody,
@@ -990,31 +1039,56 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { prError: null } };
             },
-            'pr.SET_VIEW_MODE': ({ mode }, { data }) =>
-              mode === 'files'
-                ? {
-                    at: data.branchCheckEnabled ? 'open.branchCheck.empty' : 'open.branchCheck.idle',
-                    data: { prError: null, missingFileDiff: null },
-                  }
-                : undefined,
-            'pr.REFRESH_STATUS': (_event, { reload }) => {
-              reload('branchPR');
-              return { data: { prError: null, branchCheckEnabled: true } };
+            'pr.SET_VIEW_MODE': ({ mode }, { data, snapshot, call, cancel }) => {
+              if (mode !== 'files') return;
+              if (data.branchPR && !data.diffStale && !snapshot.pending.branchPR) {
+                const key = refKey(data.branchPR.baseRefName, data.branchPR.headRefName);
+                const needsDiff = !data.diffsByRef[key];
+                if (needsDiff) requestPRDiff(data.branchPR, call);
+                return {
+                  at: 'open.selected',
+                  data: {
+                    prError: null,
+                    ...(needsDiff ? { prBaseBranch: data.branchPR.baseRefName } : {}),
+                    ...selectedStart(data.branchPR as GhPullRequest, 'branch'),
+                  },
+                };
+              }
+              const needsBranchCheck =
+                snapshot.pending.branchPR ||
+                data.diffStale ||
+                data.branchPR !== null ||
+                !data.diffsByRef[refKey(data.prBaseBranch)];
+              if (needsBranchCheck) {
+                cancel('branchPR');
+                return {
+                  at: data.isPanelShown ? 'open.branchCheck.checking' : 'open.branchCheck.idle',
+                  data: { prError: null, missingFileDiff: null },
+                };
+              }
+              return {
+                at: 'open.branchCheck.empty',
+                data: { prError: null, missingFileDiff: null },
+              };
             },
-            'pr.GIT_STATUS_REFRESHED': (_event, { data, reload }) => {
-              if (!data.isPanelShown) return { data: { diffStale: true, branchCheckEnabled: false } };
-              reload('branchPR');
-              return { data: { diffStale: true, branchCheckEnabled: true } };
+            'pr.REFRESH_STATUS': (_event, { call }) => {
+              call('branchPR');
+              return { data: { prError: null } };
+            },
+            'pr.GIT_STATUS_REFRESHED': (_event, { data, call }) => {
+              if (!data.isPanelShown) return { data: { diffStale: true } };
+              call('branchPR');
+              return { data: { diffStale: true } };
             },
           },
         },
         selected: {
-          data: selectedStart(null as unknown as GhPullRequest),
+          data: selectedStart(null as unknown as GhPullRequest, 'branch'),
           initial: 'files',
           loads: (load) => ({
             threads: load('code', 'pr.GET_REVIEW_THREADS', {
-              from: ['commentsFor'],
-              args: ({ commentsFor }) => (commentsFor !== null ? { number: commentsFor } : null),
+              from: ['threadsFor'],
+              args: ({ threadsFor }) => (threadsFor !== null ? { number: threadsFor } : null),
               done: (outcome, { data, tell, child }) =>
                 outcome.ok
                   ? {
@@ -1098,10 +1172,9 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                   pr?.number === number
                     ? { ...(pr as GhPullRequest), state: 'MERGED' as const }
                     : (pr as GhPullRequest | null);
-                reload('branchPR');
+                call('branchPR');
                 return {
                   data: {
-                    branchCheckEnabled: true,
                     selectedPR: donePr(data.selectedPR)!,
                     branchPR: donePr(data.branchPR),
                   },
@@ -1110,17 +1183,16 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
             }),
             close: single('code', 'pr.CLOSE_PR', {
               whenPending: 'ignore',
-              done: (outcome, { data, reload, tell, child }) => {
+              done: (outcome, { data, call, tell, child }) => {
                 if (!outcome.ok) return { data: routeFailure(outcome.failure, tell, child) };
                 const { number } = outcome.value;
                 const donePr = (pr: Read<GhPullRequest> | null) =>
                   pr?.number === number
                     ? { ...(pr as GhPullRequest), state: 'CLOSED' as const }
                     : (pr as GhPullRequest | null);
-                reload('branchPR');
+                call('branchPR');
                 return {
                   data: {
-                    branchCheckEnabled: true,
                     selectedPR: donePr(data.selectedPR)!,
                     branchPR: donePr(data.branchPR),
                   },
@@ -1156,7 +1228,6 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                   at: 'open.branchCheck.empty',
                   data: {
                     branchPR: null,
-                    selectionMode: 'branch',
                     missingFileDiff: null,
                   },
                 };
@@ -1182,9 +1253,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                         }
                       : (data.selectedPR as GhPullRequest),
                   diffStale: base ? true : data.diffStale,
-                  branchCheckEnabled: true,
                 };
-                reload('branchPR');
+                call('branchPR');
                 if (details && details.pr.number === data.selectedPR.number) {
                   const afterUpdated = { ...data, ...withUpdated } as Read<
                     CodePullRequestOpenData & CodePullRequestSelectedData
@@ -1247,7 +1317,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           on: {
             'pr.SELECT_PR_BY_NUMBER': ({ number }, { call }) => {
               call('details', { number });
-              return { at: 'open.selected.files', data: { selectionMode: 'manual' } };
+              return { at: 'open.selected.files' };
             },
             'pr.REFRESH_PR': ({ number }, { call }) => {
               call('details', { number });
@@ -1278,31 +1348,34 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { missingFileDiff: null } };
             },
-            'pr.REFRESH_STATUS': (_event, { reload }) => {
-              reload('branchPR');
-              return { data: { prError: null, branchCheckEnabled: true } };
+            'pr.REFRESH_STATUS': (_event, { call }) => {
+              call('branchPR');
+              return { data: { prError: null } };
             },
-            'pr.GIT_STATUS_REFRESHED': (_event, { data, reload }) => {
-              if (!data.isPanelShown) return { data: { diffStale: true, branchCheckEnabled: false } };
-              reload('branchPR');
-              return { data: { diffStale: true, branchCheckEnabled: true } };
+            'pr.GIT_STATUS_REFRESHED': (_event, { data, call }) => {
+              if (!data.isPanelShown) return { data: { diffStale: true } };
+              call('branchPR');
+              return { data: { diffStale: true } };
             },
-            'pr.MERGE': ({ method }, { data, call }) => {
+            'pr.MERGE': ({ method }, { data, snapshot, call }) => {
+              if (snapshot.pending.merge) return;
               const { number, headRefOid: sha } = data.selectedPR;
               call('merge', { number, method: method || 'merge', ...(sha ? { sha } : {}) });
               return { data: { prError: null } };
             },
-            'pr.CLOSE': (_event, { data, call }) => {
+            'pr.CLOSE': (_event, { data, snapshot, call }) => {
+              if (snapshot.pending.close) return;
               call('close', { number: data.selectedPR.number });
               return { data: { prError: null } };
             },
-            'pr.TOGGLE_DRAFT': (_event, { data, call }) => {
+            'pr.TOGGLE_DRAFT': (_event, { data, snapshot, call }) => {
+              if (snapshot.pending.toggleDraft) return;
               const { number, isDraft } = data.selectedPR;
               call('toggleDraft', { number, isDraft });
               return { data: { prError: null } };
             },
-            'pr.DELETE_BRANCH': (_event, { data, call }) => {
-              if (!branchDeletable(data.selectedPR)) return;
+            'pr.DELETE_BRANCH': (_event, { data, snapshot, call }) => {
+              if (snapshot.pending.deleteBranch || !branchDeletable(data.selectedPR)) return;
               call('deleteBranch', { number: data.selectedPR.number });
               return { data: { prError: null } };
             },
@@ -1317,7 +1390,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               call('checkout', { number: data.selectedPR.number });
               return { data: { lastCheckout: null, prError: null } };
             },
-            'pr.UPDATE_PR': ({ number, title, body, base }, { call }) => {
+            'pr.UPDATE_PR': ({ number, title, body, base }, { snapshot, call }) => {
+              if (snapshot.pending.updatePR) return;
               call('updatePR', { number, title, body, base });
               return { data: { prError: null } };
             },
