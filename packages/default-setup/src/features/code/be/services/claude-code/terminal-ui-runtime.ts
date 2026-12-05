@@ -789,6 +789,13 @@ function cancelNativeQueuedPrompt(n,request,abort){
   return {handled:true,cancelled:id};
  });
 }
+function matchesPreparedSkillInvocation(skill,row,content){
+ if(!skill||row.origin?.kind!=='human'||content.length!==1||content[0]?.type!=='text')return false;
+ const text=content[0].text;
+ if(typeof text!=='string')return false;
+ const match=/^<command-message>[^<>]*<\/command-message>\s*<command-name>([^<>]+)<\/command-name>(?:\s*<command-args>([\s\S]*)<\/command-args>)?$/.exec(text);
+ return !!match&&match[1]==='/'+skill.commandName&&(match[2]??'')===skill.args;
+}
 async function promptOutcome(n,id){
  const interruptions=await nativeInterruptionModule();
  if(!preparedPrompt||preparedPrompt.id!==id)return {};
@@ -823,7 +830,8 @@ async function promptOutcome(n,id){
   // The recorded skill invocation is the human row, before the generated meta prompt.
   const chromeInvocation=chromeCommand&&row.origin?.kind==='human'&&content.some(block=>block.type==='text'
    &&typeof block.text==='string'&&block.text.startsWith('<command-message>claude-in-chrome</command-message>\n<command-name>/claude-in-chrome</command-name>'));
-  return {accepted:{uuid:row.uuid,door:'prompt',origin:row.origin??{kind:'native'},message:{type:'user',content}},chromeInvocation};
+  const skillInvocation=matchesPreparedSkillInvocation(preparedPrompt.skill,row,content);
+  return {accepted:{uuid:row.uuid,door:'prompt',origin:row.origin??{kind:'native'},message:{type:'user',content}},chromeInvocation,...(skillInvocation?{skillInvocation:true}:{})};
  }
  const ending=message.promptSubmitEnding.ending;
  return {drop:typeof ending?.reason==='string'&&ending.reason?ending.reason:'Native prompt was not submitted'};
@@ -873,7 +881,9 @@ async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=f
   const queueImagePreview=queue&&queueTurnId!==undefined&&typeof imagePreview?.text==='string'
    &&imagePreview.text.length<=240&&Number.isSafeInteger(imagePreview.imageCount)&&imagePreview.imageCount>0
    ?{text:imagePreview.text,imageCount:imagePreview.imageCount}:undefined;
-  preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId,queueImagePreview};
+  const parsed=actual.trimStart().startsWith('/')?n.commandInput.IS(actual.trimEnd()):undefined;
+  const skill=parsed&&n.engine.Rs(parsed.commandName,context.commands())?.type==='prompt'?parsed:undefined;
+  preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId,queueImagePreview,skill};
  }
  return {filled};
 }
@@ -2163,7 +2173,7 @@ async function reportPendingPromptOutcome(id,includeAccepted){
  const outcome=await control({subtype:'apack_prompt_outcome',submission_id:id},new AbortController());
  if(typeof outcome?.drop==='string')await ownerPost('/submission',{id,drop:outcome.drop});
  else if(typeof outcome?.queued==='string')await ownerPost('/submission',{id,queued:outcome.queued,pid:process.pid});
- else if(outcome?.accepted&&(includeAccepted||outcome.chromeInvocation===true)){
+ else if(outcome?.accepted&&(includeAccepted||outcome.chromeInvocation===true||outcome.skillInvocation===true)){
   await ownerPost('/append',{...outcome.accepted,submissionId:id});
   await ownerPost('/submission',{id,accepted:true});
  }
