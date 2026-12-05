@@ -496,7 +496,7 @@ export type Event =
   | { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED'; reconcile?: boolean; byWindow?: boolean }
   | { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange; from?: string };
 
-/** Synchronous commit child that records trusted repository settings inside a step transaction. */
+/** Settlement callback for `COMMIT_TRUST`, which records trusted repository settings inside a step transaction. */
 type CommitTrustSettlement = (result: { ok: true } | { ok: false; error: unknown }) => void;
 
 type CommitShape = {
@@ -1040,13 +1040,22 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         const settle: CommitTrustSettlement = (result) => {
           if (settled) return;
           settled = true;
-          syncResult = result;
-          if (result.ok) resolveAsync?.();
-          else rejectAsync?.(result.error);
+          const res = resolveAsync;
+          const rej = rejectAsync;
+          resolveAsync = undefined;
+          rejectAsync = undefined;
+          if (res || rej) {
+            if (result.ok) res?.();
+            else rej?.(result.error);
+          } else {
+            syncResult = result;
+          }
         };
         raise({ type: 'COMMIT_TRUST', repository, gitRepository: repo, settle });
         if (settled) {
-          if (!syncResult!.ok) throw syncResult!.error;
+          const done = syncResult!;
+          syncResult = undefined;
+          if (!done.ok) throw done.error;
         } else {
           await new Promise<void>((resolve, reject) => {
             resolveAsync = resolve;

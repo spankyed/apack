@@ -157,6 +157,15 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
       expect(dbWritesInTx.length).toBeGreaterThanOrEqual(4);
       expect(dbWritesInTx.every((w) => w.inTx)).toBe(true);
       expect(term.defects).toEqual([]);
+
+      // 5. DB write failure inside PERSIST_TERMINAL propagates to CREATE_TERMINAL and suppresses terminal.CREATED
+      term.broadcasts.length = 0;
+      vi.spyOn(repository.terminalCommands, 'create').mockImplementationOnce(() => {
+        throw new Error('simulated terminal DB failure');
+      });
+      const failedCreate = await term.ask('terminal.CREATE_TERMINAL', { title: 'broken' });
+      expect(failedCreate).toMatchObject({ ok: false, failure: { message: expect.stringContaining('simulated terminal DB failure') } });
+      expect(term.broadcasts.filter((b) => b.event.type === 'terminal.CREATED')).toEqual([]);
     } finally {
       term.stop();
     }

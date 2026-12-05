@@ -99,13 +99,22 @@ function commitInStep(
   const settle: CommitSettlement = (result) => {
     if (settled) return;
     settled = true;
-    syncResult = result;
-    if (result.ok) resolveAsync?.();
-    else rejectAsync?.(result.error);
+    const res = resolveAsync;
+    const rej = rejectAsync;
+    resolveAsync = undefined;
+    rejectAsync = undefined;
+    if (res || rej) {
+      if (result.ok) res?.();
+      else rej?.(result.error);
+    } else {
+      syncResult = result;
+    }
   };
   raiseCommit(settle);
   if (settled) {
-    return syncResult!.ok ? Promise.resolve() : Promise.reject(syncResult!.error);
+    const done = syncResult!;
+    syncResult = undefined;
+    return done.ok ? Promise.resolve() : Promise.reject(done.error);
   }
   return new Promise<void>((resolve, reject) => {
     resolveAsync = resolve;
@@ -184,6 +193,9 @@ export const librarySystem = state<
     CREATE_DOCUMENT: (args, { raise, refuse }) => {
       if (args.collectionId && repository.libraryQueries.isDiskFolder(args.collectionId)) {
         const folderId = args.collectionId;
+        if (!symlink.resolveSymlinkPath(folderId)) {
+          throw refuse('not-found', `Folder not found: ${folderId}`);
+        }
         return withDiskRefusal(refuse, async () => {
           await libraryService.create({
             name: args.name,
@@ -222,6 +234,9 @@ export const librarySystem = state<
     CREATE_COLLECTION: (args, { raise, refuse }) => {
       if (args.parentId && repository.libraryQueries.isDiskFolder(args.parentId)) {
         const parentId = args.parentId;
+        if (!symlink.resolveSymlinkPath(parentId)) {
+          throw refuse('not-found', `Folder not found: ${parentId}`);
+        }
         return withDiskRefusal(refuse, async () => {
           await libraryService.createFolder({ name: args.name, parentId });
           raise({ type: 'DISK_CHANGED', folderId: parentId });

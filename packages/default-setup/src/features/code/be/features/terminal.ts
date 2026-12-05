@@ -141,7 +141,7 @@ type TerminalInternalEvent =
   | { type: 'INIT'; restore: RestoreGate; handlers: TerminalHandlers }
   | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
   | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null }
-  | { type: 'PERSIST_TERMINAL'; effect: TerminalPersistEffect };
+  | { type: 'PERSIST_TERMINAL'; effect: TerminalPersistEffect; outcome?: { error?: unknown } };
 
 type TerminalShape = {
   data: CodeTerminalSystemContext;
@@ -188,7 +188,9 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
 
       onPersist(effect: TerminalPersistEffect) {
         if (!active) return;
-        raise({ type: 'PERSIST_TERMINAL', effect });
+        const outcome: { error?: unknown } = {};
+        raise({ type: 'PERSIST_TERMINAL', effect, outcome });
+        if ('error' in outcome) throw outcome.error;
       },
     };
     raise({ type: 'INIT', restore, handlers });
@@ -260,31 +262,36 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           break;
       }
     },
-    PERSIST_TERMINAL: ({ effect }, { broadcast }) => {
-      switch (effect.kind) {
-        case 'created':
-          applyTerminalDbWrite(effect.write);
-          // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
-          // nothing the asker sent could have identified it
-          broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: effect.terminal.id } });
-          break;
-        case 'restarted':
-          applyTerminalDbWrite(effect.write);
-          // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
-          // this is news rather than the answer — a restart is not private to the window that clicked it
-          broadcast(surfaceId, { type: 'terminal.RESTARTED', data: effect.terminal });
-          break;
-        case 'closed':
-          applyTerminalDbWrite(effect.write);
-          try {
-            broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId: effect.terminalId } });
-          } catch (error) {
-            logger.error(`Error emitting CLOSED for ${effect.terminalId}`, { error });
-          }
-          break;
-        case 'restored':
-          applyTerminalDbWrite(effect.write);
-          break;
+    PERSIST_TERMINAL: ({ effect, outcome }, { broadcast }) => {
+      try {
+        switch (effect.kind) {
+          case 'created':
+            applyTerminalDbWrite(effect.write);
+            // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
+            // nothing the asker sent could have identified it
+            broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: effect.terminal.id } });
+            break;
+          case 'restarted':
+            applyTerminalDbWrite(effect.write);
+            // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
+            // this is news rather than the answer — a restart is not private to the window that clicked it
+            broadcast(surfaceId, { type: 'terminal.RESTARTED', data: effect.terminal });
+            break;
+          case 'closed':
+            applyTerminalDbWrite(effect.write);
+            try {
+              broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId: effect.terminalId } });
+            } catch (error) {
+              logger.error(`Error emitting CLOSED for ${effect.terminalId}`, { error });
+            }
+            break;
+          case 'restored':
+            applyTerminalDbWrite(effect.write);
+            break;
+        }
+      } catch (error) {
+        if (outcome) outcome.error = error;
+        throw error;
       }
     },
     BROKER_CRASHED: ({ terminalId, code }, { broadcast }) => {

@@ -6,6 +6,7 @@ import type { PackRegistry } from '../registry.ts';
 import { installPackFromLocal } from '../installer.ts';
 import { recordUserInstall } from '../installed.ts';
 import { acceptInstalledPack, type PackBusTarget } from './lifecycle.ts';
+import type { DevPackCommitOutcome } from './reload.ts';
 
 const logger = createLogger('pack-dev-install');
 
@@ -24,7 +25,7 @@ export class DevPackBusyError extends Error {
 export async function prepareDevPackInstall(
   registry: PackRegistry,
   packRoot: string,
-): Promise<{ id: string; dir: string; commit(backendActor: PackBusTarget): void; release(): void }> {
+): Promise<{ id: string; dir: string; commit(backendActor: PackBusTarget): DevPackCommitOutcome; release(): void }> {
   const { packsDir, installedPacksFile } = resolveAppEnvironment();
   const claims = new DisposableStack();
   let activeBus: PackBusTarget | undefined;
@@ -56,16 +57,19 @@ export async function prepareDevPackInstall(
     return {
       id: result.id,
       dir: result.dir,
-      commit(backendActor: PackBusTarget): void {
+      commit(backendActor: PackBusTarget): DevPackCommitOutcome {
         activeBus = backendActor;
         for (const event of pendingEvents.splice(0)) backendActor.send(event);
         if (start) {
-          if (!start()) throw new Error(`Installed ${result.id}, but ${registry.loadProblem(result.id) ?? 'it failed to start'}`);
+          if (!start()) {
+            return { ok: false, problem: `Installed ${result.id}, but ${registry.loadProblem(result.id) ?? 'it failed to start'}` };
+          }
         } else {
           registry.refreshCatalog(packsDir);
           backendActor.send({ type: 'PACK_CHANGED', packId: result.id });
           logger.info(`Installed ${result.id}, which is disabled, so it was not started`);
         }
+        return { ok: true };
       },
       release(): void {
         held.dispose();
@@ -92,7 +96,8 @@ export async function installDevPack(
 ): Promise<{ id: string; dir: string }> {
   const prepared = await prepareDevPackInstall(registry, packRoot);
   try {
-    prepared.commit(backendActor);
+    const outcome = prepared.commit(backendActor);
+    if (!outcome.ok) throw new Error(outcome.problem);
     return { id: prepared.id, dir: prepared.dir };
   } finally {
     prepared.release();

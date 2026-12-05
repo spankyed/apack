@@ -33,6 +33,7 @@ function reloadPack(
   backendActor: PackBusTarget,
   loadFresh: () => FreshPack,
   cacheDir: string,
+  isRefused: () => boolean = () => false,
 ): void {
   const previous = registry.getPackRegistration(packId);
   const oldSystemIds = previous ? packSystemIds(previous) : [];
@@ -42,9 +43,11 @@ function reloadPack(
   // The running pack's modules stay live; only a fresh require loads the rebuilt ones
   clearPackRequireCache(cacheDir);
   const fresh = loadFresh();
+  if (isRefused()) return;
 
   // Candidate refusal leaves the incumbent's accepted resources untouched.
   fresh.register(!!previous);
+  if (isRefused()) return;
 
   registry.runShutdownHooksForKey(packId);
   if (fresh.onShutdown) {
@@ -71,14 +74,18 @@ function reloadPack(
   logger.info(`Pack reloaded: ${packId} (${fresh.newSystemIds.length} systems)`);
 }
 
+export type DevPackCommitOutcome = { readonly ok: true } | { readonly ok: false; readonly problem: string };
+
 /**
- * Async phase of pack reload: refreshes any shipped copy on disk and returns a synchronous `commit(bus)`
- * callback that loads, registers, initializes (DB writes), and notifies the bus inside a single step.
+ * Async phase of pack reload: refreshes any shipped copy on disk, checks that the pack directory and
+ * manifest exist, and returns a synchronous `commit(bus)` callback that loads, registers, initializes
+ * (DB writes), and notifies the bus inside a single step. Expected load/registration/startup refusals
+ * return `{ ok: false, problem }` rather than throwing so callers can publish updated catalog state.
  */
 export async function preparePackReload(
   registry: PackRegistry,
   packId: string,
-): Promise<{ commit(backendActor: PackBusTarget): void }> {
+): Promise<{ commit(backendActor: PackBusTarget): DevPackCommitOutcome }> {
   const { packsDir } = resolveAppEnvironment();
   const packDir = path.join(packsDir, packId);
   let activeBus: PackBusTarget | undefined;
@@ -112,36 +119,47 @@ export async function preparePackReload(
     }
   }
 
+  const disabled = disabledPackIds().has(packId);
+  if (!disabled && !startInstalled) {
+    if (!fs.existsSync(packDir)) {
+      throw new Error(`Pack directory not found: ${packDir}`);
+    }
+    const manifestPath = path.join(packDir, 'apack.json');
+    if (!fs.existsSync(manifestPath)) {
+      throw new Error(`No apack.json found in ${packDir}`);
+    }
+  }
+
   return {
-    commit(backendActor: PackBusTarget): void {
+    commit(backendActor: PackBusTarget): DevPackCommitOutcome {
       activeBus = backendActor;
       for (const event of pendingEvents.splice(0)) backendActor.send(event);
       if (disabledPackIds().has(packId)) {
         registry.refreshCatalog(packsDir);
         backendActor.send({ type: 'PACK_CHANGED', packId });
-        return;
+        return { ok: true };
       }
 
       if (startInstalled) {
-        if (!startInstalled()) throw new Error(`Accepted ${packId}, but ${registry.loadProblem(packId)}`);
-        return;
+        if (!startInstalled()) {
+          return { ok: false, problem: `Accepted ${packId}, but ${registry.loadProblem(packId)}` };
+        }
+        return { ok: true };
       }
 
-      if (!fs.existsSync(packDir)) {
-        throw new Error(`Pack directory not found: ${packDir}`);
-      }
-
-      const manifestPath = path.join(packDir, 'apack.json');
-      if (!fs.existsSync(manifestPath)) {
-        throw new Error(`No apack.json found in ${packDir}`);
-      }
-
+      // Expected pre-swap load/registration refusals leave the incumbent untouched (zero DB writes or bus sends)
+      let refusal: string | undefined;
       reloadPack(registry, packId, backendActor, () => {
         const pack = loadSingleExternalPack(registry, packDir);
         if ('problem' in pack) {
           // A pack still running keeps its previous runtime, so only one that isn't has a load problem to show
           if (!registry.getPackRegistration(packId)) registry.recordLoadProblem(packId, pack.problem);
-          throw new Error(`Failed to load pack ${packId} after rebuild: ${pack.problem}`);
+          refusal = `Failed to load pack ${packId} after rebuild: ${pack.problem}`;
+          return {
+            newSystemIds: [],
+            register: () => {},
+            initialize: () => {},
+          };
         }
 
         return {
@@ -152,10 +170,11 @@ export async function preparePackReload(
                   logger.error(`Pack ${packId} replaced, but old binding cleanup failed: ${problem}`);
                 }
               } catch (error) {
-                throw new Error(`Failed to register pack ${packId}`, { cause: error });
+                refusal = `Failed to register pack ${packId}`;
+                logger.error(`Pack ${packId} replacement registration refused`, error as Error);
               }
             } else if (registerExternalPacks(registry, [pack]).length === 0) {
-              throw new Error(`Failed to register pack ${packId}`);
+              refusal = `Failed to register pack ${packId}`;
             }
           },
           newSystemIds: packSystemIds(pack.registration),
@@ -167,7 +186,9 @@ export async function preparePackReload(
             applyPacks(registry.packContentTargets([packId]));
           },
         };
-      }, packDir);
+      }, packDir, () => refusal !== undefined);
+
+      return refusal ? { ok: false, problem: refusal } : { ok: true };
     },
   };
 }
@@ -186,5 +207,6 @@ export async function reloadPackById(
   backendActor: PackBusTarget,
 ): Promise<void> {
   const prepared = await preparePackReload(registry, packId);
-  prepared.commit(backendActor);
+  const outcome = prepared.commit(backendActor);
+  if (!outcome.ok) throw new Error(outcome.problem);
 }

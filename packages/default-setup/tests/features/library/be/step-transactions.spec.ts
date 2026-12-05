@@ -102,6 +102,12 @@ describe('librarySystem step transactions & disconnect-safe commits', () => {
       const failed = await lib.ask('CREATE_COLLECTION', { name: 'Will Roll Back' });
       expect(failed).toMatchObject({ ok: false, failure: { kind: 'failed', message: 'simulated DB failure' } });
       expect(lib.rollbacks()).toBeGreaterThan(rollbacksBefore);
+
+      // Unresolvable symlink: parent IDs refuse cleanly with 'not-found' without falling through to DB writes
+      const badDoc = await lib.ask('CREATE_DOCUMENT', { name: 'Orphan', content: 'x', tags: [], collectionId: 'symlink:missing-col:sub' });
+      expect(badDoc).toMatchObject({ ok: false, failure: { kind: 'not-found' } });
+      const badCol = await lib.ask('CREATE_COLLECTION', { name: 'Orphan Folder', parentId: 'symlink:missing-col:sub' });
+      expect(badCol).toMatchObject({ ok: false, failure: { kind: 'not-found' } });
       expect(lib.defects).toEqual([]);
     } finally {
       lib.stop();
