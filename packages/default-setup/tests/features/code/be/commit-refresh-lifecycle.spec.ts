@@ -57,7 +57,13 @@ function startCommit(options: { baseDirectory: string | null; gitRepository?: Ap
     },
   });
 
-  const sys = system({ side: 'backend', clock: timerClock });
+  const sys = system({
+    side: 'backend',
+    clock: timerClock,
+    later: (_lane, run) => {
+      queueMicrotask(run);
+    },
+  });
   sys.attach({
     tell: (_to, event) => {
       const payload = event as { type?: string; changed?: RepositoryChange };

@@ -51,7 +51,7 @@ type CodeSearchShape = {
     idle: {};
     searching: {
       calls: {
-        searchFiles: 'one';
+        searchFiles: 'single';
       };
     };
   };
@@ -109,8 +109,8 @@ export const searchState = state<CodeSearchShape, CodeSearchEvent>()({
     idle: {},
     // A search is under way for exactly as long as this state is: leaving it stops the search on the backend
     searching: {
-      calls: ({ one }) => ({
-        searchFiles: one('code', 'search.SEARCH_FILES', {
+      calls: ({ single }) => ({
+        searchFiles: single('code', 'search.SEARCH_FILES', {
           args: (data) => ({
             query: data.searchQuery,
             path: data.baseDirectory,

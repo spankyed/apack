@@ -70,7 +70,7 @@ export const stepState = state<StepShape, never>()({
   initial: 'executing',
   states: {
     executing: {
-      run: async ({ data, signal, send }) => {
+      run: async ({ data, signal, raise }) => {
         const waits = stepRegistry.get(data.spec.step.nodeType)?.runtime?.waits === true;
         if (waits) {
           // A waiting step (keep-alive) intentionally stays active without blocking `sys.idle()`.
@@ -82,7 +82,7 @@ export const stepState = state<StepShape, never>()({
             runtime: {
               killFlow: (targetFlowRunNodeId) => {
                 if (!signal.aborted) {
-                  send({ type: 'STEP_KILL_FLOW', flowRunNodeId: targetFlowRunNodeId as RunNodeId });
+                  raise({ type: 'STEP_KILL_FLOW', flowRunNodeId: targetFlowRunNodeId as RunNodeId });
                 }
               },
               servicesForAction: ownServicesForAction,
@@ -117,7 +117,7 @@ export const stepState = state<StepShape, never>()({
               if (ev.type === 'COMPLETE') {
                 const killFlowId = pendingKillFlowId;
                 pendingKillFlowId = undefined;
-                send({
+                raise({
                   type: 'STEP_SUCCEEDED',
                   result: ev.result,
                   ...(killFlowId ? { killFlowId } : {}),
@@ -125,7 +125,7 @@ export const stepState = state<StepShape, never>()({
                 finish();
               } else if (ev.type === 'ERROR') {
                 pendingKillFlowId = undefined;
-                send({ type: 'STEP_FAILED', error: ev.error });
+                raise({ type: 'STEP_FAILED', error: ev.error });
                 finish();
               }
             },
@@ -149,11 +149,11 @@ export const stepState = state<StepShape, never>()({
                   queueMicrotask(() => {
                     if (!settled && !signal.aborted && pendingKillFlowId === killId) {
                       pendingKillFlowId = undefined;
-                      send({ type: 'STEP_KILL_FLOW', flowRunNodeId: killId });
+                      raise({ type: 'STEP_KILL_FLOW', flowRunNodeId: killId });
                     }
                   });
                 } else {
-                  send({ type: 'STEP_KILL_FLOW', flowRunNodeId: killId });
+                  raise({ type: 'STEP_KILL_FLOW', flowRunNodeId: killId });
                 }
               },
               servicesForAction: ownServicesForAction,
@@ -173,7 +173,7 @@ export const stepState = state<StepShape, never>()({
           if (!settled && !signal.aborted && pendingKillFlowId) {
             const killFlowId = pendingKillFlowId;
             pendingKillFlowId = undefined;
-            send({ type: 'STEP_KILL_FLOW', flowRunNodeId: killFlowId });
+            raise({ type: 'STEP_KILL_FLOW', flowRunNodeId: killFlowId });
           }
         });
       },

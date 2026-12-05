@@ -285,12 +285,12 @@ describe('createHostRuntime', () => {
   });
 
   it("offers counting both engines' calls only when asked, each engine counting its own", () => {
+    const base = { database: mockDatabase(), transport: { rootEvents: testRootEvents }, appVersion: '1.2.3', packs: createNativePackTestRegistry() };
+    expect(createHostRuntime({ ...base, engine: newEngine(), runHistory: _openTestRunHistory() }).diagnostics).toBeUndefined();
+
     const engine = newEngine();
     const runHistory = _openTestRunHistory();
-    const options = { runHistory, database: mockDatabase(), engine, transport: { rootEvents: testRootEvents }, appVersion: '1.2.3', packs: createNativePackTestRegistry() };
-    expect(createHostRuntime(options).diagnostics).toBeUndefined();
-
-    const calls = createHostRuntime({ ...options, countCalls: true }).diagnostics!.calls;
+    const calls = createHostRuntime({ ...base, engine, runHistory, countCalls: true }).diagnostics!.calls;
     calls.start();
     engine.query('Memo').ids();
     runHistory.engine.query.all().ids();
@@ -331,6 +331,26 @@ describe('createHostRuntime', () => {
       'migrations', 'pack migrations (reset-pack)', 'pack content (reset-pack,written-pack)',
     ]);
     expect(engine.getRow(id)?.title).toBeUndefined();
+  });
+
+  it('refuses invalid raw Settings-app writes via beforeCommit while allowing valid writes', () => {
+    const { database, engine } = _openTestDatabase({ entityTypes: [...entityTypes] });
+    const packs = createNativePackTestRegistry();
+    createHostRuntime({
+      runHistory: _openTestRunHistory(),
+      database,
+      engine,
+      transport: { rootEvents: testRootEvents },
+      appVersion: '1.2.3',
+      packs,
+    });
+    expect(() => {
+      engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: 'not settings' });
+    }).toThrow(/JSON object/i);
+    expect(engine.getRow('Settings-app' as EARS.EntityId)).toBeUndefined();
+
+    engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { app: { personal: { name: 'Ada' } } } });
+    expect(engine.getRow('Settings-app' as EARS.EntityId)?.data).toEqual({ app: { personal: { name: 'Ada' } } });
   });
 });
 

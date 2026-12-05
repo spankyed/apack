@@ -29,7 +29,7 @@ export const logsSystem = state<
   NormalizeAsks<ContractAsks<Contract>>
 >()({
   data: { logs: [] },
-  listen: ({ send }) => onLog((log) => send({ type: 'ADD_LOG', log })),
+  setup: ({ raise }) => onLog((log) => raise({ type: 'ADD_LOG', log })),
   on: {
     CLEAR_LOGS: (_event, { broadcast }) => {
       broadcast('logs', { type: 'LOGS_CLEARED' });
@@ -40,7 +40,7 @@ export const logsSystem = state<
       const settings = featureSettings.forFeature('logs').get();
       const maxLogs = settings?.maxLogs || 1000;
       if (data.logs.length > maxLogs) {
-        return { data: { logs: data.logs.slice(data.logs.length - maxLogs) } };
+        return { data: { logs: data.logs.slice(0, maxLogs) } };
       }
     },
   },

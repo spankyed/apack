@@ -252,53 +252,15 @@ const mergeRequest = (one: Read<RefreshRequest>, other: Read<RefreshRequest> | n
       };
 
 /**
- * Coalesces bursts of local writes (150ms trailing edge) before asking `statusRefresh` to check the repository.
- * Self-target re-entry on `waiting` cancels the previous 150ms `sleep` and starts a fresh window; exiting cancels
- * any pending timer immediately.
- */
-const writeDebounceState = standaloneState<
-  {
-    reports: { type: 'WRITE_DUE'; repository: AppGitRepository | null };
-    states: {
-      idle: {};
-      waiting: { data: { repository: AppGitRepository | null } };
-    };
-  },
-  { type: 'REFRESH'; repository: AppGitRepository | null } | { type: 'CANCEL' }
->()({
-  initial: 'idle',
-  states: {
-    idle: {
-      on: {
-        REFRESH: ({ repository }) => ({ at: 'waiting', data: { repository } }),
-        CANCEL: () => {},
-      },
-    },
-    waiting: {
-      data: { repository: given },
-      run: async ({ data, sleep, report }) => {
-        await sleep(150);
-        report({ type: 'WRITE_DUE', repository: data.repository });
-        return { at: 'idle' };
-      },
-      failed: () => ({ at: 'idle' }),
-      on: {
-        REFRESH: ({ repository }) => ({ at: 'waiting', data: { repository } }),
-        CANCEL: () => ({ at: 'idle' }),
-      },
-    },
-  },
-});
-
-/**
  * Turns what may be a change into the one announcement of it, which says which parts of the repository changed.
  *
  * `CHECK` is a hint — a file event, a reconcile — so git is asked, and what differs from the last check is
  * announced, or nothing when nothing does. `REFRESH` is a write made here, checked once the writes that
- * arrive together have: its status is announced whatever the check finds, since the window that made it is
- * waiting to show it, and the other parts only when they differ — staging a file moves no commit, so it asks
- * nobody for the log or a pull request again. Checking is also what keeps the file event that write causes
- * from being announced a second time. One check runs at a time, and whatever arrives during it is one more.
+ * arrive together have (coalesced by the 150ms trailing-edge `writeDebounce` arm): its status is announced
+ * whatever the check finds, since the window that made it is waiting to show it, and the other parts only when
+ * they differ — staging a file moves no commit, so it asks nobody for the log or a pull request again. Checking
+ * is also what keeps the file event that write causes from being announced a second time. One check runs at a
+ * time, and whatever arrives during it is one more.
  */
 const statusRefreshState = standaloneState<
   {
@@ -321,7 +283,7 @@ const statusRefreshState = standaloneState<
       repository: AppGitRepository | null;
     };
     reports: { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange };
-    starts: { debounce: typeof writeDebounceState };
+    arms: { writeDebounce: 'single' };
     states: {
       idle: {};
       checking: { data: { current: RefreshRequest } };
@@ -331,7 +293,6 @@ const statusRefreshState = standaloneState<
   | { type: 'REFRESH'; repository: AppGitRepository | null }
   | { type: 'CHECK'; repository: AppGitRepository | null; everything: boolean; refreshIndex: boolean; byWindow: boolean }
   | { type: 'ASKED'; repository: AppGitRepository | null }
-  | { type: 'WRITE_DUE'; repository: AppGitRepository | null; from?: string }
 >()({
   data: {
     repository: given,
@@ -341,10 +302,26 @@ const statusRefreshState = standaloneState<
     owed: null,
   },
   initial: 'idle',
-  starts: () => ({ debounce: writeDebounceState }),
+  arms: ({ single }) => ({
+    writeDebounce: single({
+      after: 150,
+      expired: ({ data, snapshot }) => {
+        const req: RefreshRequest = {
+          repository: data.repository as AppGitRepository | null,
+          written: true,
+          everything: true,
+          refreshIndex: false,
+        };
+        if (snapshot.at === 'checking') {
+          return { data: { next: mergeRequest(req, data.next) } };
+        }
+        return { at: 'checking', data: { current: req } };
+      },
+    }),
+  }),
   on: {
-    RESET: ({ repository }, { data, tell, child }) => {
-      tell(child('debounce'), { type: 'CANCEL' });
+    RESET: ({ repository }, { data, disarm }) => {
+      disarm('writeDebounce');
       return {
         at: 'idle',
         data: {
@@ -356,9 +333,9 @@ const statusRefreshState = standaloneState<
         },
       };
     },
-    REFRESH: ({ repository }, { data, tell, child }) => {
+    REFRESH: ({ repository }, { data, arm }) => {
       if (repository !== data.repository) return;
-      tell(child('debounce'), { type: 'REFRESH', repository });
+      arm('writeDebounce');
     },
   },
   states: {
@@ -388,25 +365,18 @@ const statusRefreshState = standaloneState<
           }
           return { at: 'checking', data: { current: asked } };
         },
-        WRITE_DUE: ({ repository }, { data }) => {
-          if (repository !== data.repository) return;
-          return {
-            at: 'checking',
-            data: { current: { repository, written: true, everything: true, refreshIndex: false } },
-          };
-        },
       },
     },
     checking: {
       data: { current: given },
-      run: async ({ data, send }) => {
+      run: async ({ data, outside, raise }) => {
         const req = data.current;
         const generation = data.generation;
         const found = req.repository
-          ? await req.repository.refreshSnapshot(req.everything ? 'everything' : 'noted', { refreshIndex: req.refreshIndex })
+          ? await outside(() => req.repository!.refreshSnapshot(req.everything ? 'everything' : 'noted', { refreshIndex: req.refreshIndex }))
           : NOTHING_CHANGED;
         const changed = req.written ? { ...found, status: true } : found;
-        send({
+        raise({
           type: 'CHECK_FINISHED',
           changed: changedAnything(changed) ? changed : null,
           generation,
@@ -435,14 +405,6 @@ const statusRefreshState = standaloneState<
             return { data: { owed: { ...mergeRequest(asked, data.owed), refreshIndex: false } } };
           }
           return { data: { next: mergeRequest(asked, data.next) } };
-        },
-        WRITE_DUE: ({ repository }, { data }) => {
-          if (repository !== data.repository) return;
-          return {
-            data: {
-              next: mergeRequest({ repository, written: true, everything: true, refreshIndex: false }, data.next),
-            },
-          };
         },
       },
       internal: {
@@ -554,11 +516,11 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       given: (data) => ({ repository: data.gitRepository }),
     }),
   }),
-  listen: ({ data, send }) => {
+  setup: ({ data, raise }) => {
     const repo = (data.gitRepository as AppGitRepository | null) ?? (data.baseDirectory ? openGitRepository(data.baseDirectory) : null);
-    const coordinator = new FetchCoordinator(() => send({ type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' }));
+    const coordinator = new FetchCoordinator(() => raise({ type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' }));
     coordinator.bind(repo);
-    send({ type: 'INIT', gitRepository: repo, fetchCoordinator: coordinator });
+    raise({ type: 'INIT', gitRepository: repo, fetchCoordinator: coordinator });
     return () => coordinator.stop();
   },
   internal: {
@@ -1096,7 +1058,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       git(refuse, async () => ({ path: folder, ...(await repositoryIn(data.gitRepository).listUntracked(folder)) })),
 
     /** Stages one piece of a file's change, or takes one back out of what is staged: a write like staging the file */
-    'commit.APPLY_HUNK': ({ path: file, staged, hunk }, { data, tell, child, send, refuse }) =>
+    'commit.APPLY_HUNK': ({ path: file, staged, hunk }, { data, tell, child, raise, refuse }) =>
       git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         try {
@@ -1104,7 +1066,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         } catch (error) {
           // A refusal means the file moved on under the window's diff, so that diff is read again. Its diff and
           // not the status: nothing was written, and a status answer would take the reason off the screen
-          send({ type: 'ANNOUNCE_REPOSITORY_CHANGED', changed: { ...NOTHING_CHANGED, diffs: true, files: [file] } });
+          raise({ type: 'ANNOUNCE_REPOSITORY_CHANGED', changed: { ...NOTHING_CHANGED, diffs: true, files: [file] } });
           throw error;
         }
         tell(child('statusRefresh'), { type: 'REFRESH', repository });

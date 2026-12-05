@@ -421,7 +421,7 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       else checkRepository();
     },
 
-    FEATURE_SETTINGS_UPDATED: (event, { data, send, tell, child }) => {
+    FEATURE_SETTINGS_UPDATED: (event, { data, raise, tell, child }) => {
       const settings = event.settings as CodeSettings;
 
       // The resolved paths are cached, so a change to this feature's settings is where the cache is dropped
@@ -437,7 +437,7 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
         settings.defaultBaseDirectory !== data.baseDirectory
       ) {
         // Apply the new default base directory; mark as non-navigation so it doesn't overwrite baseDirectory
-        send({
+        raise({
           type: 'SET_BASE_DIRECTORY',
           path: settings.defaultBaseDirectory,
           fromUserNavigation: false,
@@ -516,8 +516,8 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       forgetHeldSignIn();
     },
 
-    SELECT_REPOSITORY: ({ path }, { send }) => {
-      send({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
+    SELECT_REPOSITORY: ({ path }, { raise }) => {
+      raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
     },
 
     // Routed incoming events to child systems
@@ -567,7 +567,7 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       const { repositories, truncated } = await AppGitRepository.repositoriesUnder(folder).catch(() => none);
       return { repositories, truncated, current: data.baseDirectory };
     },
-    'commit.WORKTREE_SWITCH': async ({ path }, { data, send }) => {
+    'commit.WORKTREE_SWITCH': async ({ path }, { data, raise }) => {
       const repository = repositoryOf(data.gitRepository);
       if (!repository) throw new Error('No repository is open to switch worktrees in.');
       const worktrees = await repository.worktreeList();
@@ -575,7 +575,7 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
         throw new Error(`Not a worktree of this repository: ${path}`);
       }
       // A worktree is one of the repositories the picker offers, so the picker keeps the folder it lists
-      send({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
+      raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
       return { path };
     },
     ...delegateAsks<'explorer', NormalizeAsks<ExplorerAsks>>('explorer', EXPLORER_ASKS),

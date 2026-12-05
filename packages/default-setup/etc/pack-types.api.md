@@ -1912,6 +1912,9 @@ type DatabaseAsks = {
             code: string;
         };
         answer: Ran;
+        refuses: {
+            busy: {};
+        };
     };
     GET_FLOW_RUNS: {
         answer: {
@@ -1988,11 +1991,15 @@ type DatabaseAsks = {
             'unknown-databases': {
                 unknownDatabases: string[];
             };
+            busy: {};
         };
     };
     RESET_DATABASE: {
         answer: {
             message: string;
+        };
+        refuses: {
+            busy: {};
         };
     };
 };

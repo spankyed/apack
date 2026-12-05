@@ -246,9 +246,9 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
     comparisons: {},
     fetcher: null,
   },
-  listen: ({ send, report }) => {
+  setup: ({ raise, report }) => {
     const fetcher = new PostWriteFetcher(() => report({ type: 'COMMIT_GIT_STATUS_CHANGED' }));
-    send({ type: 'ATTACH_FETCHER', fetcher });
+    raise({ type: 'ATTACH_FETCHER', fetcher });
     return () => fetcher.stop();
   },
   internal: {

@@ -9,7 +9,8 @@
  * - Incoming `tell` and `ask(host/bus, SEND)` validate target/event/sender, stamp `client: connectionId`,
  *   refuse `SETTINGS_MUTATIONS` (which require the off-bus Control Lane), and dispatch into `receiveClientEvent`.
  * - `ask(host/bus, CLAIM)` manages exclusive connection-scoped participant claims (`host/drive`, `host/e2eConnection`).
- * - Native system `ask(to, name, args)` dispatches directly to `backendBus.port.ask(...)` with cancellation (`left`).
+ * - Native system `ask(to, name, args)` dispatches through `backendBus.ask(...)` (serialized on the bus queue) with
+ *   wire-origin propagation and cancellation (`left`).
  * - `follow(feature, view, args)` binds `views.watch(...)` with diagnostic traceparent propagation via `Sending.cause`.
  */
 import {
@@ -21,7 +22,6 @@ import {
   type Sending,
 } from '@apackdev/link';
 import {
-  deliverAs,
   HOST,
   receiveClientEvent,
   UnknownClientEventError,
@@ -42,14 +42,7 @@ import {
   LINK_CLAIM_CONFLICT,
 } from '@apackdev/host/transport/link-protocol';
 import type { ViewHost } from '@apackdev/host/views';
-import {
-  _askEnded,
-  _askSignal,
-  _clientOf,
-  _currentDelivery,
-  newCall,
-  type Message,
-} from '@apackdev/sdk/events';
+import type { Message } from '@apackdev/sdk/events';
 import { splitRef } from '@apackdev/sdk/ids';
 import { createLogger } from '@apackdev/sdk/logger';
 import { _withPerformanceCarrier } from '@apackdev/sdk/runtime';
@@ -62,7 +55,7 @@ const logger = createLogger('app-events');
 
 export type LinkBusPacks = Pick<
   PackRegistry,
-  'getEventValidationMap' | 'getSurfaceEventValidationMap' | 'askKinds'
+  'getEventValidationMap' | 'getSurfaceEventValidationMap'
 >;
 
 export interface LinkBusDeps {
@@ -191,9 +184,8 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
           return () => {};
         }
 
-        const packs = deps.packs();
         const backendBus = deps.bus();
-        if (!backendBus || !backendBus.getSystem(to)) {
+        if (!backendBus) {
           endedCb({
             ok: false,
             failure: { kind: 'unavailable', message: `No "${to}" system is running to answer "${name}"` },
@@ -201,63 +193,16 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
           return () => {};
         }
 
-        const kinds = packs.askKinds(to, name);
-        if (kinds === undefined) {
-          endedCb({
-            ok: false,
-            failure: { kind: 'unavailable', message: `System "${to}" does not declare ask "${name}"` },
-          });
-          return () => {};
-        }
-
-        const payload = isPlainObject(args) ? args : {};
-        const incomingEvent = { ...payload, type: name };
-        const call = newCall();
-        return _withPerformanceCarrier(diagnostics, () =>
-          deliverAs(
-            { to, client: connectionId, call, ...(diagnostics ? { diagnostics } : {}) },
-            incomingEvent,
-            () => {
-              const signal = _askSignal(call, _clientOf(_currentDelivery()));
-              if (signal.aborted) {
-                _askEnded(call);
-                endedCb({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
-                return () => {};
-              }
-              let settled = false;
-              let cancel: (() => void) | undefined;
-              const onAbort = () => {
-                cancel?.();
-              };
-              const finish = (outcome: Parameters<typeof endedCb>[0]) => {
-                if (settled) return;
-                settled = true;
-                signal.removeEventListener('abort', onAbort);
-                _askEnded(call);
-                endedCb(outcome);
-              };
-              cancel = backendBus.port.ask(
-                to,
-                name,
-                args,
-                (update) => { if (!settled && !signal.aborted) heard(update); },
-                finish,
-              );
-              if (!settled) {
-                if (signal.aborted) cancel();
-                else signal.addEventListener('abort', onAbort, { once: true });
-              }
-              return () => {
-                if (settled) return;
-                settled = true;
-                signal.removeEventListener('abort', onAbort);
-                _askEnded(call);
-                cancel?.();
-              };
-            },
-            { kinds, taken: true },
-          ),
-        );
+        return backendBus.ask({
+          to,
+          name,
+          args,
+          client: connectionId,
+          ...(diagnostics ? { diagnostics } : {}),
+          ...(how ? { how } : {}),
+          onProgress: (update, outHow) => heard(update, outHow),
+          onDone: (outcome, outHow) => endedCb(outcome, outHow),
+        });
       },
 
       follow: (feature, view, args, shown, _over, how) => {

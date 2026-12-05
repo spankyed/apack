@@ -209,9 +209,7 @@ type ThreadsData = Omit<
   tabViewKeys: string[];
   /** Trimmed search query driving `follows.messageSearch`. */
   searchQuery: string;
-  /** Active chat-state override timers, keyed by `${threadId}:${seq}` so a later flash cancels the earlier timer. */
-  overrideTimers: Record<string, { threadId: string; durationMs: number }>;
-  /** Monotonic sequence for versioned timer and follow-up keys. */
+  /** Monotonic sequence for versioned follow-up keys. */
   timerSeq: number;
   /** Deferred microtask follow-ups scheduled from a `chat` view delivery so they execute in a fresh step. */
   chatFollowups: Record<string, { event: ChatFollowupEvent }>;
@@ -250,7 +248,6 @@ type UIEvent =
     value: ThreadEditFields[keyof ThreadEditFields];
     state: 'create' | 'view';
   }
-  | { type: 'CLEAR_NEW_THREAD_FLAG'; id: string }
   | { type: 'TOGGLE_TAGS_SECTION'; show: boolean }
   | { type: 'TOGGLE_LINKED_SECTION'; show: boolean }
   | { type: 'TOGGLE_FILTER_STATUS'; status: string }
@@ -273,7 +270,6 @@ type UIEvent =
   | { type: 'NEW_THREAD_IN_PROJECT'; directory: string }
   | { type: 'NEW_THREAD_NO_PROJECT' }
   | { type: 'CREATE_CHILD_THREAD'; parentThreadId: string }
-  | { type: 'CLEAR_CHAT_STATE_OVERRIDE'; threadId: string }
   | { type: 'SELECT_TAB'; tabId: string }
   | { type: 'CLOSE_TAB'; tabId: string }
   | { type: 'CLOSE_ACTIVE_TAB' }
@@ -319,31 +315,7 @@ type UIEvent =
 
 export type ThreadsEvents = OpenEntity | UIEvent | SystemEvent | TrailClickEvent;
 
-// ---- Child timer & microtask states ----
-
-const newThreadFlagTimerState = state<
-  { data: { threadId: string }; reports: { type: 'CLEAR_NEW_THREAD_FLAG'; id: string } },
-  never
->()({
-  data: { threadId: given },
-  run: async ({ data, sleep, report }) => {
-    await sleep(NEW_THREAD_ANIMATION_MS);
-    report({ type: 'CLEAR_NEW_THREAD_FLAG', id: data.threadId });
-  },
-  failed: () => {},
-});
-
-const chatStateOverrideTimerState = state<
-  { data: { threadId: string; durationMs: number }; reports: { type: 'CLEAR_CHAT_STATE_OVERRIDE'; threadId: string } },
-  never
->()({
-  data: { threadId: given, durationMs: given },
-  run: async ({ data, sleep, report }) => {
-    await sleep(data.durationMs);
-    report({ type: 'CLEAR_CHAT_STATE_OVERRIDE', threadId: data.threadId });
-  },
-  failed: () => {},
-});
+// ---- Child microtask state ----
 
 const chatFollowupState = state<
   { data: { event: ChatFollowupEvent }; reports: ChatFollowupEvent },
@@ -359,8 +331,12 @@ const chatFollowupState = state<
 
 type ThreadsShape = {
   data: ThreadsData;
+  arms: {
+    newThreadFlag: 'each';
+    chatStateOverride: { readonly each: 'at arm' };
+  };
   calls: {
-    chatStart: 'one';
+    chatStart: 'single';
     created: { readonly each: ThreadsAsks['CREATE_THREAD']['args'] };
     opened: { readonly many: ThreadsAsks['OPEN_THREAD_CHAT']['args'] };
     sent: { readonly many: ThreadsAsks['USER_MSG']['args'] };
@@ -374,8 +350,6 @@ type ThreadsShape = {
     parentWrite: { readonly each: ThreadsAsks['SET_THREAD_PARENT']['args'] };
   };
   starts: {
-    newThreadTimers: Each<typeof newThreadFlagTimerState>;
-    overrideTimers: Each<typeof chatStateOverrideTimerState>;
     chatFollowups: Each<typeof chatFollowupState>;
   };
   states: {
@@ -694,18 +668,6 @@ function dropThreadData(
   };
 }
 
-/** Removes all timer entries belonging to `threadId` from `overrideTimers`. */
-function withoutOverrideTimer(
-  timers: Readonly<Record<string, { readonly threadId: string; readonly durationMs: number }>>,
-  threadId: string,
-): Record<string, { threadId: string; durationMs: number }> {
-  const next: Record<string, { threadId: string; durationMs: number }> = {};
-  for (const [k, v] of Object.entries(timers)) {
-    if (v.threadId !== threadId) next[k] = { threadId: v.threadId, durationMs: v.durationMs };
-  }
-  return next;
-}
-
 function openThreadTransition(
   data: Read<ThreadsData>,
   threadId: string,
@@ -923,7 +885,6 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     chatThreadId: null,
     tabViewKeys: [],
     searchQuery: '',
-    overrideTimers: {},
     timerSeq: 0,
     chatFollowups: {},
   },
@@ -934,24 +895,31 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     }
   },
   // Follows the pointer for as long as this surface runs, and takes its listener back when it stops.
-  listen: () => {
+  setup: () => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const follow = (event: MouseEvent) => { mouseX = event.clientX; mouseY = event.clientY; };
     window.addEventListener('mousemove', follow, { passive: true });
     return () => window.removeEventListener('mousemove', follow);
   },
-  starts: (start) => ({
-    newThreadTimers: start(newThreadFlagTimerState, {
-      each: 'freshThreadIds',
-      given: (threadId) => ({ threadId }),
+  arms: ({ each }) => ({
+    newThreadFlag: each({
+      after: NEW_THREAD_ANIMATION_MS,
+      expired: ({ key: id, data }) => ({
+        data: {
+          ...patchThread(data, id, { isNew: false }),
+          freshThreadIds: data.freshThreadIds.filter(fresh => fresh !== id),
+        },
+      }),
     }),
-    overrideTimers: start(chatStateOverrideTimerState, {
-      each: 'overrideTimers',
-      given: (key, data) => {
-        const entry = data.overrideTimers[key];
-        return { threadId: entry?.threadId ?? key, durationMs: entry?.durationMs ?? 3000 };
+    chatStateOverride: each({
+      expired: ({ key: threadId, data }) => {
+        if (!(threadId in data.chatStateOverrides)) return;
+        const { [threadId]: _, ...rest } = data.chatStateOverrides;
+        return { data: { chatStateOverrides: rest } };
       },
     }),
+  }),
+  starts: (start) => ({
     chatFollowups: start(chatFollowupState, {
       each: 'chatFollowups',
       given: (key, data) => ({ event: data.chatFollowups[key]!.event }),
@@ -1018,14 +986,14 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     chat: follow('threads', 'chat', {
       from: ['chatThreadId', 'chatLimit', 'viewRefresh'],
       args: ({ chatThreadId, chatLimit }) => (chatThreadId ? { threadId: chatThreadId, limit: chatLimit } : false),
-      updated: (update, { data, send }) => {
+      updated: (update, { data, raise }) => {
         if (!update.ok) return;
         const threadId = data.chatThreadId;
         if (!threadId || threadId !== data.currentThread?.id) return;
         const chat = update.value as ChatPage | null;
         if (chat === null) {
           if (writing(data.writes)) return;
-          return { data: dropThreadData(data, threadId, true, send) };
+          return { data: dropThreadData(data, threadId, true, raise) };
         }
         const { writes, apply } = viewRead(data.writes);
         if (!apply) return { data: { writes } };
@@ -1078,13 +1046,13 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     tabs: follow('threads', 'tab', {
       each: 'tabViewKeys',
       args: (key) => ({ threadId: threadIdFromTabKey(key) }),
-      updated: (update, { key, data, send }) => {
+      updated: (update, { key, data, raise }) => {
         if (!update.ok) return;
         const threadId = threadIdFromTabKey(key);
         const tab = update.value as ThreadTabView | null;
         if (tab === null) {
           if (writing(data.writes)) return;
-          return { data: dropThreadData(data, threadId, false, send) };
+          return { data: dropThreadData(data, threadId, false, raise) };
         }
         if (!data.tabs.some(t => t.id === threadId)) return;
         const { writes, apply } = viewRead(data.writes);
@@ -1172,9 +1140,9 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       },
     }),
   }),
-  calls: ({ one, each, many }) => ({
-    chatStart: one('threads', 'GET_CHAT_START', {
-      done: (outcome, { data, send }) => {
+  calls: ({ single, each, many }) => ({
+    chatStart: single('threads', 'GET_CHAT_START', {
+      done: (outcome, { data, raise }) => {
         if (!outcome.ok) return;
         const start: ChatStart = outcome.value;
         const extracted = extractChatSettings(start.settings?.chat || { modes: [], hotkeys: {} });
@@ -1204,7 +1172,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
           : (start.currentThreadId ?? tabs[0]?.id ?? '');
 
         const threadToLoad = activeTabId || start.currentThreadId;
-        if (threadToLoad) send({ type: 'OPEN_THREAD_CHAT', threadId: threadToLoad, restore: true });
+        if (threadToLoad) raise({ type: 'OPEN_THREAD_CHAT', threadId: threadToLoad, restore: true });
 
         return {
           data: {
@@ -1219,12 +1187,13 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     }),
     created: each('threads', 'CREATE_THREAD', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => {
+      done: (outcome, { key, data, arm }) => {
         const settled = settleWrite(data, key, outcome);
         if (!outcome.ok) return { data: settled };
         const freshThreadIds = data.freshThreadIds.includes(outcome.value.id)
           ? [...data.freshThreadIds]
           : [...data.freshThreadIds, outcome.value.id];
+        arm('newThreadFlag', outcome.value.id);
         return {
           data: {
             ...settled,
@@ -1240,38 +1209,38 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       },
     }),
     opened: many('threads', 'OPEN_THREAD_CHAT', {
-      done: (outcome, { data, send }) => {
+      done: (outcome, { data, raise }) => {
         if (!outcome.ok && outcome.failure.kind === 'not-found') {
-          return { data: dropThreadData(data, outcome.failure.threadId, false, send) };
+          return { data: dropThreadData(data, outcome.failure.threadId, false, raise) };
         }
       },
     }),
     sent: many('threads', 'USER_MSG', {
-      done: (outcome, { data, send }) => {
+      done: (outcome, { data, raise }) => {
         if (!outcome.ok) {
           return { data: { sendFailures: [...data.sendFailures, { message: outcome.failure.message }] } };
         }
         if (outcome.value.started) {
-          send({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
+          raise({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
         }
       },
     }),
     sentCommand: many('threads', 'USER_COMMAND', {
-      done: (outcome, { data, send }) => {
+      done: (outcome, { data, raise }) => {
         if (!outcome.ok) {
           return { data: { sendFailures: [...data.sendFailures, { message: outcome.failure.message }] } };
         }
         if (outcome.value.started) {
-          send({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
+          raise({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
         }
       },
     }),
     forked: many('threads', 'FORK_THREAD', {
-      done: (outcome, { data, send }) => {
+      done: (outcome, { data, raise }) => {
         if (!outcome.ok) {
           return { data: { sendFailures: [...data.sendFailures, { message: outcome.failure.message }] } };
         }
-        send({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
+        raise({ type: 'SHOW_THREAD', threadId: outcome.value.threadId });
       },
     }),
     imported: many('threads', 'IMPORT_THREADS', {
@@ -1460,12 +1429,6 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       at: 'dashboard',
       data: { ...leaveDetailData(data), navHistory: pushNavHistory(data.navHistory, 'dashboard') },
     }),
-    CLEAR_NEW_THREAD_FLAG: (event, { data }) => ({
-      data: {
-        ...patchThread(data, event.id, { isNew: false }),
-        freshThreadIds: data.freshThreadIds.filter(fresh => fresh !== event.id),
-      },
-    }),
     RENAME_THREAD: (event, { data, call }) => {
       const write = freshKey();
       call('fieldWrite', write, { threadId: event.threadId, key: 'topic', value: event.topic });
@@ -1628,20 +1591,20 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       };
     },
     // Chat/agent events (always active regardless of view state)
-    HOTKEY_PRESSED: (event, { data, send }) => {
+    HOTKEY_PRESSED: (event, { data, raise }) => {
       const actionType = processHotkeys(event, data.hotkeys, {
         quickPrompts: 'TOGGLE_QUICK_PROMPTS',
         closeTab: 'CLOSE_ACTIVE_TAB',
       });
-      if (actionType) send({ type: actionType });
+      if (actionType) raise({ type: actionType });
     },
     OPEN_QUICK_PROMPTS: () => ({ data: { quickPromptCursor: { x: mouseX, y: mouseY } } }),
     CLOSE_QUICK_PROMPTS: () => ({ data: { quickPromptCursor: null } }),
     TOGGLE_QUICK_PROMPTS: (_event, { data }) => ({
       data: { quickPromptCursor: data.quickPromptCursor !== null ? null : { x: mouseX, y: mouseY } },
     }),
-    VIEW_THREAD: (event, { send }) => {
-      send({ type: 'SELECT_THREAD', id: event.threadId });
+    VIEW_THREAD: (event, { raise }) => {
+      raise({ type: 'SELECT_THREAD', id: event.threadId });
     },
     NAVIGATE_TO_SECRETS: () => {
       untypedOpenSurface(HOST_SETTINGS, [
@@ -1683,8 +1646,8 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         },
       };
     },
-    OPEN_MESSAGE: (event, { data, send }) => {
-      send({ type: 'OPEN_THREAD_CHAT', threadId: event.threadId });
+    OPEN_MESSAGE: (event, { data, raise }) => {
+      raise({ type: 'OPEN_THREAD_CHAT', threadId: event.threadId });
       const alreadyOpen = data.currentThread?.id === event.threadId;
       if (!alreadyOpen || data.messagePagination.isLoading || data.chatMessageIds.includes(event.messageId)) {
         return { data: { focusMessage: { threadId: event.threadId, messageId: event.messageId } } };
@@ -1729,26 +1692,13 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         return { data: { pendingThreadCwd: undefined } };
       }
     },
-    FLASH_CHAT_STATE: (event, { data, now }) => {
+    FLASH_CHAT_STATE: (event, { data, now, arm }) => {
       const durationMs = event.durationMs ?? 3000;
       const expiresAt = now + durationMs;
-      const nextSeq = data.timerSeq + 1;
-      const timers = withoutOverrideTimer(data.overrideTimers, event.threadId);
-      timers[`${event.threadId}:${nextSeq}`] = { threadId: event.threadId, durationMs };
+      arm('chatStateOverride', event.threadId, durationMs);
       return {
         data: {
           chatStateOverrides: { ...data.chatStateOverrides, [event.threadId]: { id: event.stateId, expiresAt } },
-          overrideTimers: timers,
-          timerSeq: nextSeq,
-        },
-      };
-    },
-    CLEAR_CHAT_STATE_OVERRIDE: (event, { data }) => {
-      const { [event.threadId]: _, ...rest } = data.chatStateOverrides;
-      return {
-        data: {
-          chatStateOverrides: rest,
-          overrideTimers: withoutOverrideTimer(data.overrideTimers, event.threadId),
         },
       };
     },
@@ -1818,8 +1768,8 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         },
       };
     },
-    CREATE_CHILD_THREAD: (event, { send }) => {
-      send({ type: 'SHOW_CREATE_FORM_AS_CHILD', parentThreadId: event.parentThreadId });
+    CREATE_CHILD_THREAD: (event, { raise }) => {
+      raise({ type: 'SHOW_CREATE_FORM_AS_CHILD', parentThreadId: event.parentThreadId });
     },
     FORK_THREAD: (event, { call }) => {
       call('forked', { messageId: event.messageId, threadId: event.threadId, threadTopic: event.threadTopic });
@@ -1855,7 +1805,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       saveTabsToStorage(data.tabs, event.tabId);
       return { data: { activeTabId: event.tabId } };
     },
-    CLOSE_TAB: (event, { data, send }) => {
+    CLOSE_TAB: (event, { data, raise }) => {
       const tab = data.tabs.find(t => t.id === event.tabId);
       if (!tab || tab.pinned) return;
       const idx = data.tabs.findIndex(t => t.id === event.tabId);
@@ -1866,7 +1816,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         newActiveTabId = nextTab?.id ?? '';
       }
       if (data.activeTabId === event.tabId && newActiveTabId) {
-        send({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
+        raise({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
       }
       const tabGroups = cleanupAndPersistGroups(newTabs, data.tabGroups);
       return {
@@ -1876,7 +1826,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         },
       };
     },
-    CLOSE_ACTIVE_TAB: (_event, { data, send }) => {
+    CLOSE_ACTIVE_TAB: (_event, { data, raise }) => {
       const tabId = data.activeTabId;
       if (!tabId) return;
       const tab = data.tabs.find(t => t.id === tabId);
@@ -1886,7 +1836,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       const nextTab = data.tabs[idx + 1] ?? data.tabs[idx - 1];
       const newActiveTabId = nextTab?.id ?? '';
       if (newActiveTabId) {
-        send({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
+        raise({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
       }
       const tabGroups = cleanupAndPersistGroups(newTabs, data.tabGroups);
       return {
@@ -1999,7 +1949,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       saveThreadTabGroups(tabGroups);
       return { data: { tabGroups, tabs } };
     },
-    CLOSE_ALL_IN_GROUP: (event, { data, send }) => {
+    CLOSE_ALL_IN_GROUP: (event, { data, raise }) => {
       const tabsInGroup = data.tabs.filter(t => t.groupId === event.groupId);
       const remainingTabs = data.tabs.filter(t => t.groupId !== event.groupId);
       const needNewActive = tabsInGroup.some(t => t.id === data.activeTabId);
@@ -2008,7 +1958,7 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         : data.activeTabId;
       const tabGroups = data.tabGroups.filter(g => g.id !== event.groupId);
       if (needNewActive && newActiveTabId) {
-        send({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
+        raise({ type: 'OPEN_THREAD_CHAT', threadId: newActiveTabId });
       }
       saveThreadTabGroups(tabGroups);
       return {

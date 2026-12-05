@@ -72,9 +72,9 @@ export const explorerSystem = state<ExplorerShape, Event, NormalizeAsks<Explorer
     repository: null,
     watcher: null,
   },
-  listen: ({ send }) => {
-    const watcher = new OpenFileWatcher((change) => send({ type: 'FILE_CHANGED', change }));
-    send({ type: 'ATTACH_WATCHER', watcher });
+  setup: ({ raise }) => {
+    const watcher = new OpenFileWatcher((change) => raise({ type: 'FILE_CHANGED', change }));
+    raise({ type: 'ATTACH_WATCHER', watcher });
     return () => {
       void watcher.stop();
     };

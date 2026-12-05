@@ -25,12 +25,14 @@ it('tells the user after half a minute without a connection, and not before', as
   expect(shell.notify.errorPage).not.toHaveBeenCalled();
 
   await vi.advanceTimersByTimeAsync(1_000);
+  await vi.advanceTimersByTimeAsync(0);
 
   expect(shell.notify.errorPage).toHaveBeenCalledWith('Unable to connect', '127.0.0.1 refused the connection');
 });
 
 it('takes the page down and carries on when the backend answers after that', async () => {
   await vi.advanceTimersByTimeAsync(30_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(shell.notify.errorPage).toHaveBeenCalledTimes(1);
 
   backendAnswers();

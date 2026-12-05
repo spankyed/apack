@@ -93,6 +93,24 @@ describe('settling a restore that did not finish', () => {
     h.send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
 
     expect(dataOf(h).tabGroups.map((group) => group.id)).toEqual(['g-1']);
+    expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+  });
+
+  it('arms the restore settle timer in setup and settles automatically after 2500 ms', async () => {
+    vi.useFakeTimers();
+    try {
+      seedTwoTabs();
+      const h = started();
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(true);
+      expect(dataOf(h).pendingTabOrder).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(2500);
+
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+      expect(dataOf(h).pendingTabOrder).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('persists nothing while the restore is still arriving, so a partial list is never written', () => {
@@ -330,5 +348,25 @@ describe('asking for what the surface starts from', () => {
     await first.answer({ baseDirectory: '/first' });
 
     expect(dataOf(h).baseDirectory, 'the stopped ask is not heard after it').toBe('/second');
+  });
+});
+
+describe('toggling quick open', () => {
+  it('starts a file search when opening, cancels it when closing, and does not fire a second search', () => {
+    const h = started();
+    h.reset();
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(true);
+    expect(dataOf(h).quickOpenLoading).toBe(true);
+    const first = h.asksOf('explorer.QUICK_OPEN_SEARCH');
+    expect(first).toHaveLength(1);
+    expect(first[0]!.stopped).toBe(false);
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(false);
+    expect(dataOf(h).quickOpenLoading).toBe(false);
+    expect(first[0]!.stopped, 'closing quick open cancels the in-flight search').toBe(true);
+    expect(h.asksOf('explorer.QUICK_OPEN_SEARCH'), 'closing quick open must not fire a new search').toHaveLength(1);
   });
 });

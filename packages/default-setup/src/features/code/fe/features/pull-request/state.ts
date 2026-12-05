@@ -346,16 +346,16 @@ type CodePullRequestShape = {
   data: CodePullRequestData;
   reports: CodePullRequestReport;
   calls: {
-    details: { readonly one: CodeAsks['pr.SELECT_PR']['args'] };
-    comments: { readonly one: CodeAsks['pr.GET_COMMENTS']['args'] };
-    threads: { readonly one: CodeAsks['pr.GET_REVIEW_THREADS']['args'] };
-    branchPR: 'one';
-    smartBase: 'one';
-    access: 'one';
-    autofill: 'one';
-    list: { readonly one: CodeAsks['pr.LIST_PRS']['args'] };
-    listMore: { readonly one: CodeAsks['pr.LIST_PRS']['args'] };
-    checkoutBase: { readonly one: CodeAsks['commit.CHECKOUT_BRANCH']['args'] };
+    details: { readonly single: CodeAsks['pr.SELECT_PR']['args'] };
+    comments: { readonly single: CodeAsks['pr.GET_COMMENTS']['args'] };
+    threads: { readonly single: CodeAsks['pr.GET_REVIEW_THREADS']['args'] };
+    branchPR: 'single';
+    smartBase: 'single';
+    access: 'single';
+    autofill: 'single';
+    list: { readonly single: CodeAsks['pr.LIST_PRS']['args'] };
+    listMore: { readonly single: CodeAsks['pr.LIST_PRS']['args'] };
+    checkoutBase: { readonly single: CodeAsks['commit.CHECKOUT_BRANCH']['args'] };
     diff: { readonly each: CodeAsks['pr.GET_BRANCH_DIFF']['args'] };
     fileDiff: { readonly each: CodeAsks['pr.GET_BRANCH_FILE_DIFF']['args'] };
     createPR: { readonly many: KeyedCall<CodeAsks['pr.CREATE_PR']['args']> };
@@ -402,35 +402,26 @@ const recordWritePatch = (
   ...(refreshesNumber !== undefined ? { detailRefreshes: { ...data.detailRefreshes, [key]: refreshesNumber } } : {}),
 });
 
-function cancelAllFileDiffs(
-  pending: Readonly<Record<string, true>>,
-  cancel: (name: 'fileDiff', key: string) => void,
-): void {
-  for (const key of Object.keys(pending)) cancel('fileDiff', key);
-}
-
 function leaveDiscussionCalls(
   data: Read<CodePullRequestData>,
   next: Read<GhPullRequest> | null,
-  pendingFileDiffs: Readonly<Record<string, true>>,
   cancel: {
     (name: 'comments' | 'threads'): void;
-    (name: 'fileDiff', key: string): void;
+    (name: 'fileDiff', key?: string): void;
   },
 ): void {
   if (next?.number === data.selectedPR?.number) return;
   cancel('comments');
   cancel('threads');
-  cancelAllFileDiffs(pendingFileDiffs, cancel);
+  cancel('fileDiff');
 }
 
 function takeDetailsPatch(
   data: Read<CodePullRequestData>,
   details: PRDetails,
-  pendingFileDiffs: Readonly<Record<string, true>>,
   cancel: {
     (name: 'comments' | 'threads'): void;
-    (name: 'diff' | 'fileDiff', key: string): void;
+    (name: 'diff' | 'fileDiff', key?: string): void;
   },
   call: {
     (name: 'threads', input: { number: number }): void;
@@ -439,7 +430,7 @@ function takeDetailsPatch(
 ): Partial<CodePullRequestData> | undefined {
   const prNumber = details.pr.number;
   if (details.fetchedAt < (data.latestPrDetailsFetchedAt[prNumber] ?? 0)) return undefined;
-  leaveDiscussionCalls(data, details.pr, pendingFileDiffs, cancel);
+  leaveDiscussionCalls(data, details.pr, cancel);
   const left = selecting(data, details.pr);
   const held = { ...data, ...left } as Read<CodePullRequestData>;
   const diffKey = refKey(details.pr.baseRefName, details.pr.headRefName);
@@ -505,15 +496,15 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
     ...folderStart(),
     commentTab: 'discussion',
   },
-  calls: ({ one, each, many }) => ({
-      details: one('code', 'pr.SELECT_PR', {
-        done: (outcome, { data, snapshot, cancel, call }) => {
+  calls: ({ single, each, many }) => ({
+      details: single('code', 'pr.SELECT_PR', {
+        done: (outcome, { data, cancel, call }) => {
           if (!outcome.ok) return { data: { ...failureShown(outcome.failure), isPrLoading: false } };
-          const patch = takeDetailsPatch(data, outcome.value, snapshot.pending.fileDiff, cancel, call);
+          const patch = takeDetailsPatch(data, outcome.value, cancel, call);
           return patch ? { data: patch } : undefined;
         },
       }),
-      comments: one('code', 'pr.GET_COMMENTS', {
+      comments: single('code', 'pr.GET_COMMENTS', {
         done: (outcome, { data }) =>
           outcome.ok
             ? {
@@ -526,7 +517,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               }
             : undefined,
       }),
-      threads: one('code', 'pr.GET_REVIEW_THREADS', {
+      threads: single('code', 'pr.GET_REVIEW_THREADS', {
         done: (outcome, { data }) =>
           outcome.ok
             ? {
@@ -536,8 +527,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               }
             : { data: failureShown(outcome.failure) },
       }),
-      branchPR: one('code', 'pr.CHECK_BRANCH_PR', {
-        done: (outcome, { data, snapshot, cancel, call }) => {
+      branchPR: single('code', 'pr.CHECK_BRANCH_PR', {
+        done: (outcome, { data, cancel, call }) => {
           if (!outcome.ok) {
             return {
               data: {
@@ -552,7 +543,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           const unchanged =
             incoming?.number === data.selectedPR?.number && incoming?.updatedAt === data.selectedPR?.updatedAt;
           const kept = data.isManualPRSelection || unchanged;
-          if (!kept) leaveDiscussionCalls(data, incoming, snapshot.pending.fileDiff, cancel);
+          if (!kept) leaveDiscussionCalls(data, incoming, cancel);
 
           let prBasePatch: Partial<CodePullRequestData> = {};
           if (!data.isManualPRSelection) {
@@ -586,7 +577,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           };
         },
       }),
-      smartBase: one('code', 'pr.GET_SMART_BASE_BRANCH', {
+      smartBase: single('code', 'pr.GET_SMART_BASE_BRANCH', {
         done: (outcome, { data, cancel, call }) => {
           if (!outcome.ok) return { data: { ...failureShown(outcome.failure), isPrLoading: false } };
           const newBase = outcome.value.branch;
@@ -598,13 +589,13 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           return { data: { prBaseBranch: newBase } };
         },
       }),
-      access: one('code', 'pr.CHECK_GITHUB_ACCESS', {
+      access: single('code', 'pr.CHECK_GITHUB_ACCESS', {
         done: (outcome) =>
           outcome.ok
             ? { data: { githubAccess: outcome.value.access, githubAccessMessage: outcome.value.message ?? null } }
             : { data: failureShown(outcome.failure) },
       }),
-      autofill: one('code', 'pr.GET_PR_AUTOFILL', {
+      autofill: single('code', 'pr.GET_PR_AUTOFILL', {
         done: (outcome, { data }) =>
           outcome.ok
             ? {
@@ -615,7 +606,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               }
             : { data: failureShown(outcome.failure) },
       }),
-      list: one('code', 'pr.LIST_PRS', {
+      list: single('code', 'pr.LIST_PRS', {
         done: (outcome, { data }) => {
           if (!outcome.ok) return { data: failureShown(outcome.failure) };
           return {
@@ -625,7 +616,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           };
         },
       }),
-      listMore: one('code', 'pr.LIST_PRS', {
+      listMore: single('code', 'pr.LIST_PRS', {
         done: (outcome, { data }) => {
           if (!outcome.ok) return { data: failureShown(outcome.failure) };
           return {
@@ -640,7 +631,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           };
         },
       }),
-      checkoutBase: one('code', 'commit.CHECKOUT_BRANCH', {
+      checkoutBase: single('code', 'commit.CHECKOUT_BRANCH', {
         done: (outcome, { report }) => {
           if (outcome.ok) {
             report({ type: 'PR_SELECT_PANEL', panel: 'commit' });
@@ -690,12 +681,12 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }),
       createPR: many('code', 'pr.CREATE_PR', {
         args: (input) => input.args,
-        done: (outcome, { input, data, snapshot, cancel, call }) => {
+        done: (outcome, { input, data, cancel, call }) => {
           const { recorded, patch } = endWritePatch(data, input.key, outcome, cancel, call);
           if (!recorded || !outcome.ok) return { data: patch };
           const { pr } = outcome.value;
           const merged = { ...data, ...patch } as Read<CodePullRequestData>;
-          leaveDiscussionCalls(merged, pr, snapshot.pending.fileDiff, cancel);
+          leaveDiscussionCalls(merged, pr, cancel);
           cancel('branchPR');
           call('branchPR');
           return {
@@ -713,13 +704,13 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }),
       merge: many('code', 'pr.MERGE_PR', {
         args: (input) => input.args,
-        done: (outcome, { input, data, snapshot, cancel, call }) => {
+        done: (outcome, { input, data, cancel, call }) => {
           if (!outcome.ok) {
             if (!(input.key in data.writes)) return;
             const details =
               outcome.failure.kind === 'github' && 'details' in outcome.failure ? outcome.failure.details : undefined;
             const detailsPatch = refreshes(data, input.key, details)
-              ? takeDetailsPatch(data, details, snapshot.pending.fileDiff, cancel, call)
+              ? takeDetailsPatch(data, details, cancel, call)
               : undefined;
             const afterDetails = detailsPatch ? ({ ...data, ...detailsPatch } as Read<CodePullRequestData>) : data;
             const { recorded, patch } = endWritePatch(afterDetails, input.key, outcome, cancel, call);
@@ -763,7 +754,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }),
       toggleDraft: many('code', 'pr.TOGGLE_DRAFT', {
         args: (input) => input.args,
-        done: (outcome, { input, data, snapshot, cancel, call }) => {
+        done: (outcome, { input, data, cancel, call }) => {
           const refreshed = outcome.ok && refreshes(data, input.key, outcome.value.details);
           const { recorded, patch } = endWritePatch(data, input.key, outcome, cancel, call);
           if (!recorded || !outcome.ok) return { data: patch };
@@ -777,7 +768,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           };
           if (refreshed && details) {
             const afterDraft = { ...data, ...withDraft } as Read<CodePullRequestData>;
-            const detailsPatch = takeDetailsPatch(afterDraft, details, snapshot.pending.fileDiff, cancel, call);
+            const detailsPatch = takeDetailsPatch(afterDraft, details, cancel, call);
             return { data: { ...withDraft, ...detailsPatch } };
           }
           return { data: withDraft };
@@ -785,11 +776,11 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }),
       deleteBranch: many('code', 'pr.DELETE_BRANCH', {
         args: (input) => input.args,
-        done: (outcome, { input, data, snapshot, cancel, call }) => {
+        done: (outcome, { input, data, cancel, call }) => {
           const { recorded, patch } = endWritePatch(data, input.key, outcome, cancel, call);
           if (!recorded || !outcome.ok) return { data: patch };
           const merged = { ...data, ...patch } as Read<CodePullRequestData>;
-          leaveDiscussionCalls(merged, null, snapshot.pending.fileDiff, cancel);
+          leaveDiscussionCalls(merged, null, cancel);
           return {
             data: {
               ...patch,
@@ -810,7 +801,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }),
       updatePR: many('code', 'pr.UPDATE_PR', {
         args: (input) => input.args,
-        done: (outcome, { input, data, snapshot, cancel, call }) => {
+        done: (outcome, { input, data, cancel, call }) => {
           const refreshed = outcome.ok && refreshes(data, input.key, outcome.value.details);
           const { recorded, patch } = endWritePatch(data, input.key, outcome, cancel, call);
           if (!recorded || !outcome.ok) return { data: patch };
@@ -834,7 +825,7 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
           }
           if (refreshed && details) {
             const afterUpdated = { ...data, ...withUpdated } as Read<CodePullRequestData>;
-            const detailsPatch = takeDetailsPatch(afterUpdated, details, snapshot.pending.fileDiff, cancel, call);
+            const detailsPatch = takeDetailsPatch(afterUpdated, details, cancel, call);
             return { data: { ...withUpdated, ...detailsPatch } };
           }
           return { data: withUpdated };
@@ -885,8 +876,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       cancel('list');
       cancel('listMore');
       cancel('checkoutBase');
-      for (const key of Object.keys(snapshot.pending.diff)) cancel('diff', key);
-      cancelAllFileDiffs(snapshot.pending.fileDiff, cancel);
+      cancel('diff');
+      cancel('fileDiff');
       if (snapshot.pending.createPR) cancel('createPR');
       if (snapshot.pending.merge) cancel('merge');
       if (snapshot.pending.close) cancel('close');
@@ -1004,8 +995,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       }
       return { data: { viewMode: mode, prError: null } };
     },
-    'pr.NEW_PR': (_event, { data, snapshot, cancel, call }) => {
-      leaveDiscussionCalls(data, null, snapshot.pending.fileDiff, cancel);
+    'pr.NEW_PR': (_event, { data, cancel, call }) => {
+      leaveDiscussionCalls(data, null, cancel);
       cancel('autofill');
       call('autofill');
       return {
@@ -1248,11 +1239,11 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       };
     },
     'pr.SET_COMMENT_TAB': ({ tab }) => ({ data: { commentTab: tab } }),
-    'pr.BACK_TO_BRANCH': (_event, { data, snapshot, cancel, call }) => {
+    'pr.BACK_TO_BRANCH': (_event, { data, cancel, call }) => {
       cancel('details');
       cancel('comments');
       cancel('threads');
-      if (data.selectedPR) cancelAllFileDiffs(snapshot.pending.fileDiff, cancel);
+      if (data.selectedPR) cancel('fileDiff');
       cancel('branchPR');
       call('branchPR');
       return {

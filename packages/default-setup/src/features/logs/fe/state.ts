@@ -29,7 +29,7 @@ type LogsShape = {
   data: LogsContext;
   calls: {
     /** The buffer, which the system answers this window alone */
-    getLogs: 'one';
+    getLogs: 'single';
   };
 };
 
@@ -45,8 +45,8 @@ const logsState = state<LogsShape, LogsEvents>()({
       excludedSources: [],
     },
   },
-  calls: ({ one }) => ({
-    getLogs: one('logs', 'GET_LOGS', {
+  calls: ({ single }) => ({
+    getLogs: single('logs', 'GET_LOGS', {
       // A buffer that could not be read leaves what is shown as it is
       done: (outcome) =>
         outcome.ok

@@ -167,6 +167,12 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
       }
       write(next);
     },
+    /** Validates the pending `Settings-app` row before commit so raw console/tool transactions cannot corrupt settings. */
+    assertValidStoredRow(): void {
+      declarations();
+      const problems = validation.inspect(rawStored());
+      if (problems.length > 0) throw new SettingsRefusedError(problems.map(problem => problem.message));
+    },
     getSnapshot(): SettingsSnapshot {
       const published = replacementSnapshot ?? { values: effective(), catalog: declarations() };
       return { runId, revision, status: replacingData ? 'replacing' : 'ready', ...structuredClone(published) };

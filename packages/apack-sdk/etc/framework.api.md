@@ -4,19 +4,15 @@
 
 ```ts
 
-import type { AllStarts } from '@apackdev/state';
 import type { AnyEvent } from '@apackdev/state';
 import type { AnyState } from '@apackdev/state';
-import type { AsksOf } from '@apackdev/state';
-import type { Each } from '@apackdev/state';
 import { EARS as EARS_2 } from '@elmdb/ears';
 import type { EmbedDeclaration } from '@elmdb/ears';
-import type { EventsOf } from '@apackdev/state';
+import type { Matches } from '@apackdev/state';
 import type { RankDeclaration } from '@elmdb/ears';
 import type { RelationRules } from '@elmdb/ears';
 import type { RowRules } from '@elmdb/ears';
 import type { SearchDeclaration } from '@elmdb/ears';
-import type { ShapeOf } from '@apackdev/state';
 
 // @public
 export const ALLOWABLE_PACK_CHECKS: readonly ["cross-feature-imports", "untyped-sends", "raw-transport", "backend-console", "repository-casts"];
@@ -1235,18 +1231,11 @@ export function _shortCodeTypes(rules: ReadonlyArray<readonly [string, Partial<R
 export const SPECIALTY_CONTENT_KEYS: readonly string[];
 
 // @public
-export type StateMatchesContract<T, C extends SystemContract> = [
-T
-] extends [AnyState] ? [
-IncomingOnlyEventsOf<C>,
-Exclude<EventsOf<T>, HostLifecycleEvents | ContractInternal<C> | (AllStarts<ShapeOf<T>> extends infer Starts ? [keyof Starts] extends [never] ? never : {
-    [K in keyof Starts]: Starts[K] extends Each<infer Inner> ? Inner extends AnyState ? ShapeOf<Inner> extends {
-        reports: infer R extends AnyEvent;
-    } ? R : never : never : Starts[K] extends AnyState ? ShapeOf<Starts[K]> extends {
-        reports: infer R extends AnyEvent;
-    } ? R : never : never;
-}[keyof Starts] : never)>
-] extends [EventsOf<T>, IncomingOnlyEventsOf<C>] ? [AsksOf<T>, NormalizeAsks<ContractAsks<C>>] extends [NormalizeAsks<ContractAsks<C>>, AsksOf<T>] ? true : 'this system\'s @apackdev/state asks do not match the contract apack.json names for its feature' : 'this system\'s @apackdev/state events do not match the contract apack.json names for its feature' : 'this system\'s default export is not a @apackdev/state State';
+export type StateMatchesContract<T, C extends SystemContract> = Matches<T, {
+    events: Extract<IncomingOnlyEventsOf<C>, AnyEvent>;
+    asks: NormalizeAsks<ContractAsks<C>>;
+    allow: HostLifecycleEvents | Extract<ContractInternal<C>, AnyEvent>;
+}>;
 
 // @internal
 export function _stepBackendParts(entry: DeclarationData<Pick<StepEntry, 'build' | 'trigger'>>): {

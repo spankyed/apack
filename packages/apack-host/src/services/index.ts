@@ -64,12 +64,18 @@ export function createHostRuntime({ transport, appVersion, database, runHistory,
    */
   leaveTerminals(): Promise<void>;
 } {
-  const projections = _installProjections(engine);
   const terminal = createTerminalService();
   const settingsStore = createSettingsStore({
     ears: () => engine,
     catalog: packs.settingsCatalog,
     onCatalogChanged: packs.onCatalogChanged,
+  });
+  const projections = _installProjections(engine, {
+    wants: (type) => type === 'Settings',
+    run: () => {
+      if (!engine.admin.pendingChanges()?.entities['Settings-app']) return;
+      settingsStore.assertValidStoredRow();
+    },
   });
   const settings = createSettingsService(settingsStore);
   packs.catalog.setSettingsAdmission(candidate => compileSettingsCatalog(candidate).validate(settings.getOverrides()));

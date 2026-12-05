@@ -98,7 +98,7 @@ type BrowserShape = {
   internal: BrowserInternalEvents;
   calls: {
     /** What the window restores, one at a time */
-    savedSession: 'one';
+    savedSession: 'single';
   };
 };
 
@@ -324,17 +324,17 @@ const browserState = state<BrowserShape, BrowserEvents>()({
     bookmarks: [],
     _runtime: null,
   },
-  listen: ({ send }) => {
-    const runtime = new BrowserRuntime((event) => send(event));
-    send({ type: 'INIT', runtime });
+  setup: ({ raise }) => {
+    const runtime = new BrowserRuntime((event) => raise(event));
+    raise({ type: 'INIT', runtime });
 
     const api = typeof window !== 'undefined' ? window.electronAPI?.browser : undefined;
     const unsubs = api
       ? [
-          api.onTabCreated((tab) => send({ type: 'IPC.TAB_CREATED', tab })),
-          api.onTabRemoved((tabId) => send({ type: 'IPC.TAB_REMOVED', tabId })),
-          api.onTabUpdated((tabId, changes) => send({ type: 'IPC.TAB_UPDATED', tabId, changes })),
-          api.onActiveTabChanged((tabId) => send({ type: 'IPC.ACTIVE_TAB_CHANGED', tabId })),
+          api.onTabCreated((tab) => raise({ type: 'IPC.TAB_CREATED', tab })),
+          api.onTabRemoved((tabId) => raise({ type: 'IPC.TAB_REMOVED', tabId })),
+          api.onTabUpdated((tabId, changes) => raise({ type: 'IPC.TAB_UPDATED', tabId, changes })),
+          api.onActiveTabChanged((tabId) => raise({ type: 'IPC.ACTIVE_TAB_CHANGED', tabId })),
         ]
       : [];
 
@@ -343,9 +343,9 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       runtime.stop();
     };
   },
-  calls: ({ one }) => ({
+  calls: ({ single }) => ({
     // A session that could not be read restores nothing
-    savedSession: one('browser', 'GET_SAVED_SESSION', {
+    savedSession: single('browser', 'GET_SAVED_SESSION', {
       done: (outcome, { data }) => {
         if (!outcome.ok) return;
         const runtime = data._runtime;

@@ -59,8 +59,8 @@ type ActionsShape = {
     createAction: { readonly many: ActionsAsks['CREATE_ACTION']['args'] };
     updateAction: { readonly many: ActionsAsks['UPDATE_ACTION']['args'] };
     deleteAction: { readonly many: ActionsAsks['DELETE_ACTION']['args'] };
-    importActions: { readonly one: ActionsAsks['IMPORT_ACTIONS']['args'] };
-    exportActions: { readonly one: ActionsAsks['EXPORT_ACTIONS']['args'] };
+    importActions: { readonly single: ActionsAsks['IMPORT_ACTIONS']['args'] };
+    exportActions: { readonly single: ActionsAsks['EXPORT_ACTIONS']['args'] };
   };
   states: {
     list: {};
@@ -160,7 +160,7 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
       output: undefined,
     },
   },
-  calls: ({ one, many }) => ({
+  calls: ({ single, many }) => ({
     // What a write changed reaches every window through the views, so a landed one needs nothing here;
     // a refused write is shown until dismissed.
     createAction: many('actions', 'CREATE_ACTION', {
@@ -172,10 +172,10 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
     deleteAction: many('actions', 'DELETE_ACTION', {
       done: (outcome) => (outcome.ok ? undefined : { data: { writeError: outcome.failure.message } }),
     }),
-    importActions: one('actions', 'IMPORT_ACTIONS', {
+    importActions: single('actions', 'IMPORT_ACTIONS', {
       done: (outcome) => ({ data: { imported: outcome } }),
     }),
-    exportActions: one('actions', 'EXPORT_ACTIONS', {
+    exportActions: single('actions', 'EXPORT_ACTIONS', {
       done: (outcome) => ({ data: { exported: outcome } }),
     }),
   }),
