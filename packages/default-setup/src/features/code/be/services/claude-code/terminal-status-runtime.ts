@@ -18,6 +18,35 @@ if(restartedFrom){
  });
 }
 if(observerAdmitted){
+// The broker can keep this PTY after the API exits. Only its direct writer
+// holds this connection. Independent background workers have their own owner.
+if(config.directOwnerLifetime===true){
+ await new Promise((resolve,reject)=>{
+  let admitted=false,retiring=false;
+  const ownerLost=()=>{
+   if(!admitted){reject(Error('Apack could not establish native terminal ownership'));return;}
+   if(retiring)return;
+   retiring=true;
+   // Let Claude shut down its MCP peers before forcing the writer out.
+   setTimeout(()=>process.kill(process.pid,'SIGKILL'),2000).unref();
+   process.kill(process.pid,'SIGTERM');
+  };
+  const request=http.request({socketPath:config.socketPath,path:'/direct-owner-lifetime',method:'POST',agent:false,
+   headers:{'x-apack-native-token':config.token,'content-type':'application/json'}},response=>{
+   if(response.statusCode!==200){response.resume();ownerLost();return;}
+   admitted=true;
+   request.setTimeout(0);
+   response.once('close',ownerLost);
+   response.once('error',ownerLost);
+   response.socket?.unref();
+   response.resume();
+   resolve();
+  });
+  request.once('error',ownerLost);
+  request.setTimeout(5000,()=>request.destroy(Error('Apack native terminal ownership timed out')));
+  request.end(JSON.stringify({sessionId:config.sessionId,pid:process.pid,ownerEpoch:config.transportEpoch}));
+ });
+}
 const execve=process.execve;
 if(config.uiSocketPath&&typeof execve==='function')process.execve=function(executable,argv,environment){
  const renderer=environment?.CLAUDE_CODE_TUI_JUST_SWITCHED;

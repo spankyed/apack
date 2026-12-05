@@ -262,6 +262,16 @@ export async function createClaudeTerminalBridge(options: {
       if (oversized) return reply(413, {})
       const value = object(JSON.parse(Buffer.concat(chunks).toString()))
       if (!value || typeof value.sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(value.sessionId)) return reply(400, {})
+      if (request.url === '/direct-owner-lifetime') {
+        if (value.sessionId !== projection.sessionId || value.ownerEpoch !== transportEpoch
+          || !Number.isSafeInteger(value.pid) || (value.pid as number) < 2
+          || !await options.ownsProcess?.(value.pid as number)) return reply(409, {})
+        if (closed || value.ownerEpoch !== transportEpoch || value.sessionId !== projection.sessionId) return reply(409, {})
+        // Hold the connection until this bridge closes or the API process exits.
+        response.writeHead(200)
+        response.flushHeaders()
+        return
+      }
       if (request.url === '/background-prepare') {
         if (observerPid === undefined || value.sessionId !== projection.sessionId) return reply(409, {})
         backgroundObserver?.prepareWorkerLookup()
@@ -655,7 +665,7 @@ export async function createClaudeTerminalBridge(options: {
     await writeFile(join(directory, 'ui.mjs'), claudeTerminalUiRuntime, { mode: 0o600 })
     let observerWrite = Promise.resolve()
     saveObserver = () => {
-      const snapshot = JSON.stringify({ socketPath, uiSocketPath, token, transportEpoch, sessionId: projection.sessionId, restorePlan: options.restorePlan, originalBunOptions: options.bunOptions, generations, policyGeneration })
+      const snapshot = JSON.stringify({ socketPath, uiSocketPath, token, transportEpoch, directOwnerLifetime: true, sessionId: projection.sessionId, restorePlan: options.restorePlan, originalBunOptions: options.bunOptions, generations, policyGeneration })
       observerWrite = observerWrite.catch(() => {}).then(async () => {
         const temporary = observerConfig + '.' + randomUUID() + '.tmp'
         await writeFile(temporary, snapshot, { mode: 0o600 })
