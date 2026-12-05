@@ -149,6 +149,52 @@ it.each([
   }
 })
 
+it('keeps keyboard focus on a refreshed background caption and exits it when it clears', async () => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const state = reactive<ClaudeBackgroundSessionState>({
+    ...continuation, revision: 1, status: 'done', operation: 'refresh',
+    session: { id: '11111111', sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
+  })
+  const link = (url: string) => `\x1b]8;;${url}\x07Read release status\x1b]8;;\x07`
+  const info = ref({ jobId: '11111111', sessionId: 'root', pid: 119, model: 'sonnet', turns: 1, observedAt: 0,
+    startedAt: 0, statusLine: link('https://example.test/before') })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, info: info.value }) })
+  const focusedWindow = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    app.mount(root)
+    const caption = root.querySelector<HTMLElement>('[data-background-caption="main"]')!
+    const original = caption.querySelector('a')!
+    original.focus()
+    info.value = { ...info.value, statusLine: link('https://example.test/after') }
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement === caption).toBe(true)
+    expect(original.isConnected).toBe(false)
+    expect(caption.querySelector('a')?.href).toBe('https://example.test/after')
+    caption.querySelector('a')!.focus()
+    info.value = { ...info.value, statusLine: '' }
+    await nextTick()
+    expect(document.activeElement).toBe(root.querySelector('button[aria-label="Refresh status"]'))
+    expect(caption.isConnected).toBe(false)
+    info.value = { ...info.value, statusLine: link('https://example.test/restored') }
+    await nextTick()
+    const refresh = root.querySelector('button[aria-label="Refresh status"]')
+    expect(document.activeElement).toBe(refresh)
+    root.querySelector<HTMLAnchorElement>('a')!.focus()
+    state.session = { ...state.session!, pid: 120 }
+    await nextTick()
+    await nextTick()
+    expect(refresh?.isConnected).toBe(false)
+    expect(document.activeElement).toBe(root.querySelector('button[aria-label="Refresh status"]'))
+  } finally {
+    focusedWindow.mockRestore()
+    app.unmount()
+    root.remove()
+  }
+})
+
 it.each(['ready', 'pending'] as const)('hands off focused status when the replacement worker is %s', async status => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const state = reactive<ClaudeBackgroundSessionState>({

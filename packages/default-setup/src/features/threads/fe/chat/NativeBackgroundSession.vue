@@ -178,20 +178,25 @@ watch(panels, async ([next], [previous]) => {
     || !(focused instanceof HTMLElement) || !panel.contains(focused)
     || next.target.sessionId !== previous.target.sessionId
     || next.target.continuedInSessionId !== previous.target.continuedInSessionId) return
-  const id = focused.dataset.backgroundCaption
+  const caption = focused.closest<HTMLElement>('[data-background-caption]')
   const remount = next.key !== previous.key
   const statusFocus = focused.hasAttribute('data-background-status-focus')
-  if (!id && !(remount && statusFocus)) return
+  if (!caption && !(remount && statusFocus)) return
+  const survives = !remount && next.captions.some(row => row.id === caption?.dataset.backgroundCaption)
+  if (survives && !(focused instanceof HTMLAnchorElement)) return
 
-  if (remount) {
-    // The caption and its fallback controls leave with the old panel. Focus the current one.
+  if (remount || survives) {
+    // A replacement link or worker can remove the active element during the redraw.
     await nextTick()
-    if (!document.hasFocus() || document.activeElement !== document.body) return
-  } else if (next.captions.some(caption => caption.id === id)) return
+    if (focused.isConnected || !document.hasFocus() || document.activeElement !== document.body) return
+  }
 
   const currentPanel = panelElements.value[0], current = panels.value[0]
-  if (!currentPanel || !current || current.target.sessionId !== next.target.sessionId
-    || current.target.continuedInSessionId !== next.target.continuedInSessionId) return
+  if (!currentPanel || current?.key !== next.key) return
+  if (survives && caption && currentPanel.contains(caption)) {
+    caption.focus({ preventScroll: true })
+    return
+  }
   const refresh = currentPanel.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
   if (!current.pending && refresh && !refresh.disabled) refresh.focus()
   else currentPanel.focus()
