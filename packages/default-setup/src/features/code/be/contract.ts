@@ -32,7 +32,7 @@ type FileFailure = { file: Omit<CodeSystemError, 'message'> }
 export type ExplorerAsks = {
   'explorer.LIST_FILES': { args: { path: string }; answer: DirectoryContent; refuses: FileFailure }
   /** A file's content for an editor, which is watched from then on until the editor closes it (`explorer.CLOSE_FILE`) */
-  'explorer.READ_FILE': { args: { path: string }; answer: FileContent; refuses: FileFailure }
+  'explorer.READ_FILE': { args: { path: string; watch?: boolean }; answer: FileContent; refuses: FileFailure }
   'explorer.WRITE_FILE': { args: { path: string; content: string }; answer: { path: string }; refuses: FileFailure }
   'explorer.DELETE_FILE': { args: { path: string }; answer: { path: string }; refuses: FileFailure }
   'explorer.RENAME_FILE': { args: { oldPath: string; newPath: string }; answer: { oldPath: string; newPath: string }; refuses: FileFailure }

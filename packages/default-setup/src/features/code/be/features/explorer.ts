@@ -73,13 +73,14 @@ function overNamedFile<T>(context: CodeExplorerSystemContext, path: string, run:
 const answers = handlers.answers<ExplorerAsks>({
   'explorer.LIST_FILES': ({ args, context }) => overFiles(context, args.path, repository =>
     repository.listDirectory(args.path || context.baseDirectory || '')),
-  'explorer.READ_FILE': ({ args: { path }, context, self }) => overNamedFile(context, path, async (repository) => {
+  'explorer.READ_FILE': ({ args: { path, watch }, context, self }) => overNamedFile(context, path, async (repository) => {
     // Watched from before it is read, so a change made while it is being read is one to what the editor holds
-    openFiles(self)?.send({ type: 'OPEN', path })
+    const watcher = watch === false ? undefined : openFiles(self)
+    watcher?.send({ type: 'OPEN', path })
     try {
       return await repository.readFile(path)
     } catch (error) {
-      openFiles(self)?.send({ type: 'CLOSE', path })
+      watcher?.send({ type: 'CLOSE', path })
       throw error
     }
   }),

@@ -2069,6 +2069,7 @@ interface ClaudeNativeTaskDetails {
             assistantUuid: string;
             tool: string;
             isErrored: boolean;
+            outputFile?: string;
         };
     } | {
         uuid: string;
@@ -6313,6 +6314,7 @@ type ExplorerAsks = {
     'explorer.READ_FILE': {
         args: {
             path: string;
+            watch?: boolean;
         };
         answer: FileContent;
         refuses: FileFailure;
