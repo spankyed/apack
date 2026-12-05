@@ -37,7 +37,7 @@ function createNativeClientHost(createRegistry,invalidate,clientRequestId,callba
  const drop=entry=>{if(entries.get(entry.identity)!==entry)return;entries.delete(entry.identity);tokens.delete(entry.token);entry.stop();if(![...entries.values()].some(other=>other.timers===entry.timers)){for(const timer of entry.timers)clearInterval(timer);entry.timers.clear();}entry.instance.release();settleAfterRelease(entry.scope);if(![...entries.values()].some(other=>other.client===entry.client)){const registry=registries.get(entry.client);registries.delete(entry.client);const timer=setTimeout(()=>registry?.dispose(),0);timer.unref();}};
  function policySuspend(entry){if(entry.policySuspended)return;entry.policySuspended=true;entry.enabled=false;tokens.delete(entry.token);entry.frameRefs?.clear();}
  function current(entry){try{if(callbacks?.current?.(entry)===false){drop(entry);return false;}if(callbacks?.eligible?.(entry)===false){policySuspend(entry);return false;}return !entry.policySuspended;}catch{}drop(entry);return false;}
- function render(client,component,requestId,tree,instanceRevision){
+ function render(client,component,requestId,tree,instanceRevision,sourceFingerprint){
   const scope=scopeOf(client,component,requestId),seen=new Set();
   const visit=value=>{
    if(!value||typeof value!=='object'||Array.isArray(value))return value;
@@ -57,11 +57,12 @@ function createNativeClientHost(createRegistry,invalidate,clientRequestId,callba
     const alive=()=>[...entries.values()].some(other=>(other===entry||instance?.id!==undefined&&other.client===client&&other.instance.id===instance.id)&&current(other));
     try{instance=borrowed??registry.acquire({plugin,component,requestId,surface:'desktop',key:props.key,module:props.module,props:props.props,clock:{every(ms,fn){if(entry&&!alive())return()=>{};const timer=setInterval(()=>{if(entry&&alive())fn();else if(![...entries.values()].some(other=>other.timers===timers)){clearInterval(timer);timers.delete(timer);}},ms);timers.add(timer);timer.unref();return()=>{clearInterval(timer);timers.delete(timer);};}}});}catch(error){for(const timer of timers)clearInterval(timer);if(![...entries.values()].some(other=>other.client===client)){registries.delete(client);const timer=setTimeout(()=>registry?.dispose(),0);timer.unref();}throw error;}
     const peer=instance.id===undefined?undefined:[...entries.values()].find(other=>other.client===client&&other.instance.id===instance.id);if(peer){for(const timer of timers)peer.timers.add(timer);timers=peer.timers;}
-    entry={plugin,borrowed:!!borrowed,surface:borrowed?.surface??'desktop',timers,instanceRevision,identity,scope,client,component,requestId,key:props.key,callbackId:instance.callbackRequestId??clientRequestId(requestId,props.key),module:props.module,token:randomUUID(),propsKey:JSON.stringify(props.props),instance,enabled:true,sequence:0,stop:()=>{}};
+    entry={plugin,borrowed:!!borrowed,surface:borrowed?.surface??'desktop',timers,instanceRevision,identity,scope,client,component,requestId,key:props.key,callbackId:instance.callbackRequestId??clientRequestId(requestId,props.key),module:props.module,token:randomUUID(),propsKey:JSON.stringify(props.props),instance,enabled:true,sourceFingerprint,sourceGeneration:0,sequence:0,stop:()=>{}};
     entry.stop=instance.subscribe(()=>{if(entries.get(identity)===entry&&current(entry))invalidate(entry);});
     entries.set(identity,entry);tokens.set(entry.token,entry);
    }else if(entry.propsKey!==JSON.stringify(props.props)){entry.propsKey=JSON.stringify(props.props);entry.instance.setProps(props.props);}
    if(entry.policySuspended){entry.policySuspended=false;entry.token=randomUUID();entry.sequence=0;tokens.set(entry.token,entry);}
+   if(entry.sourceFingerprint!==sourceFingerprint){entry.sourceFingerprint=sourceFingerprint;entry.sourceGeneration++;}
    entry.enabled=true;
    const snapshot=entry.instance.getSnapshot();
    entry.frameRefs??=new Map();
@@ -116,9 +117,9 @@ function createNativeClientHost(createRegistry,invalidate,clientRequestId,callba
   const type=value.subtype==='ui_press'?'Button':value.subtype==='ui_input'?'Input':value.subtype==='ui_select'?'Select':undefined;
   if(type!==ref.type)return {handled:false};
   const event=type==='Button'?{type:'press'}:type==='Input'?{type:'input',kind:value.kind,value:value.value}:{type:'select',value:value.value};
-  const actionToken=entry.token;
+  const actionToken=entry.token,sourceGeneration=entry.sourceGeneration;
   const result=await callbacks.dispatch({plugin:ref.plugin,module:entry.module,key:entry.key,component:entry.component,requestId:entry.requestId,element:ref.key,event});
-  if(entries.get(entry.identity)!==entry||entry.token!==actionToken||!entry.enabled||!current(entry)||!result?.reached)return {handled:false};
+  if(entries.get(entry.identity)!==entry||entry.token!==actionToken||entry.sourceGeneration!==sourceGeneration||!entry.enabled||!current(entry)||!result?.reached)return {handled:false};
   const reached=result.reached,snapshot=entry.instance.getSnapshot();if(snapshot.status!=='drawn')return {handled:false};
   const matches=[];const find=node=>{if(!node||typeof node!=='object')return;if(node.type===type&&node.press?.plugin===ref.plugin&&node.props?.key===reached.element)matches.push(node);for(const child of node.children??[])find(child);};find(snapshot.tree);
   if(matches.length!==1)return {handled:false};const target=matches[0];
@@ -137,5 +138,14 @@ function createNativeClientHost(createRegistry,invalidate,clientRequestId,callba
   find(snapshot.tree);
   return matches.length===1?{handle:matches[0].press.handle,component:entry.component,requestId:entry.callbackId,surface:entry.surface}:false;
  }
- return {render,event,action,dispatchAction,surface(client,id){const entry=tokens.get(id);return entry&&entry.client===client&&entry.enabled&&current(entry)?entry.surface:undefined;},settle(client,component,requestId){return settling.get(scopeOf(client,component,requestId))?.promise??Promise.resolve();},release(client,component,requestId){for(const entry of [...entries.values()])if(entry.scope===scopeOf(client,component,requestId))drop(entry);},suspendInstance(client,component,requestId){for(const entry of entries.values())if(entry.client===client&&entry.component===component&&entry.requestId===requestId){if(entry.borrowed&&typeof entry.instance.isCurrent==='function'&&current(entry))continue;entry.enabled=false;}},suspend(instances){for(const entry of entries.values())if(!instances||instances.some(site=>site.surface==='desktop'&&site.component===entry.component&&site.requestId===entry.requestId))entry.enabled=false;},detach(client){for(const entry of [...entries.values()])if(client===undefined||entry.client===client)drop(entry);},count:()=>entries.size};
+ function suspendInstance(client,component,requestId){
+  for(const entry of entries.values()){
+   if(entry.client!==client||entry.component!==component||entry.requestId!==requestId)continue;
+   if(entry.borrowed&&typeof entry.instance.isCurrent==='function'&&current(entry))continue;
+   // A new source drawing can reuse the sandbox but cannot resume an in-flight action.
+   entry.enabled=false;
+   entry.sourceGeneration++;
+  }
+ }
+ return {render,event,action,dispatchAction,surface(client,id){const entry=tokens.get(id);return entry&&entry.client===client&&entry.enabled&&current(entry)?entry.surface:undefined;},settle(client,component,requestId){return settling.get(scopeOf(client,component,requestId))?.promise??Promise.resolve();},release(client,component,requestId){for(const entry of [...entries.values()])if(entry.scope===scopeOf(client,component,requestId))drop(entry);},suspendInstance,suspend(instances){for(const entry of entries.values())if(!instances||instances.some(site=>site.surface==='desktop'&&site.component===entry.component&&site.requestId===entry.requestId))entry.enabled=false;},detach(client){for(const entry of [...entries.values()])if(client===undefined||entry.client===client)drop(entry);},count:()=>entries.size};
 }`

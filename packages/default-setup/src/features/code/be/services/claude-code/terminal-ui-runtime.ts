@@ -2070,7 +2070,7 @@ async function control(request,abort){
   }
   refreshNativeTheme(n);
   const drawingTree=groupFacts?toolGroupDrawing(value,result.tree,instanceRevision):progressFacts?toolBackgroundDrawing(value,result.tree,instanceRevision):result.tree;
-  const desktopTree=n.nativeClients.render(clientId,value.component,value.instance_id,drawingTree,instanceRevision);
+  const desktopTree=n.nativeClients.render(clientId,value.component,value.instance_id,drawingTree,instanceRevision,composerFacts?.fingerprint);
   let combinedTree=desktopTree;
   if(toolRaster){
    // Keep desktop tool formatting and actions. Borrow only original, mounted Raster pixels.

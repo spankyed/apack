@@ -108,6 +108,42 @@ it('suspends only the changing composer instance while another window remains ac
  host.detach()
 })
 
+it.each(['refresh', 'render'])('retires a pending action after a native source change observed by %s', async observedBy => {
+  const create = vm.runInNewContext(`${claudeTerminalClientRuntime};createNativeClientHost`, { randomUUID, setTimeout, clearTimeout, setInterval, clearInterval })
+  const drawing = { type: 'Button', props: { key: 'run' }, press: { plugin: 'fixture', handle: 1 } }
+  const acquire = vi.fn(() => ({ release() {}, subscribe: () => () => {}, getSnapshot: () => ({ status: 'drawn', tree: drawing }), acceptsPointer: () => false, acceptsKeys: () => false }))
+  const replies: Array<(value: { reached: { element: string } }) => void> = []
+  const run = vi.fn(() => true)
+  const host = create(() => ({ acquire, dispose() {} }), () => {}, () => 'callback', {
+    dispatch: () => new Promise(resolve => { replies.push(resolve) }), run,
+  })
+  const tree = { type: 'Client', props: { key: 'client', module: './client.ts' }, client: { plugin: 'fixture' } }
+  const action = { subtype: 'ui_press', plugin: 'fixture', handle: 1, key: 'run', component: 'PromptHint', instance_id: 'prompt-hint', instance_revision: 1 }
+  const render = (client: string, source = 'first') => host.render(client, action.component, action.instance_id, tree, action.instance_revision, source)
+  try {
+    const main = render('main')
+    render('popout')
+    const retired = host.dispatchAction('main', action)
+    const independent = host.dispatchAction('popout', action)
+    if (observedBy === 'refresh') host.suspendInstance('main', action.component, action.instance_id)
+    expect(render('main', observedBy === 'render' ? 'next' : 'first').props.id).toBe(main.props.id)
+    render('popout')
+    const result = { reached: { element: 'run' } }
+    replies[0](result)
+    replies[1](result)
+    expect(await retired).toEqual({ handled: false })
+    expect(await independent).toEqual({ handled: true, element: 'run' })
+    expect(run).toHaveBeenCalledOnce()
+    const fresh = host.dispatchAction('main', action)
+    replies[2](result)
+    expect(await fresh).toEqual({ handled: true, element: 'run' })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(acquire).toHaveBeenCalledTimes(2)
+  } finally {
+    host.detach()
+  }
+})
+
 it('suspends policy-revoked Clients and resumes their existing clocks with fresh input tokens',async()=>{
  vi.useFakeTimers()
  try{

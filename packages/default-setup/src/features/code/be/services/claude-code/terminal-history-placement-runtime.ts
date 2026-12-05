@@ -297,7 +297,7 @@ async function renderTerminalPlacement(n,value,clientId,instanceRevision,abort){
  }
  abort.signal.throwIfAborted();if(!clientViewCurrent(n,clientId)||instanceRevision!==undefined&&!instanceLifetimes.active({client_id:clientId,component:value.component,instance_id:value.instance_id},instanceRevision)||terminalPlacementFacts(n,value.component,value.instance_id)?.fingerprint!==facts.fingerprint)throw Error('Native terminal placement expired while rendering');
  terminalPlacementFrames.set(JSON.stringify([clientId,value.component,value.instance_id]),{fingerprint:facts.fingerprint});
- const rendered=n.nativeClients.render(clientId,value.component,value.instance_id,facts.tree,instanceRevision);
+ const rendered=n.nativeClients.render(clientId,value.component,value.instance_id,facts.tree,instanceRevision,facts.fingerprint);
  const rasterPaints=terminalPlacementRasterPaints(n,facts,rendered);
  const drawingWithLivePaint=nativeRasterMirrors.draw(n,{client_id:clientId,component:value.component,instance_id:value.instance_id,instance_revision:instanceRevision,source_revision:facts.fingerprint,native_request_id:facts.input.requestId},rendered);
  const documentTree=await nativeDocumentTree(n,drawingWithLivePaint,{signal:abort.signal,columns:value.viewport?.columns,terminalScope:{component:value.component,requestId:facts.input.requestId},rasterPaints});
