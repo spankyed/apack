@@ -722,6 +722,33 @@ it('minimizes an attached background drawing on navigation and expands it withou
   expect(actor.send.mock.calls.map(([event]) => event.type)).not.toContain('CLAUDE_TERMINAL_TASK')
 })
 
+it('wraps the exact ended launcher refusal for the linked background job', async () => {
+  const f = await fixture()
+  const failureDetail = 'launcher `/managed/claude` could not be executed (EACCES)'
+  const message = `Session deadbeef can't start — ${failureDetail}`
+  const background = {
+    sessionId: 'session', continuedInSessionId: 'child-session', revision: 1,
+    operation: 'refresh', status: 'done',
+    session: { id: 'deadbeef', sessionId: 'child-session', cwd: '/child', state: 'failed', failureDetail },
+  } satisfies NonNullable<ClaudeTerminalViewSnapshot['background']>
+  const attachment = {
+    requestId: 'attach-request', revision: 1, sessionId: 'session', continuedInSessionId: 'child-session', status: 'ready',
+    state: {
+      id: 'attach-owner', jobId: 'deadbeef', sessionId: 'child-session', cwd: '/child', clientPid: 91,
+      status: 'exited', exitCode: 1, terminalSession: { id: 'child-drawing', target: null },
+      output: [{ sequence: 1, text: message + '\r\n' }],
+    },
+  } satisfies NonNullable<ClaudeTerminalViewSnapshot['attachment']>
+  f.publish({ ...f.snapshot, background, attachment }); await nextTick()
+  const panel = f.root.querySelector('[aria-label="Background Claude terminal"]')!
+  expect(panel.querySelector('[role="status"]')?.textContent).toBe(message)
+  expect(panel.querySelector('[aria-label="Background Claude output"]')).toBeNull()
+
+  f.publish({ ...f.snapshot, background, attachment: { ...attachment, state: { ...attachment.state, sessionId: 'other-session' } } }); await nextTick()
+  expect(panel.querySelector('[role="status"]')).toBeNull()
+  expect(panel.querySelector('[aria-label="Background Claude output"]')).not.toBeNull()
+})
+
 it('keeps a pending native open minimized after navigation, until the user explicitly opens it again', async () => {
   const f = await fixture()
   const main = { ...f.snapshot, state: { ...f.snapshot.state!, view: { kind: 'main' as const, revision: 3 } } }
