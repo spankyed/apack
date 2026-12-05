@@ -238,13 +238,12 @@ export function createToolActivityWriter(
         }
         return;
       }
-      // Any entry still marked 'running' at finalise time is stranded —
-      // mark it 'ok' so the group doesn't visually lie. `'error'` (set by
-      // chat.ts's `user`/tool_result handler) and `'denied'` (set by the
-      // permission flow) are preserved intentionally — they're meaningful
-      // terminal states and must NOT be overwritten by this finaliser.
+      // A native print request without a result cannot be reported as successful.
       for (const e of entries) {
-        if (e.status === 'running') { e.status = 'ok'; writeEntry(e); }
+        if (e.status === 'running') {
+          e.status = e.nativeCall ? 'interrupted' : 'ok';
+          writeEntry(e);
+        }
       }
       writeNow();
       // The block has stopped growing, so its entries fold back into it: they made this turn's writes cheap

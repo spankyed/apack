@@ -14,12 +14,15 @@ export interface ToolActivityEntry {
   /** One-line human summary of the input. */
   summary: string;
   /** Row status drives the per-row icon and label. */
-  status: 'running' | 'ok' | 'denied' | 'error';
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted';
   /** Wall-clock duration once the tool has reported progress/completion. */
   durationMs?: number;
   /** One-line output summary if the tool reported one. */
   outputSummary?: string;
+  nativeCall?: { uuid: string; sessionId: string };
+  nativeResult?: { uuid: string; sessionId: string; assistantUuid: string };
   /** Optional full details revealed when the row is expanded. */
+  handbacks?: import('#features/code/common/native-handback.ts').ClaudeAgentHandback[];
   details?: { input?: unknown; output?: string; error?: string };
 }
 
