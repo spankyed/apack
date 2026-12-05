@@ -46,6 +46,28 @@ it('retains the native terminal and reports a rejected return instead of exposin
   expect(f.root.querySelector('[role="alert"]')?.textContent).toBe('A different native Agent is selected')
 })
 
+const journalHandoff = { sessionId: 'session', continuedInSessionId: 'child-session', timestamp: '2026-12-05T00:00:00.000Z' }
+
+it.each([false, true])('returns from a linked handoff while the terminal is still live (request pending %s)', async pending => {
+  const f = await fixture()
+  actor.send.mockClear()
+  if (pending) { f.back.click(); await nextTick() }
+  f.publish({ ...f.snapshot, state: { ...f.snapshot.state!, continuation: journalHandoff, view: undefined } }); await nextTick()
+  if (!pending) { f.back.click(); await nextTick() }
+  expect(f.active).toHaveBeenLastCalledWith(false)
+  expect(f.root.querySelector('[role="alert"]')).toBeNull()
+  expect(actor.send.mock.calls.filter(([event]) => event.type === 'CLAUDE_TERMINAL_TASK')).toHaveLength(pending ? 1 : 0)
+  expect(actor.send.mock.calls.some(([event]) => event.type === 'CLAUDE_TERMINAL_CLOSE')).toBe(false)
+})
+
+it('does not complete a pending return from the handoff of a replacement owner', async () => {
+  const f = await fixture()
+  f.back.click(); await nextTick()
+  f.publish({ ...f.snapshot, state: { ...f.snapshot.state!, ownerId: 'replacement', continuation: journalHandoff } }); await nextTick()
+  expect(f.active).toHaveBeenLastCalledWith(true)
+  expect(f.root.querySelector('[role="alert"]')?.textContent).toBe('Native owner changed')
+})
+
 it('allows leaving an exited native owner even if a task receipt was still pending', async () => {
   const f = await fixture()
   f.publish({ ...f.snapshot, state: { ...f.snapshot.state!, status: 'exited' }, task: { ownerId: 'owner', sessionId: 'session', taskId: 'agent-a', revision: 1, operation: 'input', status: 'pending' } }); await nextTick()

@@ -279,8 +279,10 @@ function returnToConversation() {
   const state = view.value?.state
   if (!state || ended.value) { dismissed.value = true; return }
   if (stopping.value || returning.value || view.value?.task?.status === 'pending') return
-  if (canReturnToAgent.value) {
+  // Once the journal links the child, the terminal no longer owns the parent conversation.
+  if (state.continuation?.sessionId === state.sessionId || canReturnToAgent.value) {
     agentHandoff.value = undefined
+    returnProblem.value = undefined
     dismissed.value = true
     return
   }
@@ -295,8 +297,15 @@ function returnToConversation() {
 watch(view, value => {
   const request = returning.value
   if (!request) return
-  if (value?.state?.ownerId !== request.ownerId || ended.value) { returning.value = undefined; returnProblem.value = 'Native owner changed'; return }
+  if (value?.state?.ownerId !== request.ownerId) { returning.value = undefined; returnProblem.value = 'Native owner changed'; return }
   if (value.state.sessionId !== request.sessionId) { returning.value = undefined; returnProblem.value = 'Native conversation changed'; return }
+  if (value.state.continuation?.sessionId === request.sessionId) {
+    returning.value = undefined
+    returnProblem.value = undefined
+    dismissed.value = true
+    return
+  }
+  if (ended.value) { returning.value = undefined; returnProblem.value = 'Native owner changed'; return }
   const result = value.task
   if (result?.revision !== request.revision || result.operation !== 'background' || result.status === 'pending') return
   returning.value = undefined
