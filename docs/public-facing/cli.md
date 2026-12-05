@@ -456,18 +456,25 @@ when another caller wins the spawn race. `--with-secrets` refuses an existing pr
 
 #### `apack pack validate [--json]`
 
-Read-only authoring checks. Exit codes are `0` for valid, `1` for invalid and `2` for incomplete
-validation (for example, unresolved dependencies prevent codegen checks). An incomplete report names
-the skipped checks and never claims the pack is valid. Build and installation remain strict gates.
-`--json` prints one report with `status`, `diagnostics` and `skippedChecks`; diagnostics carry a stable
-code, severity, manifest path, message and owner/source/suggestion when available. Text output renders
-the same report.
+Read-only authoring checks, including static state-graph analysis and whole-pack composition across
+declared feature systems, surfaces, and their imported child states (`@apackdev/state/graph`). Proven
+graph defects (such as unreachable states, unhandled events, or cross-system ask reachability mismatches
+and cycles) invalidate the pack (`state-graph.defect`, severity `error`); structural advisories
+(`state-graph.advisory`) and statically uncertain readings (`state-graph.uncertain`) surface as warnings
+without failing validation. If `tsconfig.json` or imported `src/__generated__/state.ts` bindings are
+absent, `state-graph` is reported under `skippedChecks` (`incomplete`, exit 2) rather than silently passing.
+Exit codes are `0` for valid, `1` for invalid and `2` for incomplete validation (for example, unresolved
+dependencies prevent codegen checks). An incomplete report names the skipped checks and never claims the
+pack is valid. Build and installation remain strict gates. `--json` prints one report with `status`,
+`diagnostics` and `skippedChecks`; diagnostics carry a stable code, severity, manifest path, message and
+owner/source/suggestion when available. Text output renders the same report.
 
 Checks:
 - Manifest structure validation
 - Declared module files: feature types/contracts, systems, surfaces, references and forms; entity shapes; services, repositories, steps, blocks, artifacts, DSL modules, frontend extensions, lifecycle hooks, migrations and content writers/compilers/appliers. Paths stay within the pack, including symlinks. File checks run even when dependencies are unresolved.
 - Feature designation ownership: no two features claim the same role
 - Static export and contract checks through in-memory codegen when source files and dependencies are available; modules are not activated
+- Static state-graph analysis and whole-pack composition across declared feature systems, surfaces, and their transitively imported child states (`state-graph.defect` errors; `state-graph.advisory` and `state-graph.uncertain` warnings)
 - Dependency resolution (a warning when one can't be resolved)
 - **What your pack's code may say** — the same rules `apack pack build` refuses on, reported here without building:
 

@@ -74,7 +74,7 @@ describe('pack authoring validation', () => {
     fs.writeFileSync(path.join(root, 'apack.json'), '{');
     expect(await validatePack(root)).toMatchObject({
       status: 'invalid', diagnostics: [expect.objectContaining({ code: 'manifest.json' })],
-      skippedChecks: [{ check: 'declared-sources' }, { check: 'dependencies' }, { check: 'codegen' }, { check: 'source-rules' }],
+      skippedChecks: [{ check: 'declared-sources' }, { check: 'dependencies' }, { check: 'codegen' }, { check: 'state-graph' }, { check: 'source-rules' }],
     });
     expect(inspectDependencies).not.toHaveBeenCalled();
     expect(generatePackFiles).not.toHaveBeenCalled();
@@ -105,5 +105,95 @@ describe('pack authoring validation', () => {
       expect(text).toContain('Validation incomplete');
       expect(text).toContain('codegen');
     }
+  });
+
+  it('surfaces state-graph advisories as warnings while valid, and fails on state-graph defects', async () => {
+    fs.symlinkSync(path.resolve(import.meta.dirname, '../../../../node_modules'), path.join(root, 'node_modules'), 'dir');
+    fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { target: 'ESNext', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true },
+    }));
+    fs.mkdirSync(path.join(root, 'src/features/notes/fe'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src/features/notes/fe/canvas.vue'), '<template><div /></template>');
+    fs.writeFileSync(path.join(root, 'src/features/notes/fe/child.ts'), `
+      import { state } from '@apackdev/state';
+      export type ChildEv = { type: 'A' } | { type: 'B' } | { type: 'C' };
+      export const childState = state<{ data: { n: number } }, ChildEv>()({
+        data: { n: 0 },
+        on: {
+          A: (_e, { data }) => ({ data: { n: data.n + 1 } }),
+          B: (_e, { data }) => ({ data: { n: data.n + 2 } }),
+          C: (_e, { data }) => ({ data: { n: data.n + 3 } }),
+        },
+      });
+    `);
+    fs.writeFileSync(path.join(root, 'src/features/notes/fe/state.ts'), `
+      import { state } from '@apackdev/state';
+      import { childState, type ChildEv } from './child.ts';
+      export default state<{ starts: { child: typeof childState } }, ChildEv>()({
+        starts: () => ({ child: childState }),
+        on: {
+          A: (e, { tell, child }) => { tell(child('child'), e); },
+          B: (e, { tell, child }) => { tell(child('child'), e); },
+          C: (e, { tell, child }) => { tell(child('child'), e); },
+        },
+      });
+    `);
+    fs.writeFileSync(path.join(root, 'apack.json'), JSON.stringify({
+      ...manifest,
+      features: {
+        notes: {
+          description: 'Notes',
+          surface: { label: 'Notes', state: 'src/features/notes/fe/state.ts', canvas: 'src/features/notes/fe/canvas.vue' },
+        },
+      },
+    }));
+
+    const advisoryReport = await validatePack(root);
+    expect(advisoryReport.status).toBe('valid');
+    expect(advisoryReport.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.advisory',
+      severity: 'warning',
+    }));
+
+    vi.spyOn(process, 'cwd').mockReturnValue(root);
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await validate([]);
+    const text = output.mock.calls.map(args => args.join(' ')).join('\n');
+    expect(text).toContain('Warnings:');
+    expect(text).toContain('forward directly to child');
+    expect(text).toContain('+ Pack is valid');
+    expect(fs.existsSync(path.join(root, '.apack'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'src/__generated__'))).toBe(false);
+
+    // Introducing an unreachable state defect invalidates the pack
+    fs.writeFileSync(path.join(root, 'src/features/notes/fe/state.ts'), `
+      import { state } from '@apackdev/state';
+      export default state<{ states: { idle: {}; dead: {} } }, never>()({
+        initial: 'idle',
+        states: { idle: {}, dead: {} },
+      });
+    `);
+    const defectReport = await validatePack(root);
+    expect(defectReport.status).toBe('invalid');
+    expect(defectReport.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      severity: 'error',
+    }));
+
+    // Malformed tsconfig fails state-graph isolation cleanly without misreporting codegen.failed
+    fs.writeFileSync(path.join(root, 'tsconfig.json'), '{ broken');
+    const graphErrorReport = await validatePack(root);
+    expect(graphErrorReport.status).toBe('invalid');
+    expect(graphErrorReport.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.failed',
+      severity: 'error',
+    }));
+    expect(graphErrorReport.diagnostics.some(d => d.code === 'codegen.failed')).toBe(false);
+
+    // When codegen fails on a pack with declared states, state-graph is explicitly listed in skippedChecks
+    vi.mocked(generatePackFiles).mockImplementationOnce(() => { throw new Error('Bad export'); });
+    const codegenErrorReport = await validatePack(root);
+    expect(codegenErrorReport.status).toBe('invalid');
+    expect(codegenErrorReport.skippedChecks).toContainEqual(expect.objectContaining({ check: 'state-graph' }));
   });
 });
