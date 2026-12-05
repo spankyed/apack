@@ -130,7 +130,30 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 
 /** A pack's backend: where `createLogger` replaces `console`, by the layout every pack has */
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
+/** A backend `@apackdev/state` system module or feature sub-handler, whose steps already run inside `host.transact`. */
+const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/(system\.ts|features\/[^/]+\.ts)$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
+
+/** Flags direct `transact()` imports or calls inside backend state modules (`be/system.ts`, `be/features/*.ts`). */
+function stateTransactUse(node: ts.Node): string[] | undefined {
+  if (ts.isCallExpression(node)) {
+    const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+    if (ts.isIdentifier(callee) && callee.text === 'transact') return ['transact(...)'];
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'transact') return [`${callee.getText()}(...)`];
+    return undefined;
+  }
+  const imported = importedFrom(node);
+  if (
+    imported
+    && (imported.module === '@apackdev/sdk/ears'
+      || imported.module === '@elmdb/ears'
+      || /^#generated\/ears(?:\.ts)?$/.test(imported.module))
+    && imported.names.includes('transact')
+  ) {
+    return [`transact from ${imported.module}`];
+  }
+  return undefined;
+}
 
 /** The names one node imports from an `@apackdev` package, by their imported rather than local name */
 function importedFrom(node: ts.Node): { module: string; names: string[] } | undefined {
@@ -454,6 +477,16 @@ const RULE_LIST = [
       // started to would be as wrong as a hand-written one, and is told so
       void place;
       return view.visit(reservedEventKey);
+    },
+  },
+  {
+    key: 'state-transact',
+    rule: 'Backend state modules (`features/*/be/system.ts`, `features/*/be/features/*.ts`) already run every '
+      + 'synchronous step inside `host.transact`: do not call `transact()` inside a state module, and never '
+      + 'wrap post-`await` DB writes with `transact()` instead of raising an internal commit event',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_SYSTEM_PATH.test(place.inRoot)) return [];
+      return view.visit(stateTransactUse);
     },
   },
 ] as const satisfies readonly Omit<PackRule, 'switchable'>[];

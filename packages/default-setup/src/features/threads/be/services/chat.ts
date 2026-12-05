@@ -1,5 +1,5 @@
 import { broadcast } from '#generated/events.ts';
-import { EARS } from '#generated/ears.ts';
+import { EARS, transact } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
 import type { BlockConfig, BlockResponse, MessageEntity, ThreadCreateData, MessageReferences, ToolActivityEntry } from '#features/threads/be/types.ts';
 
@@ -43,7 +43,7 @@ function createBlockMessage(options: BlockMessageOptions): {
 } {
   const { threadId, text, blocks, forkable, autoHide, asUser, asideContext } = options;
 
-  const result = repository.chatCommands.addMessage({
+  const result = transact(() => repository.chatCommands.addMessage({
     threadId,
     text,
     sender: 'assistant',
@@ -52,7 +52,7 @@ function createBlockMessage(options: BlockMessageOptions): {
     autoHide,
     asUser,
     asideContext,
-  });
+  }));
 
   // Construct message entity for return
   const message: MessageEntity = {
@@ -86,11 +86,11 @@ export function sendSystemMessage(options: {
 }): { messageId: EARS.EntityId } {
   const { threadId, text } = options;
 
-  const result = repository.chatCommands.addMessage({
+  const result = transact(() => repository.chatCommands.addMessage({
     threadId,
     text,
     sender: 'system',
-  });
+  }));
 
   return { messageId: result.id };
 }
@@ -199,9 +199,11 @@ export function updateMessageBlockResponse(
   messageId: EARS.EntityId,
   response: any
 ): void {
-  repository.chatCommands.updateMessageBlockResponse({
-    messageId,
-    response
+  transact(() => {
+    repository.chatCommands.updateMessageBlockResponse({
+      messageId,
+      response
+    });
   });
 }
 
@@ -228,9 +230,11 @@ export function updateMessageState(
   updates: Partial<Pick<MessageEntity, 'text' | 'blockResponse' | 'responseTimestamp' | 'status' | 'context' | 'forkable' | 'compacted'>>
 ): void {
   try {
-    repository.chatCommands.updateMessageState({
-      messageId,
-      updates
+    transact(() => {
+      repository.chatCommands.updateMessageState({
+        messageId,
+        updates
+      });
     });
   } catch (err) {
     logger.error(`updateMessageState failed for ${messageId}`, { error: errorMessage(err) });
@@ -250,7 +254,7 @@ export function updateMessageState(
  */
 export function updateMessageBlock(messageId: EARS.EntityId, block: BlockConfig, blockId?: EARS.EntityId): EARS.EntityId | undefined {
   try {
-    return repository.chatCommands.writeMessageBlock({ messageId, block, blockId });
+    return transact(() => repository.chatCommands.writeMessageBlock({ messageId, block, blockId }));
   } catch (err) {
     logger.error(`updateMessageBlock failed for ${messageId}`, { error: errorMessage(err) });
     return undefined;
@@ -269,7 +273,7 @@ export function updateMessageBlock(messageId: EARS.EntityId, block: BlockConfig,
  */
 export function appendMessageBlockText(blockId: EARS.EntityId, at: number, text: string): void {
   try {
-    repository.chatCommands.appendMessageBlockText({ blockId, at, text });
+    transact(() => repository.chatCommands.appendMessageBlockText({ blockId, at, text }));
   } catch (err) {
     logger.error(`appendMessageBlockText failed for ${blockId}`, { error: errorMessage(err) });
   }
@@ -284,7 +288,7 @@ export function appendMessageBlockText(blockId: EARS.EntityId, at: number, text:
  */
 export function appendMessageText(messageId: EARS.EntityId, at: number, text: string): void {
   try {
-    repository.chatCommands.appendMessageText({ messageId, at, text });
+    transact(() => repository.chatCommands.appendMessageText({ messageId, at, text }));
   } catch (err) {
     logger.error(`appendMessageText failed for ${messageId}`, { error: errorMessage(err) });
   }
@@ -306,7 +310,7 @@ export function updateMessageToolEntry(
   entryRowId?: EARS.EntityId,
 ): EARS.EntityId | undefined {
   try {
-    return repository.chatCommands.writeToolEntry({ blockId, entry, entryRowId });
+    return transact(() => repository.chatCommands.writeToolEntry({ blockId, entry, entryRowId }));
   } catch (err) {
     logger.error(`updateMessageToolEntry failed for ${blockId}`, { error: errorMessage(err) });
     return undefined;
@@ -321,7 +325,7 @@ export function updateMessageToolEntry(
  */
 export function compactMessageBlock(blockId: EARS.EntityId): void {
   try {
-    repository.chatCommands.compactMessageBlock({ blockId });
+    transact(() => repository.chatCommands.compactMessageBlock({ blockId }));
   } catch (err) {
     logger.error(`compactMessageBlock failed for ${blockId}`, { error: errorMessage(err) });
   }
@@ -335,7 +339,7 @@ export function compactMessageBlock(blockId: EARS.EntityId): void {
  */
 export function removeMessageBlock(messageId: EARS.EntityId, type: string): void {
   try {
-    repository.chatCommands.removeMessageBlock({ messageId, type });
+    transact(() => repository.chatCommands.removeMessageBlock({ messageId, type }));
   } catch (err) {
     logger.error(`removeMessageBlock failed for ${messageId}`, { error: errorMessage(err) });
   }
@@ -413,7 +417,7 @@ export function createMarkerMessage(params: {
   threadId: EARS.EntityId;
   text: string;
 }): { messageId: EARS.EntityId; compactedMessageIds: EARS.EntityId[] } {
-  const result = repository.chatCommands.createMarkerMessage(params);
+  const result = transact(() => repository.chatCommands.createMarkerMessage(params));
   return { messageId: result.id, compactedMessageIds: result.compactedMessageIds };
 }
 
@@ -427,11 +431,13 @@ export function addMessagesToThread(params: {
     context?: Record<string, unknown>;
   }>;
 }): void {
-  params.messages.forEach((msg, at) => {
-    repository.chatCommands.addMessage({
-      threadId: params.threadId,
-      ...msg,
-      skipRelink: at < params.messages.length - 1,
+  transact(() => {
+    params.messages.forEach((msg, at) => {
+      repository.chatCommands.addMessage({
+        threadId: params.threadId,
+        ...msg,
+        skipRelink: at < params.messages.length - 1,
+      });
     });
   });
 }
@@ -450,7 +456,7 @@ export function addMessagesToThread(params: {
 export function createThread(
   options: ThreadCreateData
 ): { id: EARS.EntityId; shortCode: string; timestamp: number; status: string } {
-  return repository.threadCommands.create(options);
+  return transact(() => repository.threadCommands.create(options));
 }
 
 /**
@@ -467,10 +473,12 @@ export function showThread(threadId: EARS.EntityId, options: { restore?: boolean
  * chat), and a finished turn's `success` flash cleared. Throws for a thread that is gone.
  */
 export function visitThread(threadId: EARS.EntityId, options: { restore?: boolean } = {}): void {
-  const thread = repository.threadQueries.byId(threadId);
-  if (!thread) throw new Error(`Thread ${threadId} not found`);
-  if (!options.restore) repository.threadCommands.markAsVisited(threadId);
-  if (thread.chatState === 'success') threadsService.updateChatState(threadId, 'idle');
+  transact(() => {
+    const thread = repository.threadQueries.byId(threadId);
+    if (!thread) throw new Error(`Thread ${threadId} not found`);
+    if (!options.restore) repository.threadCommands.markAsVisited(threadId);
+    if (thread.chatState === 'success') threadsService.updateChatState(threadId, 'idle');
+  });
 }
 
 // ─── Reference resolution ─────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import type { SettingsAdmin } from '../services/settings.ts';
 import { createEarsEngine, type CallCounting, type EarsClock, type EarsDatabase, type EarsEngine, type EngineSchema, type RankDeclaration, type RelationRules, type RowRules } from '@elmdb/ears';
 import { createTemporaryDatabases } from '@elmdb/ears/database';
 import { _bindEars, _EARS_CALL_SITES } from '../ears/index.ts';
+import { _guardBareWrites, _setWriteUnitEnforcement } from '../ears/write-unit-guard.ts';
 import { _installProjections, type ProjectionRunner } from '../runtime/projections.ts';
 import type { ContentRuntime } from '../framework/content-runtime.ts';
 export { nativePackDeclarationFixture } from './pack-declaration.ts';
@@ -95,7 +96,10 @@ function installFreshEngine(): EarsEngine {
   disposeDatabase = dispose;
   // Every value a read gives back is frozen: code that changes one, expecting the database to change, throws here
   // rather than silently not persisting in the app
-  engine = createEarsEngine({ database, freeze: true, callSites: _EARS_CALL_SITES, ...(started?.clock && { clock: started.clock }) });
+  engine = _guardBareWrites(
+    createEarsEngine({ database, freeze: true, callSites: _EARS_CALL_SITES, ...(started?.clock && { clock: started.clock }) }),
+    { enforced: false },
+  );
   projections = _installProjections(engine);
   _bindEars(engine);
   return engine;
@@ -119,6 +123,11 @@ export function _openTestDatabase({ entityTypes: types = [], relationKinds: kind
 export function catchUpTestProjections(): Promise<void> {
   if (!projections) throw new Error('catchUpTestProjections() needs startTestRuntime() first');
   return projections.catchUp();
+}
+
+/** Enables or disables runtime refusal of bare writes (`WROTE_OUTSIDE_A_STEP`) on the active test engine. */
+export function setTestWriteUnitEnforcement(enforced: boolean): boolean {
+  return _setWriteUnitEnforcement(testEngine(), enforced);
 }
 
 /** @internal `_openTestDatabase`'s engine */

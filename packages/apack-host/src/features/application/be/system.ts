@@ -106,6 +106,10 @@ export function createApplicationSystem(registry: Pick<PackRegistry, 'surfaceDef
       ENTITY_EXISTS: ({ id }) => ({
         exists: typeof id === 'string' && id.includes('-') && boundEars().query.ids(id as EARS.EntityId).exists(),
       }),
+      COMPLETE_ONBOARDING: () => {
+        appState.update({ hasOnboarded: true });
+        return {};
+      },
     },
   });
 }

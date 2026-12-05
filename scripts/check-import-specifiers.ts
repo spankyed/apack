@@ -210,6 +210,11 @@ export function findReservedEventKeys(dirs: readonly string[] = PACK_CODE_DIRS, 
   return packRule('reserved-event-keys', dirs, root);
 }
 
+/** `file:line: what` for each `transact()` import or call in a backend state module (`features/*\/be/system.ts`, `features/*\/be/features/*.ts`). */
+export function findStateTransact(dirs: readonly string[] = packageSourceDirs(), root = repoRoot): string[] {
+  return packRule('state-transact', dirs, root);
+}
+
 /**
  * `file:line: specifier` for each `@/…` a pack names one of its own modules with.
  *
@@ -1098,6 +1103,7 @@ const RULE_LIST = [
   backed('findRepositoryCasts', 'repository-casts', findRepositoryCasts, packageSourceDirs()),
   backed('findHandWrittenAnswers', 'ask-answers', findHandWrittenAnswers, PACK_SOURCE_DIRS),
   backed('findReservedEventKeys', 'reserved-event-keys', findReservedEventKeys, PACK_CODE_DIRS),
+  backed('findStateTransact', 'state-transact', findStateTransact, packageSourceDirs()),
   backed('findCrossFeatureImports', 'cross-feature-imports', findCrossFeatureImports, PACK_SRC_ROOTS),
   backed('findContractLeafImports', 'contract-leaves', findContractLeafImports, PACK_SRC_ROOTS),
   {

@@ -5,7 +5,7 @@ import { state } from '#generated/state.ts';
 import { currentClient, type ContractAsks, type IncomingOnlyEventsOf, type NormalizeAsks } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 
-import { write, transact, type EARS } from '#generated/ears.ts';
+import { write, type EARS } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
 import type { Contract } from './contract.ts';
 import type { ThreadLinkItem } from './types.ts';
@@ -85,29 +85,27 @@ export const threadsSystem = state<
       const tagNeedsWork = tRenames.size || tRemoved.size;
 
       if (statusNeedsWork || tagNeedsWork) {
-        transact(() => {
-          for (const th of repository.threadQueries.all()) {
-            const patch: { status?: string; tags?: string[] } = {};
+        for (const th of repository.threadQueries.all()) {
+          const patch: { status?: string; tags?: string[] } = {};
 
-            if (statusNeedsWork) {
-              const nextStatus = mapScalar(th.status, sRenames, sRemoved, statusFallback);
-              if (nextStatus !== th.status && nextStatus) {
-                patch.status = nextStatus;
-              }
-            }
-
-            if (tagNeedsWork) {
-              const { next: nextTags, changed } = mapArray(th.tags, tRenames, tRemoved);
-              if (changed) {
-                patch.tags = nextTags;
-              }
-            }
-
-            if (Object.keys(patch).length) {
-              repository.threadCommands.update(th.id, patch);
+          if (statusNeedsWork) {
+            const nextStatus = mapScalar(th.status, sRenames, sRemoved, statusFallback);
+            if (nextStatus !== th.status && nextStatus) {
+              patch.status = nextStatus;
             }
           }
-        });
+
+          if (tagNeedsWork) {
+            const { next: nextTags, changed } = mapArray(th.tags, tRenames, tRemoved);
+            if (changed) {
+              patch.tags = nextTags;
+            }
+          }
+
+          if (Object.keys(patch).length) {
+            repository.threadCommands.update(th.id, patch);
+          }
+        }
       }
     },
     THREAD_DELETED: () => {
@@ -250,8 +248,8 @@ export const threadsSystem = state<
     },
   },
   answers: {
-    // The thread and its parent's link are one unit, so a refused link leaves no thread behind
-    CREATE_THREAD: (thread) => reported((error) => reportThreadOperationError('create', error), () => transact(() => {
+    // The thread and its parent's link run in the step's transaction, so a refused link leaves no thread behind
+    CREATE_THREAD: (thread) => reported((error) => reportThreadOperationError('create', error), () => {
       const { id } = repository.threadCommands.create({
         topic: thread.topic,
         instructions: thread.instructions,
@@ -262,7 +260,7 @@ export const threadsSystem = state<
         repository.threadCommands.addLinks(thread.parentThreadId as EARS.EntityId, [{ id, relation: 'parent_of' }]);
       }
       return { id };
-    })),
+    }),
     UPDATE_THREAD_FIELD: ({ key, value, threadId }) => {
       const operation =
         key === 'archived' ? (value ? 'archive' : 'unarchive') :
@@ -450,44 +448,41 @@ export const threadsSystem = state<
       const forkContext: Record<string, any> = {};
 
       try {
-        const { created, sourceUserMessagesAfterFork } = transact(() => {
-          const sourceMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
-          const sourceIndex = sourceMessages.findIndex((m: any) => m.id === messageId);
-          const userMessagesAfterFork = sourceIndex >= 0
-            ? sourceMessages.slice(sourceIndex + 1).filter((m: any) => m.sender === 'user').length
-            : 0;
-          const originalTopic = threadTopic || 'Untitled';
+        const sourceMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
+        const sourceIndex = sourceMessages.findIndex((m: any) => m.id === messageId);
+        const sourceUserMessagesAfterFork = sourceIndex >= 0
+          ? sourceMessages.slice(sourceIndex + 1).filter((m: any) => m.sender === 'user').length
+          : 0;
+        const originalTopic = threadTopic || 'Untitled';
 
-          const forkCount = repository.threadCommands.forkCount(threadId as EARS.EntityId);
-          const forkTopic = `Fork ${forkCount + 1} - ${originalTopic}`;
+        const forkCount = repository.threadCommands.forkCount(threadId as EARS.EntityId);
+        const forkTopic = `Fork ${forkCount + 1} - ${originalTopic}`;
 
-          const nextThread = services.chat.createThread({ topic: forkTopic, instructions: '' });
-          if (!nextThread) throw new Error('Failed to create thread');
+        const created = services.chat.createThread({ topic: forkTopic, instructions: '' });
+        if (!created) throw new Error('Failed to create thread');
 
-          repository.threadCommands.linkFork(threadId as EARS.EntityId, nextThread.id);
+        repository.threadCommands.linkFork(threadId as EARS.EntityId, created.id);
 
-          repository.chatCommands.copyMessagesUpTo({
-            sourceThreadId: threadId as EARS.EntityId,
-            targetThreadId: nextThread.id,
-            upToMessageId: messageId,
-          });
-
-          // Set forkPending on the NEW thread so chat actions queue messages
-          // until the async handle-fork actions finish persisting session state.
-          const sourceThread = repository.threadQueries.byId(threadId as EARS.EntityId);
-          const sourceContext = (sourceThread as any)?.context ?? {};
-          for (const [key, value] of Object.entries(sourceContext)) {
-            if (value && typeof value === 'object') {
-              forkContext[key] = { forkPending: true };
-            }
-          }
-          if (Object.keys(forkContext).length > 0) {
-            repository.threadCommands.update(nextThread.id, { context: forkContext });
-          }
-
-          services.chat.visitThread(nextThread.id);
-          return { created: nextThread, sourceUserMessagesAfterFork: userMessagesAfterFork };
+        repository.chatCommands.copyMessagesUpTo({
+          sourceThreadId: threadId as EARS.EntityId,
+          targetThreadId: created.id,
+          upToMessageId: messageId,
         });
+
+        // Set forkPending on the NEW thread so chat actions queue messages
+        // until the async handle-fork actions finish persisting session state.
+        const sourceThread = repository.threadQueries.byId(threadId as EARS.EntityId);
+        const sourceContext = (sourceThread as any)?.context ?? {};
+        for (const [key, value] of Object.entries(sourceContext)) {
+          if (value && typeof value === 'object') {
+            forkContext[key] = { forkPending: true };
+          }
+        }
+        if (Object.keys(forkContext).length > 0) {
+          repository.threadCommands.update(created.id, { context: forkContext });
+        }
+
+        services.chat.visitThread(created.id);
 
         result = created;
         // A window that asked opens the fork from its answer. One no window asked for is shown to every window
@@ -505,13 +500,6 @@ export const threadsSystem = state<
         });
       } catch (err) {
         logger.error('forkThread failed', { error: err });
-        // Clear forkPending if the transaction already committed before a post-commit failure.
-        if (result && Object.keys(forkContext).length > 0) {
-          const clearContext = Object.fromEntries(
-            Object.keys(forkContext).map(key => [key, { forkPending: undefined }])
-          );
-          repository.threadCommands.update(result.id, { context: clearContext });
-        }
         throw err;
       }
       return { threadId: result.id };

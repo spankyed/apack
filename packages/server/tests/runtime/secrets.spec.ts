@@ -175,7 +175,7 @@ describe('secrets procedures', () => {
 
   it('services.appData.reset deletes stored keys once the database is emptied', async () => {
     await caller.add({ provider: 'openai', label: 'Work', value: KEY });
-    engine.create('Prompt', { id: 'Prompt-before-reset' as EARS.EntityId, label: 'gone by then', inputs: {}, templateFn: 'return ""' });
+    engine.transact(() => engine.create('Prompt', { id: 'Prompt-before-reset' as EARS.EntityId, label: 'gone by then', inputs: {}, templateFn: 'return ""' }));
     const rowAtChange: boolean[] = [];
     const stop = secretsStore.onChange(() => rowAtChange.push(engine.getRow('Prompt-before-reset' as EARS.EntityId) !== undefined));
     try {

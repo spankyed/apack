@@ -1,6 +1,7 @@
 // The app's migrations runners: the host runs them at boot, and again in an app reset
 // (services.appData.reset()). Migrations live with their packs; versions are recorded in AppState.
 import { getAppVersion, resolveAppEnvironment } from '@apackdev/sdk/env';
+import { boundEars } from '@apackdev/sdk/ears';
 import { compareVersions } from '@apackdev/sdk/utils';
 import type { PackMigration } from '@apackdev/sdk/framework';
 import { appState } from '../app-state/index.ts';
@@ -27,7 +28,7 @@ function runPending(migrations: readonly PackMigration[], stored: string, cap: s
     if (cap !== undefined && compareVersions(m.target, cap) > 0) continue;
     console.log(`[migration${label}] Running ${m.target}: ${m.description}`);
     try {
-      m.up();
+      boundEars().transact(() => m.up());
     } catch (error) {
       console.error(`[migration${label}] FAILED ${m.target}, skipping the rest: ${(error as Error).message}`);
       console.error((error as Error).stack);
@@ -62,7 +63,7 @@ export function runAppMigrations(registry: PackRegistry): boolean {
   const packsOnAppLine = registry.packMigrationTargets('app').flatMap(({ migrations }) => migrations ?? []);
   if (!runPending(packsOnAppLine, current, cap, '')) return false;
 
-  if (appState.get().version !== appVersion) appState.update({ version: appVersion });
+  if (appState.get().version !== appVersion) boundEars().transact(() => appState.update({ version: appVersion }));
   return true;
 }
 
@@ -95,5 +96,5 @@ export function runPackMigrations(packs: Iterable<PackMigrationTarget>): void {
     changed = true;
   }
 
-  if (changed) appState.update({ packVersions });
+  if (changed) boundEars().transact(() => appState.update({ packVersions }));
 }

@@ -1,6 +1,6 @@
 // Opening an app's database: the one composition of the elmdb database and the engine, which the API's boot and tools
 // (apack db) share, so both open a data dir the same way
-import { createEarsEngine, type EarsAdmin, type EarsClock, type EarsDatabase, type EarsEngine, type Ears, type EarsWarning } from '@elmdb/ears';
+import { createEarsEngine, type EarsAdmin, type EarsClock, type EarsDatabase, type EarsEngine, type Ears, type EarsWarning, type EngineSchema } from '@elmdb/ears';
 import { _bindEars, _EARS_CALL_SITES } from '@apackdev/sdk/ears';
 import { openDatabase as openElmdb, type DatabaseOptions } from '@elmdb/ears/database';
 import { _RUN_HISTORY_SCHEMA } from '@apackdev/sdk/services';
@@ -60,6 +60,36 @@ export interface DatabaseStoreOptions {
  * change (`onRegistrationChanged`: the app's registry, as packs register), so a declaration another pack made stays
  * while that pack registers. Nothing is installed.
  */
+/** Whether `next` adds or changes any declaration beyond what has already been monotonically declared in `declared`. */
+function hasNewDeclarations(declared: EngineSchema, next: EngineSchema): boolean {
+  const prevTypes = declared.types ?? {};
+  for (const [k, v] of Object.entries(next.types ?? {})) {
+    if (!Object.hasOwn(prevTypes, k) || JSON.stringify(prevTypes[k]) !== JSON.stringify(v)) return true;
+  }
+  const prevRelations = declared.relations ?? {};
+  for (const [k, v] of Object.entries(next.relations ?? {})) {
+    if (!Object.hasOwn(prevRelations, k) || JSON.stringify(prevRelations[k]) !== JSON.stringify(v)) return true;
+  }
+  const prevRanks = declared.ranks ?? {};
+  for (const [k, v] of Object.entries(next.ranks ?? {})) {
+    if (!Object.hasOwn(prevRanks, k) || JSON.stringify(prevRanks[k]) !== JSON.stringify(v)) return true;
+  }
+  const prevRoles = new Set(declared.roles ?? []);
+  for (const role of next.roles ?? []) {
+    if (!prevRoles.has(role)) return true;
+  }
+  return false;
+}
+
+function mergeDeclared(declared: EngineSchema, next: EngineSchema): EngineSchema {
+  return {
+    types: { ...declared.types, ...next.types },
+    relations: { ...declared.relations, ...next.relations },
+    roles: [...new Set([...(declared.roles ?? []), ...(next.roles ?? [])])],
+    ranks: { ...declared.ranks, ...next.ranks },
+  };
+}
+
 export function openDatabaseStore({ path, schema, readOnly, warn, clock }: DatabaseStoreOptions): { database: EarsDatabase; engine: EarsEngine } {
   using unwind = new DisposableStack();
   const database = openDatabase({ path, readOnly });
@@ -74,8 +104,15 @@ export function openDatabaseStore({ path, schema, readOnly, warn, clock }: Datab
       : message)),
   });
   if (!readOnly) {
-    engine.admin.declare(engineSchemaOf(schema));
-    schema.onRegistrationChanged?.(() => { if (database.isOpen) engine.admin.declare(engineSchemaOf(schema)); });
+    let declared = engineSchemaOf(schema);
+    engine.admin.declare(declared);
+    schema.onRegistrationChanged?.(() => {
+      if (!database.isOpen) return;
+      const next = engineSchemaOf(schema);
+      if (!hasNewDeclarations(declared, next)) return;
+      engine.admin.declare(next);
+      declared = mergeDeclared(declared, next);
+    });
   }
   unwind.move();
   return { database, engine };

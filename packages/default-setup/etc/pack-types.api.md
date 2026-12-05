@@ -497,14 +497,6 @@ interface BrainContext$1 {
     rootRunId?: RunNodeId;
 }
 
-type BrainEventCallback = (event: BrainEventPayload) => void | Promise<void>;
-
-interface BrainEventPayload {
-    type: string;
-    payload?: any;
-    targetFlowId?: string;
-}
-
 interface BrainFlowSpec {
     readonly flowRunNodeId: RunNodeId;
     readonly flowId: EARS.EntityId;
@@ -3427,11 +3419,6 @@ type ListMcpServersParams = {
     limit?: number | null;
     detail?: 'full' | 'toolsAndAuthOnly' | null;
 };
-
-interface ListenOptions {
-    /** Named ID for cross-action cleanup via unlisten(). If omitted, an auto-incremented ID is used. */
-    id?: string;
-}
 
 interface ListenerNode extends NodeBase {
     nodeType: 'listener';
@@ -7265,10 +7252,6 @@ declare const featureServices: {
     library: LibraryService;
     action: ActionService;
     prompt: PromptService;
-    brain: {
-        listen: typeof listen;
-        unlisten: typeof unlisten;
-    };
     scheduler: {
         registerSchedule: typeof registerSchedule;
         unregisterByPrefix: typeof unregisterByPrefix;
@@ -7433,14 +7416,6 @@ declare const libraryViews: {
 declare function listAll(opts?: {
     limit?: number;
 }): Promise<CodexSessionInfo[]>;
-
-/**
- * Register an ad-hoc brain event listener.
- * Returns an unsubscribe function for cleanup.
- *
- * If a named `id` is provided and already exists, the old listener is replaced.
- */
-declare function listen(eventType: string, callback: BrainEventCallback, options?: ListenOptions): () => void;
 
 declare const noteCommands: {
     readonly create: (input: {
@@ -7904,12 +7879,6 @@ declare const threadViews: {
         threadId: string;
     }) => ThreadTabView | null;
 };
-
-/**
- * Remove a named listener by its ID.
- * No-op if the ID doesn't exist.
- */
-declare function unlisten(id: string): boolean;
 
 /**
  * Stop and remove all cron jobs whose key starts with the given prefix.

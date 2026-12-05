@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createLogger } from '@apackdev/sdk/logger';
+import { boundEars } from '@apackdev/sdk/ears';
 import { resolveAppEnvironment } from '@apackdev/sdk/env';
 import { packSystemIds, type PackRegistry } from '../registry.ts';
 import { loadSingleExternalPack, clearPackRequireCache, registerExternalPacks, type LoadedPack } from './loader.ts';
@@ -76,23 +77,22 @@ export function replacePackRuntime(registry: PackRegistry, pack: LoadedPack, bus
 }
 
 /**
- * Loads, registers and starts an installed pack as a boot starts it: its onInit, its migrations, then its content
- * (hash-checked, so unchanged data isn't imported again). Returns false when it can't be read, loaded or registered,
- * with why recorded as the pack's load problem in `registry`.
+ * Loads and registers an installed pack (running schema DDL outside any EARS data transaction) and returns
+ * the synchronous starter callback (`onInit`, migrations, content apply, bus activation) to run inside a step.
+ * Returns `undefined` when it can't be read, loaded or registered, with why recorded as the pack's load problem.
  */
-export function activatePack(
+export function prepareActivatePack(
   registry: PackRegistry,
   packId: string,
-  busActor: PackBusTarget,
-): boolean {
+): ((busActor: PackBusTarget) => boolean) | undefined {
   const { packsDir } = resolveAppEnvironment();
   registry.refreshCatalog(packsDir);
   const packDir = path.join(packsDir, packId);
 
-  const failed = (problem: string, err?: Error): false => {
+  const failed = (problem: string, err?: Error): undefined => {
     logger.error(`Failed to load pack ${packId}: ${problem}`, err);
     registry.recordLoadProblem(packId, problem);
-    return false;
+    return undefined;
   };
 
   if (!fs.existsSync(packDir)) return failed(`pack directory not found: ${packDir}`);
@@ -104,10 +104,24 @@ export function activatePack(
   const registered = registerExternalPacks(registry, [pack]);
   if (registered.length === 0) {
     logger.error(`Failed to register pack ${packId}`);
-    return false;
+    return undefined;
   }
 
-  return startAcceptedPack(registry, pack, busActor);
+  return (busActor: PackBusTarget) => startAcceptedPack(registry, pack, busActor);
+}
+
+/**
+ * Loads, registers and starts an installed pack as a boot starts it: its onInit, its migrations, then its content
+ * (hash-checked, so unchanged data isn't imported again). Returns false when it can't be read, loaded or registered,
+ * with why recorded as the pack's load problem in `registry`.
+ */
+export function activatePack(
+  registry: PackRegistry,
+  packId: string,
+  busActor: PackBusTarget,
+): boolean {
+  const start = prepareActivatePack(registry, packId);
+  return start ? start(busActor) : false;
 }
 
 /**
@@ -159,7 +173,7 @@ function startAcceptedPack(
   if (lifecycle?.onShutdown) registry.registerShutdownHook(lifecycle.onShutdown, packId);
   try {
     registry.refreshCatalog(resolveAppEnvironment().packsDir);
-    lifecycle?.onInit?.();
+    if (lifecycle?.onInit) boundEars().transact(() => lifecycle.onInit!());
     runPackMigrations(registry.packMigrationTargets('pack', [packId]));
     applyPacks(registry.packContentTargets([packId]));
   } catch (error) {

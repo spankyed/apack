@@ -19,7 +19,7 @@ const { installPackFromLocal, installShippedPacks } = await import('@apackdev/ho
 const { openAppDatabase } = await import('@apackdev/host/database');
 const { resolveAppEnvironment } = await import('@apackdev/sdk/env');
 const { unbindHost } = await import('@apackdev/sdk/runtime/internals');
-const { untypedCreate } = await import('@apackdev/sdk/ears');
+const { transact, untypedCreate } = await import('@apackdev/sdk/ears');
 
 const PACKAGES_DIR = path.resolve(__dirname, '..', '..', '..');
 
@@ -81,10 +81,15 @@ describe('a data dir opened by the API and by openAppDatabase', () => {
   it('reads the same entities, relations and roles', async () => {
     // A first run applies the app's content; the user adds a note with a role and a relation
     const first = await bootApi();
-    startPacks(first.packs);
-    untypedCreate('Note', { id: 'Note-child', title: 'child', content: '', icon: null, noteType: 'document', completed: false, hideCompletedChildren: false, displayOrder: 0, lastSeen: 0 });
-    untypedCreate('Note', { id: 'Note-parity', title: 'mine', content: '', icon: null, noteType: 'document', completed: false, hideCompletedChildren: false, displayOrder: 0, lastSeen: 0 }).grant('assistant_birth').link('parent_of', 'Note-child');
-    closeApi(first);
+    try {
+      startPacks(first.packs);
+      transact(() => {
+        untypedCreate('Note', { id: 'Note-child', title: 'child', content: '', icon: null, noteType: 'document', completed: false, hideCompletedChildren: false, displayOrder: 0, lastSeen: 0 });
+        untypedCreate('Note', { id: 'Note-parity', title: 'mine', content: '', icon: null, noteType: 'document', completed: false, hideCompletedChildren: false, displayOrder: 0, lastSeen: 0 }).grant('assistant_birth').link('parent_of', 'Note-child');
+      });
+    } finally {
+      closeApi(first);
+    }
 
     const api = await bootApi();
     const fromApi = snapshot(api.engine);

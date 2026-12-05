@@ -16,7 +16,6 @@ be/
 ├── repository/
 │   └── index.ts            # brainQueries/brainCommands: each run's flow, event and step nodes and their results, in `services.runHistory` (which caps values with `truncateResult`)
 ├── services/
-│   ├── brain.ts            # services.brain: ad-hoc event listeners (listen/unlisten); notify, removeAllListeners for the pack
 │   └── scheduler.ts        # services.scheduler: cron jobs for schedule triggers
 ├── types.ts
 └── utils/

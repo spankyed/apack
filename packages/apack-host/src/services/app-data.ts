@@ -55,7 +55,7 @@ export function createAppData({ database, engine, history, registry, settings, o
         history.database.reset();
         // Stored API keys go too, with their data keys, after the database is emptied, since the settings system hears of it
         secretsStore.clearAll();
-        startPacks(registry);
+        startPacks(registry, engine);
         await projections.catchUp();
       }));
     },
@@ -75,7 +75,7 @@ export function createAppData({ database, engine, history, registry, settings, o
         if (!adopted) throw new Error('Another process replaced the data again while this app started over');
         // Their stored keys may have gone with it, and this process's store hears only its own changes
         secretsStore.changedElsewhere();
-        startPacks(registry);
+        startPacks(registry, engine);
         await projections.catchUp();
       }));
     },

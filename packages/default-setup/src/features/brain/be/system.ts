@@ -12,7 +12,6 @@ import { createLogger, reportError, setDebugEnabled, isDebugEnabled } from '@apa
 import type { Contract } from './contract.ts';
 import type { BrainFlowSpec, BrainInternalEvents, FlowRunNodeData, OutgoingBrainEvents } from './types.ts';
 import { flowState, loadFlowTriggers, stopActiveSubtree, type FlowEvent } from './flow-system.ts';
-import { notify as notifyAdHocListeners, removeAllListeners as removeAllAdHocListeners } from './services/brain.ts';
 
 const logger = createLogger('brain');
 
@@ -161,8 +160,6 @@ function dispatchBrainEvent(
       }
     }
   }
-
-  notifyAdHocListeners(eventType, payload, targetFlowId);
 }
 
 export const brainSystem = state<
@@ -272,11 +269,10 @@ export const brainSystem = state<
       }),
       run: ({ data, onExit, tell, child, broadcast }) => {
         // Register `onExit` first so every leave from `running` (KILL_BRAIN, DATA_REPLACED, RESTART_BRAIN, root
-        // completion, or stop) runs after child flows/steps exit: marks still-active RunNodes `'stopped'`, removes
-        // ad-hoc listeners, and clears schedules.
+        // completion, or stop) runs after child flows/steps exit: marks still-active RunNodes `'stopped'` and
+        // clears schedules.
         onExit(() => {
           services.runHistory.stopActive();
-          removeAllAdHocListeners();
           services.scheduler.clearAllSchedules();
         });
 

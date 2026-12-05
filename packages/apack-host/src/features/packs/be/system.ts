@@ -14,7 +14,7 @@ import type { InstalledPackSummary, PackRegistry } from '../../../packs/registry
 import { PACK_LAYOUT } from '../../../packs/layout.ts';
 import { discoverPackDirectories, installedPacks } from '../../../packs/discovery.ts';
 import { checkForUpdates } from '../../../packs/updater.ts';
-import { teardownPack, activatePack, acceptInstalledPack, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
+import { teardownPack, prepareActivatePack, acceptInstalledPack, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
 import { clearPackRequireCache } from '../../../packs/runtime/loader.ts';
 import { preparePackReload, type DevPackCommitOutcome } from '../../../packs/runtime/reload.ts';
 import { DevPackBusyError, prepareDevPackInstall } from '../../../packs/runtime/dev-install.ts';
@@ -192,7 +192,7 @@ type PacksInternalEvent =
   | { type: 'COMMIT_UPDATE'; packId: string; enabled: boolean; start?: (bus: PackBusTarget) => boolean; settle: CommitSettlement<{ problem?: string }> }
   | { type: 'COMMIT_UNINSTALL'; packId: string; cacheDir: string; settle: CommitSettlement<void> }
   | { type: 'COMMIT_DISABLE'; packId: string; emitEnabled: boolean; settle: CommitSettlement<void> }
-  | { type: 'COMMIT_ENABLE'; packId: string; settle: CommitSettlement<void> }
+  | { type: 'COMMIT_ENABLE'; packId: string; start?: (bus: PackBusTarget) => boolean; settle: CommitSettlement<void> }
   | { type: 'EMIT_ENABLED'; packId: string; enabled: boolean; settle: CommitSettlement<void> }
   | { type: 'EMIT_LIST'; settle: CommitSettlement<void> }
   | { type: 'COMMIT_DEV'; commit: (bus: PackBusTarget) => DevPackCommitOutcome; settle: CommitSettlement<DevPackCommitOutcome> };
@@ -346,9 +346,9 @@ export function createPacksSystem(registry: PackRegistry) {
         }
       },
 
-      COMMIT_ENABLE: ({ packId, settle }, { broadcast, tell }) => {
+      COMMIT_ENABLE: ({ packId, start, settle }, { broadcast, tell }) => {
         try {
-          if (activatePack(registry, packId, busTarget(tell))) {
+          if (start?.(busTarget(tell))) {
             broadcast('packs', { type: 'PACK_ACTIVATED', packId });
           }
           broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
@@ -927,6 +927,7 @@ export function createPacksSystem(registry: PackRegistry) {
         if (!newEnabled) {
           const hadSystems = registry.getRegisteredPackSystemIds(packId).length > 0;
           if (!hadSystems) {
+            await Promise.resolve();
             await teardownPack(registry, packId, busTarget(tell));
             await commitInStep<void>((settle) => raise({ type: 'COMMIT_DISABLE', packId, emitEnabled: true, settle }));
             return { packId, enabled: false };
@@ -946,7 +947,11 @@ export function createPacksSystem(registry: PackRegistry) {
           }
         }
 
-        await commitInStep<void>((settle) => raise({ type: 'COMMIT_ENABLE', packId, settle }));
+        // Yield out of `@apackdev/state`'s initial step transaction so `prepareActivatePack` runs
+        // schema DDL (`admin.declare`) outside any EARS data unit before `COMMIT_ENABLE` runs data writes.
+        await Promise.resolve();
+        const start = prepareActivatePack(registry, packId);
+        await commitInStep<void>((settle) => raise({ type: 'COMMIT_ENABLE', packId, start, settle }));
         return { packId, enabled: true };
       },
 

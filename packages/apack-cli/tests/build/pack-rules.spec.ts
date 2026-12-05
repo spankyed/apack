@@ -142,6 +142,9 @@ const FIRES: Record<PackRuleKey, { onFile?: [code: string, problem: string][]; e
     ],
     elsewhere: 'reserved-event-keys leaves a pack\'s own fields and the call verbs alone',
   },
+  'state-transact': {
+    elsewhere: 'state-transact flags transact() in backend state modules and allows it in services and repositories',
+  },
 };
 
 /** The `onFile` rows flattened for `it.each`, which wants one row per case rather than one per rule */
@@ -261,6 +264,32 @@ describe('every rule', () => {
       'src/features/memos/fe/state.ts': "console.log('x');\n",
     });
     expect(problems(dir, 'backend-console')).toEqual(['src/features/memos/be/system.ts:1: console.log']);
+  });
+
+  it('state-transact flags transact() in backend state modules and allows it in services and repositories', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        "import { transact } from '@apackdev/sdk/ears';",
+        'export const run = () => transact(() => 1);',
+      ].join('\n') + '\n',
+      'src/features/memos/be/features/helper.ts': [
+        "import { boundEars } from '@apackdev/sdk/ears';",
+        'export const commit = () => boundEars().transact(() => 1);',
+      ].join('\n') + '\n',
+      'src/features/memos/be/services/writer.ts': [
+        "import { transact } from '@apackdev/sdk/ears';",
+        'export const flush = () => transact(() => 1);',
+      ].join('\n') + '\n',
+      'src/features/memos/be/repository/index.ts': [
+        "import { transact } from '@apackdev/sdk/ears';",
+        'export const save = () => transact(() => 1);',
+      ].join('\n') + '\n',
+    });
+    expect(problems(dir, 'state-transact')).toEqual([
+      'src/features/memos/be/features/helper.ts:2: boundEars().transact(...)',
+      'src/features/memos/be/system.ts:1: transact from @apackdev/sdk/ears',
+      'src/features/memos/be/system.ts:2: transact(...)',
+    ]);
   });
 
   /**
@@ -645,9 +674,9 @@ describe('when several rules are right about one site', () => {
       'repository-casts',
       // ask-answers and reserved-event-keys contest nothing: no other rule reads an object's properties
       'ask-answers',
-      // reserved-event-keys is last and contests nothing: no other rule reads a property name, so where it
-      // sits is free, and a convention belongs after the rules about what a module imports
+      // reserved-event-keys and state-transact contest nothing: neither overlaps import-path rules
       'reserved-event-keys',
+      'state-transact',
     ]);
   });
 });

@@ -270,7 +270,7 @@ const describeError = (error: unknown) => errorMessage(error);
 function startPacks(): void {
   for (const lifecycle of packs().getLifecycleHooks()) {
     try {
-      lifecycle.onInit?.();
+      if (lifecycle.onInit) boundEars().transact(() => lifecycle.onInit!());
     } catch (error) {
       // As a failed boot: no app runs, so shut the packs down again for the next start
       let shutdown = '';
@@ -400,6 +400,7 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
   const bus: BackendBus = createBus({
     registry: packs(),
     systems: () => systems,
+    transact: (fn) => boundEars().transact(fn),
     onOutgoing: (event) => testRootEvents.emitOutgoing(event),
     listen: (send) => {
       const unsubscribes = [

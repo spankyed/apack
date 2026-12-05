@@ -82,6 +82,16 @@ export const updateRelation: (relId: EARS.RelationId, patch: RelationPatch) => v
 // @public (undocumented)
 export const wouldCreateCycle: (source: EARS.EntityId, target: EARS.EntityId, kinds: readonly EARS.RelKind[]) => boolean;
 
+// @public (undocumented)
+export class WriteOutsideUnitError extends Error {
+    constructor(operation: string);
+    // (undocumented)
+    readonly code = "WROTE_OUTSIDE_A_STEP";
+}
+
+// @public
+export const WROTE_OUTSIDE_A_STEP = "WROTE_OUTSIDE_A_STEP";
+
 
 export * from "@elmdb/ears";
 

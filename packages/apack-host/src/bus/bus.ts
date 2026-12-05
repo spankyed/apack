@@ -287,6 +287,28 @@ function dispatchStateAsk(
   );
 }
 
+interface IncomingAskObserver {
+  accepted: boolean;
+  onDone: (outcome: PortOutcome) => void;
+}
+
+const incomingAskObservers = new WeakMap<object, IncomingAskObserver>();
+
+/**
+ * @internal Attaches a synchronous outcome observer to an incoming ask emitted on `rootEvents`.
+ * Used by host services (`services.onboarding.complete`, pack/action `services.settings.set`/`reset`)
+ * to route mutations through their owning backend systems (`applicationSystem`, `settingsSystem`)
+ * without reporting refusals as unhandled `reportError` diagnostics or double-executing on re-entrancy.
+ */
+export function _observeIncomingAsk(
+  event: object,
+  onDone: (outcome: PortOutcome) => void,
+): { readonly accepted: boolean } {
+  const observer: IncomingAskObserver = { accepted: false, onDone };
+  incomingAskObservers.set(event, observer);
+  return observer;
+}
+
 /** Dispatches an `INCOMING` bus message representing a declared ask and bridges replies/errors back onto the bus. */
 function dispatchIncomingAsk(
   sys: System,
@@ -297,6 +319,7 @@ function dispatchIncomingAsk(
   const { event: incoming, sender, client, call, diagnostics } = message;
   const { type: asked, [_CALL_KEY]: _ignoredCall, ...args } = incoming;
   carrySettingsRequest(incoming, args);
+  const observer = incomingAskObservers.get(incoming);
 
   let reply: ReturnType<typeof _replyTo> | undefined;
   dispatchStateAsk(sys, ref, asked, args, {
@@ -313,6 +336,10 @@ function dispatchIncomingAsk(
       reply?.(_progressed(asked, update));
     },
     onDone: (outcome) => {
+      if (observer) {
+        observer.onDone(outcome);
+        return;
+      }
       if (outcome.ok) {
         reply?.(_answered(asked, outcome.value));
         return;
@@ -840,6 +867,11 @@ export function createBus(options: BusOptions): BackendBus {
     if (status === 'stopped') {
       settlePendingOnStop([event as BackendEvents]);
       return;
+    }
+    if (event.type === 'INCOMING') {
+      const msg = (event as Extract<BackendEvents, { type: 'INCOMING' }>).message;
+      const observer = incomingAskObservers.get(msg.event);
+      if (observer && handles.has(msg.to)) observer.accepted = true;
     }
     queue.push(event as BackendEvents);
     drain();

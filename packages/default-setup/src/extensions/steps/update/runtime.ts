@@ -1,7 +1,7 @@
 import type { ExecutionContext, StepInput } from '@apackdev/sdk/steps';
 import { createLogger } from '@apackdev/sdk/logger';
 import { extractValueByPath } from '@apackdev/sdk/utils';
-import { query, write, type EARS } from '#generated/ears.ts';
+import { query, transact, write, type EARS } from '#generated/ears.ts';
 import { assertEntityType, createEntityRow, reportStepError, stepFields } from '../create/runtime.ts';
 import type { UpdateNode } from './types.ts';
 
@@ -26,9 +26,12 @@ export async function handler(input: StepInput, node: unknown, ctx: ExecutionCon
     const fields = stepFields(input);
 
     if (id && query.ids(id).pickOne()) {
-      write(id).setMany(fields);
+      const updated = transact(() => {
+        write(id).setMany(fields);
+        return query.ids(id).pickOne();
+      });
       brainLogger.debug(`Updated ${id} in node: ${n.label}`, { fields });
-      a.send({ type: 'COMPLETE', result: { ...query.ids(id).pickOne(), updated: true } });
+      a.send({ type: 'COMPLETE', result: { ...updated, updated: true } });
       return;
     }
 

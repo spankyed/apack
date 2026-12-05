@@ -26,7 +26,7 @@ export async function embedPending({ types, batch = 100 }: { types?: readonly st
       const { model, chunks } = ears.pendingEmbeddings(type, { limit: batch });
       if (!chunks.length) break;
       const { embeddings } = await inference.embedMany({ model: model as EmbeddingModelId, values: chunks.map(({ text }) => text) });
-      const { stored, stale } = ears.embed(chunks.map((chunk, at) => ({ ...chunk, model, vector: embeddings[at]! })));
+      const { stored, stale } = ears.transact(() => ears.embed(chunks.map((chunk, at) => ({ ...chunk, model, vector: embeddings[at]! }))));
       result.stored += stored;
       result.stale += stale;
     }
