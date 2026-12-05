@@ -276,6 +276,25 @@ export function mountClaudeUi(options: {
     }) ?? (() => {})
   }
   let managedModelRefresh = 0
+  function refreshManagedModel() {
+    const state = agentInput
+    if (!current() || state?.status !== 'panel' || !state.panel) return
+    const settings = state.settings, editor = settings?.snapshot?.editor
+    const configModel = state.panel.commandName === 'config' && editor?.kind === 'choice' && editor.model
+    if ((!configModel && state.panel.commandName !== 'model') || !settings?.snapshot || settings.status === 'pending') return
+    const {requestId} = settings
+    const refresh = managedModelRefresh
+    const stillCurrent = () => current() && agentInput === state && state.settings?.requestId === requestId && state.settings.status !== 'pending' && managedModelRefresh === refresh
+    void owner.handle.ui.settings({client_id: client.client_id, panel_id: state.panel.id, action: {kind: 'read'}}).then(result => {
+      if (!stillCurrent()) return
+      state.settings = {requestId, status: result.problem ? 'error' : 'ready', ...result}
+      publish(lastState)
+    }, () => {
+      if (!stillCurrent()) return
+      state.settings = {requestId, status: 'error', problem: 'Claude Code model options changed. Refresh to load the current options.'}
+      publish(lastState)
+    })
+  }
   unsubscribe = owner.subscribe(event => {
     const line = event as Record<string, unknown>
     if (current() && line.type === 'system' && ['apack_native_editor_changed', 'apack_native_editor_failed'].includes(String(line.subtype))) {
@@ -294,20 +313,8 @@ export function mountClaudeUi(options: {
       }
     }
     if (current() && line.type === 'system' && line.subtype === 'ui_invalidate' && line.managed_settings_diagnostics === true) {
-      const state = agentInput
-      if (state?.status === 'panel' && state.panel?.commandName === 'model' && state.settings?.status !== 'pending' && state.settings?.snapshot) {
-        const {requestId} = state.settings
-        const refresh = ++managedModelRefresh
-        void owner.handle.ui.settings({client_id: client.client_id, panel_id: state.panel.id, action: {kind: 'read'}}).then(result => {
-          if (!current() || agentInput !== state || state.settings?.requestId !== requestId || state.settings.status === 'pending' || managedModelRefresh !== refresh) return
-          state.settings = {requestId, status: result.problem ? 'error' : 'ready', ...result}
-          publish(lastState)
-        }, () => {
-          if (!current() || agentInput !== state || state.settings?.requestId !== requestId || state.settings.status === 'pending' || managedModelRefresh !== refresh) return
-          state.settings = {requestId, status: 'error', problem: 'Claude Code model options changed. Refresh to load the current options.'}
-          publish(lastState)
-        })
-      }
+      managedModelRefresh++
+      refreshManagedModel()
     }
     if (current() && (line.type === 'rate_limit_event' || line.subtype === 'apack_billing_changed' || line.type === 'conversation_reset')) publish(lastState)
     notices.receive(line)
@@ -474,7 +481,7 @@ export function mountClaudeUi(options: {
     async settings(revision: number, panelId: string, requestId: string, action: import('../../../common/native-settings.ts').ClaudeSettingsOperation) {
       const cancelling = action.kind === 'editor' && action.command.action === 'cancel'
       if (!current() || agentInput?.status !== 'panel' || agentInput.revision !== revision || agentInput.panel?.id !== panelId || cancellingSettingsPanels.has(agentInput) || agentInput.settings?.status === 'pending' && !cancelling) return
-      const panelState = agentInput
+      const panelState = agentInput, policyAtStart = managedModelRefresh
       if (cancelling) cancellingSettingsPanels.add(panelState)
       panelState.settings = {requestId,status:'pending',...(panelState.settings?.snapshot?{snapshot:panelState.settings.snapshot}:{})}; publish(lastState)
       try {
@@ -483,7 +490,10 @@ export function mountClaudeUi(options: {
         panelState.settings = {requestId,status:result.problem?'error':'ready',...result}; publish(lastState)
       } catch (error) {
         if (current() && agentInput === panelState && panelState.settings?.requestId === requestId) { panelState.settings = {requestId,status:'error',snapshot:panelState.settings.snapshot?{...panelState.settings.snapshot,commitPending:false}:undefined,problem:error instanceof Error?error.message:'Native Settings could not load'}; publish(lastState) }
-      } finally { if (cancelling) cancellingSettingsPanels.delete(panelState) }
+      } finally {
+        if (cancelling) cancellingSettingsPanels.delete(panelState)
+        if (agentInput === panelState && panelState.settings?.requestId === requestId && policyAtStart !== managedModelRefresh) refreshManagedModel()
+      }
     },
     agentPanel(revision: number, panelId: string, text?: string) {
       panelQueue = panelQueue.then(async () => {

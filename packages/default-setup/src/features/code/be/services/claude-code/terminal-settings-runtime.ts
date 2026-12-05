@@ -65,6 +65,22 @@ async function readNativeSettings(n,entry,signal){
  const revision=createHash('sha256').update(JSON.stringify({rows,frame:revisionFrame,editor,commitPending})).digest('hex');
  return {snapshot:{revision,rows,frame,...editor?{editor}:{},...commitPending?{commitPending:true}:{}},...problem?{problem}:{},...savedKey?{savedKey}:{},handles,api};
 }
+async function remountNativeSettingsModel(n,entry,signal){
+ const previous=await readNativeSettingsEditor(n,entry,signal);
+ if(!previous?.modelControl)return;
+ // Retire the original editor through Cancel, then reopen through the still-advertised Config row.
+ await actNativeSettingsEditor(n,entry,{action:'cancel',revision:previous.revision},signal,true);
+ const until=Date.now()+1500;
+ while(nativeSettingsFrame(n,entry).panel.hidden){
+  signal.throwIfAborted();entry.current();
+  if(Date.now()>=until)throw Error('Native Settings Model did not close for managed policy refresh');
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ const fresh=await readNativeSettings(n,entry,signal);
+ if(!fresh.snapshot.rows.some(row=>row.key==='model'&&row.editorAvailable&&!row.isLocked))return;
+ entry.settingsModelPolicy=nativeModelPolicyKey();
+ await activateNativeSettingsEditor(n,entry,'model',new Set(['model']),signal);
+}
 async function nativeSettings(n,request,abort){
  await n.gate._Jo('desktop');
  const entry=nativeSettingsPanel(request);
@@ -83,7 +99,16 @@ async function nativeSettings(n,request,abort){
   }else if(request.operation!=='read')throw Error('A native Settings editor operation is pending');
  }
  if(entry.settingsConfigRefresh)throw Error('Native Settings refresh is already pending');
+ if(entry.settingsModelRefresh)await entry.settingsModelRefresh;
+ const retiredModel=entry.settingsEditorKey==='model'&&entry.settingsModelPolicy!==undefined&&entry.settingsModelPolicy!==nativeModelPolicyKey()
+  &&nativeSettingsFrame(n,entry).panel.hidden;
+ if(retiredModel&&!entry.settingsEditorLease){
+  const refresh=remountNativeSettingsModel(n,entry,abort.signal);
+  entry.settingsModelRefresh=refresh;
+  try{await refresh;}finally{if(entry.settingsModelRefresh===refresh)delete entry.settingsModelRefresh;}
+ }
  const read=await readNativeSettings(n,entry,abort.signal);nativeSettingsPanel(request);
+ if(retiredModel&&request.operation==='editor')return {snapshot:read.snapshot,problem:'Native model changed; refresh before editing'};
  if(request.operation==='read')return {snapshot:read.snapshot,...read.problem?{problem:read.problem}:{},...read.savedKey?{savedKey:read.savedKey}:{}};
  if(entry.settingsCommit&&request.operation!=='editor')throw Error('A native setting change is pending');
  if(request.operation==='open'||request.operation==='editor'){
@@ -91,6 +116,7 @@ async function nativeSettings(n,request,abort){
   const editorRow=read.snapshot.rows.find(row=>row.key===entry.settingsEditorKey);
   // Background Config cache updates do not retire an unchanged, still-advertised editor.
   const currentEditor=request.operation==='editor'&&!!read.snapshot.editor&&read.snapshot.editor.revision===request.editor_revision&&editorRow&&!editorRow.isLocked;
+  if(request.operation==='editor'&&entry.settingsEditorKey==='model'&&!currentEditor&&!cancelledLease)return {snapshot:read.snapshot,problem:'Native model changed; refresh before editing'};
   if(request.revision!==read.snapshot.revision&&!currentEditor&&!cancelledLease)throw Error('Native Settings changed; refresh before editing');
   if(isEditorCancel){
    const current=await readNativeSettingsEditor(n,entry,abort.signal);nativeSettingsPanel(request);
@@ -118,6 +144,7 @@ async function nativeSettings(n,request,abort){
     const visible=new Set(read.snapshot.rows.filter(row=>row.editorAvailable&&!row.isLocked).map(row=>row.key));
     entry.settingsEditorLabel=read.snapshot.rows.find(row=>row.key===request.key)?.label;entry.settingsEditorKey=request.key;
     const openingRow=read.snapshot.rows.find(row=>row.key===request.key);
+    if(request.key==='model')entry.settingsModelPolicy=nativeModelPolicyKey();
     await activateNativeSettingsEditor(n,entry,request.key,visible,controller.signal);
     // Stable/slow opens perform the original direct switch instead of mounting a picker.
     if(request.key==='autoUpdatesChannel'&&['stable','slow'].includes(openingRow?.value)){
