@@ -708,6 +708,93 @@ describe('validatePackGraphs', () => {
     }));
   });
 
+  it('does not bind external re-exports, external imports, or local aliases to external targets onto a local helper state', () => {
+    const helperBlock = `
+      import { state } from '@apackdev/state';
+      type HelperShape = { states: { idle: {}; neverEntered: {} } };
+      export const helperChild = state<HelperShape, { type: 'NOTIFIED' }>()({
+        initial: 'idle',
+        states: { idle: {}, neverEntered: { on: { NOTIFIED: () => {} } } },
+      });
+    `;
+    const root = makePack({
+      'src/features/extDirect/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { extDirect: { type: 'NOTIFIED' } }; views: {} };
+        export default forNet<Net>()<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('extDirect', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/extDirect/fe/state.ts': `
+        ${helperBlock}
+        export { externalSurface as default } from '@some-dep/shared';
+      `,
+      'src/features/extImport/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { extImport: { type: 'NOTIFIED' } }; views: {} };
+        export default forNet<Net>()<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('extImport', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/extImport/fe/state.ts': `
+        import { externalSurface } from '@some-dep/shared';
+        ${helperBlock}
+        export default externalSurface;
+      `,
+      'src/features/extAlias/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { extAlias: { type: 'NOTIFIED' } }; views: {} };
+        export default forNet<Net>()<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('extAlias', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/extAlias/fe/impl.ts': `export { externalSurface as implSurface } from '@some-dep/shared';`,
+      'src/features/extAlias/fe/state.ts': `
+        import { implSurface } from './impl.ts';
+        ${helperBlock}
+        const localAlias = implSurface;
+        export default localAlias;
+      `,
+      'src/features/extStar/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { extStar: { type: 'NOTIFIED' } }; views: {} };
+        export default forNet<Net>()<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('extStar', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/extStar/fe/state.ts': `
+        ${helperBlock}
+        export * from '@some-dep/shared';
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        extDirect: {
+          description: 'Direct',
+          system: { entry: 'src/features/extDirect/be/system.ts' },
+          surface: { label: 'Direct', state: 'src/features/extDirect/fe/state.ts', canvas: 'a.vue' },
+        },
+        extImport: {
+          description: 'Import',
+          system: { entry: 'src/features/extImport/be/system.ts' },
+          surface: { label: 'Import', state: 'src/features/extImport/fe/state.ts', canvas: 'b.vue' },
+        },
+        extAlias: {
+          description: 'Alias',
+          system: { entry: 'src/features/extAlias/be/system.ts' },
+          surface: { label: 'Alias', state: 'src/features/extAlias/fe/state.ts', canvas: 'c.vue' },
+        },
+        extStar: {
+          description: 'Star',
+          system: { entry: 'src/features/extStar/be/system.ts' },
+          surface: { label: 'Star', state: 'src/features/extStar/fe/state.ts#externalSurface', canvas: 'd.vue' },
+        },
+      },
+    });
+    expect(result.diagnostics.some(d => d.message.includes("only handles event 'NOTIFIED'"))).toBe(false);
+  });
+
   it('marks state-graph skipped (incomplete) when #generated/state.ts is imported but absent on disk, and analyses it once present', () => {
     const root = makePack(
       {

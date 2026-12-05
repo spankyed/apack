@@ -97,12 +97,12 @@ interface DiscoveredFiles {
 
 function isLocalSourcePath(target: string, realPackRoot: string): boolean {
   const rootPrefix = realPackRoot + path.sep;
-  const generatedPrefix = path.join(realPackRoot, 'src', '__generated__') + path.sep;
-  const nodeModulesSegment = `${path.sep}node_modules${path.sep}`;
+  if (!target.startsWith(rootPrefix)) return false;
+  const rel = target.slice(rootPrefix.length);
+  const generatedPrefix = path.join('src', '__generated__') + path.sep;
   return (
-    target.startsWith(rootPrefix)
-    && !target.startsWith(generatedPrefix)
-    && !target.includes(nodeModulesSegment)
+    !rel.startsWith(generatedPrefix)
+    && !rel.split(path.sep).includes('node_modules')
     && isTsSourceFile(target)
   );
 }
@@ -177,6 +177,7 @@ interface ResolvedExportTarget {
   readonly file: string;
   readonly exportName: string;
   readonly span?: SourceSpan;
+  readonly external?: boolean;
 }
 
 function sourceSpanOf(sf: ts.SourceFile, node: ts.Node): SourceSpan {
@@ -274,7 +275,7 @@ function resolveExportTarget(
         const inner = unwrapExpr(local.init);
         if (ts.isIdentifier(inner)) {
           const next = resolveLocalName(inner.text, localSeen);
-          if (next.span) return next;
+          if (next.span || next.external || next.file !== file) return next;
         }
       }
       return { file, exportName: name, span: local.span };
@@ -285,6 +286,7 @@ function resolveExportTarget(
       if (targetFile) {
         return resolveExportTarget(targetFile, imp.importedName, realPackRoot, options, host, seen);
       }
+      return { file, exportName, external: true };
     }
     return { file, exportName };
   };
@@ -293,7 +295,7 @@ function resolveExportTarget(
     const inner = unwrapExpr(expr);
     if (ts.isIdentifier(inner)) {
       const resolved = resolveLocalName(inner.text);
-      if (resolved.span || resolved.file !== file) return resolved;
+      if (resolved.span || resolved.external || resolved.file !== file) return resolved;
     }
     return { file, exportName, span: sourceSpanOf(sf, inner) };
   };
@@ -325,7 +327,7 @@ function resolveExportTarget(
             if (targetFile) {
               return resolveExportTarget(targetFile, sourceName, realPackRoot, options, host, seen);
             }
-            return { file, exportName };
+            return { file, exportName, external: true };
           }
           return resolveLocalName(sourceName);
         }
@@ -336,12 +338,18 @@ function resolveExportTarget(
   }
 
   if (exportName !== 'default') {
+    let sawExternalStar = false;
     for (const specifier of starReexports) {
       const targetFile = resolveLocalModule(specifier, file, realPackRoot, options, host);
-      if (!targetFile) continue;
+      if (!targetFile) {
+        sawExternalStar = true;
+        continue;
+      }
       const found = resolveExportTarget(targetFile, exportName, realPackRoot, options, host, seen);
       if (found.span) return found;
+      if (found.external) sawExternalStar = true;
     }
+    if (sawExternalStar) return { file, exportName, external: true };
   }
 
   return { file, exportName };
@@ -422,8 +430,10 @@ function buildWiring(
   const resolved = entries.map((entry) => {
     const target = resolveExportTarget(entry.file, entry.exportName, realPackRoot, options, host);
     addToMapSet(entriesByFile, entry.file, entry);
-    addToMapSet(entriesByFile, target.file, entry);
-    addToMapSet(targetsByFile, target.file, entry);
+    if (!target.external) {
+      addToMapSet(entriesByFile, target.file, entry);
+      addToMapSet(targetsByFile, target.file, entry);
+    }
     return { entry, target };
   });
 
@@ -441,7 +451,7 @@ function buildWiring(
   };
 
   for (const { entry, target } of resolved) {
-    if (!target.span) continue;
+    if (target.external || !target.span) continue;
     const graphs = byFile.get(target.file);
     if (!graphs || graphs.length === 0) continue;
     const span = target.span;
@@ -453,7 +463,7 @@ function buildWiring(
   }
 
   for (const { entry, target } of resolved) {
-    if (matched.has(entry)) continue;
+    if (target.external || matched.has(entry)) continue;
     if (target.span && hasSkippedInSpan(target.file, target.span, skippedByFile)) continue;
     const graphs = byFile.get(target.file);
     if (!graphs || graphs.length === 0) continue;
@@ -480,7 +490,7 @@ function buildWiring(
   const pathForFinding = (finding: GraphFinding): readonly string[] => {
     const file = canonicalPath(finding.file);
     const spanMatches = resolved.filter(
-      ({ target }) => target.file === file && target.span !== undefined && isInSpan(finding.line, finding.column, target.span),
+      ({ target }) => !target.external && target.file === file && target.span !== undefined && isInSpan(finding.line, finding.column, target.span),
     );
     if (spanMatches.length === 1) return spanMatches[0].entry.manifestPath;
     return uniqueFilePath(file);
