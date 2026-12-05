@@ -3,7 +3,9 @@
     <div class="flex min-h-0 flex-1 flex-col overflow-clip" :class="{ 'native-agent-body--background-tools': audience === 'background' && toolsExpanded }">
     <StatusLine ref="statusLineRef" :compact-open-header="audience !== 'background'" :class="{ 'shrink-0': audience === 'background' }" @tools-expanded="toolsExpanded = $event" :native-status="statusText" :native-ui="ui" :attachment-scope="mountId && attachmentId ? mountId + ':' + attachmentId : undefined" :native-focus="focus" @press="(id, href) => emit('press', id, href)" @field="emit('field', $event)" @scroll="emit('scroll', $event)" @focus-report="emit('focus-report', $event)" @return-focus="editorRef?.editor?.commands.focus()" />
     <div class="native-agent-draft-scroll min-h-10 flex-1 overflow-y-auto overscroll-contain" data-native-agent-draft-viewport>
-    <NativeUiNotices v-if="ui?.notices" :key="attachmentId" :notices="ui.notices" @operate="emit('notice', $event)" />
+    <div v-if="ui?.notices" ref="noticeRegion" class="native-agent-notices">
+      <NativeUiNotices :key="attachmentId" :notices="ui.notices" @operate="emit('notice', $event)" />
+    </div>
     <TiptapEditor class="shrink-0" ref="editorRef" mode="input" variant="chat" :disable-images="true" :model-value="draft" :disabled="disabled" :placeholder="audience === 'background' ? 'Message background session' : 'Message this Agent'" editor-class="native-agent-editor composer-list-markers min-h-20 px-4 py-3 text-sm leading-6 outline-none" @update:model-value="updateDraft" @submit="submit" />
     <p v-if="(problem || nativeProblem) && !agentDraftTooLong" role="alert" class="px-4 pb-2 text-xs text-red-300">{{ problem || nativeProblem }}</p>
     </div>
@@ -52,20 +54,25 @@ const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
 const statusLineRef = ref<InstanceType<typeof StatusLine>>(), actionsRef = ref<HTMLElement>(), minimumHeight = ref(112)
+const noticeRegion = ref<HTMLElement>()
 // Budget a complete draft line and enough room for a short native tool stack. Taller trees keep their own scroll region.
-watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLineRef.value?.naturalMinimumHeight, () => props.ui?.status, () => props.statusText], ([strip, actions, expanded, naturalToolsHeight], _previous, cleanup) => {
+watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLineRef.value?.naturalMinimumHeight, () => props.ui?.status, () => props.statusText, noticeRegion], ([strip, actions, expanded, naturalToolsHeight], _previous, cleanup) => {
   if (!(actions instanceof HTMLElement)) return
+  const notices = noticeRegion.value
   const measure = () => {
+    // Allow a short notice to sit above a draft line. Longer stacks use the existing draft scroll region.
+    const noticeHeight = Math.min(notices?.offsetHeight ?? 0, 64)
     if (expanded) {
       const baseHeight = Math.max(216, actions.offsetHeight + 168)
       const fittedHeight = (naturalToolsHeight ?? 0) + actions.offsetHeight + 44
-      minimumHeight.value = props.audience === 'background' ? 112 : Math.max(baseHeight, Math.min(fittedHeight, baseHeight + 32))
+      minimumHeight.value = (props.audience === 'background' ? 112 : Math.max(baseHeight, Math.min(fittedHeight, baseHeight + 32))) + noticeHeight
       return
     }
-    minimumHeight.value = Math.max(112, (strip instanceof HTMLElement ? strip.offsetHeight : 0) + actions.offsetHeight + 42)
+    minimumHeight.value = Math.max(112, (strip instanceof HTMLElement ? strip.offsetHeight : 0) + actions.offsetHeight + 42) + noticeHeight
   }
   const observer = new ResizeObserver(measure)
   if (strip instanceof HTMLElement) observer.observe(strip)
+  if (notices) observer.observe(notices)
   observer.observe(actions); measure()
   cleanup(() => observer.disconnect())
 }, { flush: 'post' })
@@ -304,6 +311,8 @@ onBeforeUnmount(() => {
 .native-agent-composer--tools:not(.native-agent-composer--background) :deep(.native-extension-surface .native-field-hint) { line-height: 1rem; }
 .native-agent-body--background-tools { display: block; overflow-y: auto; overscroll-behavior: contain; }
 .native-agent-body--background-tools .native-agent-draft-scroll { overflow: visible; }
+.native-agent-notices :deep(section) { padding: .25rem 1rem; }
+.native-agent-notices :deep([data-native-toast]) { padding-block: .25rem; }
 /* The draft viewport owns scrolling; inherited input-theme overflow must not add another. */
 .native-agent-composer :deep(.native-agent-editor .ProseMirror) { min-height: 24px; max-height: none; overflow: visible; padding: 0; }
 .native-agent-composer :deep(.native-strip--open) { min-height: 0; }
