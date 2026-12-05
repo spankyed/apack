@@ -393,11 +393,15 @@ it('applies a layout to the same flow even when its graph was rebuilt while the 
 
 it('drops an in-flight layout cleanly when the flows surface stops', async () => {
   const ctx = open();
-  const pending = layouts[0];
-  expect(pending).toBeDefined();
-  ctx.cleanup();
-  pending({ 'Node-first': { x: 99, y: 88 } });
-  await flushMicrotasks();
+  try {
+    const pending = layouts[0];
+    expect(pending).toBeDefined();
+    ctx.sys.stop();
+    pending({ 'Node-first': { x: 99, y: 88 } });
+    await flushMicrotasks();
+  } finally {
+    ctx.cleanup();
+  }
 });
 
 it('keeps following the open flow when opening another deleted flow fails, and returns to list when none was open', () => {

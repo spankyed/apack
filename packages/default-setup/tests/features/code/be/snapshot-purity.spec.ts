@@ -1,5 +1,6 @@
-// Verifies PR 9 plain-data purity across refactored backend and frontend `@apackdev/state` machines,
-// plus `pullRequestSystem` post-write fetch cancellation when the system stops mid-fetch.
+// Verifies PR 9 plain-data purity across refactored backend and frontend `@apackdev/state` machines
+// (including every child and grandchild of `codeSystem`), plus `pullRequestSystem` post-write fetch
+// cancellation when stopped or when the active repository switches mid-ask/mid-fetch.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -7,13 +8,14 @@ import * as path from 'node:path';
 import { state, system, type System } from '@apackdev/state';
 import { manualClock } from '@apackdev/state/testing';
 import { execFileWhileWorking } from '@apackdev/sdk/progress';
-import { mockService, resetTestData, startApp } from '@apackdev/testing/harness';
+import { mockService, resetTestData } from '@apackdev/testing/harness';
 import { services } from '#generated/services.ts';
 import browserState from '#features/browser/fe/state.ts';
 import flowsState from '#features/flows/fe/state.ts';
 import { explorerState } from '#features/code/fe/features/explorer/state.ts';
 import databaseState from '#features/database/fe/state.ts';
 import codeState from '#features/code/fe/state.ts';
+import codeSystem from '#features/code/be/system.ts';
 import { pullRequestSystem, type PullRequestReport } from '#features/code/be/features/pull-request.ts';
 import { forgetHeldSignIn } from '#features/code/be/features/github.ts';
 import { createGitHubSignIn } from '#features/code/be/services/github.ts';
@@ -45,41 +47,20 @@ function assertPlainData(value: unknown, trail = 'root'): void {
 
 const dirs: string[] = [];
 const systems: System[] = [];
-let app: Awaited<ReturnType<typeof startApp>> | undefined;
 
-afterEach(async () => {
+afterEach(() => {
   for (const sys of systems.splice(0)) sys.stop();
-  await app?.stop();
-  app = undefined;
   resetTestData();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 describe('state snapshot plain-data purity', () => {
-  it('keeps codeSystem and all child snapshots free of Set, Map, functions, and class instances', async () => {
+  it('keeps codeSystem and every child/grandchild snapshot free of Set, Map, functions, and class instances', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'code-purity-'));
     dirs.push(dir);
     await execFileWhileWorking('git', ['init', '--quiet', dir]);
 
-    app = await startApp({ systems: ['code', 'host/settings'] });
-    await app.connect();
-    await app.send('code', { type: 'SET_BASE_DIRECTORY', path: dir });
-    await app.settle();
-
-    const codeSnap = app.system('code').read();
-    assertPlainData(codeSnap.data, 'code.data');
-    expect(() => JSON.stringify(codeSnap.data)).not.toThrow();
-
-    // Check every child system snapshot under `code`
-    const children = (codeSnap as unknown as { children?: Record<string, { data: unknown }> }).children ?? {};
-    for (const [name, childSnap] of Object.entries(children)) {
-      assertPlainData(childSnap.data, `code.children.${name}.data`);
-      expect(() => JSON.stringify(childSnap.data)).not.toThrow();
-    }
-  });
-
-  it('keeps refactored FE state machine snapshots free of Set, Map, functions, and class instances', () => {
-    const sys = system({ side: 'window', clock: manualClock() });
+    const sys = system({ side: 'backend', clock: manualClock() });
     systems.push(sys);
     sys.attach({
       tell: () => {},
@@ -90,28 +71,135 @@ describe('state snapshot plain-data purity', () => {
       follow: () => ({ stop: () => {} }),
     });
 
-    const handles = [
-      ['flows', sys.start('default-setup/flows', flowsState)],
-      ['browser', sys.start('default-setup/browser', browserState)],
-      ['explorer', sys.start('default-setup/code/explorer', explorerState)],
-      ['database', sys.start('default-setup/database', databaseState)],
-      ['code', sys.start('default-setup/code', codeState)],
+    const codeHandle = sys.start('default-setup/code', codeSystem);
+    sys.send(codeHandle, { type: 'SET_BASE_DIRECTORY', path: dir });
+
+    const codeSnap = sys.read(codeHandle);
+    expect(codeSnap).toBeDefined();
+    expect(codeSnap!.data.baseDirectory).toBe(dir);
+    expect(typeof codeSnap!.data.gitRepository).toBe('string');
+    expect(typeof codeSnap!.data.gitWatcher).toBe('string');
+    assertPlainData(codeSnap!.data, 'code.data');
+    expect(() => JSON.stringify(codeSnap!.data)).not.toThrow();
+
+    const childSlots = [
+      'repositoryOwner',
+      'gitWatcher',
+      'explorer',
+      'search',
+      'commit',
+      'pr',
+      'terminal',
+      'github',
+      'codeActions',
+      'codePrompts',
     ] as const;
 
-    // Exercise state transitions that populate previously-mutable Set/Map/class fields
-    sys.send(handles[2][1], { type: 'TOGGLE_DIRECTORY', path: '/tmp/dir' });
-    sys.send(handles[3][1], { type: 'RUNS.EXPAND_NODE', nodeId: 'node-1' });
-    sys.send(handles[4][1], {
-      type: 'SET_EDITOR_TAB_METADATA',
-      tabId: 'tab-1',
-      metadata: { viewMode: 'diff' },
-    });
+    let inspected = 0;
+    for (const slot of childSlots) {
+      const childHandle = sys.child(codeHandle, slot);
+      const childSnap = sys.read(childHandle);
+      expect(childSnap, `code.${slot} snapshot`).toBeDefined();
+      assertPlainData(childSnap!.data, `code.${slot}.data`);
+      expect(() => JSON.stringify(childSnap!.data)).not.toThrow();
+      inspected++;
+    }
 
-    for (const [name, handle] of handles) {
-      const snap = sys.read(handle);
-      expect(snap, `${name} snapshot`).toBeDefined();
-      assertPlainData(snap!.data, `${name}.data`);
-      expect(() => JSON.stringify(snap!.data)).not.toThrow();
+    // Also inspect all grandchildren (`explorer.fileWatcher`, `commit.statusRefresh`, `commit.autoFetch`)
+    const explorerHandle = sys.child(codeHandle, 'explorer');
+    const fileWatcherSnap = sys.read(sys.child(explorerHandle, 'fileWatcher'));
+    expect(fileWatcherSnap, 'code.explorer.fileWatcher snapshot').toBeDefined();
+    assertPlainData(fileWatcherSnap!.data, 'code.explorer.fileWatcher.data');
+    expect(() => JSON.stringify(fileWatcherSnap!.data)).not.toThrow();
+    inspected++;
+
+    const commitHandle = sys.child(codeHandle, 'commit');
+    const statusRefreshSnap = sys.read(sys.child(commitHandle, 'statusRefresh'));
+    expect(statusRefreshSnap, 'code.commit.statusRefresh snapshot').toBeDefined();
+    assertPlainData(statusRefreshSnap!.data, 'code.commit.statusRefresh.data');
+    expect(() => JSON.stringify(statusRefreshSnap!.data)).not.toThrow();
+    inspected++;
+
+    const autoFetchSnap = sys.read(sys.child(commitHandle, 'autoFetch'));
+    expect(autoFetchSnap, 'code.commit.autoFetch snapshot').toBeDefined();
+    assertPlainData(autoFetchSnap!.data, 'code.commit.autoFetch.data');
+    expect(() => JSON.stringify(autoFetchSnap!.data)).not.toThrow();
+    inspected++;
+
+    expect(inspected).toBe(13);
+  });
+
+  it('keeps refactored FE state machine snapshots free of Set, Map, functions, and class instances after populating data', () => {
+    localStorage.clear();
+    try {
+      localStorage.setItem(
+        'default-setup/code:open-tabs',
+        JSON.stringify({
+          tabs: [{ path: '/src/a.ts', type: 'file', order: 0, isPinned: true, groupId: 'g-1' }],
+          activeFilePath: '/src/a.ts',
+        }),
+      );
+
+      const sys = system({ side: 'window', clock: manualClock() });
+      systems.push(sys);
+      sys.attach({
+        tell: () => {},
+        ask: (_to, _name, _args, _progress, done) => {
+          done({ ok: false, failure: { kind: 'unavailable', message: 'unused' } });
+          return () => {};
+        },
+        follow: () => ({ stop: () => {} }),
+      });
+
+      const flowsHandle = sys.start('default-setup/flows', flowsState);
+      const browserHandle = sys.start('default-setup/browser', browserState);
+      const explorerHandle = sys.start('default-setup/code/explorer', explorerState);
+      const databaseHandle = sys.start('default-setup/database', databaseState);
+      const codeHandle = sys.start('default-setup/code', codeState);
+
+      // Populate previously-mutable Set/Map/class fields via real transitions
+      sys.send(explorerHandle, { type: 'explorer.EXPAND_DIRECTORY', path: '/tmp/dir' });
+      sys.send(databaseHandle, { type: 'VIEW_MODE.TOGGLE' });
+      sys.send(databaseHandle, { type: 'RUNS.EXPAND_NODE', nodeId: 'node-1' });
+      sys.send(browserHandle, {
+        type: 'IPC.TAB_CREATED',
+        tab: { id: 1, url: 'https://example.com', title: 'Example', favicon: '', isLoading: false, canGoBack: false, canGoForward: false, isMuted: false },
+      });
+      sys.send(browserHandle, {
+        type: 'IPC.TAB_UPDATED',
+        tabId: 1,
+        changes: { url: 'https://example.com/docs', title: 'Docs' },
+      });
+
+      const explorerSnap = sys.read(explorerHandle)!;
+      expect(explorerSnap.data.expandedDirs['/tmp/dir']).toBe(true);
+      expect(explorerSnap.data.loadingDirs['/tmp/dir']).toBe(true);
+
+      const databaseSnap = sys.read(databaseHandle)!;
+      expect(databaseSnap.data.viewMode).toBe('runs');
+      expect(databaseSnap.data.expandedNodes['node-1']).toBe(true);
+
+      const browserSnap = sys.read(browserHandle)!;
+      expect(browserSnap.data.history?.length).toBeGreaterThan(0);
+
+      const codeSnap = sys.read(codeHandle)!;
+      expect(codeSnap.data.pendingPersistedMetadata?.['/src/a.ts']).toMatchObject({ isPinned: true, groupId: 'g-1' });
+
+      const allSnapshots = [
+        ['flows', sys.read(flowsHandle)],
+        ['browser', browserSnap],
+        ['explorer', explorerSnap],
+        ['database', databaseSnap],
+        ['code', codeSnap],
+      ] as const;
+
+      for (const [name, snap] of allSnapshots) {
+        expect(snap, `${name} snapshot`).toBeDefined();
+        assertPlainData(snap!.data, `${name}.data`);
+        expect(() => JSON.stringify(snap!.data)).not.toThrow();
+      }
+    } finally {
+      localStorage.clear();
     }
   });
 
@@ -176,6 +264,88 @@ describe('state snapshot plain-data purity', () => {
       expect(reports).toEqual([]);
     } finally {
       unregisterRepository(repoHandle);
+      await api.close();
+    }
+  });
+
+  it('cancels in-flight and mid-ask postWriteFetch when pr.UPDATE_BASE_DIRECTORY switches repositories', async () => {
+    let releaseMerge!: () => void;
+    const mergeGate = new Promise<void>((resolve) => { releaseMerge = resolve; });
+    const fetchA = vi.fn(async () => {});
+    const fetchB = vi.fn(async () => {});
+    const api = await startGitHubApiStandIn({
+      rest: {
+        'PUT /repos/octo/repo/pulls/99/merge': async () => {
+          await mergeGate;
+          return { body: { merged: true } };
+        },
+      },
+    });
+    const repoA = {
+      fetch: fetchA,
+      readRemotes: async () => [{ name: 'origin', url: 'https://github.com/octo/repo.git' }],
+      readRemote: async () => ({ name: 'origin', url: 'https://github.com/octo/repo.git' }),
+      readCurrentBranch: async () => 'feature/test',
+      refsModel: async () => ({ branches: [], tags: [] }),
+    } as unknown as AppGitRepository;
+    const repoB = {
+      fetch: fetchB,
+      readRemotes: async () => [{ name: 'origin', url: 'https://github.com/octo/other.git' }],
+      readRemote: async () => ({ name: 'origin', url: 'https://github.com/octo/other.git' }),
+      readCurrentBranch: async () => 'main',
+      refsModel: async () => ({ branches: [], tags: [] }),
+    } as unknown as AppGitRepository;
+
+    mockService('github', createGitHubSignIn({ endpoints: { web: 'https://github.com', api: api.endpoints.api }, clientId: 'client-1' }));
+    forgetHeldSignIn();
+    services.secrets.own.set('github', JSON.stringify({ token: 'gho_test', scopes: ['repo'], account: { login: 'octocat' } }));
+
+    const handleA = registerRepository(repoA);
+    const handleB = registerRepository(repoB);
+    const reports: PullRequestReport[] = [];
+    const parent = state<
+      { starts: { pr: typeof pullRequestSystem } },
+      PullRequestReport & { from?: string }
+    >()({
+      starts: (s) => ({ pr: s(pullRequestSystem, { given: () => ({ gitRepository: handleA }) }) }),
+      on: {
+        COMMIT_GIT_STATUS_CHANGED: () => {
+          reports.push({ type: 'COMMIT_GIT_STATUS_CHANGED' });
+        },
+      },
+    });
+    const sys = system({ side: 'backend', clock: manualClock() });
+    systems.push(sys);
+    sys.attach({
+      tell: () => {},
+      ask: (_to, _name, _args, _progress, done) => {
+        done({ ok: false, failure: { kind: 'unavailable', message: 'unused' } });
+        return () => {};
+      },
+      follow: () => ({ stop: () => {} }),
+    });
+
+    try {
+      const root = sys.start('default-setup/code', parent);
+      const prHandle = sys.child(root, 'pr');
+
+      // Start MERGE_PR on repo A, then switch to repo B while merge is in flight
+      const mergePromise = sys.ask(prHandle, 'pr.MERGE_PR', { number: 99 });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      sys.send(prHandle, { type: 'pr.UPDATE_BASE_DIRECTORY', path: '/repo-b', gitRepository: handleB });
+      unregisterRepository(handleA);
+
+      // Completing repo A's merge must NOT start postWriteFetch or report COMMIT_GIT_STATUS_CHANGED for repo B
+      releaseMerge();
+      expect(await mergePromise).toEqual({ ok: true, value: { number: 99 } });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetchA).not.toHaveBeenCalled();
+      expect(fetchB).not.toHaveBeenCalled();
+      expect(reports).toEqual([]);
+    } finally {
+      unregisterRepository(handleA);
+      unregisterRepository(handleB);
       await api.close();
     }
   });

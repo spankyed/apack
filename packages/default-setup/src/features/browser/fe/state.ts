@@ -328,7 +328,7 @@ const browserState = state<BrowserShape, BrowserEvents>()({
     }),
     restoreTabs: single({
       whenPending: 'restart',
-      work: async (tabs) => {
+      work: async (tabs, { signal }) => {
         const created = await Promise.all(tabs.map(saved =>
           window.electronAPI?.browser.createTab(saved.url, {
             lazy: true,
@@ -338,6 +338,7 @@ const browserState = state<BrowserShape, BrowserEvents>()({
             persistedId: saved.id,
           }),
         ));
+        if (signal.aborted) return;
         const firstRestored = created.find(tab => tab != null);
         if (firstRestored) {
           window.electronAPI?.browser.selectTab(firstRestored.id);
@@ -669,7 +670,6 @@ const browserState = state<BrowserShape, BrowserEvents>()({
         && event.tabId === data.activeTabId
         && event.changes.url !== undefined;
       const updatedTab = tabs.find(t => t.id === event.tabId);
-      const nextLastNavWasTyped = event.changes.url ? false : data._lastNavWasTyped;
 
       let nextHistory: HistoryEntry[] | null = null;
       if (event.changes.url && event.changes.url !== 'about:blank' && !event.changes.url.startsWith('data:')) {
@@ -678,7 +678,7 @@ const browserState = state<BrowserShape, BrowserEvents>()({
           event.changes.url,
           updatedTab?.title ?? '',
           updatedTab?.favicon ?? '',
-          nextLastNavWasTyped,
+          data._lastNavWasTyped,
           now,
         );
       } else if ((event.changes.title || event.changes.favicon) && !event.changes.url && updatedTab?.url) {

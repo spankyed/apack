@@ -275,7 +275,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
   },
   // Stateless handlers safe during initialization. The asks are taken in every state: those about the terminals
-  // the restore takes up wait for `data.restore.ready`, so they are answered from the list as restored
+  // the restore takes up wait for the instance runtime's `restoreReady`, so they are answered from the list as restored
   on: {
     /** Keystrokes: a terminal that is not there is reported, and nothing is answered */
     'terminal.TERMINAL_INPUT': ({ terminalId, data }) => {

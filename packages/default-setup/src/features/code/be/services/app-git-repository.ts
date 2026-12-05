@@ -521,9 +521,3 @@ export const repositoryOf = (handle: RepositoryHandle | null): AppGitRepository 
 
 export const watcherOf = (handle: WatcherHandle | null): GitWatcherService | null =>
   (handle ? ((registeredWatchers.get(handle) as GitWatcherService | undefined) ?? null) : null)
-
-export const repositoryHandle = (opened: AppGitRepository | null): RepositoryHandle | null =>
-  (opened ? registerRepository(opened) : null)
-
-export const watcherHandle = (watcher: GitWatcherLike | null): WatcherHandle | null =>
-  (watcher ? registerWatcher(watcher) : null)

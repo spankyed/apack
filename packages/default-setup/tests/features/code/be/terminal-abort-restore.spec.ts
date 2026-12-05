@@ -1,5 +1,5 @@
 // Terminal restore-gate abort safety: if terminalSystem stops (or an ask is cancelled)
-// while RestoreGate is still pending, CREATE_TERMINAL and other gated asks abort immediately
+// while terminal restoration is still pending, CREATE_TERMINAL and other gated asks abort immediately
 // after await without spawning an orphaned PTY.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { system } from '@apackdev/state';
@@ -47,7 +47,7 @@ describe('terminalSystem restore gate abort safety', () => {
       const createOutcomePromise = sys.ask(handle, 'terminal.CREATE_TERMINAL', { title: 'Test' });
       await Promise.resolve();
 
-      // Stop the terminal system while restore is still pending: onExit opens RestoreGate,
+      // Stop the terminal system while restore is still pending: setup teardown resolves the restore gate,
       // and the ask's AbortSignal is aborted — CREATE_TERMINAL must NOT spawn a PTY.
       sys.stop();
       releaseRestore();

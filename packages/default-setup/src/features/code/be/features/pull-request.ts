@@ -230,11 +230,14 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
     postWriteFetch: many({
       work: async (handle) => {
         const repo = repositoryOf(handle);
-        if (!repo) return;
+        if (!repo) return false;
         await repo.fetch().catch(() => undefined);
+        return true;
       },
-      done: (_outcome, { report }) => {
-        report({ type: 'COMMIT_GIT_STATUS_CHANGED' });
+      done: (outcome, { report }) => {
+        if (outcome.ok && outcome.value) {
+          report({ type: 'COMMIT_GIT_STATUS_CHANGED' });
+        }
       },
     }),
   }),
@@ -419,19 +422,22 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
      * A refused merge carries the pull request read again, so the panel reflects the check, review and mergeability
      * state the user is actually facing rather than whatever stale data led to the click
      */
-    'pr.MERGE_PR': async ({ number, method, sha }, { data, refuse, now, call }) => {
-      const repoHandle = data.gitRepository;
+    'pr.MERGE_PR': async ({ number, method, sha }, scope) => {
+      const repoHandle = scope.data.gitRepository;
+      const generation = scope.data.repoGeneration;
       const repo = gitRepositoryOf(repoHandle);
-      const { github } = await gitHubOf(repo).catch(refusedBy(refuse));
+      const { github } = await gitHubOf(repo).catch(refusedBy(scope.refuse));
       try {
         await github.mergePR(number, method, sha);
       } catch (error) {
         if (!(error instanceof GitHubApiError)) throw error;
-        const details = await detailsIfRead(github, number, now);
-        throw refuse('github', error.message, { reason: error.reason, ...(details && { details }) });
+        const details = await detailsIfRead(github, number, scope.now);
+        throw scope.refuse('github', error.message, { reason: error.reason, ...(details && { details }) });
       }
-      // GitHub moved the base: it is fetched, and every window shown what moved
-      if (repoHandle) call('postWriteFetch', repoHandle);
+      // GitHub moved the base: it is fetched, and every window shown what moved (unless the repo switched mid-ask)
+      if (repoHandle && scope.data.repoGeneration === generation && scope.data.gitRepository === repoHandle) {
+        scope.call('postWriteFetch', repoHandle);
+      }
       return { number };
     },
 
@@ -552,9 +558,10 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
      * remote names — another repository's is not this checkout's to delete — that no other open pull request is
      * from. One GitHub already deleted, on merge say, is deleted
      */
-    'pr.DELETE_BRANCH': async ({ number }, { data, refuse, call }) => {
-      const repoHandle = data.gitRepository;
-      const branch = await onGitHub(repoHandle, refuse, async (github, checkedRepo, { remote }) => {
+    'pr.DELETE_BRANCH': async ({ number }, scope) => {
+      const repoHandle = scope.data.gitRepository;
+      const generation = scope.data.repoGeneration;
+      const branch = await onGitHub(repoHandle, scope.refuse, async (github, checkedRepo, { remote }) => {
         const { branch: headBranch, headInRemote } = await github.readHead(number);
         if (!headInRemote) {
           throw new Error(`#${number} is from a branch of another repository, a fork, which is not this checkout's to delete.`);
@@ -570,7 +577,9 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         await checkedRepo.deleteRemoteTrackingBranch(headBranch, remote);
         return headBranch;
       });
-      if (repoHandle) call('postWriteFetch', repoHandle);
+      if (repoHandle && scope.data.repoGeneration === generation && scope.data.gitRepository === repoHandle) {
+        scope.call('postWriteFetch', repoHandle);
+      }
       return { branch };
     },
   },

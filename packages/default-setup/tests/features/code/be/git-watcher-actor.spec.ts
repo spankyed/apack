@@ -7,6 +7,7 @@ import {
   registerWatcher,
   releaseWatcher,
   unregisterRepository,
+  watcherOf,
   type AppGitRepository,
   type GitWatcherLike,
 } from '../../../../src/features/code/be/services/app-git-repository.ts';
@@ -142,4 +143,50 @@ it('closes failed startup and accepts a later selection without reviving failed 
   await expect.poll(() => next.startWatching.mock.calls.length).toBe(1);
   next.change();
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the queued watcher handle alive when WATCH repeats the same handle while stopping, and releases it on stop', async () => {
+  const closed = deferred();
+  const first = watcher();
+  const queued = watcher();
+  first.stopWatching.mockImplementation(() => closed.promise);
+  const { send, stop, onChange, repoHandle } = start(first);
+  await expect.poll(() => first.startWatching.mock.calls.length).toBe(1);
+
+  const queuedHandle = makeWatcherHandle(queued);
+  send({ type: 'WATCH', selection: { watcher: queuedHandle, repository: repoHandle } });
+  // Repeating the same queued handle while stopping must not prematurely release it
+  send({ type: 'WATCH', selection: { watcher: queuedHandle, repository: repoHandle } });
+  expect(watcherOf(queuedHandle)).not.toBeNull();
+
+  closed.resolve();
+  await expect.poll(() => queued.startWatching.mock.calls.length).toBe(1);
+  queued.change();
+  expect(onChange).toHaveBeenCalledTimes(1);
+
+  // Repeating the active handle while watching is a no-op (no stop/restart)
+  send({ type: 'WATCH', selection: { watcher: queuedHandle, repository: repoHandle } });
+  expect(queued.stopWatching).not.toHaveBeenCalled();
+
+  stop();
+  await expect.poll(() => queued.stopWatching.mock.calls.length).toBe(1);
+  await expect.poll(() => watcherOf(queuedHandle)).toBeNull();
+});
+
+it('releases a queued watcher handle if the owner stops while closing the previous watcher', async () => {
+  const closed = deferred();
+  const first = watcher();
+  const queued = watcher();
+  first.stopWatching.mockImplementation(() => closed.promise);
+  const { send, stop, repoHandle } = start(first);
+  await expect.poll(() => first.startWatching.mock.calls.length).toBe(1);
+
+  const queuedHandle = makeWatcherHandle(queued);
+  send({ type: 'WATCH', selection: { watcher: queuedHandle, repository: repoHandle } });
+  expect(watcherOf(queuedHandle)).not.toBeNull();
+
+  stop();
+  expect(watcherOf(queuedHandle)).toBeNull();
+  expect(queued.startWatching).not.toHaveBeenCalled();
+  closed.resolve();
 });

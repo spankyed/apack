@@ -95,7 +95,10 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
           if (active) {
             return { at: 'starting', data: { selection, active } };
           }
-          return { data: { selection } };
+          if (selection.watcher) {
+            releaseWatcher(selection.watcher);
+          }
+          return { data: { selection: { watcher: null, repository: selection.repository } } };
         },
       },
     },
@@ -145,14 +148,19 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
         return { at: 'idle' };
       },
       on: {
-        WATCH: ({ selection }, { data }) => ({
-          at: 'stopping',
-          data: {
-            selection,
-            closing: data.active.watcher,
-            next: selection,
-          },
-        }),
+        WATCH: ({ selection }, { data }) => {
+          if (selection.watcher === data.active.watcher && selection.repository === data.active.repository) {
+            return;
+          }
+          return {
+            at: 'stopping',
+            data: {
+              selection,
+              closing: data.active.watcher,
+              next: selection,
+            },
+          };
+        },
       },
     },
     watching: {
@@ -175,14 +183,19 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
         };
       },
       on: {
-        WATCH: ({ selection }, { data }) => ({
-          at: 'stopping',
-          data: {
-            selection,
-            closing: data.active.watcher,
-            next: selection,
-          },
-        }),
+        WATCH: ({ selection }, { data }) => {
+          if (selection.watcher === data.active.watcher && selection.repository === data.active.repository) {
+            return;
+          }
+          return {
+            at: 'stopping',
+            data: {
+              selection,
+              closing: data.active.watcher,
+              next: selection,
+            },
+          };
+        },
       },
     },
     stopping: {
@@ -190,19 +203,24 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
         closing: given,
         next: given,
       },
-      run: async ({ data, outside, defer, signal }) => {
+      run: async (scope) => {
+        const closing = scope.data.closing;
         let handedOff = false;
-        defer(() => {
-          if (!handedOff && data.next?.watcher) {
-            releaseWatcher(data.next.watcher);
+        scope.defer(() => {
+          if (!handedOff && scope.data.next?.watcher && scope.data.next.watcher !== closing) {
+            releaseWatcher(scope.data.next.watcher);
           }
         });
-        await outside(() => stopWatcherOnce(data.closing));
-        if (signal.aborted) return;
-        const nextActive = data.next ? activeOf(data.next) : null;
+        await scope.outside(() => stopWatcherOnce(closing));
+        if (scope.signal.aborted) return;
+        const nextSelection = scope.data.next;
+        const nextActive = nextSelection ? activeOf(nextSelection) : null;
         if (nextActive) {
           handedOff = true;
           return { at: 'starting', data: { active: nextActive } };
+        }
+        if (nextSelection?.watcher && nextSelection.watcher !== closing) {
+          releaseWatcher(nextSelection.watcher);
         }
         return { at: 'idle' };
       },
@@ -212,14 +230,12 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
       },
       on: {
         WATCH: ({ selection }, { data }) => {
-          if (data.next?.watcher && data.next.watcher !== selection.watcher) {
+          if (data.next?.watcher && data.next.watcher !== selection.watcher && data.next.watcher !== data.closing) {
             releaseWatcher(data.next.watcher);
           }
           return {
-            at: 'stopping',
             data: {
               selection,
-              closing: data.closing,
               next: selection,
             },
           };
