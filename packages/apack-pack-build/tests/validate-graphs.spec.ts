@@ -278,6 +278,92 @@ describe('validatePackGraphs', () => {
     }));
   });
 
+  it('resolves aliased local exports, wrapped default exports, and cross-file re-exported feature entries', () => {
+    const root = makePack({
+      'src/features/shared/aliased.ts': `
+        import { state } from '@apackdev/state';
+        type ShapeA = { states: { ok: {}; deadA: {} } };
+        type ShapeB = { states: { ok: {}; deadB: {} } };
+        const implA = state<ShapeA, never>()({ initial: 'ok', states: { ok: {}, deadA: {} } });
+        const implB = state<ShapeB, never>()({ initial: 'ok', states: { ok: {}, deadB: {} } });
+        export const firstAlias = implA;
+        export const secondAlias = implB;
+      `,
+      'src/features/alpha/be/impl.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = {
+          systems: {
+            alpha: { events: never; asks: { PING: { args: {}; answer: { ok: true } } } };
+            beta: { events: never; asks: { PONG: { args: {}; answer: { ok: true } } } };
+          };
+          surfaces: {};
+          views: {};
+        };
+        const netState = forNet<Net>();
+        type AlphaMachineShape = {};
+        export const alphaMachine = netState<AlphaMachineShape, never, Net['systems']['alpha']['asks']>()({
+          answers: {
+            PING: async (_args, { ask }) => {
+              await ask('beta', 'PONG', {});
+              return { ok: true as const };
+            },
+          },
+        });
+      `,
+      'src/features/alpha/be/system.ts': `export { alphaMachine as default } from './impl.ts';`,
+      'src/features/beta/be/impl.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = {
+          systems: {
+            alpha: { events: never; asks: { PING: { args: {}; answer: { ok: true } } } };
+            beta: { events: never; asks: { PONG: { args: {}; answer: { ok: true } } } };
+          };
+          surfaces: {};
+          views: {};
+        };
+        const netState = forNet<Net>();
+        type BetaMachineShape = {};
+        const betaMachine = netState<BetaMachineShape, never, Net['systems']['beta']['asks']>()({
+          answers: {
+            PONG: async (_args, { ask }) => {
+              await ask('alpha', 'PING', {});
+              return { ok: true as const };
+            },
+          },
+        });
+        export default (betaMachine satisfies unknown);
+      `,
+      'src/features/beta/be/system.ts': `import betaMachine from './impl.ts'; export default betaMachine;`,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        first: {
+          description: 'First',
+          surface: { label: 'First', state: 'src/features/shared/aliased.ts#firstAlias', canvas: 'src/features/shared/a.vue' },
+        },
+        second: {
+          description: 'Second',
+          surface: { label: 'Second', state: 'src/features/shared/aliased.ts#secondAlias', canvas: 'src/features/shared/b.vue' },
+        },
+        alpha: { description: 'Alpha', system: { entry: 'src/features/alpha/be/system.ts' } },
+        beta: { description: 'Beta', system: { entry: 'src/features/beta/be/system.ts' } },
+      },
+    });
+    expect(result.status).toBe('invalid');
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'first', 'surface', 'state'],
+      message: expect.stringContaining('deadA'),
+    }));
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'second', 'surface', 'state'],
+      message: expect.stringContaining('deadB'),
+    }));
+    expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('ask cycle'))).toBe(true);
+  });
+
   it('surfaces structural advisories as warnings and discovers re-exported and #features/* child state defects', () => {
     const root = makePack(
       {
