@@ -259,8 +259,7 @@ describe('state snapshot plain-data purity', () => {
       // Stop while postWriteFetch is still pending; settling the deferred fetch must not report COMMIT_GIT_STATUS_CHANGED
       sys.stop();
       resolveFetch();
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(reports).toEqual([]);
     } finally {
       unregisterRepository(repoHandle);
@@ -349,8 +348,7 @@ describe('state snapshot plain-data purity', () => {
       sys.send(prHandle, { type: 'pr.UPDATE_BASE_DIRECTORY', path: '/repo-b', gitRepository: handleB });
       unregisterRepository(handleA);
       resolveInFlightFetch();
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(reports).toEqual([]);
 
       // 2. Mid-ask MERGE_PR on repo B does not launch postWriteFetch after switching to repo C
@@ -361,8 +359,7 @@ describe('state snapshot plain-data purity', () => {
 
       releaseMerge();
       expect(await mergePromise).toEqual({ ok: true, value: { number: 99 } });
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(fetchB).not.toHaveBeenCalled();
       expect(fetchC).not.toHaveBeenCalled();
       expect(reports).toEqual([]);
