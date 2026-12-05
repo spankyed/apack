@@ -1,4 +1,4 @@
-import { given, state as standaloneState, type Read } from '@apackdev/state';
+import { Cancelled, given, state as standaloneState, type Read } from '@apackdev/state';
 import type { CommitAsks, GitFailure } from '../contract.ts';
 import { featureSettings } from '#generated/settings.ts';
 import { tell as busTell } from '#generated/events.ts';
@@ -187,7 +187,7 @@ async function git<T>(refuse: GitRefusal, work: () => Promise<T> | T): Promise<T
   try {
     return await work();
   } catch (error) {
-    if (error instanceof Error && alreadyRefused.has(error)) throw error;
+    if (error instanceof Cancelled || (error instanceof Error && alreadyRefused.has(error))) throw error;
     const { message, ...data } = failureOf(error);
     throw refuse('git', message, data);
   }
@@ -497,21 +497,16 @@ export type Event =
   | { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange; from?: string };
 
 /** Synchronous commit child that records trusted repository settings inside a step transaction. */
-const trustWriterState = state<{}, never, { TRUST: { args: { repository: string }; answer: void } }>()({
-  answers: {
-    TRUST: ({ repository }) => {
-      trustRepository(repository);
-    },
-  },
-});
+type CommitTrustSettlement = (result: { ok: true } | { ok: false; error: unknown }) => void;
 
 type CommitShape = {
   data: CodeCommitSystemContext;
   internal:
     | { type: 'INIT'; gitRepository: AppGitRepository | null; fetchCoordinator: FetchCoordinator }
-    | { type: 'ANNOUNCE_REPOSITORY_CHANGED'; changed: RepositoryChange };
+    | { type: 'ANNOUNCE_REPOSITORY_CHANGED'; changed: RepositoryChange }
+    | { type: 'COMMIT_TRUST'; repository: string; gitRepository: AppGitRepository; settle: CommitTrustSettlement };
   reports: CommitReport;
-  starts: { statusRefresh: typeof statusRefreshState; trustWriter: typeof trustWriterState };
+  starts: { statusRefresh: typeof statusRefreshState };
 };
 
 export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>()({
@@ -524,7 +519,6 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     statusRefresh: start(statusRefreshState, {
       given: (data) => ({ repository: data.gitRepository }),
     }),
-    trustWriter: trustWriterState,
   }),
   setup: ({ data, raise }) => {
     const repo = (data.gitRepository as AppGitRepository | null) ?? (data.baseDirectory ? openGitRepository(data.baseDirectory) : null);
@@ -543,6 +537,18 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     ANNOUNCE_REPOSITORY_CHANGED: ({ changed }, { broadcast, report }) => {
       broadcast('code', { type: 'commit.REPOSITORY_CHANGED', changed });
       if (changed.history || changed.refs) report({ type: 'GIT_STATUS_CHANGED' });
+    },
+    COMMIT_TRUST: ({ repository, gitRepository, settle }, { tell, child, report }) => {
+      try {
+        trustRepository(repository);
+        // Its watches were not opened while it was refused, and the status was never read
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: gitRepository });
+        report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+        settle({ ok: true });
+      } catch (error) {
+        settle({ ok: false, error });
+        throw error;
+      }
     },
   },
   on: {
@@ -1022,16 +1028,32 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * Remembers that the user trusts this repository, after which git runs there as it does anywhere. Only the
      * repository the panel is over: the path arrives from a window, and trust is not handed out by name
      */
-    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, ask, tell, child, report, refuse }) =>
+    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, raise, onExit, refuse }) =>
       git(refuse, async () => {
         const repo = repositoryIn(data.gitRepository);
         const { repository } = await repo.readTrust();
         if (!repository || repository !== named) throw new Error('That is not the repository this panel is showing');
-        const outcome = await ask(child('trustWriter'), 'TRUST', { repository });
-        if (!outcome.ok) throw new Error(outcome.failure.message);
-        // Its watches were not opened while it was refused, and the status was never read
-        tell(child('statusRefresh'), { type: 'REFRESH', repository: repo });
-        report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+        let settled = false;
+        let syncResult: { ok: true } | { ok: false; error: unknown } | undefined;
+        let resolveAsync: (() => void) | undefined;
+        let rejectAsync: ((error: unknown) => void) | undefined;
+        const settle: CommitTrustSettlement = (result) => {
+          if (settled) return;
+          settled = true;
+          syncResult = result;
+          if (result.ok) resolveAsync?.();
+          else rejectAsync?.(result.error);
+        };
+        raise({ type: 'COMMIT_TRUST', repository, gitRepository: repo, settle });
+        if (settled) {
+          if (!syncResult!.ok) throw syncResult!.error;
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            resolveAsync = resolve;
+            rejectAsync = reject;
+            onExit(() => settle({ ok: false, error: new Cancelled('commit system stopped') }));
+          });
+        }
         return { repository };
       }),
 

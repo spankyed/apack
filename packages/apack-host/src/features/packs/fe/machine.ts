@@ -140,15 +140,18 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     PACK_DEACTIVATED: (event, { tell }) => {
       tell({ peer: 'shell' }, { type: 'PACK_SURFACES_UNLOADED', packId: event.packId });
     },
-    'UI.INSTALL': (event, { call }) => {
+    'UI.INSTALL': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
       call('install', { packSlug: event.packSlug, sourceKind: event.sourceKind });
       return { data: { installing: event.packSlug, error: null } };
     },
-    'UI.REPLACE': (event, { call }) => {
+    'UI.REPLACE': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
       call('replace', { packId: event.packId, packSlug: event.packSlug, sourceKind: event.sourceKind });
       return { data: { installing: event.packSlug, error: null } };
     },
-    'UI.RESTORE': (event, { call }) => {
+    'UI.RESTORE': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
       call('restore', { packId: event.packId, sourceRevision: event.sourceRevision });
       return { data: { installing: event.packId, error: null } };
     },
@@ -176,11 +179,13 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     'UI.REFRESH': (_event, { tell }) => {
       tell('packs', { type: 'GET_INSTALLED_PACKS' });
     },
-    'UI.UPDATE_APP': (event, { call }) => {
+    'UI.UPDATE_APP': (event, { call, snapshot }) => {
+      if (snapshot.pending.update || snapshot.pending.updateApp) return;
       call('updateApp', { packId: event.packId, sourceRevision: event.sourceRevision });
       return { data: { updatingPackId: event.packId, error: null } };
     },
-    'UI.UPDATE': (event, { call }) => {
+    'UI.UPDATE': (event, { call, snapshot }) => {
+      if (snapshot.pending.update || snapshot.pending.updateApp) return;
       call('update', { packId: event.packId });
       return { data: { updatingPackId: event.packId, error: null } };
     },

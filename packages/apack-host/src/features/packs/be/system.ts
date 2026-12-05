@@ -1,4 +1,4 @@
-import type { Read } from '@apackdev/state';
+import { Cancelled, isRefusal, type Read } from '@apackdev/state';
 import { _packEntityTypes, _packRelationTypes, _packRoles, type HostLifecycleEvents, type StateMatchesContract } from '@apackdev/sdk/framework';
 import type { ContractAsks, IncomingOnlyEventsOf, NormalizeAsks } from '@apackdev/sdk/events';
 import type { Contract } from './contract.ts';
@@ -185,40 +185,49 @@ class PackBusyError extends Error {
   }
 }
 
-type PacksCommitAsks = {
-  COMMIT_INSTALL: {
-    args: { packId: string; start: (bus: PackBusTarget) => boolean };
-    answer: { problem?: string };
+type CommitSettlement<T> = (result: { ok: true; value: T } | { ok: false; error: unknown }) => void;
+
+type PacksInternalEvent =
+  | { type: 'COMMIT_INSTALL'; packId: string; start: (bus: PackBusTarget) => boolean; settle: CommitSettlement<{ problem?: string }> }
+  | { type: 'COMMIT_UPDATE'; packId: string; enabled: boolean; start?: (bus: PackBusTarget) => boolean; settle: CommitSettlement<{ problem?: string }> }
+  | { type: 'COMMIT_UNINSTALL'; packId: string; cacheDir: string; settle: CommitSettlement<void> }
+  | { type: 'COMMIT_DISABLE'; packId: string; emitEnabled: boolean; settle: CommitSettlement<void> }
+  | { type: 'COMMIT_ENABLE'; packId: string; settle: CommitSettlement<void> }
+  | { type: 'EMIT_ENABLED'; packId: string; enabled: boolean; settle: CommitSettlement<void> }
+  | { type: 'EMIT_LIST'; settle: CommitSettlement<void> }
+  | { type: 'COMMIT_DEV'; commit: (bus: PackBusTarget) => void; settle: CommitSettlement<void> };
+
+/**
+ * Runs a post-I/O DB write + broadcast inside a synchronous `internal:` step of `packsSystem`.
+ * Uses `raise(...)` (which checks only `packsSystem`'s own liveness, not the asking client's disconnect
+ * signal) so irreversible pack installs/updates/toggles/reloads always finish committing and broadcasting
+ * even if the requesting window or CLI tool disconnects mid-flight.
+ */
+function commitInStep<T>(
+  raiseCommit: (settle: CommitSettlement<T>) => void,
+  onExit: (release: () => void) => void,
+): Promise<T> {
+  let settled = false;
+  let syncResult: { ok: true; value: T } | { ok: false; error: unknown } | undefined;
+  let resolveAsync: ((value: T) => void) | undefined;
+  let rejectAsync: ((error: unknown) => void) | undefined;
+  const settle: CommitSettlement<T> = (result) => {
+    if (settled) return;
+    settled = true;
+    syncResult = result;
+    if (result.ok) resolveAsync?.(result.value);
+    else rejectAsync?.(result.error);
   };
-  COMMIT_UPDATE: {
-    args: { packId: string; enabled: boolean; start?: (bus: PackBusTarget) => boolean };
-    answer: { problem?: string };
-  };
-  COMMIT_UNINSTALL: {
-    args: { packId: string; cacheDir: string };
-    answer: void;
-  };
-  COMMIT_DISABLE: {
-    args: { packId: string; emitEnabled: boolean };
-    answer: void;
-  };
-  COMMIT_ENABLE: {
-    args: { packId: string };
-    answer: void;
-  };
-  EMIT_ENABLED: {
-    args: { packId: string; enabled: boolean };
-    answer: void;
-  };
-  EMIT_LIST: {
-    args: Record<string, never>;
-    answer: void;
-  };
-  COMMIT_DEV: {
-    args: { commit: (bus: PackBusTarget) => void };
-    answer: void;
-  };
-};
+  raiseCommit(settle);
+  if (settled) {
+    return syncResult!.ok ? Promise.resolve(syncResult!.value) : Promise.reject(syncResult!.error);
+  }
+  return new Promise<T>((resolve, reject) => {
+    resolveAsync = resolve;
+    rejectAsync = reject;
+    onExit(() => settle({ ok: false, error: new Cancelled('packs system stopped') }));
+  });
+}
 
 /** The host `packs` system, installing, updating and toggling the packs in `registry` */
 export function createPacksSystem(registry: PackRegistry) {
@@ -231,79 +240,8 @@ export function createPacksSystem(registry: PackRegistry) {
     send: (event) => tell({ peer: 'bus' }, event as PackBusEvent),
   });
 
-  /**
-   * Synchronous commit child for async pack asks (`INSTALL_PACK`, `REPLACE_PACK`, `RESTORE_PACK`,
-   * `UNINSTALL_PACK`, `UPDATE_APP_PACK`, `UPDATE_PACK`, `TOGGLE_PACK_ENABLED`, `DEV_RELOAD`, `DEV_INSTALL`).
-   * Executes post-`await` DB writes (`onInit`, `runPackMigrations`, `applyPacks`, `activatePack`) and
-   * cross-window broadcasts (`PACK_ACTIVATED`, `PACK_DEACTIVATED`, `PACK_ENABLED_CHANGED`, `PACKS_LIST`)
-   * inside a single `@apackdev/state` step transaction.
-   */
-  const commitState = hostState<{}, never, PacksCommitAsks>()({
-    answers: {
-      COMMIT_INSTALL: ({ packId, start }, { broadcast, tell }) => {
-        const activated = start(busTarget(tell));
-        const problem = activationProblem(registry, packId, activated);
-        if (problem) {
-          emitPacksList(registry, broadcast);
-          return { problem };
-        }
-        broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        return {};
-      },
-
-      COMMIT_UPDATE: ({ packId, enabled, start }, { broadcast, tell }) => {
-        const activated = enabled && start ? start(busTarget(tell)) : false;
-        if (!enabled) registry.refreshCatalog();
-        const problem = enabled ? activationProblem(registry, packId, activated) : undefined;
-        if (problem) {
-          emitPacksList(registry, broadcast);
-          return { problem };
-        }
-        if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        return {};
-      },
-
-      COMMIT_UNINSTALL: ({ packId, cacheDir }, { broadcast }) => {
-        clearPackRequireCache(cacheDir);
-        broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-      },
-
-      COMMIT_DISABLE: ({ packId, emitEnabled }, { broadcast }) => {
-        broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        if (emitEnabled) {
-          broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: false });
-        }
-      },
-
-      COMMIT_ENABLE: ({ packId }, { broadcast, tell }) => {
-        if (activatePack(registry, packId, busTarget(tell))) {
-          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        }
-        broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
-        emitPacksList(registry, broadcast);
-      },
-
-      EMIT_ENABLED: ({ packId, enabled }, { broadcast }) => {
-        broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled });
-      },
-
-      EMIT_LIST: (_args, { broadcast }) => {
-        emitPacksList(registry, broadcast);
-      },
-
-      COMMIT_DEV: ({ commit }, { broadcast, tell }) => {
-        commit(busTarget(tell));
-        emitPacksList(registry, broadcast);
-      },
-    },
-  });
-
   type PacksShape = {
-    starts: { commit: typeof commitState };
+    internal: PacksInternalEvent;
     calls: { checkForUpdates: { readonly single: Record<string, never> } };
   };
 
@@ -312,7 +250,6 @@ export function createPacksSystem(registry: PackRegistry) {
     PacksEvent,
     NormalizeAsks<ContractAsks<Contract>>
   >()({
-    starts: () => ({ commit: commitState }),
     calls: ({ single }) => ({
       checkForUpdates: single({
         whenPending: 'ignore',
@@ -324,6 +261,115 @@ export function createPacksSystem(registry: PackRegistry) {
         },
       }),
     }),
+    internal: {
+      COMMIT_INSTALL: ({ packId, start, settle }, { broadcast, tell }) => {
+        try {
+          const activated = start(busTarget(tell));
+          const problem = activationProblem(registry, packId, activated);
+          if (problem) {
+            emitPacksList(registry, broadcast);
+            settle({ ok: true, value: { problem } });
+            return;
+          }
+          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+          settle({ ok: true, value: {} });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      COMMIT_UPDATE: ({ packId, enabled, start, settle }, { broadcast, tell }) => {
+        try {
+          const activated = enabled && start ? start(busTarget(tell)) : false;
+          if (!enabled) registry.refreshCatalog();
+          const problem = enabled ? activationProblem(registry, packId, activated) : undefined;
+          if (problem) {
+            emitPacksList(registry, broadcast);
+            settle({ ok: true, value: { problem } });
+            return;
+          }
+          if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+          settle({ ok: true, value: {} });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      COMMIT_UNINSTALL: ({ packId, cacheDir, settle }, { broadcast }) => {
+        try {
+          clearPackRequireCache(cacheDir);
+          broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      COMMIT_DISABLE: ({ packId, emitEnabled, settle }, { broadcast }) => {
+        try {
+          broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+          if (emitEnabled) {
+            broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: false });
+          }
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      COMMIT_ENABLE: ({ packId, settle }, { broadcast, tell }) => {
+        try {
+          if (activatePack(registry, packId, busTarget(tell))) {
+            broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          }
+          broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
+          emitPacksList(registry, broadcast);
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      EMIT_ENABLED: ({ packId, enabled, settle }, { broadcast }) => {
+        try {
+          broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled });
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      EMIT_LIST: ({ settle }, { broadcast }) => {
+        try {
+          emitPacksList(registry, broadcast);
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+          throw error;
+        }
+      },
+
+      COMMIT_DEV: ({ commit, settle }, { broadcast, tell }) => {
+        try {
+          commit(busTarget(tell));
+          // `reload` / `dev-install` / `startAcceptedPack` already refreshed the catalog; publish directly
+          publishPacksList(registry, broadcast);
+          settle({ ok: true, value: undefined });
+        } catch (error) {
+          settle({ ok: false, error });
+        }
+      },
+    },
     on: {
       SEND_STATE: (_ev, { broadcast }) => {
         publishPacksList(registry, broadcast);
@@ -468,7 +514,7 @@ export function createPacksSystem(registry: PackRegistry) {
       },
     },
     answers: {
-      INSTALL_PACK: async (args, { ask, child, tell, refuse }) => {
+      INSTALL_PACK: async (args, { raise, onExit, tell, refuse }) => {
         const { packSlug, sourceKind, sha256 } = args;
         const slugClaim = registry.claimPackOperation(packSlug);
         if (!slugClaim) throw refuse('busy', operationInProgress(packSlug));
@@ -509,32 +555,36 @@ export function createPacksSystem(registry: PackRegistry) {
             await teardownPack(registry, result.id, busTarget(tell));
             throw new Error(`${result.name} was installed, but its install source and enablement could not be saved`);
           }
-          const committed = await ask(child('commit'), 'COMMIT_INSTALL', {
-            packId: result.id,
-            start: (bus) => {
-              activeBus = bus;
-              return startAccepted!();
-            },
-          });
-          if (!committed.ok) throw new Error(committed.failure.message);
-          if (committed.value.problem) {
-            throw refuse('refused', `${result.name} was installed but ${committed.value.problem}`);
+          const committed = await commitInStep<{ problem?: string }>(
+            (settle) => raise({
+              type: 'COMMIT_INSTALL',
+              packId: result.id,
+              start: (bus) => {
+                activeBus = bus;
+                return startAccepted!();
+              },
+              settle,
+            }),
+            onExit,
+          );
+          if (committed.problem) {
+            throw refuse('refused', `${result.name} was installed but ${committed.problem}`);
           }
           return { packSlug, packId: result.id, packName: result.name, version: result.version };
         } catch (err) {
           if (err instanceof PackBusyError) {
-            await ask(child('commit'), 'EMIT_LIST', {});
+            await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
             throw refuse('busy', err.message);
           }
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           const message = errorMessage(err);
           console.error(`[packs] Install failed for ${packSlug}:`, message);
-          await ask(child('commit'), 'EMIT_LIST', {});
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
           throw refuse('refused', message);
         }
       },
 
-      REPLACE_PACK: async (args, { ask, child, tell, refuse }) => {
+      REPLACE_PACK: async (args, { raise, onExit, tell, refuse }) => {
         const { packId, packSlug, sourceKind, sha256 } = args;
         const slugClaim = registry.claimPackOperation(packSlug);
         if (!slugClaim) throw refuse('busy', operationInProgress(packSlug));
@@ -569,32 +619,36 @@ export function createPacksSystem(registry: PackRegistry) {
             await teardownPack(registry, result.id, busTarget(tell));
             throw new Error(`${result.name} was installed, but its install source and enablement could not be saved`);
           }
-          const committed = await ask(child('commit'), 'COMMIT_INSTALL', {
-            packId: result.id,
-            start: (bus) => {
-              activeBus = bus;
-              return startAccepted!();
-            },
-          });
-          if (!committed.ok) throw new Error(committed.failure.message);
-          if (committed.value.problem) {
-            throw refuse('refused', `${result.name} was installed but ${committed.value.problem}`);
+          const committed = await commitInStep<{ problem?: string }>(
+            (settle) => raise({
+              type: 'COMMIT_INSTALL',
+              packId: result.id,
+              start: (bus) => {
+                activeBus = bus;
+                return startAccepted!();
+              },
+              settle,
+            }),
+            onExit,
+          );
+          if (committed.problem) {
+            throw refuse('refused', `${result.name} was installed but ${committed.problem}`);
           }
           return { packSlug, packId: result.id, packName: result.name, version: result.version };
         } catch (err) {
           if (err instanceof PackBusyError) {
-            await ask(child('commit'), 'EMIT_LIST', {});
+            await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
             throw refuse('busy', err.message);
           }
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           const message = errorMessage(err);
           console.error(`[packs] Install failed for ${packSlug}:`, message);
-          await ask(child('commit'), 'EMIT_LIST', {});
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
           throw refuse('refused', message);
         }
       },
 
-      RESTORE_PACK: async ({ packId, sourceRevision }, { ask, child, tell, refuse }) => {
+      RESTORE_PACK: async ({ packId, sourceRevision }, { raise, onExit, tell, refuse }) => {
         if (packId === HOST_PACK_ID || !PACK_ID_PATTERN.test(packId)) {
           throw refuse('refused', 'Select an installable app default');
         }
@@ -626,25 +680,29 @@ export function createPacksSystem(registry: PackRegistry) {
               startAccepted = acceptInstalledPack(registry, candidate.id, deferredBus);
             },
           });
-          const committed = await ask(child('commit'), 'COMMIT_INSTALL', {
-            packId,
-            start: (bus) => {
-              activeBus = bus;
-              return startAccepted!();
-            },
-          });
-          if (!committed.ok) throw new Error(committed.failure.message);
-          if (committed.value.problem) {
-            throw refuse('refused', `${result.name} was restored but ${committed.value.problem}`);
+          const committed = await commitInStep<{ problem?: string }>(
+            (settle) => raise({
+              type: 'COMMIT_INSTALL',
+              packId,
+              start: (bus) => {
+                activeBus = bus;
+                return startAccepted!();
+              },
+              settle,
+            }),
+            onExit,
+          );
+          if (committed.problem) {
+            throw refuse('refused', `${result.name} was restored but ${committed.problem}`);
           }
           return { packId, packName: result.name, version: result.version };
         } catch (err) {
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           throw refuse('refused', errorMessage(err));
         }
       },
 
-      UNINSTALL_PACK: async ({ packId }, { ask, child, tell, refuse }) => {
+      UNINSTALL_PACK: async ({ packId }, { raise, onExit, tell, refuse }) => {
         if (packId === HOST_PACK_ID) {
           throw refuse('refused', `"${packId}" is part of apack, so it can't be uninstalled`);
         }
@@ -661,17 +719,17 @@ export function createPacksSystem(registry: PackRegistry) {
           const cacheDir = fs.realpathSync(path.join(resolveAppEnvironment().packsDir, packId));
           await runUninstall(packId, undefined, { installedPacksFile: resolveAppEnvironment().installedPacksFile });
           await teardownPack(registry, packId, busTarget(tell));
-          const committed = await ask(child('commit'), 'COMMIT_UNINSTALL', { packId, cacheDir });
-          if (!committed.ok) throw new Error(committed.failure.message);
+          await commitInStep<void>((settle) => raise({ type: 'COMMIT_UNINSTALL', packId, cacheDir, settle }), onExit);
           return { packId };
         } catch (err) {
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           const message = errorMessage(err);
           console.error(`[packs] Uninstall failed for ${packId}:`, message);
           throw refuse('refused', message);
         }
       },
 
-      UPDATE_APP_PACK: async ({ packId, sourceRevision }, { ask, child, tell, refuse }) => {
+      UPDATE_APP_PACK: async ({ packId, sourceRevision }, { raise, onExit, tell, refuse }) => {
         const claim = registry.claimPackOperation(packId);
         if (!claim) throw refuse('busy', operationInProgress(packId));
         using claims = new DisposableStack();
@@ -702,31 +760,35 @@ export function createPacksSystem(registry: PackRegistry) {
               if (enabled) startAccepted = acceptInstalledPack(registry, candidate.id, deferredBus);
             },
           });
-          const committed = await ask(child('commit'), 'COMMIT_UPDATE', {
-            packId,
-            enabled,
-            ...(startAccepted
-              ? {
-                  start: (bus: PackBusTarget) => {
-                    activeBus = bus;
-                    return startAccepted!();
-                  },
-                }
-              : {}),
-          });
-          if (!committed.ok) throw new Error(committed.failure.message);
-          if (committed.value.problem) {
-            throw refuse('refused', `${result.name} was updated but ${committed.value.problem}`);
+          const committed = await commitInStep<{ problem?: string }>(
+            (settle) => raise({
+              type: 'COMMIT_UPDATE',
+              packId,
+              enabled,
+              ...(startAccepted
+                ? {
+                    start: (bus: PackBusTarget) => {
+                      activeBus = bus;
+                      return startAccepted!();
+                    },
+                  }
+                : {}),
+              settle,
+            }),
+            onExit,
+          );
+          if (committed.problem) {
+            throw refuse('refused', `${result.name} was updated but ${committed.problem}`);
           }
           return { packId, version: result.version };
         } catch (err) {
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
-          await ask(child('commit'), 'EMIT_LIST', {});
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
           throw refuse('refused', errorMessage(err));
         }
       },
 
-      UPDATE_PACK: async ({ packId }, { ask, child, tell, refuse }) => {
+      UPDATE_PACK: async ({ packId }, { raise, onExit, tell, refuse }) => {
         const entry = packRecord(packId);
         if (entry.updatesWith === 'app' || !entry.installedFrom) {
           throw refuse(
@@ -764,33 +826,37 @@ export function createPacksSystem(registry: PackRegistry) {
             else registry.refreshCatalog();
             throw new Error(`Updated ${packId}, but its update record could not be saved`);
           }
-          const committed = await ask(child('commit'), 'COMMIT_UPDATE', {
-            packId,
-            enabled: entry.enabled,
-            ...(startAccepted
-              ? {
-                  start: (bus: PackBusTarget) => {
-                    activeBus = bus;
-                    return startAccepted!();
-                  },
-                }
-              : {}),
-          });
-          if (!committed.ok) throw new Error(committed.failure.message);
-          if (committed.value.problem) {
-            throw refuse('refused', `Updated to ${result.version} but ${committed.value.problem}`);
+          const committed = await commitInStep<{ problem?: string }>(
+            (settle) => raise({
+              type: 'COMMIT_UPDATE',
+              packId,
+              enabled: entry.enabled,
+              ...(startAccepted
+                ? {
+                    start: (bus: PackBusTarget) => {
+                      activeBus = bus;
+                      return startAccepted!();
+                    },
+                  }
+                : {}),
+              settle,
+            }),
+            onExit,
+          );
+          if (committed.problem) {
+            throw refuse('refused', `Updated to ${result.version} but ${committed.problem}`);
           }
           return { packId, version: result.version };
         } catch (err) {
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           const message = errorMessage(err);
           console.error(`[packs] Update failed for ${packId}:`, message);
-          await ask(child('commit'), 'EMIT_LIST', {});
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_LIST', settle }), onExit);
           throw refuse('refused', message);
         }
       },
 
-      TOGGLE_PACK_ENABLED: async ({ packId }, { ask, child, tell, refuse }) => {
+      TOGGLE_PACK_ENABLED: async ({ packId }, { raise, onExit, tell, signal, refuse }) => {
         if (packId === HOST_PACK_ID) throw refuse('refused', `"${packId}" is part of apack`);
 
         let claim = registry.claimPackOperation(packId);
@@ -801,11 +867,13 @@ export function createPacksSystem(registry: PackRegistry) {
             // Refused as every operation on a busy pack is, and said so: each window shows the state that holds
             reportError({ source: 'packs', operation: 'setPackEnabled', severity: 'error', error: new Error(operationInProgress(packId)) });
             if (isInstalled(packId)) {
-              await ask(child('commit'), 'EMIT_ENABLED', { packId, enabled: packRecord(packId).enabled });
+              await commitInStep<void>((settle) => raise({ type: 'EMIT_ENABLED', packId, enabled: packRecord(packId).enabled, settle }), onExit);
             }
             throw refuse('busy', operationInProgress(packId));
           }
           await teardown;
+          // If the asking client disconnected before we acquired the claim or mutated disk, stop cleanly.
+          if (signal.aborted) throw new Cancelled('toggle cancelled while waiting for teardown');
           claim = registry.claimPackOperation(packId);
         }
 
@@ -827,14 +895,14 @@ export function createPacksSystem(registry: PackRegistry) {
         } catch (error) {
           const message = errorMessage(error);
           reportError({ source: 'packs', operation: 'setPackEnabled', severity: 'error', error: new Error(message) });
-          await ask(child('commit'), 'EMIT_ENABLED', { packId, enabled: entry.enabled });
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_ENABLED', packId, enabled: entry.enabled, settle }), onExit);
           throw refuse('refused', message);
         }
 
         if (!setPackEnabled(packId, newEnabled)) {
           const message = `Couldn't save that ${packId} is ${newEnabled ? 'enabled' : 'disabled'}; the current state is unchanged.`;
           reportError({ source: 'packs', operation: 'setPackEnabled', severity: 'error', error: new Error(message) });
-          await ask(child('commit'), 'EMIT_ENABLED', { packId, enabled: entry.enabled });
+          await commitInStep<void>((settle) => raise({ type: 'EMIT_ENABLED', packId, enabled: entry.enabled, settle }), onExit);
           throw refuse('refused', message);
         }
 
@@ -842,18 +910,16 @@ export function createPacksSystem(registry: PackRegistry) {
           const hadSystems = registry.getRegisteredPackSystemIds(packId).length > 0;
           if (!hadSystems) {
             await teardownPack(registry, packId, busTarget(tell));
-            const committed = await ask(child('commit'), 'COMMIT_DISABLE', { packId, emitEnabled: true });
-            if (!committed.ok) throw new Error(committed.failure.message);
+            await commitInStep<void>((settle) => raise({ type: 'COMMIT_DISABLE', packId, emitEnabled: true, settle }), onExit);
             return { packId, enabled: false };
           }
           let resolveTeardown!: () => void;
           const teardownGate = new Promise<void>((resolve) => { resolveTeardown = resolve; });
           teardowns.set(packId, teardownGate);
           try {
-            await ask(child('commit'), 'EMIT_ENABLED', { packId, enabled: false });
+            await commitInStep<void>((settle) => raise({ type: 'EMIT_ENABLED', packId, enabled: false, settle }), onExit);
             await teardownPack(registry, packId, busTarget(tell));
-            const committed = await ask(child('commit'), 'COMMIT_DISABLE', { packId, emitEnabled: false });
-            if (!committed.ok) throw new Error(committed.failure.message);
+            await commitInStep<void>((settle) => raise({ type: 'COMMIT_DISABLE', packId, emitEnabled: false, settle }), onExit);
             return { packId, enabled: false };
           } finally {
             teardowns.delete(packId);
@@ -862,12 +928,11 @@ export function createPacksSystem(registry: PackRegistry) {
           }
         }
 
-        const committed = await ask(child('commit'), 'COMMIT_ENABLE', { packId });
-        if (!committed.ok) throw new Error(committed.failure.message);
+        await commitInStep<void>((settle) => raise({ type: 'COMMIT_ENABLE', packId, settle }), onExit);
         return { packId, enabled: true };
       },
 
-      DEV_RELOAD: async (args, { ask, child, refuse }) => {
+      DEV_RELOAD: async (args, { raise, onExit, refuse }) => {
         const env = resolveAppEnvironment().env;
         if ((env !== 'development' && env !== 'test') || !isDevPackRequestAuthorized(args)) {
           throw refuse('forbidden', 'Dev pack reload is only available over the local control socket in development or test.');
@@ -878,16 +943,18 @@ export function createPacksSystem(registry: PackRegistry) {
         claims.use(claim);
         try {
           const prepared = await preparePackReload(registry, args.packId);
-          const committed = await ask(child('commit'), 'COMMIT_DEV', { commit: (bus) => prepared.commit(bus) });
-          if (!committed.ok) throw new Error(committed.failure.message);
+          await commitInStep<void>(
+            (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared.commit(bus), settle }),
+            onExit,
+          );
           return { ok: true as const };
         } catch (err) {
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           throw refuse('refused', errorMessage(err));
         }
       },
 
-      DEV_INSTALL: async (args, { ask, child, refuse }) => {
+      DEV_INSTALL: async (args, { raise, onExit, refuse }) => {
         const env = resolveAppEnvironment().env;
         if ((env !== 'development' && env !== 'test') || !isDevPackRequestAuthorized(args)) {
           throw refuse('forbidden', 'Dev pack install is only available over the local control socket in development or test.');
@@ -895,15 +962,17 @@ export function createPacksSystem(registry: PackRegistry) {
         try {
           const prepared = await prepareDevPackInstall(registry, args.root);
           try {
-            const committed = await ask(child('commit'), 'COMMIT_DEV', { commit: (bus) => prepared.commit(bus) });
-            if (!committed.ok) throw new Error(committed.failure.message);
+            await commitInStep<void>(
+              (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared.commit(bus), settle }),
+              onExit,
+            );
             return { packId: prepared.id };
           } finally {
             prepared.release();
           }
         } catch (err) {
           if (err instanceof DevPackBusyError) throw refuse('busy', err.message);
-          if (err && typeof err === 'object' && 'kind' in err) throw err;
+          if (isRefusal(err) || err instanceof Cancelled) throw err;
           throw refuse('refused', errorMessage(err));
         }
       },

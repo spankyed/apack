@@ -147,15 +147,13 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(newId, name, content)
     }
 
-    return repository.libraryCommands.createDocument(
+    return createDbDocument({
       name,
       content,
       tags,
-      parentId ? parentId as EARS.EntityId : undefined,
-      undefined,
-      undefined,
-      params.documentType,
-    )
+      parentId,
+      documentType: params.documentType,
+    })
   }
 
   async update(params: {
@@ -182,21 +180,7 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(id, name, content)
     }
 
-    // For DB documents, fetch existing to fill in missing fields
-    const existing = repository.libraryQueries.findDocument(id as EARS.EntityId)
-    if (!existing) throw new Error(`Document not found: ${id}`)
-
-    const name = params.name ?? existing.name
-    const content = params.content !== undefined ? normalizeContent(params.content) : existing.content
-    const tags = params.tags ?? existing.tags
-
-    return repository.libraryCommands.updateDocument(
-      id as EARS.EntityId,
-      name,
-      content,
-      tags,
-      existing.collectionId
-    )
+    return updateDbDocument(params)
   }
 
   async createFolder(params: {
@@ -282,6 +266,48 @@ export class LibraryService {
       )
     }
   }
+}
+
+/** Synchronous DB-only document creation (kept outside `LibraryService`'s async facade so steps roll back on throw). */
+export function createDbDocument(params: {
+  name: string;
+  content: string | ContentSection[];
+  tags?: string[];
+  parentId?: string;
+  documentType?: string;
+}): DocumentDTO {
+  return repository.libraryCommands.createDocument(
+    params.name,
+    normalizeContent(params.content),
+    params.tags ?? [],
+    params.parentId ? params.parentId as EARS.EntityId : undefined,
+    undefined,
+    undefined,
+    params.documentType,
+  )
+}
+
+/** Synchronous DB-only document update (kept outside `LibraryService`'s async facade so steps roll back on throw). */
+export function updateDbDocument(params: {
+  id: string;
+  name?: string;
+  content?: string | ContentSection[];
+  tags?: string[];
+}): DocumentDTO {
+  const existing = repository.libraryQueries.findDocument(params.id as EARS.EntityId)
+  if (!existing) throw new Error(`Document not found: ${params.id}`)
+
+  const name = params.name ?? existing.name
+  const content = params.content !== undefined ? normalizeContent(params.content) : existing.content
+  const tags = params.tags ?? existing.tags
+
+  return repository.libraryCommands.updateDocument(
+    params.id as EARS.EntityId,
+    name,
+    content,
+    tags,
+    existing.collectionId,
+  )
 }
 
 /** Disk-only removal for symlink library ids (kept outside `LibraryService`'s public facade). */

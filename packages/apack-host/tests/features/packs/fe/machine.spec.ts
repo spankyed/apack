@@ -3,7 +3,7 @@
 // unloads it, so a pack that comes back is loaded once and taken out once.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Surface } from '@apackdev/sdk/fe';
-import { _failedAnswer } from '@apackdev/sdk/events';
+import { _answered, _failedAnswer } from '@apackdev/sdk/events';
 import { createShell, HOST, type ShellRuntime } from '../../../../src/fe/index.ts';
 import packsMachine, { packsChrome } from '../../../../src/features/packs/fe/machine.ts';
 import { fakeShell, settle, surface } from '../../application/fe/fakes.ts';
@@ -50,19 +50,49 @@ describe('the Packs surface', () => {
   });
 });
 
-it('keeps app default offers separate from installed rows and forwards explicit selection intent', () => {
+it('keeps app default offers separate from installed rows and forwards explicit selection intent', async () => {
   const source = { id: 'default-pack', name: 'Default', version: '1.0.0', sourceRevision: 'a'.repeat(64) };
   receive({ type: 'PACKS_LIST', packs: [], appPackSources: [source], appPackSourceProblems: [] });
   expect(packsData().packs).toEqual([]);
   expect(packsData().appPackSources).toEqual([source]);
   packsTab().send({ type: 'UI.RESTORE', packId: source.id, sourceRevision: source.sourceRevision });
-  expect(shell.client.send.mock.calls.at(-1)?.[0]).toMatchObject({ to: 'host/packs', event: {
+  const restoreCall = shell.client.send.mock.calls.at(-1)?.[0] as { call?: string } | undefined;
+  expect(restoreCall).toMatchObject({ to: 'host/packs', event: {
     type: 'RESTORE_PACK', packId: source.id, sourceRevision: source.sourceRevision,
   } });
+  // Complete restore before issuing replace so the in-flight install guard lets the next operation through
+  shell.client.receive({
+    to: HOST.application,
+    answering: restoreCall?.call,
+    event: _answered('RESTORE_PACK', { packId: source.id, packName: source.name, version: source.version }),
+  });
+  await settle();
   packsTab().send({ type: 'UI.REPLACE', packId: source.id, packSlug: '/fork', sourceKind: 'local' });
   expect(shell.client.send.mock.calls.at(-1)?.[0]).toMatchObject({ to: 'host/packs', event: {
     type: 'REPLACE_PACK', packId: source.id, packSlug: '/fork', sourceKind: 'local',
   } });
+});
+
+it('ignores overlapping install/replace/restore and update/updateApp clicks without corrupting pending state', () => {
+  packsTab().send({ type: 'UI.INSTALL', packSlug: 'owner/first', sourceKind: 'github' });
+  const countAfterFirstInstall = shell.client.send.mock.calls.length;
+  expect(packsData().installing).toBe('owner/first');
+
+  // Repeated UI.INSTALL and overlapping UI.REPLACE are ignored while first install is pending
+  packsTab().send({ type: 'UI.INSTALL', packSlug: 'owner/second', sourceKind: 'github' });
+  packsTab().send({ type: 'UI.REPLACE', packId: 'first', packSlug: '/fork', sourceKind: 'local' });
+  expect(shell.client.send.mock.calls.length).toBe(countAfterFirstInstall);
+  expect(packsData().installing).toBe('owner/first');
+
+  packsTab().send({ type: 'UI.UPDATE', packId: 'pack-a' });
+  const countAfterFirstUpdate = shell.client.send.mock.calls.length;
+  expect(packsData().updatingPackId).toBe('pack-a');
+
+  // Repeated UI.UPDATE and overlapping UI.UPDATE_APP are ignored while first update is pending
+  packsTab().send({ type: 'UI.UPDATE', packId: 'pack-b' });
+  packsTab().send({ type: 'UI.UPDATE_APP', packId: 'pack-c', sourceRevision: 'b'.repeat(64) });
+  expect(shell.client.send.mock.calls.length).toBe(countAfterFirstUpdate);
+  expect(packsData().updatingPackId).toBe('pack-a');
 });
 
 it('forwards selected app revisions and keeps a failed update visible through list refresh', async () => {

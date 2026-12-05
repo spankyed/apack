@@ -38,7 +38,9 @@ async function created(app: App, title = 'one'): Promise<TerminalInfo> {
 
 afterEach(() => { resetTestData() })
 
-const handlers = () => ({ onEvent: () => {}, onExit: () => {}, onCrashed: () => {} })
+import { applyTerminalDbWrite, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
+
+const handlers = (): TerminalHandlers => ({ onEvent: () => {}, onExit: () => {}, onCrashed: () => {}, onPersist: (effect) => applyTerminalDbWrite(effect.write) })
 
 /** A row as the run before this one left it, naming the session it had if it had one */
 function aRowNaming(session?: string) {

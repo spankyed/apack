@@ -4,8 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { port as wrapMessagePort } from '@apackdev/link';
-import { createParticipantClaims, HOST } from '@apackdev/host/bus';
-import type { PackCatalogFrame } from '@apackdev/host/packs';
+import { createBus, createParticipantClaims, HOST } from '@apackdev/host/bus';
+import { createPacksSystem, hostDeclaration, hostRegistration, packsEvents } from '@apackdev/host/features';
+import { createPackRegistry, type PackCatalogFrame } from '@apackdev/host/packs';
 import { createSettingsAccess, settingsRequestAccess, SettingsRefusedError } from '@apackdev/host/settings';
 import { ControlRpcError, muxTransport } from '@apackdev/host/transport/mux';
 import { createHostControlClient } from '@apackdev/host/transport/control-contract';
@@ -710,5 +711,82 @@ describe('startHostTransport end-to-end wiring', () => {
       code: 'FORBIDDEN',
       message: 'dev only',
     });
+
+    // refused maps to an error preserving the message
+    nextOutcome = { ok: false, failure: { kind: 'refused', message: 'pack manifest invalid' } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).rejects.toMatchObject({
+      message: expect.stringContaining('pack manifest invalid'),
+    });
+  });
+
+  it('preserves authorizeDevPackRequest WeakSet authorization across createBackendBus -> real packsSystem', async () => {
+    const appDir = makeTempDir('real-dev-packs-');
+    const shortTmp = makeShortTmpDir();
+    const { bridge } = createFakeLifecycle();
+    const harness = createHarnessDeps({ enableDev: false });
+
+    const prevEnv = process.env.APACK_ENV;
+    const prevUserDataDir = process.env.APACK_USER_DATA_DIR;
+    process.env.APACK_ENV = 'test';
+    process.env.APACK_USER_DATA_DIR = appDir;
+
+    const packs = createPackRegistry({ nativeDeclarations: [hostDeclaration] });
+    const packsDef = createPacksSystem(packs);
+    packs.registerPack(hostRegistration({
+      packs: { machine: packsDef, receives: packsEvents },
+    }));
+    const bus = createBus({
+      registry: packs,
+      listen: () => () => {},
+      onOutgoing: () => {},
+      onDefect: (defect) => { throw new Error(`Unexpected state defect: ${defect.message}`); },
+    });
+
+    try {
+      bus.start();
+      trackTransport(await startHostTransport({
+        appDir,
+        appEnv: 'development',
+        env: {},
+        tmpDir: shortTmp,
+        token: 'real-dev-token',
+        lifecycle: bridge,
+        createControlDeps: (connectionId) => ({
+          ...harness.factory(connectionId),
+          dev: createRuntimeDevControlDeps({ bus, connectionId }),
+        }),
+      }));
+
+      await using client = await connectToolClient({ appDir });
+
+      // Unauthorized direct ask on the bus (without createRuntimeDevControlDeps) is refused with 'forbidden'
+      const unauth = await new Promise<{ ok: boolean; failure?: { kind: string } }>((resolve) => {
+        bus.ask({
+          to: HOST.packs,
+          name: 'DEV_RELOAD',
+          args: { packId: 'missing-pack' },
+          onProgress: () => {},
+          onDone: (outcome) => resolve(outcome as { ok: boolean; failure?: { kind: string } }),
+        });
+      });
+      expect(unauth).toMatchObject({ ok: false, failure: { kind: 'forbidden' } });
+
+      // Authorized Control RPC passes WeakSet check inside real packsSystem (reaches pack-not-found, NOT FORBIDDEN!)
+      await expect(client.control.call('dev.reload', { packId: 'missing-pack' })).rejects.toMatchObject({
+        code: 'INTERNAL_ERROR',
+      });
+      // Busy claim on real registry surfaces as CONFLICT through real packsSystem
+      using claim = packs.claimPackOperation('busy-pack');
+      expect(claim).not.toBeNull();
+      await expect(client.control.call('dev.reload', { packId: 'busy-pack' })).rejects.toMatchObject({
+        code: 'CONFLICT',
+      });
+    } finally {
+      bus.stop();
+      if (prevEnv === undefined) delete process.env.APACK_ENV;
+      else process.env.APACK_ENV = prevEnv;
+      if (prevUserDataDir === undefined) delete process.env.APACK_USER_DATA_DIR;
+      else process.env.APACK_USER_DATA_DIR = prevUserDataDir;
+    }
   });
 });

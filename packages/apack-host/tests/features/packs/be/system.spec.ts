@@ -105,7 +105,21 @@ function runPacksSystem({ deferStops = false } = {}) {
   const sent: AnyEventObject[] = [];
   const stops: Array<() => void> = [];
   const guard = defectGuard();
-  const sys = createStateSystem({ side: 'backend', onDefect: guard.onDefect });
+  let transactDepth = 0;
+  let transactCount = 0;
+  const sys = createStateSystem({
+    side: 'backend',
+    onDefect: guard.onDefect,
+    transact: (fn) => {
+      transactDepth += 1;
+      transactCount += 1;
+      try {
+        return fn();
+      } finally {
+        transactDepth -= 1;
+      }
+    },
+  });
   sys.attach({
     tell: (to, event) => { sent.push({ type: 'OUTGOING', message: { to, event } }); },
     ask: (_to, _name, _args, _progress, done) => {
@@ -142,12 +156,20 @@ function runPacksSystem({ deferStops = false } = {}) {
   return {
     sent,
     stops,
+    inTransaction: () => transactDepth > 0,
+    transactCount: () => transactCount,
     send: (event: AnyEventObject) => sys.send(handle, event as never),
     ask: <K extends string>(name: K, args: Record<string, unknown>) =>
       sys.ask(handle, name as never, args as never) as Promise<
         | { readonly ok: true; readonly value: Record<string, unknown> }
         | { readonly ok: false; readonly failure: { readonly kind: string; readonly message: string } }
       >,
+    askCancellable: <K extends string>(name: K, args: Record<string, unknown>) => {
+      let resolve!: (outcome: unknown) => void;
+      const promise = new Promise<unknown>((r) => { resolve = r; });
+      const cancel = sys.port.ask(HOST.packs, name, args, () => {}, (outcome) => resolve(outcome));
+      return { promise, cancel };
+    },
     stop,
   };
 }
@@ -1405,6 +1427,63 @@ describe('the claim on a pack', () => {
     try {
       const outcome = await system.ask(operation === 'uninstall' ? 'UNINSTALL_PACK' : 'UPDATE_PACK', { packId: PACK_ID });
       expect(outcome).toMatchObject({ ok: false, failure: { kind: 'busy', message: expect.stringContaining('in progress') } });
+    } finally { system.stop(); }
+  });
+
+  it('still commits and broadcasts INSTALL_PACK inside a step transaction when the asking client disconnects mid-install', async () => {
+    const system = runPacksSystem();
+    const initInTx: boolean[] = [];
+    (globalThis as Record<string, unknown>).__pr5OnInit = () => {
+      initInTx.push(system.inTransaction());
+    };
+    const src = packSource('1.0.0', {
+      manifest: { ...withSystem.manifest, lifecycle: { onInit: 'init.ts#onInit' } },
+      runtime: `${withSystem.runtime}\nmodule.exports.registration.lifecycle = { onInit() { globalThis.__pr5OnInit(); } };`,
+    });
+    try {
+      const txBefore = system.transactCount();
+      const { cancel } = system.askCancellable('INSTALL_PACK', { packSlug: src, sourceKind: 'local' });
+      // Client disconnects immediately after sending the ask while local install is awaiting filesystem I/O
+      cancel();
+
+      await vi.waitFor(() => {
+        expect(emitted(system.sent).map(e => e.type)).toContain('PACK_ACTIVATED');
+      });
+      expect(emitted(system.sent).map(e => e.type)).toContain('PACKS_LIST');
+      expect(registry.getPackRegistration(PACK_ID)).not.toBeNull();
+      expect(initInTx).toEqual([true]);
+      expect(system.transactCount()).toBeGreaterThan(txBefore);
+      // Claim was released after commit completed
+      using claim = registry.claimPackOperation(PACK_ID);
+      expect(claim).not.toBeNull();
+    } finally {
+      delete (globalThis as Record<string, unknown>).__pr5OnInit;
+      system.stop();
+    }
+  });
+
+  it('cancels a waiting TOGGLE_PACK_ENABLED cleanly without mutating disk when the client disconnects before claim', async () => {
+    await installPackFromLocal(packSource('1.0.0', withSystem));
+    expect(activatePack(registry, PACK_ID, { send: () => {} } as never)).toBe(true);
+    const system = runPacksSystem({ deferStops: true });
+    try {
+      const first = system.ask('TOGGLE_PACK_ENABLED', { packId: PACK_ID });
+      await vi.waitFor(() => expect(system.stops).toHaveLength(1));
+
+      // Second toggle waits on teardown gate, then its caller disconnects before teardown completes
+      const second = system.askCancellable('TOGGLE_PACK_ENABLED', { packId: PACK_ID });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      second.cancel();
+
+      // Finish the first disable's teardown
+      system.stops.splice(0).forEach(finish => finish());
+      const firstOutcome = await first;
+      expect(firstOutcome).toMatchObject({ ok: true, value: { packId: PACK_ID, enabled: false } });
+      await new Promise<void>(resolve => setImmediate(resolve));
+
+      // Pack stays disabled on disk and unregistered — cancelled second toggle did NOT flip it back on
+      expect(readInstalledPacks().find(record => record.id === PACK_ID)?.enabled).toBe(false);
+      expect(registry.getPackRegistration(PACK_ID)).toBeNull();
     } finally { system.stop(); }
   });
 });

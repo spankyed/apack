@@ -1,20 +1,17 @@
 import { given } from '@apackdev/state';
 import { featureSettings } from '#generated/settings.ts';
 import type { OutgoingTerminalEvents, TerminalAsks } from '../contract.ts';
-import type { TerminalInfo } from '../types.ts';
 import { broadcast as busBroadcast, tell as busTell } from '#generated/events.ts';
 import { state } from '#generated/state.ts';
 import {
   applyTerminalDbWrite,
-  applyTerminalDbWrites,
   terminalService,
-  type TerminalDbWrite,
   type TerminalHandlers,
+  type TerminalPersistEffect,
 } from '../services/terminal.ts';
 import { cwdAsReported } from '../utils/osc-cwd.ts';
 import { statusMoves } from '../utils/terminal-status.ts';
 import type { TerminalEvent } from '@apackdev/sdk/services';
-import type { EARS } from '@apackdev/sdk/types';
 import { createLogger, reportError } from '@apackdev/sdk/logger';
 import { currentClient, onConnectionEnded, type NormalizeAsks } from '@apackdev/sdk/events';
 
@@ -128,33 +125,6 @@ export function startTerminalSizing(): () => void {
  */
 let bellCount = 0;
 
-type TerminalCommitAsks = {
-  CREATE: { args: { terminalId: string; writes: readonly TerminalDbWrite[] }; answer: void };
-  RESTART: { args: { info: TerminalInfo; writes: readonly TerminalDbWrite[] }; answer: void };
-  CLOSE: { args: { terminalId: string; writes: readonly TerminalDbWrite[] }; answer: void };
-};
-
-/**
- * Synchronous commit child for async terminal asks (`CREATE`, `RESTART`, `CLOSE`): applies deferred DB
- * writes and broadcasts terminal news atomically inside the system's step transaction.
- */
-const terminalCommitState = state<{}, never, TerminalCommitAsks>()({
-  answers: {
-    CREATE: ({ terminalId, writes }, { broadcast }) => {
-      applyTerminalDbWrites(writes);
-      broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId } });
-    },
-    RESTART: ({ info, writes }, { broadcast }) => {
-      applyTerminalDbWrites(writes);
-      broadcast(surfaceId, { type: 'terminal.RESTARTED', data: info });
-    },
-    CLOSE: ({ terminalId, writes }, { broadcast }) => {
-      applyTerminalDbWrites(writes);
-      broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId } });
-    },
-  },
-});
-
 /**
  * A failure of something nobody asked for, reported to the user: keystrokes for a terminal that is not there.
  * `reportError` is what reaches them, the app turning a system error into a toast. An ask's failure is not
@@ -170,14 +140,12 @@ const nameOf = (terminalId: string) => terminalService.get(terminalId)?.info.tit
 type TerminalInternalEvent =
   | { type: 'INIT'; restore: RestoreGate; handlers: TerminalHandlers }
   | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
-  | { type: 'BROKER_EXITED'; terminalId: string }
-  | { type: 'BROKER_CLOSED'; terminalId: string }
-  | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null };
+  | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null }
+  | { type: 'PERSIST_TERMINAL'; effect: TerminalPersistEffect };
 
 type TerminalShape = {
   data: CodeTerminalSystemContext;
   internal: TerminalInternalEvent;
-  starts: { commit: typeof terminalCommitState };
   states: {
     booting: {};
     initializing: {};
@@ -192,14 +160,14 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     handlers: null,
   },
   initial: 'booting',
-  starts: () => ({ commit: terminalCommitState }),
   setup: ({ raise }) => {
     let active = true;
     const restore = new RestoreGate();
     /**
      * Per-instance broker push callbacks wired to this `terminalSystem`'s `setup` scope.
-     * Every push callback enters the system through `raise(...)` so DB writes, broadcasts, and tells
-     * all run inside a real `@apackdev/state` step; `onExit` cleanup silences late callbacks after teardown.
+     * Every push callback and DB persistence effect enters the system through `raise(...)` so DB writes,
+     * broadcasts, and tells all run inside a real `@apackdev/state` step; `onExit` cleanup silences late
+     * callbacks after teardown.
      */
     const handlers: TerminalHandlers = {
       onEvent(terminalId: string, event: TerminalEvent) {
@@ -207,14 +175,8 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         raise({ type: 'BROKER_EVENT', terminalId, event });
       },
 
-      onRemoved(terminalId: string) {
-        if (!active) return;
-        raise({ type: 'BROKER_EXITED', terminalId });
-      },
-
-      onExit(terminalId: string) {
-        if (!active) return;
-        raise({ type: 'BROKER_CLOSED', terminalId });
+      onExit() {
+        // Closed persistence and `terminal.CLOSED` broadcast run atomically via `onPersist({ kind: 'closed' })`.
       },
 
       // **News, not an answer**: a shell dying is something that happened, which every window showing this
@@ -222,6 +184,11 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       onCrashed(terminalId: string, code: number | null) {
         if (!active) return;
         raise({ type: 'BROKER_CRASHED', terminalId, code });
+      },
+
+      onPersist(effect: TerminalPersistEffect) {
+        if (!active) return;
+        raise({ type: 'PERSIST_TERMINAL', effect });
       },
     };
     raise({ type: 'INIT', restore, handlers });
@@ -293,19 +260,31 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           break;
       }
     },
-    BROKER_EXITED: ({ terminalId }, { broadcast }) => {
-      applyTerminalDbWrite({ kind: 'markClosed', id: terminalId as EARS.EntityId });
-      try {
-        broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId } });
-      } catch (error) {
-        logger.error(`Error emitting CLOSED for ${terminalId}`, { error });
-      }
-    },
-    BROKER_CLOSED: ({ terminalId }, { broadcast }) => {
-      try {
-        broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId } });
-      } catch (error) {
-        logger.error(`Error emitting CLOSED for ${terminalId}`, { error });
+    PERSIST_TERMINAL: ({ effect }, { broadcast }) => {
+      switch (effect.kind) {
+        case 'created':
+          applyTerminalDbWrite(effect.write);
+          // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
+          // nothing the asker sent could have identified it
+          broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: effect.terminal.id } });
+          break;
+        case 'restarted':
+          applyTerminalDbWrite(effect.write);
+          // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
+          // this is news rather than the answer — a restart is not private to the window that clicked it
+          broadcast(surfaceId, { type: 'terminal.RESTARTED', data: effect.terminal });
+          break;
+        case 'closed':
+          applyTerminalDbWrite(effect.write);
+          try {
+            broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId: effect.terminalId } });
+          } catch (error) {
+            logger.error(`Error emitting CLOSED for ${effect.terminalId}`, { error });
+          }
+          break;
+        case 'restored':
+          applyTerminalDbWrite(effect.write);
+          break;
       }
     },
     BROKER_CRASHED: ({ terminalId, code }, { broadcast }) => {
@@ -356,13 +335,12 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   },
   answers: {
     // **The answer waits for the session**, because the process is the broker's and a socket away
-    'terminal.CREATE_TERMINAL': async (args, { data, ask, child, signal }) => {
+    'terminal.CREATE_TERMINAL': async (args, { data, signal }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
       if (!handlers) throw new Error('Terminal system is not initialized');
       const cwd = args.cwd || data.baseDirectory;
-      const writes: TerminalDbWrite[] = [];
-      const terminalInfo = await terminalService.create(
+      return await terminalService.create(
         {
           title: args.title,
           cwd: cwd && cwd.trim() ? cwd : undefined,
@@ -372,39 +350,23 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           target: args.target,
         },
         handlers,
-        writes,
       );
-      // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
-      // nothing the asker sent could have identified it
-      const outcome = await ask(child('commit'), 'CREATE', { terminalId: terminalInfo.id, writes });
-      if (!outcome.ok) throw new Error(outcome.failure.message);
-      return terminalInfo;
     },
 
-    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, ask, child, signal }) => {
+    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, signal }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
       if (!handlers) throw new Error('Terminal system is not initialized');
-      const writes: TerminalDbWrite[] = [];
-      const info = await terminalService.restart(terminalId, handlers, writes);
+      const info = await terminalService.restart(terminalId, handlers);
       if (!info) throw new Error(`No terminal ${terminalId}`);
-      // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
-      // this is news rather than the answer — a restart is not private to the window that clicked it
-      const outcome = await ask(child('commit'), 'RESTART', { info, writes });
-      if (!outcome.ok) throw new Error(outcome.failure.message);
     },
 
-    'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, ask, child, signal }) => {
+    'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, signal }) => {
       await awaitRestore(data.restore, signal);
       const handlers = data.handlers;
       if (!handlers) throw new Error('Terminal system is not initialized');
       const terminalName = nameOf(terminalId);
-      const writes: TerminalDbWrite[] = [];
-      const outcome = await terminalService.kill(terminalId, handlers, writes);
-      if (writes.length > 0) {
-        const committed = await ask(child('commit'), 'CLOSE', { terminalId, writes });
-        if (!committed.ok) throw new Error(committed.failure.message);
-      }
+      const outcome = await terminalService.kill(terminalId, handlers);
       // Only one of these is a terminal that was not there. A broker that would not end the session closed the
       // terminal all the same, so the user is told what happened rather than that they asked about something
       // that does not exist
@@ -483,29 +445,24 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         defer(() => {
           if (signal.aborted) data.restore?.open();
         });
-        const writes: TerminalDbWrite[] = [];
         const codeSettings = featureSettings.forFeature('code').get();
         if (codeSettings?.restoreTerminals === false) {
           logger.info('Terminal restoration disabled by settings');
         } else if (data.handlers) {
           const handlers = data.handlers;
-          await outside(() => terminalService.restoreAll(handlers, writes));
+          await outside(() => terminalService.restoreAll(handlers));
           logger.info('Terminal restoration complete');
         }
-        // Whatever was left running and is under no terminal now: every one of them, where nothing is restored
-        await outside(() => terminalService.endUnclaimedKept());
-        return {
-          at: 'idle',
-          data: () => {
-            applyTerminalDbWrites(writes);
-            data.restore?.open();
-          },
-        };
+        // Whatever was left running and is under no terminal now: every one of them, where nothing is restored.
+        // Best-effort so a broker hiccup here cannot undo or fail the already-restored terminals.
+        await outside(() => terminalService.endUnclaimedKept()).catch((error) => {
+          logger.warn('Could not end unclaimed kept terminal sessions', { error });
+        });
+        return { at: 'idle' };
       },
       // Restoring is best-effort — what it restores is a convenience, and the previous run's processes are gone
       // either way — so a failure is reported and the system moves to `idle` so waiting asks unblock.
-      failed: (error, { data }) => {
-        data.restore?.open();
+      failed: (error) => {
         reportError({
           error,
           title: 'Could not restore terminals',
@@ -516,6 +473,9 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       },
     },
     idle: {
+      setup: ({ data }) => {
+        data.restore?.open();
+      },
       on: {
         /** News: what one window's person has looked at, every window stops marking */
         'terminal.STATUS_SEEN': ({ terminalId }, { broadcast }) => {
