@@ -8,7 +8,7 @@ import {createClaudeTerminalUiTransport} from '#features/code/be/services/claude
 import {claudeTerminalUiRuntime} from '#features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import {CLAUDE_UI_PROMPT_RPC_SUBTYPES, CLAUDE_UI_TEXT_MAX_LENGTH, CLAUDE_UI_TEXT_MESSAGE_MAX_BYTES} from '#features/code/be/services/claude-code/ui-text-limits.ts'
 
-async function fixture(){
+async function fixture(backgroundWorker=false){
  const directory=await mkdtemp(join(tmpdir(),'cc-forward-text-')),socketPath=join(directory,'ui.sock')
  const owner={pid:17,sessionId:'native-session'},token='private-token';let transportEpoch='a'.repeat(32)
  const control=vi.fn(async(value:Record<string,unknown>)=>value.subtype==='ui_prompt_autocomplete'?{suggestions:[{text:value.text}]}:{text:value.text,cursor:value.cursor})
@@ -17,8 +17,9 @@ async function fixture(){
  expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start)
  // Only the authored HTTP handler executes; original module imports/control implementations do not.
  const runtime={
-  http:{createServer},AbortController,Buffer,process:{pid:owner.pid},config:{token},configUrl:'config',
-  readFileSync:()=>JSON.stringify({sessionId:owner.sessionId,transportEpoch}),activeSession:owner.sessionId,
+  http:{createServer},AbortController,Buffer,process:{pid:owner.pid},config:{token,...(backgroundWorker && {jobSessionId:'background-job'})},configUrl:'config',
+  readFileSync:()=>JSON.stringify({sessionId:owner.sessionId,transportEpoch}),activeSession:owner.sessionId,activeEpoch:transportEpoch,ownerTransition:undefined,
+  retireNativeUiOwner: vi.fn(async (sessionId:string, epoch:string)=>{runtime.activeSession=sessionId;runtime.activeEpoch=epoch}),
   seen:new Set(),highestSequence:0,sequenceSession:owner.sessionId,sequenceEpoch:transportEpoch,inFlight:0,control,
   nativeUiTextMessageMaxBytes:CLAUDE_UI_TEXT_MESSAGE_MAX_BYTES,nativeUiPromptRpcSubtypes:new Set(CLAUDE_UI_PROMPT_RPC_SUBTYPES),
  };
@@ -26,7 +27,7 @@ async function fixture(){
  await new Promise<void>(resolve=>server.listen(socketPath,resolve))
  const ui=createClaudeTerminalUiTransport({socketPath,token,transportEpoch,current:()=>owner})
  const replacements:ReturnType<typeof createClaudeTerminalUiTransport>[]=[]
- return{...ui,control,replaceTransport(){transportEpoch='b'.repeat(32);const next=createClaudeTerminalUiTransport({socketPath,token,transportEpoch,current:()=>owner});replacements.push(next);return next.transport},rotateSession(sessionId:string){owner.sessionId=sessionId;runtime.activeSession=sessionId},async raw(value:Record<string,unknown>,sequence=100,epoch=transportEpoch){
+ return{...ui,control,retireNativeUiOwner:runtime.retireNativeUiOwner,replaceTransport(){transportEpoch='b'.repeat(32);const next=createClaudeTerminalUiTransport({socketPath,token,transportEpoch,current:()=>owner});replacements.push(next);return next.transport},rotateSession(sessionId:string){owner.sessionId=sessionId;runtime.activeSession=sessionId},async raw(value:Record<string,unknown>,sequence=100,epoch=transportEpoch){
   return new Promise<number>((resolve,reject)=>{
    const request=httpRequest({socketPath,path:'/control',method:'POST',headers:{'x-apack-native-token':token}},response=>{response.resume();response.on('end',()=>resolve(response.statusCode!))})
    request.on('error',reject);request.end(JSON.stringify({id:randomUUID(),sequence,ownerPid:owner.pid,sessionId:owner.sessionId,transportEpoch:epoch,request:value}))
@@ -108,4 +109,25 @@ it('refuses a reply whose transport was replaced while native control was pendin
   await vi.waitFor(()=>expect(f.control).toHaveBeenCalledOnce())
   f.replaceTransport();release({text:'Old draft',cursor:9});await refused
  }finally{release?.({text:'',cursor:0});await f.close()}
+})
+
+it('awaits background desktop retirement before accepting either request from a new same-session transport',async()=>{
+ const f=await fixture(true)
+ const retirement=Promise.withResolvers<void>()
+ const request={subtype:'apack_background_agent_control',operation:'view'}
+ try{
+  expect(await f.raw(request,6000)).toBe(200)
+  f.control.mockClear()
+  const retire=f.retireNativeUiOwner.getMockImplementation()!
+  f.retireNativeUiOwner.mockImplementationOnce(async (...args)=>{await retirement.promise;await retire(...args)})
+  const replacement=f.replaceTransport()
+  const a=replacement.request(request),b=replacement.request({...request,operation:'list'})
+  await vi.waitFor(()=>expect(f.retireNativeUiOwner).toHaveBeenCalledExactlyOnceWith('native-session','b'.repeat(32)))
+  expect(f.control).not.toHaveBeenCalled()
+  expect(await f.raw(request,6001,'a'.repeat(32))).toBe(409)
+  retirement.resolve()
+  await Promise.all([a,b])
+  expect(f.control).toHaveBeenCalledTimes(2)
+  expect(f.retireNativeUiOwner).toHaveBeenCalledOnce()
+ }finally{retirement.resolve();await f.close()}
 })

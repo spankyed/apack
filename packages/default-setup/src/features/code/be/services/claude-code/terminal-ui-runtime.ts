@@ -90,7 +90,7 @@ export function bindNativeHelperObservationReader(reader){
  nativeHelperObservationReader=reader;
 }
 
-const clients=new Set(),seen=new Set();let native,initializing,activeSession=config.sessionId,sequenceSession=config.sessionId,sequenceEpoch=config.transportEpoch,sessionTransition,inFlight=0,highestSequence=0;
+const clients=new Set(),seen=new Set();let native,initializing,activeSession=config.sessionId,activeEpoch=config.transportEpoch,sequenceSession=config.sessionId,sequenceEpoch=config.transportEpoch,ownerTransition,inFlight=0,highestSequence=0;
 const nativeRasterMirrors=createNativeRasterMirrors({current:scope=>{if(!native||!clients.has(scope.client_id)||!clientViewCurrent(native,scope.client_id)||scope.instance_revision!==undefined&&!instanceLifetimes.active(scope,scope.instance_revision))return false;const source=isToolRasterPlacement(scope.component)?nativeToolRasterSource(native,scope):currentTerminalPlacementAction(native,scope);return source?.fingerprint===scope.source_revision;},invalidate:scope=>publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id:scope.client_id,instances:[{surface:'desktop',component:scope.component,instance_id:scope.instance_id}]})});
 ${claudeTerminalVimRuntime}
 const nativeVim=createNativeVimBridge((n,id)=>clients.has(id)&&clientViewCurrent(n,id));
@@ -1923,7 +1923,7 @@ async function control(request,abort){
   }
   if(answers.length)installHosts(n);
   clients.add(clientId);clientViews.set(clientId,viewKey);
-  try{await n.session.I9s({surface:'desktop',clientId,...(value.viewport?{viewport:value.viewport}:{})},answers);if(clientViewKey(n)!==viewKey)throw Error('Native selected view changed during attachment');}catch(error){clients.delete(clientId);clientViews.delete(clientId);try{await n.session.d2t(clientId,'detach');}catch{}if(!n.roster.Kw.list().some(client=>clients.has(client.clientId)&&client.answers?.length))restoreHosts(n);throw error;}
+  try{await n.session.I9s({surface:'desktop',clientId,...(value.viewport?{viewport:value.viewport}:{})},answers);if(!clientViewCurrent(n,clientId))throw Error('Native selected view changed during attachment');}catch(error){clients.delete(clientId);clientViews.delete(clientId);try{await n.session.d2t(clientId,'detach');}catch{}if(!n.roster.Kw.list().some(client=>clients.has(client.clientId)&&client.answers?.length))restoreHosts(n);throw error;}
   replayNotices();publishPromptTheme(n);
   return {surfaces:n.runtime.lY()};
  }
@@ -2142,6 +2142,49 @@ async function control(request,abort){
  const result=value.subtype==='ui_press'?await n.engine.I9e.press({...args,...(value.href!==undefined?{link:{href:value.href}}:{})}):value.subtype==='ui_input'?await n.engine.I9e.input({...args,kind:value.kind,value:value.value}):await n.engine.I9e.select({...args,value:value.value});
  return result===undefined?{handled:false}:{handled:true,element:result.element,...(value.subtype!=='ui_press'?{value:result.value}:{})};
 }
+// An API transport can be replaced while the original background Claude process is still alive.
+async function retireNativeUiOwner(sessionId,transportEpoch){
+ const sessionChanged=activeSession!==sessionId;
+ await retireNativeAgentCommands(native);
+ if(native){
+  nativeRasterMirrors.detach();
+  native.nativeClients.detach();
+  for(const key of sites.keys())dropSite(native,key);
+  for(const id of clients){
+   clearEdit(id);
+   clearCompletion(id);
+   await native.session.d2t(id,'detach');
+  }
+  restoreHosts(native);
+ }
+ instanceLifetimes.clear();
+ actionKeys.clear(native);
+ nativeVim.clear();
+ clients.clear();
+ clientViews.clear();
+ nativeIdeContextLeases.clear();
+ agentsGestureSequences.clear();
+ commandOutputFrames.clear();
+ toolResultFrames.clear();
+ toolUseFrames.clear();
+ toolProgressFrames.clear();
+ toolGroupFrames.clear();
+ toolGroupSnapshot=undefined;
+ toolGroupRevisions.clear();
+ composerFrames.clear();
+ composerSeen.clear();
+ composerClocks.clear();
+ terminalPlacementFrames.clear();
+ terminalTimestampSeen.clear();
+ terminalPlacementSeen.clear();
+ questionFrames.clear();
+ questionFrameHistory.clear();
+ frozenQuestionFrames.clear();
+ preparedPrompt=undefined;
+ desktopQueuedPrompts.clear();
+ if(sessionChanged)resetNotices(sessionId);
+ activeSession=sessionId;activeEpoch=transportEpoch;
+}
 const server=http.createServer(async(request,response)=>{
  const abort=new AbortController();response.once('close',()=>abort.abort());
  const reply=(status,value)=>{if(response.destroyed)return;response.writeHead(status,{'content-type':'application/json'});response.end(JSON.stringify(value));};
@@ -2158,8 +2201,14 @@ const server=http.createServer(async(request,response)=>{
   if(seen.has(body.sequence)||body.sequence<=highestSequence-4096||inFlight>=64)return reply(409,{...identity,error:'Native UI request is repeated, stale or exceeds its concurrent limit'});
   highestSequence=Math.max(highestSequence,body.sequence);seen.add(body.sequence);for(const sequence of seen)if(sequence<=highestSequence-4096)seen.delete(sequence);inFlight++;
   try{
-   while(activeSession!==body.sessionId){if(JSON.parse(readFileSync(configUrl,'utf8')).sessionId!==body.sessionId)throw Error('Native session changed during client retirement');await (sessionTransition??=(async()=>{await retireNativeAgentCommands(native);if(native){nativeRasterMirrors.detach();native.nativeClients.detach();for(const key of sites.keys())dropSite(native,key);for(const id of clients){clearEdit(id);clearCompletion(id);await native.session.d2t(id,'detach');}restoreHosts(native);}instanceLifetimes.clear();actionKeys.clear(native);nativeVim.clear();clients.clear();nativeIdeContextLeases.clear();clientViews.clear();commandOutputFrames.clear();toolResultFrames.clear();toolUseFrames.clear();toolProgressFrames.clear();toolGroupFrames.clear();toolGroupSnapshot=undefined;toolGroupRevisions.clear();composerFrames.clear();composerSeen.clear();composerClocks.clear();terminalPlacementFrames.clear();terminalTimestampSeen.clear();terminalPlacementSeen.clear();questionFrames.clear();questionFrameHistory.clear();frozenQuestionFrames.clear();preparedPrompt=undefined;desktopQueuedPrompts.clear();resetNotices(body.sessionId);activeSession=body.sessionId;})().finally(()=>{sessionTransition=undefined;}));}
+   const worker=typeof config.jobSessionId==='string';
+   while(activeSession!==body.sessionId||worker&&activeEpoch!==body.transportEpoch){
+    const pendingScope=JSON.parse(readFileSync(configUrl,'utf8'));
+    if(pendingScope.sessionId!==body.sessionId||pendingScope.transportEpoch!==body.transportEpoch)throw Error('Native owner changed during client retirement');
+    await (ownerTransition??=retireNativeUiOwner(body.sessionId,body.transportEpoch).finally(()=>{ownerTransition=undefined;}));
+   }
    const beforeControl=JSON.parse(readFileSync(configUrl,'utf8'));if(beforeControl.sessionId!==body.sessionId||beforeControl.transportEpoch!==body.transportEpoch)throw Error('Native owner changed before UI request');
+   abort.signal.throwIfAborted();
    const result=await control(body.request,abort);
    const after=JSON.parse(readFileSync(configUrl,'utf8'));if(after.sessionId!==body.sessionId||after.transportEpoch!==body.transportEpoch)throw Error('Native owner changed during UI request');
    reply(200,{...identity,result});
