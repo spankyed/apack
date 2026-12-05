@@ -328,13 +328,13 @@ check beside its key because its answer opens a tab (`tests/features/code/fe/fea
 
 Service aggregation generated in `__generated__/services.ts`. Feature services are declared in `apack.json` `features.<id>.services` and live in `src/features/<name>/be/services/`; the pack declares no pack-level `extensions.services`. Systems and actions call them through `services.<key>`, next to the host's (`logger`, `emitter`, `repository`, `onboarding`, `appData`, `runHistory`, `inference`, `secrets`, `filesystem`):
 
-`chat`, `artifact`, `threads`, `cli`, `codex`, `library`, `action`, `prompt`, `brain`, `scheduler`, `database`
+`chat`, `artifact`, `threads`, `cli`, `codex`, `library`, `action`, `prompt`, `database`
 
 `services.settings` is the host's, not one of these (`@apackdev/sdk/services/settings.ts`).
 
 Each service entry names one value export, `"<key>": "<path>.ts#<key>Service"`, and the module exports it as `export const <key>Service = { ... }` (or a class instance). No factories and no whole-module services. `Services` is `typeof featureServices`, so that object is the contract dependent packs build against:
 
-- List only what callers use through `services.<key>` (actions, steps, systems, tests). Helpers used inside the pack stay plain exports and are imported directly (`hooks.ts` imports `clearAllSchedules`/`removeAllListeners`; the brain system imports `notify`)
+- List only what callers use through `services.<key>` (actions, steps, systems, tests). Helpers used inside the pack stay plain exports and are imported directly (`hooks.ts` imports `endAllTurns`/`stopCodex`)
 - Don't re-export `query`/`create`/`write`/`EARS` or other SDK modules: pack code imports those itself. Actions can import nothing but `@apackdev/sdk/actions`, so they read and write entities through `services.repository`
 - No third-party types in the contract: the published facade may import only `@apackdev/*` and the SDK's peers. Give the export an explicit type when inference would name one, so the third-party types stay inside the service module and raw handles surface as `unknown` or an opaque branded type
 

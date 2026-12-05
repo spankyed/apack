@@ -17,7 +17,6 @@ import databaseState from '#features/database/fe/state.ts';
 import codeState from '#features/code/fe/state.ts';
 import codeSystem from '#features/code/be/system.ts';
 import { pullRequestSystem, type PullRequestReport } from '#features/code/be/features/pull-request.ts';
-import { forgetHeldSignIn } from '#features/code/be/features/github.ts';
 import { createGitHubSignIn } from '#features/code/be/services/github.ts';
 import { registerRepository, unregisterRepository, type AppGitRepository } from '#features/code/be/services/app-git-repository.ts';
 import { startGitHubApiStandIn } from './_support/github-api-stand-in.ts';
@@ -220,7 +219,6 @@ describe('state snapshot plain-data purity', () => {
     } as unknown as AppGitRepository;
 
     mockService('github', createGitHubSignIn({ endpoints: { web: 'https://github.com', api: api.endpoints.api }, clientId: 'client-1' }));
-    forgetHeldSignIn();
     services.secrets.own.set('github', JSON.stringify({ token: 'gho_test', scopes: ['repo'], account: { login: 'octocat' } }));
 
     const repoHandle = registerRepository(fakeRepo);
@@ -229,7 +227,7 @@ describe('state snapshot plain-data purity', () => {
       { starts: { pr: typeof pullRequestSystem } },
       PullRequestReport & { from?: string }
     >()({
-      starts: (s) => ({ pr: s(pullRequestSystem, { given: () => ({ gitRepository: repoHandle }) }) }),
+      starts: (s) => ({ pr: s(pullRequestSystem, { given: () => ({ gitRepository: repoHandle, githubRuntime: null }) }) }),
       on: {
         COMMIT_GIT_STATUS_CHANGED: () => {
           reports.push({ type: 'COMMIT_GIT_STATUS_CHANGED' });
@@ -309,7 +307,6 @@ describe('state snapshot plain-data purity', () => {
     } as unknown as AppGitRepository;
 
     mockService('github', createGitHubSignIn({ endpoints: { web: 'https://github.com', api: api.endpoints.api }, clientId: 'client-1' }));
-    forgetHeldSignIn();
     services.secrets.own.set('github', JSON.stringify({ token: 'gho_test', scopes: ['repo'], account: { login: 'octocat' } }));
 
     const handleA = registerRepository(repoA);
@@ -320,7 +317,7 @@ describe('state snapshot plain-data purity', () => {
       { starts: { pr: typeof pullRequestSystem } },
       PullRequestReport & { from?: string }
     >()({
-      starts: (s) => ({ pr: s(pullRequestSystem, { given: () => ({ gitRepository: handleA }) }) }),
+      starts: (s) => ({ pr: s(pullRequestSystem, { given: () => ({ gitRepository: handleA, githubRuntime: null }) }) }),
       on: {
         COMMIT_GIT_STATUS_CHANGED: () => {
           reports.push({ type: 'COMMIT_GIT_STATUS_CHANGED' });

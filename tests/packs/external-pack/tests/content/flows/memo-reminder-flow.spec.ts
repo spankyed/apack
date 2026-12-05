@@ -1,29 +1,22 @@
 // The pack's scheduled flow, built with default-setup's flow helpers (branch, schedule and the step helpers' typed options)
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { FlowDSL } from '@apackdev/sdk/build';
-import { importFlows, mockService, importContent, startApp } from '@apackdev/testing/harness';
+import { importFlows, importContent, manualClock, startApp } from '@apackdev/testing/harness';
 import { action, branch, entry, fire, keepAlive, on, schedule, subflow } from '#generated/flow-helpers.ts';
 import { repository } from '#generated/repository.ts';
-import type { Services as DefaultServices } from '#generated/deps/default-setup';
 import memoReminderFlow from '../../../src/content/flows/memo-reminder-flow.ts';
 
 describe('memo reminder flow', () => {
   it('adds the memo on each scheduled tick and branches on the result', async () => {
-    let tick!: () => void;
-    let registered!: () => void;
-    const scheduled = new Promise<void>((resolve) => { registered = resolve; });
-    mockService<DefaultServices, 'scheduler'>('scheduler', {
-      registerSchedule: vi.fn((_key: string, _cron: string, onTick: () => void) => { tick = onTick; registered(); }),
-      unregisterByPrefix: vi.fn(),
-      clearAllSchedules: vi.fn(),
-    });
+    // Monday 2026-01-05 08:59:59 local time — 1s before `'0 9 * * 1'`
+    const clock = manualClock(new Date(2026, 0, 5, 8, 59, 59).getTime());
     await importContent({ keys: ['actions'] });
     importFlows({ 'Memo Reminder Flow': { root: true, tracks: memoReminderFlow['Memo Reminder Flow'] } });
-    const app = await startApp({ systems: ['default-setup/brain', 'host/settings'] });
+    const app = await startApp({ systems: ['default-setup/brain', 'host/settings'], clock });
     await app.connect();
-    await scheduled;
+    await app.settle();
 
-    tick();
+    clock.advance(1_000);
     await app.settle();
 
     expect(app.flowSteps('Memo Reminder Flow').map((step) => [step.label, step.status])).toEqual([

@@ -1,4 +1,3 @@
-import { clearAllSchedules } from './brain/be/services/scheduler.ts';
 import { services } from '#generated/services.ts';
 import { endAllTurns as endClaudeTurns } from './code/be/services/claude-code/handle-store.ts';
 import { stopCodex } from './code/be/services/codex/index.ts';
@@ -21,9 +20,9 @@ export const onInit = () => {
 };
 
 /**
- * The pack's backend stopped (the app exiting or unloading the pack, a test app stopping): its stopped actors never
- * reach the brain's kill, so drop what outlives them here, or cron jobs keep sending the brain events. The runs they
- * leave unfinished are marked stopped in the run history, as a kill marks them
+ * The pack's backend stopped (the app exiting or unloading the pack, a test app stopping): stop the agent child
+ * processes held outside state actors, and mark any unfinished runs stopped in run history (schedule arms are
+ * owned by each flow state and disarm automatically when the system stops).
  */
 export const onShutdown = () => {
   services.runHistory.stopActive();
@@ -32,7 +31,7 @@ export const onShutdown = () => {
   // What ends them is the app's own hold on the broker closing — a descriptor closes on process death
   // however the process died — and, with no owner holding it, the broker's own rule that the last client
   // leaving ends them, which is what keeps a dev run or a test from leaving a shell behind. The only
-  // deliberate end is the user closing a terminal, which is `terminalService.kill`.
+  // deliberate end is the user closing a terminal (closing it through `terminalSystem`).
   //
   // **An agent's processes are the opposite case, and are ended.** A terminal is the user's and is held by the
   // broker, outside this process; a `claude` turn and the Codex app server are this pack's own children, held
@@ -40,5 +39,4 @@ export const onShutdown = () => {
   // a process that goes on, where a child they started would run on with nothing left to end it.
   endClaudeTurns();
   stopCodex();
-  clearAllSchedules();
 };

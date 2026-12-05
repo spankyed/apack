@@ -4,7 +4,6 @@ import { resetTestData } from '@apackdev/testing/harness';
 import { terminalSystem } from '#features/code/be/features/terminal.ts';
 import { commitSystem } from '#features/code/be/features/commit.ts';
 import { registerRepository, unregisterRepository, type AppGitRepository } from '#features/code/be/services/app-git-repository.ts';
-import { terminalService } from '#features/code/be/services/terminal.ts';
 import { repository } from '#generated/repository.ts';
 import { featureSettings } from '#generated/settings.ts';
 import { recordingBroker } from './_support/recording-broker.ts';
@@ -66,22 +65,27 @@ function startInstrumentedSystem<S>(ref: string, def: S, given?: Record<string, 
   };
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  for (const terminal of terminalService.list()) {
-    await terminalService.kill(terminal.id, {
-      onEvent: () => {},
-      onExit: () => {},
-      onCrashed: () => {},
-      onPersist: () => {},
-    });
-  }
   resetTestData();
 });
 
 describe('code/be Category A step transactions & disconnect-safe commits', () => {
   it('runs terminal CREATE, concurrent RESTART (once), broker cwdChanged, and CLOSE strictly inside transact even when asker disconnects', async () => {
-    const broker = recordingBroker({ pidBase: 5100 });
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    let enteredCreate!: () => void;
+    const createEntered = new Promise<void>((resolve) => { enteredCreate = resolve; });
+    let gateNextOpen = false;
+    const broker = recordingBroker({
+      pidBase: 5100,
+      beforeOpen: async () => {
+        if (!gateNextOpen) return;
+        gateNextOpen = false;
+        enteredCreate();
+        await createGate;
+      },
+    });
     featureSettings.forFeature('code').set({ path: ['restoreTerminals'], value: false });
 
     const term = startInstrumentedSystem('default-setup/code/terminal', terminalSystem, { baseDirectory: process.cwd() });
@@ -113,23 +117,16 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
       expect((await term.ask('terminal.REFRESH_LIST', {})).ok).toBe(true);
 
       // 1. CREATE_TERMINAL still commits & broadcasts even if caller disconnects mid-spawn
-      let releaseCreate!: () => void;
-      const createGate = new Promise<void>((resolve) => { releaseCreate = resolve; });
-      let enteredCreate!: () => void;
-      const createEntered = new Promise<void>((resolve) => { enteredCreate = resolve; });
-      const origTerminalCreate = terminalService.create.bind(terminalService);
-      vi.spyOn(terminalService, 'create').mockImplementationOnce(async (options, handlers) => {
-        enteredCreate();
-        await createGate;
-        return await origTerminalCreate(options, handlers);
-      });
+      gateNextOpen = true;
       const { cancel } = term.askCancellable('terminal.CREATE_TERMINAL', { title: 'one' });
       await createEntered;
       // Caller disconnects after PTY creation has already started
       cancel();
       releaseCreate();
-      await vi.waitFor(() => expect(terminalService.list()).toHaveLength(1));
-      const terminalId = terminalService.list()[0]!.id;
+      await vi.waitFor(() => {
+        expect(Object.keys((term.sys.read(term.handle)!.data as { terminals: Record<string, unknown> }).terminals)).toHaveLength(1);
+      });
+      const terminalId = Object.keys((term.sys.read(term.handle)!.data as { terminals: Record<string, unknown> }).terminals)[0]!;
       expect(repository.terminalQueries.byId(terminalId as never)).toBeDefined();
       expect(term.broadcasts.filter((b) => b.event.type === 'terminal.CREATED')).toHaveLength(1);
 
@@ -190,6 +187,7 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
     const commit = startInstrumentedSystem('default-setup/code/commit', commitSystem, {
       baseDirectory: repoPath,
       gitRepository: repoHandle,
+      githubRuntime: null,
     });
     try {
       const trustWritesInTx: boolean[] = [];

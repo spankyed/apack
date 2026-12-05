@@ -1,5 +1,5 @@
 // A test app: the pack's registered systems under the app's bus core, with a client the test drives.
-import type { StepLog, System } from '@apackdev/state';
+import type { Clock, StepLog, System } from '@apackdev/state';
 import { createBus, type BackendBus } from '@apackdev/host/bus';
 import { resolveName, resolveRegistered } from '@apackdev/sdk/ids';
 import type { PackLifecycleHooks, PackRegistration, PackSystemLogic, ViewRequest, ViewUpdate } from '@apackdev/sdk/framework';
@@ -34,6 +34,8 @@ export interface StartAppOptions {
   systems: readonly string[] | '*';
   /** Optional observer invoked after every committed `@apackdev/state` step on the backend bus. */
   onStep?: (step: StepLog) => void;
+  /** Optional `@apackdev/state` clock (e.g. `manualClock(...)`) for deterministic timer/schedule tests. */
+  clock?: Clock;
 }
 
 /** A step a flow ran: its node in the run history (`services.runHistory`) */
@@ -402,6 +404,7 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
   const bus: BackendBus = createBus({
     registry: packs(),
     systems: () => systems,
+    ...(options.clock ? { clock: options.clock } : {}),
     transact: (fn) => boundEars().transact(fn),
     onOutgoing: (event) => testRootEvents.emitOutgoing(event),
     listen: (send) => {

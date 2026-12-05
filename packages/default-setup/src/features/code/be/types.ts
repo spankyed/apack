@@ -582,6 +582,7 @@ export interface CodeSystemContext {
   openedDirectory: string | null
   gitRepository: RepositoryHandle | null
   gitWatcher: WatcherHandle | null
+  githubRuntime: string | null
 }
 
 declare const gitHandle: unique symbol

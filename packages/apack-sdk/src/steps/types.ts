@@ -245,8 +245,8 @@ export interface TriggerFacet {
   decompile(node: Record<string, unknown>): Record<string, unknown>;
   /** Whether this trigger keeps the flow alive after all tracks drain. */
   persistent?: boolean;
-  /** Register trigger-specific runtime hooks (e.g. cron jobs). Called per-node during registerFlowActor. */
-  register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | Promise<void>;
+  /** Register trigger-specific runtime hooks (e.g. cron schedules). May return a disposer invoked when the flow exits. */
+  register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void>;
   /** Additional entity fields needed when querying this trigger's nodes (e.g. ['cronExpression']). */
   queryFields?: string[];
   /** Validate a DSL track before compilation. */
@@ -267,6 +267,8 @@ export interface TriggerRuntimeContext {
   flowRunNodeId: EARS.EntityId;
   /** Fires a flow event at the brain: `tell({ role: 'brain' }, { type: 'TRIGGER_BRAIN_EVENT', eventType, … })` */
   tell: (target: { role: string }, event: { type: string; [key: string]: unknown }, options?: CallOptions) => string;
+  /** Arms a state-owned cron schedule for `nodeId` (automatically disarmed when the flow exits). */
+  schedule: (nodeId: string, cronExpression: string) => void;
 }
 
 /*─────────────────────────────────────────────────────────────────

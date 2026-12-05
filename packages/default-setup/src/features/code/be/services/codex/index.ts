@@ -7,7 +7,7 @@
  */
 
 import { CodexAppServer } from './app-server.ts'
-import { storeHandle, getHandle, clearHandle, forgetAllTurns } from './handle-store.ts'
+import { storeHandle, getHandle, clearHandle, endHandle, forgetAllTurns } from './handle-store.ts'
 import * as codexSessions from './sessions.ts'
 import type {
   ServerStatus,
@@ -26,7 +26,7 @@ import type {
 } from './types.ts'
 
 export type { ServerStatus, ThreadStartParams, ThreadReadParams, ThreadForkParams, ThreadRollbackParams, ThreadListParams, ConfigReadParams, ConfigValueWriteParams, TurnStartParams, ApprovalDecision, ConsumerHandlers, CodexTurnHandle }
-export { storeHandle, getHandle, clearHandle }
+export { storeHandle, getHandle, clearHandle, endHandle }
 
 const server = new CodexAppServer()
 
@@ -80,6 +80,7 @@ export const codexService = {
   storeHandle,
   getHandle,
   clearHandle,
+  endHandle,
 
   // Session listing (reads ~/.codex/sessions/ JSONL files)
   listAllSessions: codexSessions.listAll,

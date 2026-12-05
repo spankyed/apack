@@ -36,7 +36,6 @@ import type {
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 import { given, state as standaloneState, type AskScope, type Asks, type Outcome, type Read } from '@apackdev/state';
 import { clearCliPathCache, isCliName, testCli, type CliName } from './utils/resolve-cli.ts';
-import { terminalService } from './services/terminal.ts';
 import { createLogger, setDebugEnabled } from '@apackdev/sdk/logger';
 import {
   AppGitRepository,
@@ -56,7 +55,7 @@ import { explorerSystem } from './features/explorer.ts';
 import { searchSystem } from './features/search.ts';
 import { commitSystem, type CommitReport } from './features/commit.ts';
 import { pullRequestSystem, type PullRequestReport } from './features/pull-request.ts';
-import { forgetHeldSignIn, githubSystem } from './features/github.ts';
+import { createGitHubRuntime, destroyGitHubRuntime, githubSystem, storedSignIn } from './features/github.ts';
 import { terminalSystem } from './features/terminal.ts';
 import { actionsSystem } from './features/actions.ts';
 import { promptsSystem } from './features/prompts.ts';
@@ -150,8 +149,13 @@ type TestCliCallInput = {
 
 type CodeShape = {
   data: CodeSystemContext;
-  starts: CodeStarts;
-  calls: { testCli: { readonly each: TestCliCallInput } };
+  states: {
+    booting: {};
+    ready: {
+      starts: CodeStarts;
+      calls: { testCli: { readonly each: TestCliCallInput } };
+    };
+  };
 };
 
 type CodeEvent =
@@ -349,268 +353,297 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
     openedDirectory: null,
     gitRepository: null,
     gitWatcher: null,
+    githubRuntime: null,
   },
-  run: () => {
-    const codeSettings = featureSettings.forFeature('code').get();
-    const projects = services.settings.get<AppSettings>({ kind: 'app' }).projects;
+  initial: 'booting',
+  states: {
+    booting: {
+      run: () => {
+        const githubRuntime = createGitHubRuntime();
+        try {
+          const codeSettings = featureSettings.forFeature('code').get();
+          const projects = services.settings.get<AppSettings>({ kind: 'app' }).projects;
 
-    // Resolve initial directory using priority chain
-    const baseDir = resolveInitialDirectory(codeSettings, projects);
+          // Resolve initial directory using priority chain
+          const baseDir = resolveInitialDirectory(codeSettings, projects);
 
-    // Off unless the setting asks for it, whatever the build: a status runs for most file events
-    setDebugEnabled(GIT_COMMAND_LOG, codeSettings?.logGitCommands === true);
+          // Off unless the setting asks for it, whatever the build: a status runs for most file events
+          setDebugEnabled(GIT_COMMAND_LOG, codeSettings?.logGitCommands === true);
 
-    const gitRepo = baseDir ? openGitRepository(baseDir) : null;
-    if (gitRepo) {
-      gitRepo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
-    }
-
-    return {
-      data: {
-        baseDirectory: baseDir,
-        defaultBaseDirectory: codeSettings?.defaultBaseDirectory ?? null,
-        openedDirectory: baseDir,
-        gitRepository: gitRepo ? registerRepository(gitRepo) : null,
-        gitWatcher: baseDir ? registerWatcher(openGitWatcher(baseDir)) : null,
-      },
-    };
-  },
-  starts: (start) => ({
-    repositoryOwner: start(repositoryOwnerState, {
-      given: (data) => ({ initial: data.gitRepository }),
-    }),
-    gitWatcher: start(gitWatcherState, {
-      given: (data) => ({
-        selection: {
-          watcher: data.gitWatcher,
-          repository: data.gitRepository,
-        },
-      }),
-    }),
-    explorer: start(explorerSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
-    search: start(searchSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
-    commit: start(commitSystem, {
-      given: (data) => ({
-        baseDirectory: data.baseDirectory,
-        gitRepository: data.gitRepository,
-      }),
-    }),
-    pr: start(pullRequestSystem, { given: (data) => ({ gitRepository: data.gitRepository }) }),
-    terminal: start(terminalSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
-    github: githubSystem,
-    codeActions: actionsSystem,
-    codePrompts: promptsSystem,
-  }),
-  calls: ({ each }) => ({
-    testCli: each({
-      whenPending: 'restart',
-      args: (_key, input) => input,
-      work: ({ provider, configuredPath }) => testCli(provider, configuredPath),
-      done: (outcome, { input, broadcast }) => {
-        if (outcome.ok) {
-          if (outcome.value.success) {
-            featureSettings.forFeature('code').set({ path: ['cliPaths', input.provider], value: outcome.value.resolvedPath });
-          } else {
-            cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.value.error });
+          const gitRepo = baseDir
+            ? openGitRepository(baseDir, { readGitHubToken: () => storedSignIn(githubRuntime)?.token })
+            : null;
+          if (gitRepo) {
+            gitRepo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
           }
-          broadcast('host/settings', { type: 'CLI_TEST_RESULT', provider: input.provider, ...outcome.value });
-          return;
+
+          return {
+            at: 'ready',
+            data: {
+              baseDirectory: baseDir,
+              defaultBaseDirectory: codeSettings?.defaultBaseDirectory ?? null,
+              openedDirectory: baseDir,
+              gitRepository: gitRepo ? registerRepository(gitRepo) : null,
+              gitWatcher: baseDir ? registerWatcher(openGitWatcher(baseDir)) : null,
+              githubRuntime,
+            },
+          };
+        } catch (error) {
+          destroyGitHubRuntime(githubRuntime);
+          throw error;
         }
-        cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.failure.message });
-        broadcast('host/settings', {
-          type: 'CLI_TEST_RESULT',
-          provider: input.provider,
-          success: false,
-          error: outcome.failure.message,
-        });
       },
-    }),
-  }),
-  on: {
-    TEST_CLI_PROVIDER: ({ provider }, { call, broadcast }) => {
-      if (!isCliName(provider)) {
-        broadcast('host/settings', {
-          type: 'CLI_TEST_RESULT',
-          provider,
-          success: false,
-          error: `Unknown CLI provider: ${provider}`,
-        });
-        return;
-      }
-      const configuredPath = featureSettings.forFeature('code').get().cliPaths[provider];
-      call('testCli', provider, { provider, configuredPath });
     },
-
-    /**
-     * Something may have changed on disk that no file event reported. The watches are brought in line with the
-     * checkout first — it may have become a repository, or a watch may have failed — and then git and the open
-     * files say what, if anything, differs.
-     */
-    CHECK_FOR_EXTERNAL_CHANGES: (event, { data, tell, child }) => {
-      const byWindow = 'by' in event && event.by === 'window';
-      tell(child('explorer'), { type: 'explorer.CHECK_OPEN_FILES' });
-      const checkRepository = () => {
-        tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED', reconcile: true, byWindow });
-      };
-      const watcher = watcherOf(data.gitWatcher);
-      if (watcher) void watcher.check().then(checkRepository, checkRepository);
-      else checkRepository();
-    },
-
-    FEATURE_SETTINGS_UPDATED: (event, { data, raise, tell, child }) => {
-      const settings = event.settings as CodeSettings;
-
-      // The resolved paths are cached, so a change to this feature's settings is where the cache is dropped
-      clearCliPathCache();
-
-      // A live terminal keeps the cursor it was given until it is told the setting changed
-      terminalService.applyCursorDefaults(settings);
-
-      // A new default moves the explorer there at once; the same default arriving again leaves the user's browsing alone
-      if (
-        settings.defaultBaseDirectory &&
-        settings.defaultBaseDirectory !== data.defaultBaseDirectory &&
-        settings.defaultBaseDirectory !== data.baseDirectory
-      ) {
-        // Apply the new default base directory; mark as non-navigation so it doesn't overwrite baseDirectory
-        raise({
-          type: 'SET_BASE_DIRECTORY',
-          path: settings.defaultBaseDirectory,
-          fromUserNavigation: false,
-        });
-      }
-
-      setDebugEnabled(GIT_COMMAND_LOG, settings.logGitCommands === true);
-
-      // Update git fetch config if repository exists
-      const repository = repositoryOf(data.gitRepository);
-      if (repository) {
-        const suspended = repository.isAutoFetchSuspended;
-        repository.setFetchConfig(settings.autoFetchRemote ?? false, settings.autoFetchIntervalSeconds ?? 180);
-        // Fetching had stopped and its settings changed, which starts it over: the repository is checked, which
-        // says so to the windows showing it, and fetched if a fetch is due
-        if (suspended && !repository.isAutoFetchSuspended) {
-          tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED', reconcile: true });
-        }
-      }
-
-      return { data: { defaultBaseDirectory: settings.defaultBaseDirectory ?? null } };
-    },
-
-    SET_BASE_DIRECTORY: (event, { data, tell, child, broadcast }) => {
-      if (event.fromUserNavigation !== false) {
-        featureSettings.forFeature('code').set({ path: ['baseDirectory'], value: event.path });
-      }
-      if (event.path === data.baseDirectory) return;
-
-      const repo = openGitRepository(event.path);
-      const codeSettings = featureSettings.forFeature('code').get();
-      repo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
-
-      const repoHandle = registerRepository(repo);
-      const watcherHandle = registerWatcher(openGitWatcher(event.path));
-
-      // Update child systems first so they unbind the previous handle before repositoryOwner closes and unregisters it
-      tell(child('explorer'), { type: 'explorer.UPDATE_BASE_DIRECTORY', path: event.path });
-      tell(child('search'), { type: 'search.UPDATE_BASE_DIRECTORY', path: event.path });
-      tell(child('commit'), { type: 'commit.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
-      tell(child('pr'), { type: 'pr.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
-      // Note: Updates terminal's base directory for new terminal creation.
-      // Individual terminal processes track their own cwd independently.
-      tell(child('terminal'), { type: 'terminal.UPDATE_BASE_DIRECTORY', path: event.path });
-      tell(child('gitWatcher'), { type: 'WATCH', selection: { watcher: watcherHandle, repository: repoHandle } });
-      // The repository it replaces lets go of what it holds open — its readers, a fetch under way — which on
-      // Windows would hold its directory
-      tell(child('repositoryOwner'), { type: 'HOLD', repository: repoHandle });
-
-      // News for every window; each asks again for what it shows of the new directory
-      broadcast('code', { type: 'BASE_DIRECTORY_CHANGED', baseDirectory: event.path });
-
-      return {
-        data: {
-          baseDirectory: event.path,
-          // A folder the user opened is what the picker lists; one the picker chose is a repository inside it
-          openedDirectory: event.fromPicker ? data.openedDirectory : event.path,
-          gitRepository: repoHandle,
-          gitWatcher: watcherHandle,
+    ready: {
+      setup: ({ data }) => () => {
+        destroyGitHubRuntime(data.githubRuntime);
+      },
+      starts: (start) => ({
+        repositoryOwner: start(repositoryOwnerState, {
+          given: (data) => ({ initial: data.gitRepository }),
+        }),
+        gitWatcher: start(gitWatcherState, {
+          given: (data) => ({
+            selection: {
+              watcher: data.gitWatcher,
+              repository: data.gitRepository,
+            },
+          }),
+        }),
+        explorer: start(explorerSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
+        search: start(searchSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
+        commit: start(commitSystem, {
+          given: (data) => ({
+            baseDirectory: data.baseDirectory,
+            gitRepository: data.gitRepository,
+            githubRuntime: data.githubRuntime,
+          }),
+        }),
+        pr: start(pullRequestSystem, {
+          given: (data) => ({
+            gitRepository: data.gitRepository,
+            githubRuntime: data.githubRuntime,
+          }),
+        }),
+        terminal: start(terminalSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
+        github: start(githubSystem, { given: (data) => ({ githubRuntime: data.githubRuntime }) }),
+        codeActions: actionsSystem,
+        codePrompts: promptsSystem,
+      }),
+      calls: ({ each }) => ({
+        testCli: each({
+          whenPending: 'restart',
+          args: (_key, input) => input,
+          work: ({ provider, configuredPath }) => testCli(provider, configuredPath),
+          done: (outcome, { input, broadcast }) => {
+            if (outcome.ok) {
+              if (outcome.value.success) {
+                featureSettings.forFeature('code').set({ path: ['cliPaths', input.provider], value: outcome.value.resolvedPath });
+              } else {
+                cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.value.error });
+              }
+              broadcast('host/settings', { type: 'CLI_TEST_RESULT', provider: input.provider, ...outcome.value });
+              return;
+            }
+            cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.failure.message });
+            broadcast('host/settings', {
+              type: 'CLI_TEST_RESULT',
+              provider: input.provider,
+              success: false,
+              error: outcome.failure.message,
+            });
+          },
+        }),
+      }),
+      on: {
+        TEST_CLI_PROVIDER: ({ provider }, { call, broadcast }) => {
+          if (!isCliName(provider)) {
+            broadcast('host/settings', {
+              type: 'CLI_TEST_RESULT',
+              provider,
+              success: false,
+              error: `Unknown CLI provider: ${provider}`,
+            });
+            return;
+          }
+          const configuredPath = featureSettings.forFeature('code').get().cliPaths[provider];
+          call('testCli', provider, { provider, configuredPath });
         },
-      };
-    },
 
-    SECRETS_CHANGED: () => {
-      forgetHeldSignIn();
-    },
+        /**
+         * Something may have changed on disk that no file event reported. The watches are brought in line with the
+         * checkout first — it may have become a repository, or a watch may have failed — and then git and the open
+         * files say what, if anything, differs.
+         */
+        CHECK_FOR_EXTERNAL_CHANGES: (event, { data, tell, child }) => {
+          const byWindow = 'by' in event && event.by === 'window';
+          tell(child('explorer'), { type: 'explorer.CHECK_OPEN_FILES' });
+          const checkRepository = () => {
+            tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED', reconcile: true, byWindow });
+          };
+          const watcher = watcherOf(data.gitWatcher);
+          if (watcher) void watcher.check().then(checkRepository, checkRepository);
+          else checkRepository();
+        },
 
-    SELECT_REPOSITORY: ({ path }, { raise }) => {
-      raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
-    },
+        FEATURE_SETTINGS_UPDATED: (event, { data, raise, tell, child }) => {
+          const settings = event.settings as CodeSettings;
 
-    // Routed incoming events to child systems
-    'explorer.CLOSE_FILE': (event, { tell, child }) => {
-      tell(child('explorer'), event);
-    },
-    'terminal.TERMINAL_INPUT': (event, { tell, child }) => {
-      tell(child('terminal'), event);
-    },
-    'terminal.STOPPED_FITTING': (event, { tell, child }) => {
-      tell(child('terminal'), event);
-    },
-    'terminal.STATUS_SEEN': (event, { tell, child }) => {
-      tell(child('terminal'), event);
-    },
-    'terminal.REWIND_CLOSE': (event, { tell, child }) => {
-      tell(child('terminal'), event);
-    },
-    'terminal.REWIND_RESIZE': (event, { tell, child }) => {
-      tell(child('terminal'), event);
-    },
-    'github.SIGN_OUT': (event, { tell, child }) => {
-      tell(child('github'), event);
-    },
+          // The resolved paths are cached, so a change to this feature's settings is where the cache is dropped
+          clearCliPathCache();
 
-    // Child reports routed between sibling children
-    GIT_WATCHER_CHANGED: (_event, { tell, child }) => {
-      tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' });
+          // A live terminal keeps the cursor it was given until it is told the setting changed
+          tell(child('terminal'), { type: 'terminal.APPLY_CURSOR_DEFAULTS', settings });
+
+          // A new default moves the explorer there at once; the same default arriving again leaves the user's browsing alone
+          if (
+            settings.defaultBaseDirectory &&
+            settings.defaultBaseDirectory !== data.defaultBaseDirectory &&
+            settings.defaultBaseDirectory !== data.baseDirectory
+          ) {
+            // Apply the new default base directory; mark as non-navigation so it doesn't overwrite baseDirectory
+            raise({
+              type: 'SET_BASE_DIRECTORY',
+              path: settings.defaultBaseDirectory,
+              fromUserNavigation: false,
+            });
+          }
+
+          setDebugEnabled(GIT_COMMAND_LOG, settings.logGitCommands === true);
+
+          // Update git fetch config if repository exists
+          const repository = repositoryOf(data.gitRepository);
+          if (repository) {
+            const suspended = repository.isAutoFetchSuspended;
+            repository.setFetchConfig(settings.autoFetchRemote ?? false, settings.autoFetchIntervalSeconds ?? 180);
+            // Fetching had stopped and its settings changed, which starts it over: the repository is checked, which
+            // says so to the windows showing it, and fetched if a fetch is due
+            if (suspended && !repository.isAutoFetchSuspended) {
+              tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED', reconcile: true });
+            }
+          }
+
+          return { data: { defaultBaseDirectory: settings.defaultBaseDirectory ?? null } };
+        },
+
+        SET_BASE_DIRECTORY: (event, { data, tell, child, broadcast }) => {
+          if (event.fromUserNavigation !== false) {
+            featureSettings.forFeature('code').set({ path: ['baseDirectory'], value: event.path });
+          }
+          if (event.path === data.baseDirectory) return;
+
+          const repo = openGitRepository(event.path, {
+            readGitHubToken: () => storedSignIn(data.githubRuntime)?.token,
+          });
+          const codeSettings = featureSettings.forFeature('code').get();
+          repo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
+
+          const repoHandle = registerRepository(repo);
+          const watcherHandle = registerWatcher(openGitWatcher(event.path));
+
+          // Update child systems first so they unbind the previous handle before repositoryOwner closes and unregisters it
+          tell(child('explorer'), { type: 'explorer.UPDATE_BASE_DIRECTORY', path: event.path });
+          tell(child('search'), { type: 'search.UPDATE_BASE_DIRECTORY', path: event.path });
+          tell(child('commit'), { type: 'commit.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
+          tell(child('pr'), { type: 'pr.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
+          // Note: Updates terminal's base directory for new terminal creation.
+          // Individual terminal processes track their own cwd independently.
+          tell(child('terminal'), { type: 'terminal.UPDATE_BASE_DIRECTORY', path: event.path });
+          tell(child('gitWatcher'), { type: 'WATCH', selection: { watcher: watcherHandle, repository: repoHandle } });
+          // The repository it replaces lets go of what it holds open — its readers, a fetch under way — which on
+          // Windows would hold its directory
+          tell(child('repositoryOwner'), { type: 'HOLD', repository: repoHandle });
+
+          // News for every window; each asks again for what it shows of the new directory
+          broadcast('code', { type: 'BASE_DIRECTORY_CHANGED', baseDirectory: event.path });
+
+          return {
+            data: {
+              baseDirectory: event.path,
+              // A folder the user opened is what the picker lists; one the picker chose is a repository inside it
+              openedDirectory: event.fromPicker ? data.openedDirectory : event.path,
+              gitRepository: repoHandle,
+              gitWatcher: watcherHandle,
+            },
+          };
+        },
+
+        SECRETS_CHANGED: (_event, { tell, child }) => {
+          tell(child('github'), { type: 'SECRETS_CHANGED' });
+        },
+
+        SELECT_REPOSITORY: ({ path }, { raise }) => {
+          raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
+        },
+
+        // Routed incoming events to child systems
+        'explorer.CLOSE_FILE': (event, { tell, child }) => {
+          tell(child('explorer'), event);
+        },
+        'terminal.TERMINAL_INPUT': (event, { tell, child }) => {
+          tell(child('terminal'), event);
+        },
+        'terminal.STOPPED_FITTING': (event, { tell, child }) => {
+          tell(child('terminal'), event);
+        },
+        'terminal.STATUS_SEEN': (event, { tell, child }) => {
+          tell(child('terminal'), event);
+        },
+        'terminal.REWIND_CLOSE': (event, { tell, child }) => {
+          tell(child('terminal'), event);
+        },
+        'terminal.REWIND_RESIZE': (event, { tell, child }) => {
+          tell(child('terminal'), event);
+        },
+        'github.SIGN_OUT': (event, { tell, child }) => {
+          tell(child('github'), event);
+        },
+
+        // Child reports routed between sibling children
+        GIT_WATCHER_CHANGED: (_event, { tell, child }) => {
+          tell(child('commit'), { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' });
+        },
+        GIT_STATUS_CHANGED: (_event, { tell, child }) => {
+          tell(child('pr'), { type: 'pr.GIT_STATUS_CHANGED' });
+        },
+        COMMIT_GIT_STATUS_CHANGED: (_event, { tell, child }) => {
+          tell(child('commit'), { type: 'commit.GIT_STATUS_CHANGED' });
+        },
+      },
+      answers: {
+        GET_CODE_START: (_args, { data }) => ({
+          baseDirectory: data.baseDirectory,
+          settings: featureSettings.forFeature('code').get(),
+        }),
+        /** Everything under the folder the user opened, for the picker */
+        'commit.LIST_REPOSITORIES': async (_args, { data }) => {
+          const folder = data.openedDirectory ?? data.baseDirectory;
+          const none = { repositories: [], truncated: false, current: data.baseDirectory };
+          if (!folder) return none;
+          const { repositories, truncated } = await AppGitRepository.repositoriesUnder(folder).catch(() => none);
+          return { repositories, truncated, current: data.baseDirectory };
+        },
+        'commit.WORKTREE_SWITCH': async ({ path }, { data, raise }) => {
+          const repository = repositoryOf(data.gitRepository);
+          if (!repository) throw new Error('No repository is open to switch worktrees in.');
+          const worktrees = await repository.worktreeList();
+          if (!worktrees.some((worktree) => worktree.path === path)) {
+            throw new Error(`Not a worktree of this repository: ${path}`);
+          }
+          // A worktree is one of the repositories the picker offers, so the picker keeps the folder it lists
+          raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
+          return { path };
+        },
+        ...delegateAsks<'explorer', NormalizeAsks<ExplorerAsks>>('explorer', EXPLORER_ASKS),
+        ...delegateAsks<'search', NormalizeAsks<SearchAsks>>('search', SEARCH_ASKS, SEARCH_PROGRESS),
+        ...delegateAsks<'commit', NormalizeAsks<CommitAsks>>('commit', COMMIT_ASKS, COMMIT_PROGRESS),
+        ...delegateAsks<'pr', NormalizeAsks<PullRequestAsks>>('pr', PR_ASKS),
+        ...delegateAsks<'terminal', NormalizeAsks<TerminalAsks>>('terminal', TERMINAL_ASKS),
+        ...delegateAsks<'codeActions', NormalizeAsks<ActionsAsks>>('codeActions', ACTIONS_ASKS),
+        ...delegateAsks<'codePrompts', NormalizeAsks<PromptsAsks>>('codePrompts', PROMPTS_ASKS),
+        ...delegateAsks<'github', NormalizeAsks<GitHubAsks>>('github', GITHUB_ASKS, GITHUB_PROGRESS),
+      },
     },
-    GIT_STATUS_CHANGED: (_event, { tell, child }) => {
-      tell(child('pr'), { type: 'pr.GIT_STATUS_CHANGED' });
-    },
-    COMMIT_GIT_STATUS_CHANGED: (_event, { tell, child }) => {
-      tell(child('commit'), { type: 'commit.GIT_STATUS_CHANGED' });
-    },
-  },
-  answers: {
-    GET_CODE_START: (_args, { data }) => ({
-      baseDirectory: data.baseDirectory,
-      settings: featureSettings.forFeature('code').get(),
-    }),
-    /** Everything under the folder the user opened, for the picker */
-    'commit.LIST_REPOSITORIES': async (_args, { data }) => {
-      const folder = data.openedDirectory ?? data.baseDirectory;
-      const none = { repositories: [], truncated: false, current: data.baseDirectory };
-      if (!folder) return none;
-      const { repositories, truncated } = await AppGitRepository.repositoriesUnder(folder).catch(() => none);
-      return { repositories, truncated, current: data.baseDirectory };
-    },
-    'commit.WORKTREE_SWITCH': async ({ path }, { data, raise }) => {
-      const repository = repositoryOf(data.gitRepository);
-      if (!repository) throw new Error('No repository is open to switch worktrees in.');
-      const worktrees = await repository.worktreeList();
-      if (!worktrees.some((worktree) => worktree.path === path)) {
-        throw new Error(`Not a worktree of this repository: ${path}`);
-      }
-      // A worktree is one of the repositories the picker offers, so the picker keeps the folder it lists
-      raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
-      return { path };
-    },
-    ...delegateAsks<'explorer', NormalizeAsks<ExplorerAsks>>('explorer', EXPLORER_ASKS),
-    ...delegateAsks<'search', NormalizeAsks<SearchAsks>>('search', SEARCH_ASKS, SEARCH_PROGRESS),
-    ...delegateAsks<'commit', NormalizeAsks<CommitAsks>>('commit', COMMIT_ASKS, COMMIT_PROGRESS),
-    ...delegateAsks<'pr', NormalizeAsks<PullRequestAsks>>('pr', PR_ASKS),
-    ...delegateAsks<'terminal', NormalizeAsks<TerminalAsks>>('terminal', TERMINAL_ASKS),
-    ...delegateAsks<'codeActions', NormalizeAsks<ActionsAsks>>('codeActions', ACTIONS_ASKS),
-    ...delegateAsks<'codePrompts', NormalizeAsks<PromptsAsks>>('codePrompts', PROMPTS_ASKS),
-    ...delegateAsks<'github', NormalizeAsks<GitHubAsks>>('github', GITHUB_ASKS, GITHUB_PROGRESS),
   },
 });
 

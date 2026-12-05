@@ -453,7 +453,7 @@ export interface TriggerFacet {
     decompile(node: Record<string, unknown>): Record<string, unknown>;
     persistent?: boolean;
     queryFields?: string[];
-    register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | Promise<void>;
+    register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void>;
     trackField: string;
     validate?(node: Record<string, unknown>): {
         valid: boolean;
@@ -469,6 +469,7 @@ export interface TriggerFacet {
 export interface TriggerRuntimeContext {
     // (undocumented)
     flowRunNodeId: EARS.EntityId;
+    schedule: (nodeId: string, cronExpression: string) => void;
     tell: (target: {
         role: string;
     }, event: {

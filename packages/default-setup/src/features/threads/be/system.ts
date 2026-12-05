@@ -12,7 +12,6 @@ import type { ThreadLinkItem } from './types.ts';
 import { type ChangeBlock, toMap, toIdentifierSet, mapScalar, mapArray } from '@apackdev/sdk/utils';
 import { exportThreads } from './export-threads.ts';
 import { importThreads } from './import-threads.ts';
-import { runThreadTeardown } from './thread-teardown.ts';
 import { generateAsideText } from './services/chat.ts';
 import { createLogger, reportError } from '@apackdev/sdk/logger';
 import { RepositoryError, RepositoryErrorCode } from '@apackdev/sdk/repositories';
@@ -20,6 +19,12 @@ import { RepositoryError, RepositoryErrorCode } from '@apackdev/sdk/repositories
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 
 const logger = createLogger('threads');
+
+/** Synchronously stop any live Claude or Codex turn running for `threadId` before mutating/deleting its rows. */
+function stopActiveThreadTurns(threadId: string): void {
+  try { services.cli?.claudeCode?.endHandle?.(threadId); } catch { /* already gone */ }
+  try { services.codex?.endHandle?.(threadId); } catch { /* already gone */ }
+}
 
 function reportThreadOperationError(
   operation: 'create' | 'update' | 'delete' | 'archive' | 'unarchive' | 'pin' | 'unpin' | 'status' | 'parent',
@@ -146,7 +151,7 @@ export const threadsSystem = state<
 
         // Stop active processes before soft-deleting so nothing races
         // against the deletion (e.g. a stream consumer writing to messages).
-        runThreadTeardown(threadId);
+        stopActiveThreadTurns(threadId);
 
         const deletion = repository.chatCommands.softDeleteMessagesAfter({
           threadId: threadId as EARS.EntityId,
@@ -195,7 +200,7 @@ export const threadsSystem = state<
         const beforeMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
 
         // Stop active processes before soft-deleting (same as revert).
-        runThreadTeardown(threadId);
+        stopActiveThreadTurns(threadId);
 
         // Matches Claude Code's native `direction: 'from'` — the pivot and
         // everything after it disappear from the visible transcript, then a
@@ -293,7 +298,7 @@ export const threadsSystem = state<
     }),
     DELETE_THREAD: ({ threadId }) => {
       // Stop active processes before hard-deleting the thread.
-      runThreadTeardown(threadId);
+      stopActiveThreadTurns(threadId);
       reported((error) => {
         logger.warn('Failed to delete thread (may already be deleted)', { threadId, error });
         reportThreadOperationError('delete', error, threadId);

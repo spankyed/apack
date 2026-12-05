@@ -6,7 +6,7 @@ import type { GitStatusFile, GhPullRequest, GhPRComment, GhReviewThread } from '
 import { claudeCode } from './claude-code/index.ts'
 import type { QueryOptions, QueryHandle, AuthStatus, SessionInfo, SessionListOptions, SessionTranscriptEntry, SessionViewOptions } from './claude-code/index.ts'
 import type { ExecOnceOptions, ExecOnceResult } from './claude-code/runner.ts'
-import { storeHandle, getHandle, clearHandle } from './claude-code/handle-store.ts'
+import { storeHandle, getHandle, clearHandle, endHandle } from './claude-code/handle-store.ts'
 import { codexExec } from './codex/runner.ts'
 import type { CodexExecOptions, CodexExecResult } from './codex/runner.ts'
 import { testCli, isCliName } from '../utils/resolve-cli.ts'
@@ -72,6 +72,8 @@ export interface CliServiceType {
     getHandle(key: string): QueryHandle | undefined
     /** Clear a stored handle (call on query end to avoid leaking references). */
     clearHandle(key: string): void
+    /** Kill and clear an active handle for `key` (used on thread delete/revert/summarize). */
+    endHandle(key: string): void
     /**
      * Low-level one-shot CLI invocation. Used by `CC: Handle Revert` to run
      * `claude --resume <sid> --rewind-files <uuid>` for file-rewind on revert.
@@ -220,6 +222,7 @@ function createCliService(): CliServiceType {
       storeHandle,
       getHandle,
       clearHandle,
+      endHandle,
       exec(args, opts) {
         const cwd = opts?.cwd ?? resolveCwd()
         return claudeCode.exec(args, { ...opts, cwd })
