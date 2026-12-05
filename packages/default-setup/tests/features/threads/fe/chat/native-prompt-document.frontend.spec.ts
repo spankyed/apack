@@ -986,6 +986,35 @@ it('keeps a newer browser caret when a native acknowledgement arrives before sel
 })
 
 
+it('refuses a native host insertion at an older caret before selectionchange', () => {
+  const draft = 'worker draft'
+  editor.commands.setContent(draft)
+  const dom = editor.view.dom
+  document.body.append(dom)
+  editor.view.setProps({ handleScrollToSelection: () => true })
+  editor.view.focus()
+  const send = vi.fn()
+  const bridge = bindClaudePromptEditor(editor, send, vi.fn())
+  try {
+    const older = bridge.revision
+    const text = dom.querySelector('p')!.firstChild!
+    document.getSelection()!.setBaseAndExtent(text, 6, text, 3)
+    expect(editor.state.selection.head).toBe(draft.length + 1)
+
+    const fill = { mode: 'insert', text: ' native' } as const
+    expect(bridge.fillHostDraft(fill, older)).toEqual({ filled: false })
+    expect(serialize(editor.state.doc)).toBe(draft)
+    expect(editor.state.selection.toJSON()).toMatchObject({ anchor: 7, head: 4 })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ by: 'person', cursor: 3 }))
+    expect(bridge.fillHostDraft(fill, bridge.revision)).toEqual({
+      filled: true, change: { text: 'wor nativeker draft', cursor: 10 },
+    })
+  } finally {
+    bridge.dispose()
+    dom.remove()
+  }
+})
+
 it('settles an unchanged native acknowledgement without redrawing the editor selection', async () => {
   editor.commands.setContent('worker draft')
   editor.commands.setTextSelection({ from: 3, to: 6 })

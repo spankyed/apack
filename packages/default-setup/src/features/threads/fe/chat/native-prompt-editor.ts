@@ -289,6 +289,9 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
       return currentDraft()
     },
     fillHostDraft(input: DraftFill, expectedRevision: number) {
+      if (revision !== expectedRevision) return { filled: false }
+      // A delayed selectionchange must retire the revision that authorized this fill.
+      synchronizeSelection()
       const before = currentDraft()
       const filled = placeDraft(input, expectedRevision, 'app')
       const change = filled && before ? currentDraft() : undefined
