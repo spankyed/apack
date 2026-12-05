@@ -1456,6 +1456,7 @@ interface ClaudeNativeJournalBatch {
 interface ClaudeNativeJournalEntry {
     sessionId: string;
     row: Record<string, unknown>;
+    skillInvocation?: string;
 }
 
 /** Persisted launch intent; credentials, resolved settings and process capabilities stay backend-only. */
@@ -2245,6 +2246,8 @@ interface ClaudeNativeTerminalState {
     inputBlocked?: boolean;
     /** Effective Copy on select preference reported by the original terminal owner. */
     copyOnSelect?: boolean;
+    /** Reduce motion preference from the current native owner. */
+    prefersReducedMotion?: boolean;
     /** Original background gesture is reviewing, deferring or forking; independent of process exit. */
     handoffPending?: boolean;
     /** Available after the native dialog store has been observed; retained through owned shutdown. */

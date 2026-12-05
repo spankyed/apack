@@ -66,7 +66,7 @@ export async function createClaudeTerminalBridge(options: {
   const transcripts: ClaudeNativeTranscript[] = []
   let nativeViewSequence = 0
   let nativeViewRecord: string | undefined
-  let nativeCopyOnSelect: boolean | undefined
+  let nativeCopyOnSelect: boolean | undefined, nativeReducedMotion: boolean | undefined
   let nativeView: import('../../../common/native-terminal.ts').ClaudeNativeTerminalView | undefined
   let observerPid: number | undefined, observerProblem: string | undefined
   const helperCommands = {
@@ -292,7 +292,7 @@ export async function createClaudeTerminalBridge(options: {
           relaunched = true
           ui.replaceEpoch(transportEpoch)
           billingSequence = 0
-          nativeViewSequence = 0; nativeViewRecord = undefined; nativeView = undefined; nativeCopyOnSelect = undefined
+          nativeViewSequence = 0; nativeViewRecord = undefined; nativeView = undefined; nativeCopyOnSelect = undefined; nativeReducedMotion = undefined
           focusSequence = 0; focusRecord = undefined; focus = undefined
           previewSequence = 0; previewRecord = undefined; preview = undefined
           activitySequence = 0; activityRecord = undefined; activity = undefined; goalActive = false
@@ -433,7 +433,7 @@ export async function createClaudeTerminalBridge(options: {
             && event.generation === previous[kind] && matchesHelperCommand(kind, event.command)) projection.accept(event)
         }
         if (rotated) await saveObserver?.()
-        if (changedSession) { billing.reset(value.sessionId, billing.value?.observedAt ?? -1); preview = undefined; focus = undefined; activity = undefined; goalActive = false; nativeView = undefined; nativeCopyOnSelect = undefined; promptQueue = undefined; session.reset(value.sessionId); lastTurn = undefined; activeTurnId = undefined; endingTurnId = undefined; busy = false; settle(new Error('Native session changed before submission completed')); await backgroundObserver?.resetParent(value.sessionId) }
+        if (changedSession) { billing.reset(value.sessionId, billing.value?.observedAt ?? -1); preview = undefined; focus = undefined; activity = undefined; goalActive = false; nativeView = undefined; nativeCopyOnSelect = undefined; nativeReducedMotion = undefined; promptQueue = undefined; session.reset(value.sessionId); lastTurn = undefined; activeTurnId = undefined; endingTurnId = undefined; busy = false; settle(new Error('Native session changed before submission completed')); await backgroundObserver?.resetParent(value.sessionId) }
         if (value.metadata !== undefined) {
           const metadata = parseClaudeTerminalMetadata(value.metadata)!
           if (metadata.totalCostUsd !== undefined) {
@@ -494,16 +494,18 @@ export async function createClaudeTerminalBridge(options: {
         if (value.sequence === nativeViewSequence && record !== nativeViewRecord) return reply(409, {})
         const queue = value.promptQueue === undefined ? undefined : promptQueueSchema.safeParse(value.promptQueue)
         if (queue && (!queue.success || value.heartbeat !== true || next.kind !== 'main' && queue.data !== null)) return reply(409, {})
-        const copyOnSelect = value.copyOnSelect
-        if (copyOnSelect !== undefined && (value.heartbeat !== true || typeof copyOnSelect !== 'boolean')) return reply(409, {})
-        const selectionChanged = copyOnSelect !== undefined && nativeCopyOnSelect !== copyOnSelect
+        const { copyOnSelect, prefersReducedMotion } = value
+        if ([copyOnSelect, prefersReducedMotion].some(preference => preference !== undefined && (value.heartbeat !== true || typeof preference !== 'boolean'))) return reply(409, {})
+        const selectionChanged = typeof copyOnSelect === 'boolean' && nativeCopyOnSelect !== copyOnSelect
+        const motionChanged = typeof prefersReducedMotion === 'boolean' && nativeReducedMotion !== prefersReducedMotion
         if (selectionChanged) nativeCopyOnSelect = copyOnSelect
+        if (motionChanged) nativeReducedMotion = prefersReducedMotion
         nativeViewSequence = value.sequence as number
         nativeViewRecord = record
         const viewChanged = JSON.stringify(next) !== JSON.stringify(nativeView)
         if (viewChanged) { preview = undefined; focus = undefined; nativeView = next }
         const nextQueue = queue?.success ? queue.data ?? undefined : viewChanged ? undefined : promptQueue
-        if (viewChanged || selectionChanged || JSON.stringify(nextQueue) !== JSON.stringify(promptQueue)) {
+        if (viewChanged || selectionChanged || motionChanged || JSON.stringify(nextQueue) !== JSON.stringify(promptQueue)) {
           promptQueue = nextQueue
           options.changed()
         }
@@ -686,6 +688,7 @@ export async function createClaudeTerminalBridge(options: {
       get nativePid() { return observerPid },
       get view() { return nativeView },
       get copyOnSelect() { return closed ? undefined : nativeCopyOnSelect },
+      get prefersReducedMotion() { return closed ? undefined : nativeReducedMotion },
       get lastTurn() { return lastTurn },
       get activeTurnId() { return busy && !closed ? activeTurnId : undefined },
       get endingTurnId() { return busy ? endingTurnId : undefined },

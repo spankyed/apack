@@ -78,6 +78,8 @@ export interface ClaudeNativeTerminalState {
   inputBlocked?: boolean
   /** Effective Copy on select preference reported by the original terminal owner. */
   copyOnSelect?: boolean
+  /** Reduce motion preference from the current native owner. */
+  prefersReducedMotion?: boolean
 
   /** Original background gesture is reviewing, deferring or forking; independent of process exit. */
   handoffPending?: boolean

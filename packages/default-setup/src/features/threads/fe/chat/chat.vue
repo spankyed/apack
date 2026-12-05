@@ -1,6 +1,6 @@
 <template>
   <!-- Workspace reading retains room for composing, status and native owner controls. -->
-  <div class="native-chat-shell flex flex-col h-full" :data-native-workspace-owner="compactWorkspaceOwner" :data-compact-navigation-header="compactNavigationInHeader ? '' : undefined" :style="{
+  <div class="native-chat-shell flex flex-col h-full" :data-claude-reduced-motion="nativeReducedMotion ? '' : undefined" :data-native-workspace-owner="compactWorkspaceOwner" :data-compact-navigation-header="compactNavigationInHeader ? '' : undefined" :style="{
     contain: 'size',
     '--native-chat-min-height': nativeChatMinHeight,
     '--composer-workspace-history-reserve': nativeWorkspaceReading ? '2rem' : undefined,
@@ -775,6 +775,9 @@ const statusLineCwd = computed(() => {
   return currentThread.value?.context?.claudeCode?.cwd
 })
 const taskView = computed(() => Object.entries(nativeTerminalViews.value).find(([mountId, view]) => !view.queueComposer && mountId !== nativeUiMount.value?.mountId && view.threadId === currentThread.value?.id && view.state?.status === 'live'))
+const nativeReducedMotion = computed(() => currentMode.value === 'Claude Code'
+  && (nativeComposerOwner.value ?? taskView.value?.[1].state)?.prefersReducedMotion === true)
+
 const workflowTasks = computed(() => { const owner = taskView.value?.[1].state; return owner?.tasks.filter(task => task.kind === 'workflow').map(task => ({ ...task, ownerId: owner.ownerId, sessionId: owner.sessionId })) ?? [] })
 const managedTasks = computed(() => { const owner = nativeComposerOwner.value; return owner?.tasks.filter(task => task.kind === 'managed').map(task => ({ ...task, ownerId: owner.ownerId, sessionId: owner.sessionId })) ?? [] })
 const mcpTasks = computed(() => { const owner = taskView.value?.[1].state; return owner?.tasks.filter(task => task.kind === 'mcp').map(task => ({ ...task, ownerId: owner.ownerId, sessionId: owner.sessionId })) ?? [] })
@@ -1585,6 +1588,10 @@ function closeMemory(restoreFocus: boolean) {
 </script>
 
 <style scoped>
+.native-chat-shell[data-claude-reduced-motion] :deep(:is(.animate-pulse, .animate-spin, .animate-fade-in)) {
+  animation: none;
+}
+
 .compact-conversation-navigation { display: none; }
 .native-chat-shell { min-height: var(--native-chat-min-height, auto); }
 .native-chat-column--padded { padding-top: 0.5rem; }

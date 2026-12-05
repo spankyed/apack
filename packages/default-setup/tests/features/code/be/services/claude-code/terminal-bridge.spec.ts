@@ -362,6 +362,27 @@ it('publishes native view revisions only from its current process/session and re
   expect(bridge!.view).toEqual({ kind: 'main', revision: 4 })
 })
 
+it('follows the current native motion preference and clears it on session replacement', async () => {
+  await create()
+  const view = { sessionId: session, pid: process.pid, sequence: 1, heartbeat: true, view: { kind: 'main' } }
+  expect((await request('/native-view', { ...view, prefersReducedMotion: 'true' })).status).toBe(409)
+  expect((await request('/native-view', { ...view, heartbeat: false, prefersReducedMotion: true })).status).toBe(409)
+  expect(bridge!.prefersReducedMotion).toBeUndefined()
+  expect((await request('/native-view', { ...view, prefersReducedMotion: true })).status).toBe(200)
+  expect(bridge!.prefersReducedMotion).toBe(true)
+  expect((await request('/native-view', { ...view, prefersReducedMotion: false })).status).toBe(200)
+  expect(bridge!.prefersReducedMotion).toBe(false)
+  const agent = { ...view, sequence: 2, view: { kind: 'agent', registryId: 'registry-a', taskId: 'agent-a' }, prefersReducedMotion: true }
+  expect((await request('/native-view', agent)).status).toBe(200)
+  expect(bridge!.prefersReducedMotion).toBe(true)
+  const otherSession = '22222222-2222-2222-2222-222222222222'
+  await request('/poll', { sessionId: otherSession, agents: [], directOwner: true, busy: false, turn: null })
+  expect(bridge!.prefersReducedMotion).toBeUndefined()
+  expect((await request('/native-view', agent)).status).toBe(409)
+  expect((await request('/native-view', { ...view, sessionId: otherSession, sequence: 3, prefersReducedMotion: false })).status).toBe(200)
+  expect(bridge!.prefersReducedMotion).toBe(false)
+})
+
 it('fences shared PTY Enter by native main or Agent view and refuses pending parent input', async () => {
   const enter = vi.fn(); await create(enter)
   const main = { sessionId: session, pid: process.pid, kind: 'main', revision: 1 }

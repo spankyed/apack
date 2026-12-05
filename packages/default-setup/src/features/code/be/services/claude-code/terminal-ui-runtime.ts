@@ -1452,7 +1452,7 @@ async function control(request,abort){
   const billing=limits.xme()?{info:limits.ha(),observedAt:limits.HFs()}:null;
   // The native footer derives its active indicator from the goal start timestamp.
   const goalActive=Number.isSafeInteger(activityContext.getAppState().activeGoal?.setAt);
-  if(request.policy_only===true)return {...facts,privateHooksSuppressed,copyOnSelect:Boolean(n.globalConfig.ue().copyOnSelect??true),preview,billing,goalActive,promptQueue:view.kind==='main'?nativeMainPromptQueue(n,queuedCommands):null,activeTurnId:activeTurn&&!activeTurn.cancelled()?activeTurn.turnId:null,endingTurnId:activeTurn?.cancelled()?activeTurn.turnId:null,transcriptPath:n.runtime.Cf(sessionId),activity,teammates:nativeTeammateTasks(n,activityContext.taskRegistry),managedTasks:nativeManagedTasks(activityContext.taskRegistry),mcpTasks:nativeMcpTasks(n,activityContext.taskRegistry),shells:nativeShellTasks(activityContext.taskRegistry),workflows:nativeWorkflowTasks(n,activityContext.taskRegistry),focus:nativeFocusProjection(n,facts)??null,...helperState};
+  if(request.policy_only===true)return {...facts,privateHooksSuppressed,copyOnSelect:Boolean(n.globalConfig.ue().copyOnSelect??true),prefersReducedMotion:(activityContext.getAppState().settings?.prefersReducedMotion??effective.prefersReducedMotion)===true,preview,billing,goalActive,promptQueue:view.kind==='main'?nativeMainPromptQueue(n,queuedCommands):null,activeTurnId:activeTurn&&!activeTurn.cancelled()?activeTurn.turnId:null,endingTurnId:activeTurn?.cancelled()?activeTurn.turnId:null,transcriptPath:n.runtime.Cf(sessionId),activity,teammates:nativeTeammateTasks(n,activityContext.taskRegistry),managedTasks:nativeManagedTasks(activityContext.taskRegistry),mcpTasks:nativeMcpTasks(n,activityContext.taskRegistry),shells:nativeShellTasks(activityContext.taskRegistry),workflows:nativeWorkflowTasks(n,activityContext.taskRegistry),focus:nativeFocusProjection(n,facts)??null,...helperState};
   const context=binding.toolContext(abort),messages=binding.messages(),usage=await n.runtime.Hco({},'apack native owner');
   // Frozen native $.session.turns/her semantics include interruption envelopes, unlike person-message history.
   const turns=messages.filter(row=>row.type==='user'&&row.isMeta!==true&&row.isVirtual!==true&&!(Array.isArray(row.message?.content)&&row.message.content.some(block=>block.type==='tool_result'))).length;
@@ -2185,12 +2185,12 @@ const ownerTimer=setInterval(async()=>{
   const gate=await control({subtype:'apack_owner_snapshot',policy_only:true,follow_native_session:true,include_main_status_cache:signalledMain!==undefined},new AbortController());
   await followNativeOwnerSession(gate);
   if(signalledMain!==undefined)nativeMainStatusReconciliation.reconcile(signalledMain,gate);
-  const viewKey=JSON.stringify([gate.sessionId,gate.view,gate.sequence,gate.copyOnSelect]);
+  const viewKey=JSON.stringify([gate.sessionId,gate.view,gate.sequence,gate.copyOnSelect,gate.prefersReducedMotion]);
   // Reaffirm unchanged observations after a broker-side session handoff withdraws its view.
   const refreshView=viewKey!==reportedView||++viewHeartbeat>=4;
   let bootstrapOwner=false;
   if(refreshView){
-   const response=await ownerPost('/native-view',{sessionId:gate.sessionId,pid:process.pid,view:gate.view,sequence:gate.sequence,heartbeat:true,promptQueue:gate.promptQueue,copyOnSelect:gate.copyOnSelect});
+   const response=await ownerPost('/native-view',{sessionId:gate.sessionId,pid:process.pid,view:gate.view,sequence:gate.sequence,heartbeat:true,promptQueue:gate.promptQueue,copyOnSelect:gate.copyOnSelect,prefersReducedMotion:gate.prefersReducedMotion});
    reportedView=viewKey;viewHeartbeat=0;
    bootstrapOwner=response?.bootstrapOwner===true;
    const command=response?.prepareQueuedPrompt;
