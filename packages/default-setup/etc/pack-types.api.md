@@ -845,6 +845,7 @@ interface ClaudeBackgroundSession {
     state: 'blocked' | 'done' | 'failed' | 'stopped' | 'working';
     status?: 'busy' | 'idle' | 'waiting';
     waitingFor?: string;
+    failureDetail?: string;
 }
 
 type ClaudeBackgroundSessionRequest = {
