@@ -185,7 +185,7 @@ function openInEditor() {
 
   // The code surface routes a codeActions.* event to its actions panel
   openSurface('code', [
-    { type: 'UPDATE_STATE', updates: { selectedPanel: 'actions' } },
+    { type: 'SELECT_PANEL', panel: 'actions' },
     { type: 'codeActions.OPEN_ACTION', actionId: props.action.id },
   ]);
 }

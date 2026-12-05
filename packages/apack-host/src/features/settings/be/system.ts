@@ -4,7 +4,6 @@ import type { SettingsInternalEvents } from './types.ts';
 import type { ApplicationHotkeys } from '@apackdev/sdk/types';
 import type { ContractAsks, IncomingOnlyEventsOf, NormalizeAsks } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
-import { broadcast as broadcastFeature, tell as tellFeature } from '../../../events.ts';
 import { detectAllArrayChanges, errorMessage } from '@apackdev/sdk/utils/pure';
 import { AppDataBusyError, _captureHostServices, _settingsAdmin as preferences } from '@apackdev/sdk/services';
 import type { HostRuntimeServices } from '@apackdev/sdk/runtime';
@@ -31,6 +30,11 @@ const appliedFeatureSettings = (): Record<string, unknown> => preferences().getR
 type SettingsBroadcast = <K extends 'settings' | 'application'>(
   to: K,
   event: Read<HostNet['surfaces'][K]['events']>,
+) => void;
+
+type SettingsFeatureTell = (
+  to: { readonly peer: 'feature' },
+  event: Read<HostNet['peers']['feature']['events']>,
 ) => void;
 
 type RefuseSettings = (kind: 'refused', message: string, data: { problems: string[] }) => Error;
@@ -84,7 +88,10 @@ function sendSecrets(broadcast: SettingsBroadcast): void {
  * Tells each feature whose settings now differ from what it was last told, whatever changed them: a setting, the
  * settings replaced or reset, a pack's defaults coming or going, its keys moved when it registered
  */
-function tellChangedFeatures(previous: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function tellChangedFeatures(
+  previous: Readonly<Record<string, unknown>>,
+  tell: SettingsFeatureTell,
+): Record<string, unknown> {
   const now = appliedFeatureSettings();
   for (const feature of new Set([...Object.keys(previous), ...Object.keys(now)])) {
     const [before, after] = [previous[feature], now[feature]];
@@ -92,8 +99,16 @@ function tellChangedFeatures(previous: Readonly<Record<string, unknown>>): Recor
     // Any pack's feature has settings: its system gets the changes too, and one it doesn't run is nobody's
     const settings = after ?? {};
     const to = feature as FeatureRef;
-    tellFeature(to, { type: 'FEATURE_SETTINGS_UPDATED', settings, changes: detectAllArrayChanges(before ?? {}, settings) });
-    broadcastFeature(to, { type: 'FEATURE_SETTINGS_UPDATED', settings });
+    tell({ peer: 'feature' }, {
+      type: 'TELL',
+      to,
+      event: { type: 'FEATURE_SETTINGS_UPDATED', settings, changes: detectAllArrayChanges(before ?? {}, settings) },
+    });
+    tell({ peer: 'feature' }, {
+      type: 'BROADCAST',
+      to,
+      event: { type: 'FEATURE_SETTINGS_UPDATED', settings },
+    });
   }
   return now;
 }
@@ -103,13 +118,21 @@ function tellChangedFeatures(previous: Readonly<Record<string, unknown>>): Recor
  * changes: its data changed with them, so a diff across it (a tag renamed away, a mode removed) would have it
  * rewrite rows that are already gone
  */
-function tellEveryFeature(): Record<string, unknown> {
+function tellEveryFeature(tell: SettingsFeatureTell): Record<string, unknown> {
   const now = appliedFeatureSettings();
   for (const [feature, settings] of Object.entries(now)) {
     if (!splitRef(feature)) continue;
     const to = feature as FeatureRef;
-    tellFeature(to, { type: 'FEATURE_SETTINGS_UPDATED', settings: settings ?? {}, changes: null });
-    broadcastFeature(to, { type: 'FEATURE_SETTINGS_UPDATED', settings: settings ?? {} });
+    tell({ peer: 'feature' }, {
+      type: 'TELL',
+      to,
+      event: { type: 'FEATURE_SETTINGS_UPDATED', settings: settings ?? {}, changes: null },
+    });
+    tell({ peer: 'feature' }, {
+      type: 'BROADCAST',
+      to,
+      event: { type: 'FEATURE_SETTINGS_UPDATED', settings: settings ?? {} },
+    });
   }
   return now;
 }
@@ -193,9 +216,9 @@ export const settingsSystem = hostState<
         // Still a fact handler, and `SETTINGS_UPDATED` is why: this surface takes `SETTINGS_LOADED` only
         // while it is loading and `SETTINGS_UPDATED` once ready, so what publishing means here depends on
         // the receiver's state. The ask covers the first; this covers the second and the features whose defaults came or went
-        PACK_CHANGED: (_event, { data, broadcast }) => {
+        PACK_CHANGED: (_event, { data, broadcast, tell }) => {
           broadcastSettings('SETTINGS_UPDATED', broadcast);
-          return { data: { applied: tellChangedFeatures(data.applied) } };
+          return { data: { applied: tellChangedFeatures(data.applied, tell) } };
         },
         RESET_APP: (event, { broadcast }) => {
           if (canResetApp(event)) return { at: 'resetting', data: { packChanged: false } };
@@ -207,9 +230,9 @@ export const settingsSystem = hostState<
       },
       internal: {
         // Every write reaches the features it changed through here, whoever made it
-        SETTINGS_WRITTEN: (_event, { data, broadcast }) => {
+        SETTINGS_WRITTEN: (_event, { data, broadcast, tell }) => {
           broadcastSettings('SETTINGS_UPDATED', broadcast);
-          return { data: { applied: tellChangedFeatures(data.applied) } };
+          return { data: { applied: tellChangedFeatures(data.applied, tell) } };
         },
         DATA_REPLACING: () => ({ at: 'replacingData' }),
       },
@@ -231,9 +254,9 @@ export const settingsSystem = hostState<
         },
       },
       internal: {
-        DATA_REPLACED: (_event, { broadcast }) => {
+        DATA_REPLACED: (_event, { broadcast, tell }) => {
           broadcastSettings('SETTINGS_UPDATED', broadcast);
-          return { at: 'idle', data: { applied: tellEveryFeature() } };
+          return { at: 'idle', data: { applied: tellEveryFeature(tell) } };
         },
       },
     },
@@ -253,25 +276,25 @@ export const settingsSystem = hostState<
       run: async ({ outside, broadcast, tell }) => {
         await outside(() => hostService('appData').reset());
         broadcastSettings('SETTINGS_UPDATED', broadcast);
-        const applied = tellEveryFeature();
+        const applied = tellEveryFeature(tell);
         // The commands aren't told: a reset replaces every row, and the bus follows that fact with `SEND_STATE`,
         // which is what republishes them. Only the brain needs asking, having actors to restart rather than data.
         tell({ peer: 'role:brain' }, { type: 'RESTART_BRAIN' });
         broadcast('settings', { type: 'APP_RESET_COMPLETE' });
         return { at: 'idle', data: { applied } };
       },
-      failed: (error, { data, broadcast }) => {
+      failed: (error, { data, broadcast, tell }) => {
         // A reset that never began: the user is told why, and nothing is logged as having gone wrong
         if (error instanceof AppDataBusyError) {
           broadcast('settings', { type: 'APP_RESET_FAILED', error: error.message });
           if (data.packChanged) {
             broadcastSettings('SETTINGS_UPDATED', broadcast);
-            return { at: 'idle', data: { applied: tellChangedFeatures(data.applied) } };
+            return { at: 'idle', data: { applied: tellChangedFeatures(data.applied, tell) } };
           }
           return { at: 'idle' };
         }
         broadcastSettings('SETTINGS_UPDATED', broadcast);
-        const applied = tellEveryFeature();
+        const applied = tellEveryFeature(tell);
         logger.error('Reset app failed', { error });
         broadcast('settings', { type: 'APP_RESET_FAILED', error: errorMessage(error) });
         return { at: 'idle', data: { applied } };

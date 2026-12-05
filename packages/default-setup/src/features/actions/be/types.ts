@@ -16,7 +16,7 @@ export type ActionAsks = {
   UPDATE_ACTION: { args: { actionId: string; label?: string; input?: Record<string, any>; actionFn?: string; output?: any; description?: string; category?: string } }
   DELETE_ACTION: { args: { actionId: string } }
   /** Imported with what could not be, unless nothing could, which fails */
-  IMPORT_ACTIONS: { args: { actions: any }; answer: { count: number; errors?: string[] } }
+  IMPORT_ACTIONS: { args: { actions: any }; answer: { count: number; errors?: string[] }; refuses: { invalid: {} } }
   EXPORT_ACTIONS: { args: { directory: string }; answer: { filePath: string; actionCount: number } }
 }
 

@@ -165,8 +165,8 @@ function persistGroupsOnly(tabGroups: readonly Read<TabGroup>[]) {
   saveTabGroups(storage, 'tab-groups', [...tabGroups]);
 }
 
-function generateGroupId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+function generateGroupId(now: number): string {
+  return `${now}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function deleteEmptyGroups(tabs: readonly Read<BrowserTab>[], groups: readonly Read<TabGroup>[]): TabGroup[] {
@@ -461,10 +461,10 @@ const browserState = state<BrowserShape, BrowserEvents>()({
       data._runtime?.persistState(tabs, tabGroups, tell);
       return { data: { tabs, tabGroups } };
     },
-    'GROUP.CREATE': (event, { data, tell }) => {
+    'GROUP.CREATE': (event, { data, tell, now }) => {
       const color = getNextAvailableColor([...data.tabGroups]);
       const newGroup: TabGroup = {
-        id: generateGroupId(),
+        id: generateGroupId(now),
         name: event.name || `Group ${data.tabGroups.length + 1}`,
         color,
         isCollapsed: false,

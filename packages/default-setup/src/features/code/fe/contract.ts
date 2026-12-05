@@ -118,16 +118,17 @@ export type CodeContext = {
   panelTerminalId: string | null
   panelTerminalExpanded: boolean
   pendingTerminalTabIds: string[] | undefined
+  pendingTerminalClose: { path: string; name: string } | null
   panelNavHistory: NavHistory<PanelType>
 }
 
 /**
- * What other features ask of the code surface: which panel to show, a write to its state, and a job for one of its
- * children. The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
+ * What other features ask of the code surface: which panel to show, and a job for one of its children.
+ * The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
  * prefix — so they are spelled out, and each names the child that handles it.
  */
 export type CodeInboxEvent =
-  | { type: 'UPDATE_STATE'; updates: Partial<CodeContext> }
+  | { type: 'SELECT_PANEL'; panel: PanelType }
   /**
    * Open a terminal. Every field is optional because the surface's own senders pass `cwd` alone, and
    * `target` is the literal the child acts on rather than any string: it routes `'tab'` to a tab and

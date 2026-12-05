@@ -45,11 +45,11 @@ export const logsSystem = state<
     },
   },
   internal: {
-    ADD_LOG: ({ log }, { data, broadcast }) => {
+    ADD_LOG: ({ log }, { data, broadcast, now }) => {
       const newLog: LogEntry = {
         ...log,
         id: randomId(),
-        timestamp: Date.now(),
+        timestamp: now,
       };
 
       const settings = featureSettings.forFeature('logs').get();

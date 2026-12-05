@@ -82,7 +82,7 @@ const MAX_TAB_VIEW_HISTORY = 100
 /**
  * Records a tab path as most recently viewed (deduplicates and appends)
  */
-export function pushTabViewHistory(history: string[], path: string): string[] {
+export function pushTabViewHistory(history: readonly string[], path: string): string[] {
   const updated = [...history.filter(p => p !== path), path]
   return updated.length > MAX_TAB_VIEW_HISTORY ? updated.slice(-MAX_TAB_VIEW_HISTORY) : updated
 }

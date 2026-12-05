@@ -1,6 +1,5 @@
 import { given } from '@apackdev/state';
 import { featureSettings } from '#generated/settings.ts';
-import { tell } from '#generated/events.ts';
 import { state } from '#generated/state.ts';
 import { services } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
@@ -131,8 +130,8 @@ export const databaseSystem = state<
      * `db-transaction`), which sends it to the asking window by its connection. A flow run is no delivery, so the brain
      * event carries that connection for the action to answer.
      */
-    GENERATE_AI_QUERY: ({ prompt, mode }) => {
-      if (!prompt?.trim()) throw new Error('Please provide a valid prompt');
+    GENERATE_AI_QUERY: ({ prompt, mode }, { tell, refuse }) => {
+      if (!prompt?.trim()) throw refuse('invalid', 'Please provide a valid prompt');
 
       const client = currentClient();
       const threadsSettings = featureSettings.forFeature('threads').get();
@@ -193,7 +192,7 @@ export const databaseSystem = state<
         raise({ type: 'RELEASE' });
       }
     },
-    RESET_DATABASE: async (_args, { snapshot, refuse, broadcast, raise }) => {
+    RESET_DATABASE: async (_args, { snapshot, refuse, broadcast, tell, raise }) => {
       if (snapshot.at === 'busy') {
         throw refuse('busy', busyMessage(snapshot.data.operation));
       }

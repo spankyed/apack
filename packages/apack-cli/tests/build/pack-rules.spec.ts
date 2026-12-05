@@ -145,6 +145,15 @@ const FIRES: Record<PackRuleKey, { onFile?: [code: string, problem: string][]; e
   'state-transact': {
     elsewhere: 'state-transact flags transact() in backend state modules and allows it in services and repositories',
   },
+  'state-module-sends': {
+    elsewhere: 'state-module-sends flags module-level tell/broadcast in state machines and allows them in services',
+  },
+  'state-wall-clock': {
+    elsewhere: 'state-wall-clock flags Date.now() and new Date() in state machines and allows new Date(now) and services',
+  },
+  'state-update-backdoor': {
+    elsewhere: 'state-update-backdoor flags UPDATE_STATE and blocking browser dialogs in state machines and contracts',
+  },
 };
 
 /** The `onFile` rows flattened for `it.each`, which wants one row per case rather than one per rule */
@@ -294,6 +303,70 @@ describe('every rule', () => {
       "src/features/memos/be/flow-system.ts:2: boundEars()['transact'](...)",
       'src/features/memos/be/system.ts:1: transact from @apackdev/sdk/ears',
       'src/features/memos/be/system.ts:2: transact(...)',
+    ]);
+  });
+
+  it('state-module-sends flags module-level tell/broadcast in state machines and allows them in services', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        "import { tell, broadcast as sendAll } from '#generated/events.ts';",
+        "import * as ev from './events.ts';",
+        "export { tell } from '#generated/events.ts';",
+        "export const dyn = async () => { const { 'broadcast': b } = await import('#generated/events.ts'); const ns = await import('#generated/events.ts'); return [tell, sendAll, ev, b, ns]; };",
+      ].join('\n') + '\n',
+      'src/features/memos/fe/state.ts': "import { type tell, broadcast } from './events.ts';\nexport const y = broadcast;\n",
+      'src/features/memos/be/services/notifier.ts': "import { tell, broadcast } from '#generated/events.ts';\nexport const ok = [tell, broadcast];\n",
+      'tests/memos.spec.ts': "import { tell } from '#generated/events.ts';\nexport const t = tell;\n",
+    });
+    expect(problems(dir, 'state-module-sends')).toEqual([
+      'src/features/memos/be/system.ts:1: tell, broadcast from #generated/events.ts',
+      'src/features/memos/be/system.ts:2: * as ev from ./events.ts',
+      'src/features/memos/be/system.ts:3: tell from #generated/events.ts',
+      'src/features/memos/be/system.ts:4: broadcast from #generated/events.ts',
+      'src/features/memos/be/system.ts:4: ns from #generated/events.ts',
+      'src/features/memos/fe/state.ts:1: broadcast from ./events.ts',
+    ]);
+  });
+
+  it('state-wall-clock flags Date.now() and new Date() in state machines and allows new Date(now) and services', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        'export const a = Date.now();',
+        'export const b = new Date();',
+        'export const c = new Date(a);',
+        "export const d = Date['now']();",
+        'export const e = Date();',
+      ].join('\n') + '\n',
+      'src/features/memos/fe/features/sub/state.ts': 'export const d = globalThis.Date.now();\nexport const e = new globalThis.window.Date();\n',
+      'src/features/memos/be/services/clock.ts': 'export const ok = Date.now();\nexport const ok2 = new Date();\n',
+    });
+    expect(problems(dir, 'state-wall-clock')).toEqual([
+      'src/features/memos/be/system.ts:1: Date.now()',
+      'src/features/memos/be/system.ts:2: new Date()',
+      "src/features/memos/be/system.ts:4: Date['now']()",
+      'src/features/memos/be/system.ts:5: Date()',
+      'src/features/memos/fe/features/sub/state.ts:1: Date.now()',
+      'src/features/memos/fe/features/sub/state.ts:2: new Date()',
+    ]);
+  });
+
+  it('state-update-backdoor flags UPDATE_STATE and blocking browser dialogs in state machines and contracts', () => {
+    const dir = completePack({
+      'src/features/memos/fe/contract.ts': "export type Ev = { type: 'UPDATE_STATE'; patch: object };\n",
+      'src/features/memos/fe/state.ts': [
+        "export const on = { UPDATE_STATE: () => {} };",
+        "export const ask = () => confirm('ok?') && window.alert('hi');",
+        "export const chained = () => globalThis.window?.confirm('ok?') && window['prompt']('name?');",
+      ].join('\n') + '\n',
+      'src/features/memos/fe/panel.vue': "<script setup lang=\"ts\">\nconst ok = confirm('allowed in vue');\n</script>\n",
+    });
+    expect(problems(dir, 'state-update-backdoor')).toEqual([
+      "src/features/memos/fe/contract.ts:1: type: 'UPDATE_STATE'",
+      'src/features/memos/fe/state.ts:1: UPDATE_STATE:',
+      'src/features/memos/fe/state.ts:2: confirm(...)',
+      'src/features/memos/fe/state.ts:2: window.alert(...)',
+      'src/features/memos/fe/state.ts:3: globalThis.window?.confirm(...)',
+      "src/features/memos/fe/state.ts:3: window['prompt'](...)",
     ]);
   });
 
@@ -679,9 +752,12 @@ describe('when several rules are right about one site', () => {
       'repository-casts',
       // ask-answers and reserved-event-keys contest nothing: no other rule reads an object's properties
       'ask-answers',
-      // reserved-event-keys and state-transact contest nothing: neither overlaps import-path rules
+      // state-module-sends is ordered after own-modules so extensionless `#generated/events` imports resolve to own-modules first
       'reserved-event-keys',
       'state-transact',
+      'state-module-sends',
+      'state-wall-clock',
+      'state-update-backdoor',
     ]);
   });
 });

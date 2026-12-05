@@ -260,7 +260,7 @@ onMounted(() => {
     onOpenPath: (path, at) => {
       sendExplorer({ type: 'explorer.OPEN_FILE', path })
       // Shown at the line the program named, once the file is the one showing
-      if (at) sendCode({ type: 'UPDATE_STATE', updates: { pendingRevealLine: { filePath: path, line: at.line, column: at.column } } })
+      if (at) sendCode({ type: 'REVEAL_LINE', filePath: path, line: at.line, column: at.column })
     },
   })
   // The pool's view outlives this component, so what it already knows is shown now rather than at the next command

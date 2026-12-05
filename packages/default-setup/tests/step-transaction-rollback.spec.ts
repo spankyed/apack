@@ -5,6 +5,7 @@ import { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '@apackdev/sdk/ears'
 import { documentRepository } from '@apackdev/sdk/repositories';
 import { EARS, query } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
+import { state } from '#generated/state.ts';
 import { libraryService } from '#features/library/be/services/library.ts';
 
 afterEach(() => {
@@ -35,7 +36,7 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     takeSystemErrors();
   });
 
-  it('threads: throwing mid-FORK_THREAD after copyMessagesUpTo and broadcast rolls back the forked thread, copied messages, and outgoing sayings', async () => {
+  it('threads: throwing mid-FORK_THREAD after copyMessagesUpTo rolls back the forked thread and copied messages', async () => {
     const source = repository.threadCommands.create({ topic: 'Original thread', instructions: '' });
     const msg = repository.chatCommands.addMessage({ threadId: source.id, text: 'hello', sender: 'user' });
     const app = await startApp({ systems: ['threads'] });
@@ -48,11 +49,9 @@ describe('multi-row step transaction rollback across default-setup systems', () 
       copiedMessages++;
       return realCopy(...args);
     });
-    // Throw AFTER createThread, linkFork, copyMessagesUpTo, visitThread, AND broadcast('threads', SHOW_THREAD)
-    // have all executed inside the same step (on the final `tell('brain', ...)` call).
-    const eventsModule = await import('#generated/events.ts');
-    vi.spyOn(eventsModule, 'tell').mockImplementation(() => {
-      throw new Error('simulated failure after broadcast and message copy');
+    // Throw AFTER createThread, linkFork, and copyMessagesUpTo have executed inside the same step.
+    vi.spyOn(repository.threadCommands, 'markAsVisited').mockImplementation(() => {
+      throw new Error('simulated failure after message copy');
     });
 
     const outcome = await app.ask('threads', {
@@ -65,9 +64,39 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     expect(copiedMessages).toBe(1);
     expect(query(EARS.Entity.Thread).ids()).toEqual([source.id]);
     expect(query(EARS.Entity.Message).ids()).toEqual([msg.id]);
-    // The SHOW_THREAD broadcast queued before the throw must be discarded when the step rolls back.
     expect(app.emitted('threads').filter((e) => e.type === 'SHOW_THREAD')).toEqual([]);
     takeSystemErrors();
+  });
+
+  it('discards queued outgoing broadcasts alongside DB writes when a step throws after calling broadcast()', async () => {
+    const source = repository.threadCommands.create({ topic: 'Probe thread', instructions: '' });
+    const app = await startApp({ systems: ['threads'] });
+    await app.connect();
+
+    setTestWriteUnitEnforcement(true);
+    const probe = app.stateSystem.start(
+      'default-setup/rollback-probe',
+      state<{}, { type: 'WRITE_BROADCAST_AND_THROW' }>()({
+        on: {
+          WRITE_BROADCAST_AND_THROW: (_ev, { broadcast }) => {
+            repository.noteCommands.create({ title: 'ShouldRollBack', content: 'ephemeral' });
+            broadcast('threads', { type: 'SHOW_THREAD', threadId: source.id });
+            throw new Error('simulated failure after queued broadcast');
+          },
+        },
+      }),
+    );
+
+    try {
+      app.stateSystem.send(probe, { type: 'WRITE_BROADCAST_AND_THROW' });
+      await app.settle();
+
+      expect(repository.noteQueries.all().map((n) => n.title)).toEqual([]);
+      expect(app.emitted('threads').filter((e) => e.type === 'SHOW_THREAD')).toEqual([]);
+      expect(takeSystemErrors().length).toBeGreaterThan(0);
+    } finally {
+      app.stateSystem.stop(probe);
+    }
   });
 
   it('actions: throwing mid-FEATURE_SETTINGS_UPDATED rolls back earlier action renames', async () => {

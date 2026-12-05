@@ -317,9 +317,9 @@ export const librarySystem = state<
     },
     EXPORT_LIBRARY: ({ directory, format }) => exportLibrary(directory, format),
     // What an import stored reaches every window through the library's views, a part way import's included
-    IMPORT_LIBRARY: ({ directory }) => {
+    IMPORT_LIBRARY: ({ directory }, { refuse }) => {
       const result = importLibrary(directory);
-      if (result.created === 0 && result.errors.length > 0) throw new Error(result.errors.join('\n'));
+      if (result.created === 0 && result.errors.length > 0) throw refuse('invalid', result.errors.join('\n'));
       return { count: result.created, ...(result.errors.length > 0 ? { errors: result.errors } : {}) };
     },
   },

@@ -1136,13 +1136,13 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
       call('updatePR', { key, args: { number, title, body, base } });
       return { data: recordWritePatch(data, key, { write: 'update-pr', number }, number) };
     },
-    'pr.CREATE_COMMENT': ({ number, body }, { data, call }) => {
+    'pr.CREATE_COMMENT': ({ number, body }, { data, call, now }) => {
       const pid = placeholderIdCounter--;
       const placeholder: GhPRComment = {
         id: `pending-${pid}`,
         body,
         author: { login: '...' },
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(now).toISOString(),
         url: `pending-${pid}`,
         viewerDidAuthor: true,
       };
@@ -1174,14 +1174,14 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
         }),
       };
     },
-    'pr.REPLY_TO_THREAD': ({ prNumber, commentId, body }, { data, call }) => {
+    'pr.REPLY_TO_THREAD': ({ prNumber, commentId, body }, { data, call, now }) => {
       const pid = placeholderIdCounter--;
       const placeholder = {
         id: `pending-${pid}`,
         databaseId: pid,
         body,
         author: { login: '...' },
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(now).toISOString(),
         viewerDidAuthor: true,
       };
       const key = freshKey();

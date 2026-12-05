@@ -976,6 +976,26 @@ export function createBus(options: BusOptions): BackendBus {
             enqueueFromFlush(event as BackendEvents);
           },
         }),
+        sys.peer('feature', {
+          tell: (_peer, raw) => {
+            if (isStopped()) return;
+            const envelope = raw as {
+              type: 'TELL' | 'BROADCAST';
+              to: string;
+              event: StateEvent;
+            };
+            const message = {
+              to: envelope.to,
+              event: envelope.event,
+              call: newCall(),
+            };
+            if (envelope.type === 'BROADCAST') {
+              deliverOutgoingFromFlush({ type: 'OUTGOING', message });
+            } else {
+              enqueueFromFlush({ type: 'INCOMING', message });
+            }
+          },
+        }),
         ...ROLE_PEERS.map((peer) =>
           sys.peer(peer, {
             tell: (name, event) => {

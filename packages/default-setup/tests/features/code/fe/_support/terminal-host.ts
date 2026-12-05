@@ -128,7 +128,7 @@ export function startCodeSurface(options: CodeSurfaceOptions = {}): CodeSurfaceH
   type FakeCodeEvent =
     | { type: 'SELECT_PANEL_TERMINAL'; terminalId: string | null }
     | { type: 'TOGGLE_PANEL_TERMINAL' }
-    | { type: 'UPDATE_STATE'; updates: Record<string, unknown> }
+    | { type: 'REVEAL_LINE'; filePath: string; line: number; column: number; lineText?: string }
     | { type: 'OPEN_TERMINAL_IN_TAB'; terminalId: string }
     | { type: 'MOVE_TERMINAL_TO_PANEL'; path: string };
 
@@ -161,7 +161,7 @@ export function startCodeSurface(options: CodeSurfaceOptions = {}): CodeSurfaceH
       TOGGLE_PANEL_TERMINAL: (_ev, { data }) => ({
         data: { panelTerminalExpanded: !data.panelTerminalExpanded },
       }),
-      UPDATE_STATE: () => {},
+      REVEAL_LINE: () => {},
       OPEN_TERMINAL_IN_TAB: () => {},
       MOVE_TERMINAL_TO_PANEL: () => {},
     },

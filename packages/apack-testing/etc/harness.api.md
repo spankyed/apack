@@ -19,6 +19,7 @@ import { Message } from '@apackdev/sdk/events';
 import { PackRegistration } from '@apackdev/sdk/framework';
 import { SettingsAdmin } from '@apackdev/sdk/services';
 import type { SettingsService } from '@apackdev/sdk/services';
+import type { StepLog } from '@apackdev/state';
 import type { SurfaceDefinition } from '@apackdev/sdk/fe';
 import type { SurfaceEvent as SurfaceEvent_2 } from '@apackdev/sdk/fe';
 import type { System } from '@apackdev/state';
@@ -103,6 +104,7 @@ export function startApp(options: StartAppOptions): Promise<TestApp>;
 
 // @public (undocumented)
 export interface StartAppOptions {
+    onStep?: (step: StepLog) => void;
     systems: readonly string[] | '*';
 }
 

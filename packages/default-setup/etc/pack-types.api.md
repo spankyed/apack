@@ -60,6 +60,9 @@ type ActionAsks = {
             count: number;
             errors?: string[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
     EXPORT_ACTIONS: {
         args: {
@@ -885,17 +888,21 @@ type CodeContext = {
     panelTerminalId: string | null;
     panelTerminalExpanded: boolean;
     pendingTerminalTabIds: string[] | undefined;
+    pendingTerminalClose: {
+        path: string;
+        name: string;
+    } | null;
     panelNavHistory: NavHistory<PanelType>;
 };
 
 /**
- * What other features ask of the code surface: which panel to show, a write to its state, and a job for one of its
- * children. The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
+ * What other features ask of the code surface: which panel to show, and a job for one of its children.
+ * The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
  * prefix — so they are spelled out, and each names the child that handles it.
  */
 type CodeInboxEvent = {
-    type: 'UPDATE_STATE';
-    updates: Partial<CodeContext>;
+    type: 'SELECT_PANEL';
+    panel: PanelType;
 }
 /**
  * Open a terminal. Every field is optional because the surface's own senders pass `cwd` alone, and
@@ -1955,6 +1962,9 @@ type DatabaseAsks = {
             prompt: string;
             mode?: 'query' | 'transaction';
         };
+        refuses: {
+            invalid: {};
+        };
     };
     /** Answered with the backup's path */
     EXPORT_DATABASE: {
@@ -2593,6 +2603,9 @@ type FlowsAsks = {
         };
         answer: {
             flowIds: EARS.EntityId[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
     /** Every flow, or the one named, written to a file in `directory` */
@@ -3297,6 +3310,9 @@ type LibraryAsks = {
             count: number;
             errors?: string[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
 };
 
@@ -3633,6 +3649,9 @@ type NoteAsks = {
             hideCompletedChildren?: boolean;
             favorite?: boolean;
         };
+        refuses: {
+            'not-found': {};
+        };
     };
     DELETE_NOTE: {
         args: {
@@ -3686,6 +3705,9 @@ type NoteAsks = {
         answer: {
             count: number;
             errors?: string[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
 };
@@ -4531,6 +4553,9 @@ type PromptAsks = {
         answer: {
             count: number;
             errors?: string[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
     EXPORT_PROMPTS: {
@@ -5509,16 +5534,28 @@ type TerminalAsks = {
             target?: string;
         };
         answer: TerminalInfo;
+        refuses: {
+            'not-ready': {};
+        };
     };
     'terminal.CLOSE_TERMINAL': {
         args: {
             terminalId: string;
+        };
+        refuses: {
+            'not-ready': {};
+            'not-found': {};
+            'broker-refused': {};
         };
     };
     /** Start a new shell under a terminal that already exists, keeping its id and everything attached to it */
     'terminal.RESTART_TERMINAL': {
         args: {
             terminalId: string;
+        };
+        refuses: {
+            'not-ready': {};
+            'not-found': {};
         };
     };
     /**
@@ -5538,11 +5575,17 @@ type TerminalAsks = {
             cols: number;
             rows: number;
         } | null;
+        refuses: {
+            'not-found': {};
+        };
     };
     'terminal.RENAME_TERMINAL': {
         args: {
             terminalId: string;
             customTitle: string;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     /** The running terminals */
@@ -5555,12 +5598,18 @@ type TerminalAsks = {
             terminalId: string;
         };
         answer: TerminalInfo;
+        refuses: {
+            'not-found': {};
+        };
     };
     /** Whether that terminal's shell goes on running when the app is not, to be taken up again at the next start */
     'terminal.KEEP_TERMINAL': {
         args: {
             terminalId: string;
             kept: boolean;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     /**
@@ -5578,6 +5627,9 @@ type TerminalAsks = {
             session: string;
             first: number;
             last: number;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     /**
@@ -6000,6 +6052,9 @@ type ThreadsAsks = {
             count: number;
             errors?: string[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
     /** A thread opened in the chat, and marked visited; one that is gone fails, naming it */
     OPEN_THREAD_CHAT: {
@@ -6030,6 +6085,10 @@ type ThreadsAsks = {
         };
         answer: {
             threadId: EARS.EntityId;
+        };
+        refuses: {
+            invalid: {};
+            'not-created': {};
         };
     };
     /** What a window's chat starts from */

@@ -1,5 +1,4 @@
 import { given, type Each, type Read } from '@apackdev/state';
-import { tell } from '#generated/events.ts';
 import { untypedQuery } from '@apackdev/sdk/ears';
 import { services as appServices, servicesForAction as ownServicesForAction } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
@@ -348,6 +347,7 @@ function handleChildCompletion(
   data: Read<FlowData>,
   broadcast: BrainBroadcast,
   report: FlowReporter,
+  now: number,
 ) {
   const flowRunNodeId = data.spec.flowRunNodeId;
   const nextSteps: Record<string, StepSpec> = { ...(data.steps as Record<string, StepSpec>) };
@@ -420,7 +420,7 @@ function handleChildCompletion(
     id: ev.runNodeId,
     label: ev.stepLabel || '',
     result: ev.result,
-    timestamp: Date.now(),
+    timestamp: now,
   };
 
   const updatedContext: TrackContextData = {
@@ -554,8 +554,9 @@ export const flowState = state<FlowShape, FlowEvent>()({
           given: (key, data) => ({ spec: data.steps[key]! }),
         }),
       }),
-      run: ({ data, raise, onExit }) => {
+      setup: ({ data, raise, tell, onExit }) => {
         const flowRunNodeId = data.spec.flowRunNodeId;
+        // Register cleanup before trigger registration so a mid-loop throw still unregisters earlier schedules.
         onExit(() => {
           appServices.scheduler.unregisterByPrefix(flowRunNodeId);
         });
@@ -566,7 +567,16 @@ export const flowState = state<FlowShape, FlowEvent>()({
           if (!triggerFacet?.register) continue;
           const hasSteps = repository.brainQueries.eventAllSteps(sn.id as EARS.EntityId).length > 0;
           if (!hasSteps) continue;
-          triggerFacet.register(sn as any, { flowRunNodeId, tell });
+          triggerFacet.register(sn as any, {
+            flowRunNodeId,
+            tell: (target, event) => {
+              if (target.role !== 'brain') {
+                throw new Error(`Unsupported trigger tell target role "${target.role}" (expected "brain")`);
+              }
+              tell('brain', event as never);
+              return '';
+            },
+          });
         }
 
         // Raise flow.entry track
@@ -647,7 +657,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
             },
           };
         },
-        TRACK_EVENT: (ev, { data, broadcast, report }) => {
+        TRACK_EVENT: (ev, { data, broadcast, report, now }) => {
           const flowRunNodeId = data.spec.flowRunNodeId;
           const eventType = ev.eventType;
 
@@ -711,7 +721,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
               event: {
                 type: eventType,
                 data: eventData,
-                timestamp: Date.now(),
+                timestamp: now,
               },
               ...(eventType === 'flow.entry'
                 ? {
@@ -764,9 +774,9 @@ export const flowState = state<FlowShape, FlowEvent>()({
             },
           };
         },
-        STEP_COMPLETED: (ev, { data, broadcast, report }) =>
-          handleChildCompletion(ev, true, data, broadcast, report),
-        SUBFLOW_COMPLETED: (ev, { data, broadcast, report }) =>
+        STEP_COMPLETED: (ev, { data, broadcast, report, now }) =>
+          handleChildCompletion(ev, true, data, broadcast, report, now),
+        SUBFLOW_COMPLETED: (ev, { data, broadcast, report, now }) =>
           handleChildCompletion(
             {
               runNodeId: ev.subflowRunNodeId,
@@ -781,6 +791,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
             data,
             broadcast,
             report,
+            now,
           ),
       },
     },

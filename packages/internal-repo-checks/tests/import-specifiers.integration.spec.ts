@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CHECKS, findAppImportsInPackTests, findEmulatorImports, findNodePtyImports, findContractLeafImports, findCrossCheckoutResolution, findCrossFeatureImports, findExtensionlessOwnModules, findHostImports, findJsSpecifiers, findCompilerRunsInFastSpecs, findLiveWatchersInIntegrationSpecs, findMissingSourceConditions, findPackageScriptImports, findPackBackendConsole, findPackWindowStorage, findComponentSends, findPackOwnAliases, findRawGitListings, findRawPackHelpers, findRawTransport, findRawWatchesInBuild, findReservedEventKeys, findStateTransact, findHandWrittenAnswers, findInternalPackageImports, findElmdbImports, findRepositoryCasts, findSchemeRegistrations, findSharedPackageLists, findUpwardImports, jsSpecifierFixes, LAYERS, UNLAYERED_BY_DESIGN, repoRootDir, findUnimportedDependencies, ELMDB_RULES, MANIFEST_FIELDS, packOwnModuleFixes, packageSourceDirs, CHECK_IDS, type CoveredRuleId, DECLARES_SOURCE_BY_DESIGN, type ImportRuleId, SHARED_LIST_CONSUMERS, sourceConditionPackages, SOURCE_CONDITION, checkedDirs, type ImportRule, packCodeDirs, packDirs, packRule, packRuleProblems, ruleRows, ruleTable, findClockedDeadlinesInSource, findSyncSpawnsInSpecs } from '../../../scripts/check-import-specifiers.ts';
+import { CHECKS, findAppImportsInPackTests, findEmulatorImports, findNodePtyImports, findContractLeafImports, findCrossCheckoutResolution, findCrossFeatureImports, findExtensionlessOwnModules, findHostImports, findJsSpecifiers, findCompilerRunsInFastSpecs, findLiveWatchersInIntegrationSpecs, findMissingSourceConditions, findPackageScriptImports, findPackBackendConsole, findPackWindowStorage, findComponentSends, findPackOwnAliases, findRawGitListings, findRawPackHelpers, findRawTransport, findRawWatchesInBuild, findReservedEventKeys, findStateTransact, findStateModuleSends, findStateWallClock, findStateUpdateBackdoor, findHandWrittenAnswers, findInternalPackageImports, findElmdbImports, findRepositoryCasts, findSchemeRegistrations, findSharedPackageLists, findUpwardImports, jsSpecifierFixes, LAYERS, UNLAYERED_BY_DESIGN, repoRootDir, findUnimportedDependencies, ELMDB_RULES, MANIFEST_FIELDS, packOwnModuleFixes, packageSourceDirs, CHECK_IDS, type CoveredRuleId, DECLARES_SOURCE_BY_DESIGN, type ImportRuleId, SHARED_LIST_CONSUMERS, sourceConditionPackages, SOURCE_CONDITION, checkedDirs, type ImportRule, packCodeDirs, packDirs, packRule, packRuleProblems, ruleRows, ruleTable, findClockedDeadlinesInSource, findSyncSpawnsInSpecs } from '../../../scripts/check-import-specifiers.ts';
 import { REPO_ROOT } from '@apackdev/host/build/packages-built';
 import { packFixture as buildPackFixture } from '@apackdev/sdk/testing/pack-fixture';
 import { population } from '@apackdev/sdk/testing';
@@ -651,6 +651,18 @@ const FIRES: Record<ImportRuleId, () => string[]> = {
     packFixture({ 'src/features/memos/be/system.ts': "import { transact } from '@apackdev/sdk/ears';\nexport const run = () => transact(() => 1);" });
     return findStateTransact(PACK_SRC, root);
   },
+  findStateModuleSends: () => {
+    packFixture({ 'src/features/memos/be/system.ts': "import { tell } from '#generated/events.ts';\nexport const s = tell;" });
+    return findStateModuleSends(PACK_SRC, root);
+  },
+  findStateWallClock: () => {
+    packFixture({ 'src/features/memos/fe/state.ts': 'export const now = Date.now();' });
+    return findStateWallClock(PACK_SRC, root);
+  },
+  findStateUpdateBackdoor: () => {
+    packFixture({ 'src/features/memos/fe/state.ts': "export const on = { UPDATE_STATE: () => {} };\nexport const ask = () => confirm('sure?');" });
+    return findStateUpdateBackdoor(PACK_SRC, root);
+  },
   findPackBackendConsole: () => {
     packFixture({ 'src/features/memos/be/system.ts': "console.log('written');" });
     return findPackBackendConsole(PACK_SRC, root);
@@ -1229,6 +1241,10 @@ describe('CHECKS', () => {
     // carries a `subject` — what it is about, beside how it reads.
     'own-modules at a contract leaf (fe)': { winner: 'contract-leaves', why: "merged on the finding's subject" },
     'own-modules at a contract leaf (be)': { winner: 'contract-leaves', why: "merged on the finding's subject" },
+    // An extensionless `#generated/events` import of `tell` in an actor entry breaks both `own-modules`
+    // (missing `.ts`) and `state-module-sends` (module-level send in a state machine); `own-modules`
+    // outranks conventions on the overlapping import span.
+    'own-modules at an actor entry': { winner: 'own-modules', why: 'overlapping import span resolves to own-modules first' },
   };
 
   const places = population('places', Object.entries(PLACES), { atLeast: 6 });

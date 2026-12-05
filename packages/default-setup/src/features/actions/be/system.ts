@@ -73,10 +73,10 @@ export const actionsSystem = state<
     DELETE_ACTION: (args) => {
       repository.actionCommands.delete(args.actionId as EARS.EntityId);
     },
-    IMPORT_ACTIONS: ({ actions: importData }) => {
+    IMPORT_ACTIONS: ({ actions: importData }, { refuse }) => {
       logger.info('Importing actions', { count: Array.isArray(importData) ? importData.length : 0 });
 
-      if (!Array.isArray(importData)) throw new Error('Invalid import data: expected an array of actions');
+      if (!Array.isArray(importData)) throw refuse('invalid', 'Invalid import data: expected an array of actions');
 
       const errors: string[] = [];
       let count = 0;
@@ -103,7 +103,7 @@ export const actionsSystem = state<
         }
       }
 
-      if (count === 0 && errors.length > 0) throw new Error(errors.join('\n'));
+      if (count === 0 && errors.length > 0) throw refuse('invalid', errors.join('\n'));
 
       logger.info('Actions import complete', { count, errors: errors.length });
       return { count, ...(errors.length > 0 ? { errors } : {}) };

@@ -27,13 +27,11 @@ import type {
 } from './contract.ts';
 import type { AppSettings } from '@apackdev/sdk/types';
 import { services } from '#generated/services.ts';
-import { broadcast as busBroadcast, sendToWindow } from '#generated/events.ts';
 import { state, type PackNet } from '#generated/state.ts';
-import {
-  currentClient,
-  type ContractAsks,
-  type IncomingOnlyEventsOf,
-  type NormalizeAsks,
+import type {
+  ContractAsks,
+  IncomingOnlyEventsOf,
+  NormalizeAsks,
 } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 import type { AskScope, Asks, Outcome, Read } from '@apackdev/state';
@@ -90,19 +88,6 @@ function resolveInitialDirectory(codeSettings: CodeSettings | undefined, project
   return null;
 }
 
-/**
- * Sends a CLI test result to the Settings view of the window that asked, or to every window with no client.
- */
-function emitCliTestResult(
-  client: string | undefined,
-  provider: string,
-  result: { success: boolean; error?: string; resolvedPath?: string },
-): void {
-  const tested = { type: 'CLI_TEST_RESULT' as const, provider, ...result };
-  if (client) sendToWindow(client, 'host/settings', tested);
-  else busBroadcast('host/settings', tested);
-}
-
 type CodeStarts = {
   gitWatcher: typeof gitWatcherState;
   explorer: typeof explorerSystem;
@@ -139,7 +124,6 @@ class RepositoryOwner {
 type TestCliCallInput = {
   readonly provider: CliName;
   readonly configuredPath?: string;
-  readonly client?: string;
 };
 
 type CodeShape = {
@@ -403,30 +387,39 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       whenPending: 'restart',
       args: (_key, input) => input,
       work: ({ provider, configuredPath }) => testCli(provider, configuredPath),
-      done: (outcome, { input }) => {
+      done: (outcome, { input, broadcast }) => {
         if (outcome.ok) {
           if (outcome.value.success) {
             featureSettings.forFeature('code').set({ path: ['cliPaths', input.provider], value: outcome.value.resolvedPath });
           } else {
             cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.value.error });
           }
-          emitCliTestResult(input.client, input.provider, outcome.value);
+          broadcast('host/settings', { type: 'CLI_TEST_RESULT', provider: input.provider, ...outcome.value });
           return;
         }
         cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.failure.message });
-        emitCliTestResult(input.client, input.provider, { success: false, error: outcome.failure.message });
+        broadcast('host/settings', {
+          type: 'CLI_TEST_RESULT',
+          provider: input.provider,
+          success: false,
+          error: outcome.failure.message,
+        });
       },
     }),
   }),
   on: {
-    TEST_CLI_PROVIDER: ({ provider }, { call }) => {
-      const client = currentClient();
+    TEST_CLI_PROVIDER: ({ provider }, { call, broadcast }) => {
       if (!isCliName(provider)) {
-        emitCliTestResult(client, provider, { success: false, error: `Unknown CLI provider: ${provider}` });
+        broadcast('host/settings', {
+          type: 'CLI_TEST_RESULT',
+          provider,
+          success: false,
+          error: `Unknown CLI provider: ${provider}`,
+        });
         return;
       }
       const configuredPath = featureSettings.forFeature('code').get().cliPaths[provider];
-      call('testCli', provider, { provider, configuredPath, client });
+      call('testCli', provider, { provider, configuredPath });
     },
 
     /**

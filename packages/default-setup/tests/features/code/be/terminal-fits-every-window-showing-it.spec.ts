@@ -18,8 +18,8 @@
 //
 // What a window asked for is still not always what it gets, so the announcement half of the old contract is
 // unchanged: a grid that moved is news, and a fit that was not honoured is answered to its asker alone.
-import { describe, expect, it } from 'vitest'
-import { resetTestData, startApp } from '@apackdev/testing/harness'
+import { describe, expect, it, vi } from 'vitest'
+import { resetTestData, startApp, takeSystemErrors } from '@apackdev/testing/harness'
 import { recordingBroker } from './_support/recording-broker.ts'
 import { answered } from './_support/answered.ts'
 import type { TerminalInfo } from '#features/code/be/types.ts'
@@ -236,5 +236,47 @@ describe('the grid a terminal runs at', () => {
       .toEqual({ ok: true, value: null })
     await app.stop()
     resetTestData()
+  })
+
+  it('releases a disconnected window fit through terminalSystem onConnectionEnded and unsubscribes on stop', async () => {
+    recordingBroker()
+    const { terminalService } = await import('#features/code/be/services/terminal.ts')
+    const forgetSpy = vi.spyOn(terminalService, 'forgetClient')
+    const app = await startApp({ systems: ['code'] })
+    await app.connect()
+    const opened = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', title: 'one' }, { client: BIG }))
+    await app.settle()
+    const terminalId = opened.id
+
+    const announcedFor = (id: string) => app.emitted('code')
+      .filter((event) => event.type === 'terminal.RESIZED')
+      .map((event) => (event as unknown as { data: { terminalId: string; cols: number; rows: number } }).data)
+      .filter((data) => data.terminalId === id)
+      .map(({ cols, rows }) => ({ cols, rows }))
+
+    await app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 140, rows: 45 }, { client: BIG })
+    await app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 60, rows: 20 }, { client: SMALL })
+    await app.settle()
+    expect(announcedFor(terminalId)).toEqual([{ cols: 140, rows: 45 }, { cols: 60, rows: 20 }])
+
+    // When SMALL disconnects, terminalSystem's setup listener triggers forgetClient and broadcasts BIG's grid.
+    await app.endConnection(SMALL)
+    expect(forgetSpy).toHaveBeenCalledWith(SMALL)
+    expect(announcedFor(terminalId)).toEqual([{ cols: 140, rows: 45 }, { cols: 60, rows: 20 }, { cols: 140, rows: 45 }])
+
+    // Stop the code app, then fire a late disconnect through another app (without `code`):
+    // terminalSystem's setup cleanup must have unsubscribed so forgetClient is not called again.
+    await app.stop()
+    forgetSpy.mockClear()
+    const observer = await startApp({ systems: ['notes'] })
+    try {
+      await observer.endConnection(BIG)
+      expect(forgetSpy).not.toHaveBeenCalled()
+      expect(takeSystemErrors()).toEqual([])
+    } finally {
+      await observer.stop()
+      forgetSpy.mockRestore()
+      resetTestData()
+    }
   })
 })

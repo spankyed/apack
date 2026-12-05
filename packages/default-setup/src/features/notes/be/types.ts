@@ -61,7 +61,10 @@ export type NotesSettings = import('#generated/settings.ts').SettingsOf<'notes'>
  */
 export type NoteAsks = {
   CREATE_NOTE: { args: { title: string; content?: string; icon?: string | null; parentId?: string; skipContentSync?: boolean; noteType?: 'document' | 'tasklist' | 'task'; completed?: boolean; displayOrder?: number }; answer: { note?: NoteSummary } }
-  UPDATE_NOTE: { args: { id: string; title?: string; content?: string; icon?: string | null; completed?: boolean; hideCompletedChildren?: boolean; favorite?: boolean } }
+  UPDATE_NOTE: {
+    args: { id: string; title?: string; content?: string; icon?: string | null; completed?: boolean; hideCompletedChildren?: boolean; favorite?: boolean }
+    refuses: { 'not-found': {} }
+  }
   DELETE_NOTE: { args: { id: string } }
   SOFT_DELETE_NOTE: { args: { id: string } }
   RESTORE_NOTE: { args: { id: string } }
@@ -71,7 +74,7 @@ export type NoteAsks = {
   EMPTY_TRASH: {}
   EXPORT_NOTES: { args: { directory: string; format: 'markdown' | 'json' }; answer: { filePath: string; itemCount: number } }
   /** Imported with what could not be, unless nothing could, which fails */
-  IMPORT_NOTES: { args: { directory: string }; answer: { count: number; errors?: string[] } }
+  IMPORT_NOTES: { args: { directory: string }; answer: { count: number; errors?: string[] }; refuses: { invalid: {} } }
 }
 
 /** What a window tells the notes system and is not answered for */

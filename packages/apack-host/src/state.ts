@@ -14,7 +14,7 @@ import type {
   _Asker,
 } from '@apackdev/sdk/events';
 import type { Surface, SurfaceEvent } from '@apackdev/sdk/fe';
-import { HOST_PACK_ID, resolveName } from '@apackdev/sdk/ids';
+import { HOST_PACK_ID, resolveName, type FeatureRef } from '@apackdev/sdk/ids';
 import type { ActivatePackEvent, PackChangedEvent, ReloadPackEvent, TeardownPackEvent } from './bus/bus.ts';
 import type { ShellFailure } from './fe/client.ts';
 import type { Contract as ApplicationContract } from './features/application/be/contract.ts';
@@ -71,6 +71,12 @@ export interface HostNet {
   peers: {
     bus: {
       events: ReloadPackEvent | TeardownPackEvent | ActivatePackEvent | PackChangedEvent;
+    };
+    /** Dynamic `FeatureRef` fanout for host systems addressing arbitrary installed pack features (e.g. `settings`). */
+    feature: {
+      events:
+        | { type: 'TELL'; to: FeatureRef; event: { type: string; [key: string]: unknown } }
+        | { type: 'BROADCAST'; to: FeatureRef; event: { type: string; [key: string]: unknown } };
     };
     'role:brain': {
       events: { type: 'RESTART_BRAIN' };
