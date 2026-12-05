@@ -73,6 +73,38 @@ it('does not transfer a source reference to an identical copied token after its 
   } finally { bridge.dispose() }
 })
 
+it('keeps the original context when a decorated native fill inserts an identical link before it', () => {
+  editor.commands.setContent({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [
+      { type: 'text', text: 'Use ' }, { type: 'reference' }, { type: 'text', text: ' today' },
+    ] }],
+  })
+  const source = '# Heading\n\n' + text()
+  const token = '[Context](apack-ref://thread/thread-id)'
+  const insertion = token + ' '
+  const start = source.indexOf(token)
+  const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
+  try {
+    bridge.receive({ revision: bridge.revision, status: 'applied', frame: { text: source, cursor: 1 } })
+    expect(editor.state.doc.firstChild?.type.name).toBe('claudePromptSource')
+    editor.commands.setTextSelection(start + 1)
+    expect(bridge.fillDraft({ mode: 'insert', text: insertion, decorations: [{ start: 0, end: 9, bold: true }] }, bridge.revision)).toBe(true)
+
+    const retained = editor.state.doc.firstChild!
+    expect(bridge.readDraft()).toEqual({ text: source.slice(0, start) + insertion + source.slice(start), cursor: start + insertion.length })
+    expect(editor.view.dom.querySelector('.claude-prompt-decoration')?.textContent).toBe('[Context]')
+    expect(retained.attrs.references).toEqual([{
+      text: token, from: start + insertion.length,
+      reference: { refType: 'thread', refId: 'thread-id', shortCode: 'T-1', label: 'Context' },
+    }])
+
+    const targetStart = 1 + start + token.indexOf('thread-id')
+    editor.view.dispatch(editor.state.tr.insertText('a-copy', targetStart, targetStart + 'thread-id'.length))
+    expect(claudePromptSourceReferences(editor, editor.state.doc.firstChild!)).toHaveLength(1)
+  } finally { bridge.dispose() }
+})
+
 it('keeps a positioned source reference and exact decoration when Claude inserts text before it', () => {
   editor.commands.setContent({
     type: 'doc', content: [{ type: 'paragraph', content: [

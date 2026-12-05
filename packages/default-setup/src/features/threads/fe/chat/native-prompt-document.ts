@@ -12,6 +12,13 @@ export interface ClaudePromptDocument {
 }
 export type ClaudePromptSerializer = (doc: ProseMirrorNode) => string
 
+interface ClaudePromptFrame {
+  text: string
+  cursor: number
+  /** Exact insertion offset supplied by the host for a literal source draft. */
+  sourceInsertion?: number
+}
+
 export interface ClaudePromptRewrite {
   doc: ProseMirrorNode
   position: number
@@ -180,13 +187,18 @@ function samePromptStructure(left: ProseMirrorNode, right: ProseMirrorNode): boo
 }
 
 /** Keep original nodes/marks and reference attributes when the native rewrite is representable. */
-function rewriteClaudePromptText(snapshot: ClaudePromptDocument, frame: { text: string; cursor: number }, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode): ClaudePromptRewrite | undefined {
+function rewriteClaudePromptText(snapshot: ClaudePromptDocument, frame: ClaudePromptFrame, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode): ClaudePromptRewrite | undefined {
   if (!Number.isInteger(frame.cursor) || frame.cursor < 0 || frame.cursor > frame.text.length) return
   const original = snapshot.text
-  let start = 0
-  while (start < original.length && start < frame.text.length && original[start] === frame.text[start]) start++
-  let end = original.length, replacementEnd = frame.text.length
-  while (end > start && replacementEnd > start && original[end - 1] === frame.text[replacementEnd - 1]) { end--; replacementEnd-- }
+  let start = frame.sourceInsertion ?? 0
+  let end = start
+  let replacementEnd = start + frame.text.length - original.length
+  if (frame.sourceInsertion === undefined) {
+    while (start < original.length && start < frame.text.length && original[start] === frame.text[start]) start++
+    end = original.length
+    replacementEnd = frame.text.length
+    while (end > start && replacementEnd > start && original[end - 1] === frame.text[replacementEnd - 1]) { end--; replacementEnd-- }
+  }
   let doc = snapshot.doc
   let sourceEdit: ClaudePromptRewrite['sourceEdit']
   if (original !== frame.text) {
@@ -268,9 +280,9 @@ function isListContentStart(doc: ProseMirrorNode, position: number) {
 }
 
 /** Apply native Markdown structure through the editor schema while retaining unchanged atom attributes. */
-export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, frame: { text: string; cursor: number }, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode, offsets: readonly number[] = []): ClaudePromptRewrite | undefined {
+export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, frame: ClaudePromptFrame, serialize: ClaudePromptSerializer, parse?: (text: string) => ProseMirrorNode, offsets: readonly number[] = []): ClaudePromptRewrite | undefined {
   const textOnly = rewriteClaudePromptText(snapshot, frame, serialize, parse)
-  if (textOnly || !parse || !Number.isInteger(frame.cursor) || frame.cursor < 0 || frame.cursor > frame.text.length) return textOnly
+  if (textOnly || frame.sourceInsertion !== undefined || !parse || !Number.isInteger(frame.cursor) || frame.cursor < 0 || frame.cursor > frame.text.length) return textOnly
   try {
     const originalAtoms = new Map<string, ProseMirrorNode[]>()
     let unmappable = false

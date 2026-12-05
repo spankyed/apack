@@ -199,10 +199,14 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     let parserRefused = false
     const parseFill = (value: string) => { try { return parse(value) } catch (error) { parserRefused = true; throw error } }
     // Replacing a literal draft must also release reference metadata from its former text.
-    const replacesSource = input.mode === 'replace' && snapshot.doc.firstChild?.type.name === 'claudePromptSource'
+    const startsWithSource = snapshot.doc.firstChild?.type.name === 'claudePromptSource'
+    const replacesSource = input.mode === 'replace' && startsWithSource
+    // Equal reference tokens can make a text diff place this insertion at the wrong occurrence.
+    const literalSource = startsWithSource && snapshot.doc.firstChild?.textContent === snapshot.text
+    const sourceInsertion = literalSource && input.mode !== 'replace' ? offset : undefined
     let next: ReturnType<typeof rewriteClaudePromptDocument> = replacesSource ? rewriteClaudePromptSource(snapshot, { text, cursor }, serialize, parseFill, true) : undefined
-    next ??= rewriteClaudePromptDocument(snapshot, { text, cursor }, serialize, parseFill, runs.flatMap(run => [run.start, run.end]))
-    if (parserRefused) return
+    next ??= rewriteClaudePromptDocument(snapshot, { text, cursor, sourceInsertion }, serialize, parseFill, runs.flatMap(run => [run.start, run.end]))
+    if (parserRefused || sourceInsertion !== undefined && !next) return
     if (!next && input.mode === 'replace') {
       // A full replacement may release old atoms; prefer a rich result when its caret is representable.
       try {
