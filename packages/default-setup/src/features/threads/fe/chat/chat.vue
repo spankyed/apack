@@ -7,7 +7,7 @@
         v-if="showThreadSidebar && !isOnboarding"
         :style="{ width: sidebarWidthPx + 'px' }"
         @select-thread="(threadId: string) => { expandChatIfCollapsed(); send({ type: 'OPEN_THREAD_CHAT', threadId }) }"
-        @open-message="(result: MessageSearchResult) => { expandChatIfCollapsed(); send({ type: 'OPEN_MESSAGE', threadId: result.threadId, messageId: result.messageId }) }"
+        @open-message="(result: MessageSearchResult) => { expandChatIfCollapsed(); sendChat({ type: 'OPEN_MESSAGE', threadId: result.threadId, messageId: result.messageId }) }"
         @close="showThreadSidebar = false"
       />
       <PanelResizer
@@ -39,9 +39,9 @@
               </div>
               <div v-else class="w-9/12 py-2 mx-auto space-y-1" ref="messagesContent">
                 <!-- Load older messages -->
-                <div v-if="threads.data.messagePagination.hasMore" class="flex justify-center py-3">
+                <div v-if="messagePagination.hasMore" class="flex justify-center py-3">
                   <button
-                    v-if="!threads.data.messagePagination.isLoading"
+                    v-if="!messagePagination.isLoading"
                     @click="requestLoadMore"
                     class="text-xs text-neutral-500 hover:text-neutral-300 transition-colors"
                   >
@@ -64,7 +64,7 @@
                       :is-tail="tailMessageIds.has(id)"
                       :is-claude-code-thread="!!currentThread?.context?.claudeCode"
                       @open-lightbox="openLightbox"
-                      @fork="(messageId: string) => send({ type: 'FORK_THREAD', messageId, threadId: currentThread?.id, threadTopic: currentThread?.topic })"
+                      @fork="(messageId: string) => sendChat({ type: 'FORK_THREAD', messageId, threadId: currentThread?.id, threadTopic: currentThread?.topic })"
                       @unqueue="handleUnqueue"
                       @resend="handleResend"
                       @revert="(messageId: string) => handleRevert(messageId)"
@@ -83,30 +83,30 @@
           <div class="flex-shrink-0 w-full" :class="$style.inputContainer">
             <ChatInput
               :current-thread="currentThread"
-              :current-mode="threads.data.mode"
-              :current-phase="threads.data.phase"
+              :current-mode="activeChat?.data.mode ?? ''"
+              :current-phase="activeChat?.data.phase ?? ''"
               :prefill-text="prefillText"
               :prefill-references="prefillReferences"
               :is-busy="isBusy"
-              :modes="threads.data.modes"
-              :default-mode="threads.data.chatSettings?.defaultMode"
+              :modes="activeChat?.data.modes ?? []"
+              :default-mode="activeChat?.data.chatSettings?.defaultMode"
               :hotkeys="threads.data.hotkeys"
               :quick-prompts="quickPrompts"
               :quick-prompt-number-key-inserts="quickPromptNumberKeyInserts"
-              :quick-prompt-cursor="threads.data.quickPromptCursor"
+              :quick-prompt-cursor="activeChat?.data.quickPromptCursor ?? null"
               :recording-limit-minutes="recordingLimitMinutes"
               :status-line="statusLine"
               :status-line-cwd="statusLineCwd"
               @send-message="handleSendMessage"
               @send-command="handleSendCommand"
-              @mode-change="(mode: string) => send({ type: 'SET_MODE', mode: mode as any })"
-              @phase-change="(phase: string) => send({ type: 'SET_PHASE', phase })"
+              @mode-change="(mode: string) => sendChat({ type: 'SET_MODE', mode })"
+              @phase-change="(phase: string) => sendChat({ type: 'SET_PHASE', phase })"
               @set-default-mode="(mode: string) => threadsSettings.set({ path: ['chat', 'defaultMode'], value: mode })"
               @set-default-phase="(phase: string) => threadsSettings.set({ path: ['chat', 'defaultPhase'], value: phase })"
-              @pause="send({ type: 'PAUSE_TURN', threadId: currentThread?.id ?? '' })"
+              @pause="sendChat({ type: 'PAUSE_TURN', threadId: currentThread?.id ?? '' })"
               @open-lightbox="openLightbox"
               @update-quick-prompts="(prompts: QuickPrompt[]) => threadsSettings.set({ path: ['chat', 'quickPrompts'], value: prompts })"
-              @close-quick-prompts="send({ type: 'CLOSE_QUICK_PROMPTS' })"
+              @close-quick-prompts="sendChat({ type: 'CLOSE_QUICK_PROMPTS' })"
               @revert="(messageId: string) => handleRevert(messageId, false, true)"
               @revert-with-files="(messageId: string) => handleRevert(messageId, true, true)"
               @summarize-from-here="(messageId: string) => handleSummarize(messageId, true)"
@@ -126,9 +126,9 @@
             @toggle-thread-sidebar="handleToggleThreadSidebar"
             @toggle-inline-tabs="handleToggleInlineTabs"
             @view-artifacts="(threadId: string) => handleViewArtifacts(threadId)"
-            @new-thread="() => { expandChatIfCollapsed(); rotateQuote(); send({ type: 'CLEAR_THREAD' }) }"
-            @new-thread-in-project="(dir: string) => { expandChatIfCollapsed(); rotateQuote(); send({ type: 'NEW_THREAD_IN_PROJECT', directory: dir }) }"
-            @new-thread-no-project="() => { expandChatIfCollapsed(); rotateQuote(); send({ type: 'NEW_THREAD_NO_PROJECT' }) }"
+            @new-thread="() => { expandChatIfCollapsed(); rotateQuote(); sendChat({ type: 'CLEAR_THREAD' }) }"
+            @new-thread-in-project="(dir: string) => { expandChatIfCollapsed(); rotateQuote(); sendChat({ type: 'NEW_THREAD_IN_PROJECT', directory: dir }) }"
+            @new-thread-no-project="() => { expandChatIfCollapsed(); rotateQuote(); sendChat({ type: 'NEW_THREAD_NO_PROJECT' }) }"
             @new-thread-as-child="(parentThreadId: string) => send({ type: 'CREATE_CHILD_THREAD', parentThreadId })"
           />
         </div>
@@ -197,6 +197,7 @@ import ConfirmationDialog from '@apackdev/ui/design/ConfirmationDialog'
 import ScrollToBottomFob from '@apackdev/ui/design/ScrollToBottomFob'
 import { useShell } from '@apackdev/sdk/fe'
 import ToastNotification from '@apackdev/ui/design/ToastNotification'
+import { within } from '@apackdev/state'
 import { openSurface } from '#generated/fe.ts'
 import { threadsFromStore } from '#features/threads/fe/state.ts';
 import { useState } from '#generated/state-fe.ts';
@@ -210,22 +211,26 @@ const shell = useShell()
 // A message, command or fork of this window's that was not done is told here, where it was sent from. Telling and
 // saying so are one step, run once the toast is drawn: the machine drops exactly the failures told
 const toast = ref<InstanceType<typeof ToastNotification>>()
-const { state: threads, send } = useState('threads')
+const { state: threads, send, child } = useState('threads')
+const { state: activeChat, send: sendChat } = useState(() => child('activeChat'))
+const { state: catalog } = useState(() => child('catalog'))
+const messagePagination = computed(() => activeChat.value?.data.messagePagination ?? { hasMore: false, isLoading: false })
 watchPostEffect(() => {
-  const told = threads.value.data.sendFailures
+  const told = activeChat.value?.data.sendFailures ?? []
   if (!toast.value || told.length === 0) return
   for (const failure of told) toast.value.error('Message not sent', failure.message)
-  send({ type: 'CHAT.FAILURES_TOLD', told })
+  sendChat({ type: 'CHAT.FAILURES_TOLD', told })
 })
 const isOnboarding = shell.isOnboarding;
-const allMessages = computed(() => (threads.value.data.currentThread?.messages || []) as MessageEntity[]);
+const allMessages = computed(() => (activeChat.value?.data.currentThread?.messages || []) as MessageEntity[]);
 const visibleMessages = computed(() => allMessages.value.filter(m => !(m as any).compacted));
 const messagesById = computed(() => new Map<string, MessageEntity>(visibleMessages.value.map(message => [message.id, message])));
-const messagesReady = computed(() => !threads.value.data.messagePagination.isLoading && allMessages.value.length >= threads.value.data.chatMessageIds.length);
+const chatMessageIds = computed(() => (activeChat.value && within(activeChat.value, 'open') ? activeChat.value.data.chatMessageIds : []));
+const messagesReady = computed(() => !messagePagination.value.isLoading && allMessages.value.length >= chatMessageIds.value.length);
 // The message to bring into view, while the thread shown is its own
 const focusMessageId = computed(() => {
-  const context = threads.value.data
-  return context.focusMessage && context.focusMessage.threadId === context.currentThread?.id ? context.focusMessage.messageId : null
+  const context = activeChat.value?.data
+  return context?.focusMessage && context.focusMessage.threadId === context.currentThread?.id ? context.focusMessage.messageId : null
 });
 const style = useCssModule();
 
@@ -235,11 +240,11 @@ let prependScroll: { height: number; top: number } | undefined;
 // Asks only when the machine takes the ask (`loadMoreMessages`): one it dropped would leave the page already loading,
 // a focused message's seek's, handled as this prepend
 function requestLoadMore() {
-  if (threads.value.data.messagePagination.isLoading || !threads.value.data.messagePagination.hasMore) return;
+  if (messagePagination.value.isLoading || !messagePagination.value.hasMore) return;
   const el = messagesContainer.value;
   if (!el) return;
   prependScroll = { height: el.scrollHeight, top: el.scrollTop };
-  send({ type: 'LOAD_MORE_MESSAGES' });
+  sendChat({ type: 'LOAD_MORE_MESSAGES' });
 }
 
 /** Rows with no later processed user message are eligible for queued/cancelled actions. */
@@ -254,24 +259,23 @@ const tailMessageIds = computed(() => {
   return ids
 })
 
-const currentThread = computed(() => threads.value.data.currentThread)
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 const scrollPositioning = createScrollPositioning(callback => requestAnimationFrame(callback), id => cancelAnimationFrame(id))
 watch(() => currentThread.value?.id, () => scrollPositioning.reset(), { flush: 'sync' })
 onUnmounted(() => scrollPositioning.reset())
-const recentThreads = computed(() => threadsFromStore(threads.value.data.threadMap, threads.value.data.recentThreadIds) as ThreadEntity[])
-const quickPrompts = computed(() => (threads.value.data.chatSettings?.quickPrompts || []) as QuickPrompt[])
-const quickPromptNumberKeyInserts = computed(() => threads.value.data.chatSettings?.quickPromptNumberKeyInserts ?? true)
-const recordingLimitMinutes = computed(() => threads.value.data.settings?.recordingLimitMinutes ?? 3)
+const recentThreads = computed(() => catalog.value ? threadsFromStore(catalog.value.data.threadMap, catalog.value.data.recentThreadIds) as ThreadEntity[] : [])
+const quickPrompts = computed(() => (activeChat.value?.data.chatSettings?.quickPrompts || []) as QuickPrompt[])
+const quickPromptNumberKeyInserts = computed(() => activeChat.value?.data.chatSettings?.quickPromptNumberKeyInserts ?? true)
+const recordingLimitMinutes = computed(() => catalog.value?.data.settings?.recordingLimitMinutes ?? 3)
 // True if the current thread's *raw* chat state matches the one the user
 // marked as "busy" in settings. Intentionally ignores chatStateOverrides
 // (the short-lived flash used to surface terminal states like success/error):
 // pausing a transient visual flash is semantically wrong — we only want
 // Pause/Esc to act when the agent is actually in the busy state.
 const isBusy = computed(() => {
-  const context = threads.value.data
-  const busyId = context.settings?.chatStates?.find(c => c.busy)?.id
-  const threadId = context.currentThread?.id
-  return !!busyId && !!threadId && context.chatStates[threadId] === busyId
+  const busyId = catalog.value?.data.settings?.chatStates?.find(c => c.busy)?.id
+  const threadId = activeChat.value?.data.currentThread?.id
+  return !!busyId && !!threadId && catalog.value?.data.chatStates[threadId] === busyId
 })
 const statusLineCwd = computed(() => {
   return currentThread.value?.context?.claudeCode?.cwd
@@ -354,23 +358,23 @@ function handleStatuslineClick() {
 }
 
 function handleSendMessage(text: string, references?: MessageReferences) {
-  send({ type: 'SEND_MESSAGE', text, references })
+  sendChat({ type: 'SEND_MESSAGE', text, references })
   pendingScrollOnSend.value = true
 }
 
 function handleUnqueue(messageId: string) {
   if (currentThread.value?.id) {
-    send({ type: 'UNQUEUE_MESSAGE', threadId: currentThread.value.id, messageId })
+    sendChat({ type: 'UNQUEUE_MESSAGE', threadId: currentThread.value.id, messageId })
   }
 }
 
 function handleResend(messageId: string, text: string, references?: any) {
-  send({ type: 'DISMISS_MESSAGE', messageId })
+  sendChat({ type: 'DISMISS_MESSAGE', messageId })
   handleSendMessage(text, references)
 }
 
 function handleSendCommand(command: string, text: string, references?: MessageReferences) {
-  send({ type: 'SEND_COMMAND', command, text, references })
+  sendChat({ type: 'SEND_COMMAND', command, text, references })
   pendingScrollOnSend.value = true
 }
 
@@ -381,7 +385,7 @@ function onScroll() {
   isNearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < threshold
 
   // Trigger load-more when scrolled near the top
-  if (scrollPositioning.ready() && el.scrollTop < 100 && threads.value.data.messagePagination.hasMore && !prependScroll) {
+  if (scrollPositioning.ready() && el.scrollTop < 100 && messagePagination.value.hasMore && !prependScroll) {
     requestLoadMore()
   }
 }
@@ -468,15 +472,15 @@ function handleRevert(messageId: string, restoreFiles = false, skipConfirm = fal
   if (msg?.status === 'queued' || msg?.status === 'cancelled') {
     prefillInput(msg)
     if (msg.status === 'queued' && currentThread.value?.id) {
-      send({ type: 'UNQUEUE_MESSAGE', threadId: currentThread.value.id, messageId })
+      sendChat({ type: 'UNQUEUE_MESSAGE', threadId: currentThread.value.id, messageId })
     }
-    send({ type: 'DISMISS_MESSAGE', messageId })
+    sendChat({ type: 'DISMISS_MESSAGE', messageId })
     return
   }
 
   pendingRestoreFiles = restoreFiles
   pendingIsSummarize.value = false
-  if (skipConfirm || threads.value.data.chatSettings?.skipRevertConfirm) {
+  if (skipConfirm || activeChat.value?.data.chatSettings?.skipRevertConfirm) {
     doRevert(messageId)
   } else {
     pendingRevertMessageId.value = messageId
@@ -487,7 +491,7 @@ function handleRevert(messageId: string, restoreFiles = false, skipConfirm = fal
 function handleSummarize(messageId: string, skipConfirm = false) {
   pendingRestoreFiles = false
   pendingIsSummarize.value = true
-  if (skipConfirm || threads.value.data.chatSettings?.skipRevertConfirm) {
+  if (skipConfirm || activeChat.value?.data.chatSettings?.skipRevertConfirm) {
     doSummarize(messageId)
   } else {
     pendingRevertMessageId.value = messageId
@@ -528,7 +532,7 @@ function prefillInput(msg: MessageEntity | undefined) {
 function doRevert(messageId: string) {
   if (!currentThread.value?.id) return
   const msg = allMessages.value.find(m => m.id === messageId)
-  send({
+  sendChat({
     type: 'REVERT_THREAD',
     messageId,
     threadId: currentThread.value.id,
@@ -544,7 +548,7 @@ function doRevert(messageId: string) {
 function doSummarize(messageId: string) {
   if (!currentThread.value?.id) return
   const msg = allMessages.value.find(m => m.id === messageId)
-  send({
+  sendChat({
     type: 'SUMMARIZE_THREAD',
     messageId,
     threadId: currentThread.value.id,
@@ -575,12 +579,12 @@ function showFocusedMessage(messages: MessageEntity[]): boolean {
     scrollPositioning.position(() => el.scrollIntoView({ block: 'center' }))
     el.classList.add(style.focused)
     setTimeout(() => el.classList.remove(style.focused), 1600)
-    send({ type: 'FOCUSED_MESSAGE_SHOWN' })
+    sendChat({ type: 'FOCUSED_MESSAGE_SHOWN' })
     return true
   }
   const message = messages.find(m => m.id === focused)
   if (!message || !(message as any).compacted) return true
-  send({ type: 'FOCUSED_MESSAGE_SHOWN' })
+  sendChat({ type: 'FOCUSED_MESSAGE_SHOWN' })
   return false
 }
 

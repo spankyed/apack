@@ -63,8 +63,9 @@ test.describe('stream a deterministic reply through the real CLI flow and persis
       const thread = entry.ordinal;
       await appPage.evaluate(thread => (window as unknown as PerformanceWindow).applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'OPEN_THREAD_CHAT', threadId: `Thread-stream-${thread}` }, { type: 'SET_MODE', mode: 'Claude Code' }] }), thread);
       await appPage.waitForFunction(thread => {
-        const context = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads').data;
-        return context.currentThread?.id === `Thread-stream-${thread}` && context.chatMessageIds.length === 20
+        const sys = (window as unknown as PerformanceWindow).applicationState.system;
+        const context = sys.read(sys.child({ ref: 'default-setup/threads' }, 'activeChat'))?.data as { currentThread?: { id: string }; chatMessageIds?: string[] } | undefined;
+        return context?.currentThread?.id === `Thread-stream-${thread}` && context.chatMessageIds?.length === 20
           && context.chatMessageIds.every(id => document.querySelector(`[data-message-id="${id}"]`));
       }, thread);
       const production = new RegExp(`^production-${thread}-[0-9]+\\.jsonl$`);
@@ -72,7 +73,13 @@ test.describe('stream a deterministic reply through the real CLI flow and persis
       const result = await appPage.evaluate(async ({ mode, thread, expected, scriptedChunks }) => {
         const win = window as unknown as PerformanceWindow;
         const recording = win.__performance;
-        const context = () => win.applicationState.readSurface('default-setup/threads').data;
+        const sys = win.applicationState.system;
+        const activeChat = sys.child({ ref: 'default-setup/threads' }, 'activeChat');
+        const context = () => (sys.read(activeChat)?.data ?? { chatMessageIds: [], messageContents: {} }) as {
+          currentThread?: { id: string };
+          chatMessageIds: string[];
+          messageContents: Record<string, { text?: string; sender?: string; responseTimestamp?: number }>;
+        };
         const before = new Set(context().chatMessageIds);
         await recording.start(mode);
         const started = performance.now();
@@ -131,7 +138,7 @@ test.describe('stream a deterministic reply through the real CLI flow and persis
                 subscription: update.diagnostics?.subscription, delivery: update.diagnostics?.delivery };
               return true;
             },
-            dispatch: () => { action.within(() => win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEND_MESSAGE', text: `Performance trial ${thread}` }] })); },
+            dispatch: () => { action.within(() => sys.send(activeChat, { type: 'SEND_MESSAGE', text: `Performance trial ${thread}` })); },
             errors: ['missing-intermediate-progress', 'message-bound'],
           });
         } catch (error) { failure = error instanceof Error && ['missing-intermediate-progress', 'message-bound'].includes(error.message) ? error.message : 'missing-view-ready'; }

@@ -92,8 +92,9 @@ const props = defineProps<{
 
 const content = computed(() => props.artifact.content)
 
-const { state: threads } = useState('threads')
-const currentThread = computed(() => threads.value.data.currentThread)
+const { child } = useState('threads')
+const { state: activeChat } = useState(() => child('activeChat'))
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 
 /** Asks for the turn to be taken back, through the flows: the files go back as they were when it started */
 function takeBack() {

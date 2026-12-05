@@ -42,14 +42,15 @@ export interface PerformanceWindow {
     read(): { at: string; data: Record<string, unknown> } | undefined;
     send(event: Record<string, unknown>): void;
     system: {
-      // A surface's children are private to it; a scenario reads one only to assert what the surface did,
-      // never to drive it — the code surface routes `<child>.*` by prefix, which is how a send gets there.
+      child(of: { ref: string }, name: string): { ref: string };
+      read(of: { ref: string }): { readonly at?: string; readonly data: Record<string, unknown> } | undefined;
+      send(to: { ref: string }, event: Record<string, unknown>): void;
       snapshot(): Record<string, { at?: string; data?: { terminals?: Array<{ id: string; cols?: number; rows?: number }> } } | undefined>;
       subscribe(listener: (changed: readonly string[]) => void): () => void;
     };
     readSurface(ref: string): {
       readonly at?: string;
-      readonly data: { currentThread?: { id: string }; chatMessageIds: string[]; chatLimit: number; messageContents: Record<string, { text?: string; sender?: string; responseTimestamp?: number }>; messageSearch: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> }; panelTerminalId?: string | null; panelTerminalExpanded?: boolean };
+      readonly data: { panelTerminalId?: string | null; panelTerminalExpanded?: boolean };
     };
     sendToSurface(ref: string, event: Record<string, unknown>): void;
   };

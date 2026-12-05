@@ -20,8 +20,9 @@ test('retains payload-free native stage evidence for the scenario query shapes',
     await app.navigate('default-setup/threads');
     await app.send('default-setup/threads', { type: 'IMPORT_THREADS', directory });
     await appPage.waitForFunction(() => {
-      const context = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads').data as unknown as { threadMap: Record<string, unknown> };
-      return !!context.threadMap['Thread-search-11'];
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      const catalog = sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))?.data as { threadMap?: Record<string, unknown> } | undefined;
+      return !!catalog?.threadMap?.['Thread-search-11'];
     });
     await app.waitForSurface('default-setup/database');
     await app.navigate('default-setup/database');

@@ -39,14 +39,17 @@ function startThreads() {
     },
   });
   const handle = sys.start('default-setup/threads', threadsState);
+  const catalog = sys.child(handle, 'catalog');
   return {
     sys,
     handle,
+    catalog,
     asks,
     pushView: (view: string, value: unknown) => viewCallbacks.get(view)?.({ ok: true, value }),
     read: () => sys.read(handle),
+    readCatalog: () => sys.read(catalog)!,
     send: (event: EventsOf<typeof threadsState>) => sys.send(handle, event),
-    armedOverrides: () => Object.keys(sys.read(handle).armed.chatStateOverride),
+    armedOverrides: () => Object.keys(sys.read(catalog)!.armed.chatStateOverride),
     cleanup: () => {
       guard.assertNone();
       sys.stop();
@@ -63,15 +66,15 @@ it('drops the new-thread timer once it clears the flag', async () => {
     ctx.send({ type: 'SHOW_CREATE_FORM' });
     ctx.send({ type: 'CREATE_THREAD' });
     ctx.asks.find(ask => ask.name === 'CREATE_THREAD')!.done({ ok: true, value: { id: 'Thread-t1' } });
-    await waitFor(ctx.sys, ctx.handle, v => v.data.freshThreadIds.includes('Thread-t1'));
+    await waitFor(ctx.sys, ctx.catalog, v => v.data.freshThreadIds.includes('Thread-t1'));
 
-    expect(ctx.read().armed.newThreadFlag['Thread-t1']).toBe(true);
-    expect(ctx.read().data.threadMap['Thread-t1']?.isNew).toBe(true);
+    expect(ctx.readCatalog().armed.newThreadFlag['Thread-t1']).toBe(true);
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.isNew).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(ctx.read().armed.newThreadFlag['Thread-t1']).toBeUndefined();
-    expect(ctx.read().data.threadMap['Thread-t1']?.isNew).toBe(false);
+    expect(ctx.readCatalog().armed.newThreadFlag['Thread-t1']).toBeUndefined();
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.isNew).toBe(false);
   } finally {
     ctx.cleanup();
   }
@@ -86,7 +89,7 @@ it('drops the chat state timer once the override expires', async () => {
     await vi.advanceTimersByTimeAsync(500);
 
     expect(ctx.armedOverrides()).toEqual([]);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']).toBeUndefined();
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']).toBeUndefined();
   } finally {
     ctx.cleanup();
   }
@@ -100,10 +103,10 @@ it("keeps a thread's later chat state override until its own timer, not the earl
     ctx.send({ type: 'FLASH_CHAT_STATE', threadId: 'Thread-t1', stateId: 'second', durationMs: 500 });
 
     await vi.advanceTimersByTimeAsync(300);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']?.id).toBe('second');
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']?.id).toBe('second');
 
     await vi.advanceTimersByTimeAsync(200);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']).toBeUndefined();
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']).toBeUndefined();
     expect(ctx.armedOverrides()).toEqual([]);
   } finally {
     ctx.cleanup();

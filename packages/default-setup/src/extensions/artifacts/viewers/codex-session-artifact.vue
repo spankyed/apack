@@ -302,15 +302,17 @@ defineProps<{
   artifact: ArtifactItem<CodexThreadState>
 }>()
 
-const { state: threads } = useState('threads')
-const currentThread = computed(() => threads.value.data.currentThread)
+const { child } = useState('threads')
+const { state: activeChat } = useState(() => child('activeChat'))
+const { state: catalog } = useState(() => child('catalog'))
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 
 const content = computed<CodexThreadState>(() =>
   currentThread.value?.context?.codex ?? ({} as CodexThreadState)
 )
 
-const settings = computed(() => threads.value.data.settings)
-const overrides = computed(() => threads.value.data.chatStateOverrides)
+const settings = computed(() => catalog.value?.data.settings ?? null)
+const overrides = computed(() => catalog.value?.data.chatStateOverrides ?? {})
 const stateConfig = computed(() => {
   const configs = settings.value?.chatStates
   const threadId = currentThread.value?.id ?? ''

@@ -31,7 +31,8 @@ const props = withDefaults(defineProps<Props>(), {
   isDisabled: false
 })
 
-const { send } = useState('threads')
+const { child } = useState('threads')
+const { send: sendChat } = useState(() => child('activeChat'))
 
 // ─── Block component resolution ─────────────────────────────────────
 const declarations = useBlockDeclarations()
@@ -75,7 +76,7 @@ const responseForBlock = (blockType: string) => {
 
 // ─── Event handlers ─────────────────────────────────────────────────
 const handleBlockResponse = (response: any) => {
-  send({
+  sendChat({
     type: 'RESPOND_TO_BLOCK_INTERACTION',
     messageId: props.messageId,
     response

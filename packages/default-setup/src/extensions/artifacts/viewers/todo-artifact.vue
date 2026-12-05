@@ -119,8 +119,9 @@ const props = defineProps<{
   artifact: ArtifactItem<Partial<TodoContent>>;
 }>();
 
-const { state: threads } = useState('threads');
-const currentThread = computed(() => threads.value.data.currentThread);
+const { child } = useState('threads');
+const { state: activeChat } = useState(() => child('activeChat'));
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null);
 
 /**
  * The decision is the artifact's, read from it rather than kept here.

@@ -16,8 +16,11 @@ export async function threadOpenScenario({ app, appPage, electronApp }: Paramete
       await app.navigate('default-setup/threads');
     }
     // Every action switches threads, including the first action in a reused window.
-    const firstThread = await appPage.evaluate(() =>
-      (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads').data.currentThread?.id === 'Thread-performance-0' ? 1 : 0);
+    const firstThread = await appPage.evaluate(() => {
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      const chat = sys.read(sys.child({ ref: 'default-setup/threads' }, 'activeChat'))?.data as { currentThread?: { id: string } } | undefined;
+      return chat?.currentThread?.id === 'Thread-performance-0' ? 1 : 0;
+    });
     for (const entry of schedule) {
       const { mode } = entry;
       await run.begin(entry);
@@ -37,17 +40,19 @@ export async function threadOpenScenario({ app, appPage, electronApp }: Paramete
         try {
           await win.__waitForPerformanceView({
             check: () => {
-              const context = win.applicationState.readSurface('default-setup/threads').data;
-              if (context.currentThread?.id !== target) return false;
+              const sys = win.applicationState.system;
+              const context = sys.read(sys.child({ ref: 'default-setup/threads' }, 'activeChat'))?.data as { currentThread?: { id: string }; chatLimit?: number; chatMessageIds?: string[] } | undefined;
+              if (!context || context.currentThread?.id !== target || !context.chatMessageIds || context.chatLimit === undefined) return false;
+              const chatMessageIds = context.chatMessageIds;
               work.requestedMessages = context.chatLimit;
-              work.observedMessages = context.chatMessageIds.length;
-              if (context.chatMessageIds.length > 50 || context.chatLimit !== 50) throw Error('page-bound');
+              work.observedMessages = chatMessageIds.length;
+              if (chatMessageIds.length > 50 || context.chatLimit !== 50) throw Error('page-bound');
               const elements = new Map(Array.from(document.querySelectorAll('[data-message-id]'))
                 .map(element => [element.getAttribute('data-message-id'), element]));
-              const shown = context.chatMessageIds.map(id => elements.get(id));
+              const shown = chatMessageIds.map(id => elements.get(id));
               const pattern = new RegExp(`Fixture thread ${thread} message ([0-9]+)[.]`);
               const indices = shown.map(element => Number(element?.textContent?.match(pattern)?.[1]));
-              const readyPage = shown.length === 50 && new Set(context.chatMessageIds).size === 50
+              const readyPage = shown.length === 50 && new Set(chatMessageIds).size === 50
                 && shown.every(element => element && element.getClientRects().length > 0)
                 && new Set(indices).size === 50 && indices.every(value => value >= 50 && value < 100)
                 && shown.every((element, at) => element!.textContent?.includes(expectedBodies[indices[at]! - 50]!));
@@ -61,7 +66,7 @@ export async function threadOpenScenario({ app, appPage, electronApp }: Paramete
               if (!readyPage || work.truncatedMessages !== work.expectedTruncatedMessages || fault === 'missing-completion') return false;
               const ready = action.within(() => recording.begin('app.view.ready', {
                 'app.generation': lastDelivery?.subscription ?? 'disabled', 'app.delivery': lastDelivery?.delivery ?? 0,
-                'app.commit': lastDelivery?.commit ?? 0, 'app.result_count': context.chatMessageIds.length,
+                'app.commit': lastDelivery?.commit ?? 0, 'app.result_count': chatMessageIds.length,
               }));
               ready?.end();
               durationMs = performance.now() - started;

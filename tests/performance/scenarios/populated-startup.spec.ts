@@ -50,22 +50,24 @@ test('start a populated profile through admission to its initial usable thread v
   try {
     await appPage.waitForFunction(expected => {
       const win = window as unknown as PerformanceWindow;
-      const context = win.applicationState.readSurface('default-setup/threads')?.data as unknown as { threadIds: string[]; lists: { list: Array<{ id: string; topic: string }> } };
+      const sys = win.applicationState.system;
+      const context = sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))?.data as { threadIds?: string[]; lists?: { list: Array<{ id: string; topic: string }> } } | undefined;
       const receipt = win.__performance.lastStartupView('default-setup/threads', 'list');
-      return !!context && receipt?.ok && Array.from({ length: expected }, (_, index) => index).every(index =>
-        context.threadIds.includes(`Thread-search-${index}`) && context.lists.list.some(row => row.id === `Thread-search-${index}` && row.topic === `Search fixture ${index}`));
+      return !!context?.threadIds && !!context.lists && receipt?.ok && Array.from({ length: expected }, (_, index) => index).every(index =>
+        context.threadIds!.includes(`Thread-search-${index}`) && context.lists!.list.some(row => row.id === `Thread-search-${index}` && row.topic === `Search fixture ${index}`));
     }, fixture.distribution.threads);
     phase = 'restored-chat';
     const expected = searchFixture().data.threads[11]!.messages.slice(-50).map(message => message.text);
     await appPage.waitForFunction(expected => {
       const win = window as unknown as PerformanceWindow;
-      const context = win.applicationState.readSurface('default-setup/threads')?.data;
+      const sys = win.applicationState.system;
+      const context = sys.read(sys.child({ ref: 'default-setup/threads' }, 'activeChat'))?.data as { currentThread?: { id: string }; chatLimit?: number; chatMessageIds?: string[]; messageContents?: Record<string, { text?: string }> } | undefined;
       const receipt = win.__performance.lastStartupView('default-setup/threads', 'chat');
       return !!context && receipt?.ok && receipt.entityId === 'Thread-search-11' && context.currentThread?.id === receipt.entityId
-        && context.chatLimit === 50 && context.chatMessageIds.length === expected.length
+        && context.chatLimit === 50 && context.chatMessageIds?.length === expected.length
         && context.chatMessageIds.every((id, index) => {
           const element = document.querySelector(`[data-message-id="${id}"]`);
-          return context.messageContents[id]?.text === expected[index] && element?.getClientRects().length
+          return context.messageContents?.[id]?.text === expected[index] && element?.getClientRects().length
             && element.textContent?.includes(expected[index]!.trimEnd());
         });
     }, expected);
@@ -90,7 +92,8 @@ test('start a populated profile through admission to its initial usable thread v
     const state = await appPage.evaluate(() => {
       const win = window as unknown as PerformanceWindow;
       const snapshot = win.applicationState.read();
-      const context = win.applicationState.readSurface('default-setup/threads')?.data;
+      const sys = win.applicationState.system;
+      const context = sys.read(sys.child({ ref: 'default-setup/threads' }, 'activeChat'))?.data as { currentThread?: { id: string }; chatLimit?: number; chatMessageIds?: string[] } | undefined;
       return { currentThread: context?.currentThread?.id, chatLimit: context?.chatLimit, messages: context?.chatMessageIds?.length,
         chatReceipt: win.__performance.lastStartupView('default-setup/threads', 'chat'), applicationState: snapshot?.at, panelSizes: snapshot?.data.panelSizes,
         mainListRows: document.querySelectorAll('.thread-row').length,
