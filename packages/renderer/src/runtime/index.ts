@@ -3,8 +3,9 @@ import { createRendererClockLifecycle, type RendererClockLifecycle } from './clo
 // The renderer's side of the SDK's frontend port (bindFeHost): the app shell, the secrets client, the app's
 // settings, the window's client to the API, the window's registered pack frontends, its shared clock, and
 // its connection to the terminal broker
+import type { System } from '@apackdev/state';
 import { bindFeHost } from '@apackdev/sdk/runtime';
-import type { HostShell, _HostBridge } from '@apackdev/sdk/fe';
+import type { _HostBridge } from '@apackdev/sdk/fe';
 import type { ClockController } from '@apackdev/clock';
 import { feClient } from '@/transport/client';
 import { fePacks } from '@/runtime/packs';
@@ -42,16 +43,16 @@ export function disposeRendererRuntime(): void {
  * Binds the SDK's frontend port to this window's app, before the application actor is created (creating it already
  * builds its surfaces' state) and before any pack frontend runs. `application` gives the actor once it exists.
  */
-export function bindRendererHost(application: () => HostShell | undefined): void {
+export function bindRendererHost(stateSystem: () => System | undefined): void {
   const lifecycle = createRendererClockLifecycle();
   try {
     bindFeHost({
       catalog: windowCatalog.catalog,
       get diagnostics() { return windowPerformance.execution; },
-      get application() {
-        const actor = application();
-        if (!actor) throw new Error("The application actor isn't created yet: SDK code reached it while the renderer was starting");
-        return actor;
+      get stateSystem() {
+        const sys = stateSystem();
+        if (!sys) throw new Error("The frontend state system isn't created yet: SDK code reached it while the renderer was starting");
+        return sys;
       },
       secrets: secretsClient,
       settings: settingsPort,

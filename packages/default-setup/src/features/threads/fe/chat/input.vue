@@ -215,7 +215,8 @@ import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 import StatusIndicator from './status-indicator.vue'
 import type { AgentThreadData, AgentMode, MessageReferences, QuickPrompt } from '#generated/types.ts'
 import { commandSuggestionKey } from '@apackdev/ui/components/tiptap/extensions/command-suggestion'
-import { matchesHotkey, useSurfaceStorage, type HotkeyEvent, type HotkeysMap } from '@apackdev/sdk/fe'
+import { matchesHotkey, surfaceStorage, type HotkeyEvent, type HotkeysMap } from '@apackdev/sdk/fe'
+import { ref as featureRef } from '#generated/ref.ts'
 import QuickPromptsPopup from './QuickPromptsPopup.vue'
 import RevertHistoryPopup from './RevertHistoryPopup.vue'
 
@@ -329,7 +330,7 @@ watch(() => props.prefillReferences, (refs) => {
 })
 
 /** This surface's window storage: the prefix is its ref, so this name is scoped to it. */
-const storage = useSurfaceStorage()
+const storage = surfaceStorage(featureRef('threads'))
 const MAX_HISTORY = 100
 
 function loadHistory(): string[] {

@@ -554,11 +554,11 @@ export function createSession({ page, api, takeErrors, readLog }: SessionDeps): 
     transact: (code) => attempt('transact', () => runCode('EXECUTE_TRANSACTION', code)),
 
     state: () => attempt('state', () => page.evaluateExpression(`(() => {
-      const snap = window.applicationState?.getSnapshot();
+      const snap = window.applicationState?.read();
       return {
-        value: snap?.value,
-        surface: snap?.context?.activeSurface?.id ?? '',
-        surfaces: (snap?.context?.surfaces ?? []).map((p) => p.id),
+        value: snap?.at,
+        surface: snap?.data?.activeSurface?.id ?? '',
+        surfaces: (snap?.data?.surfaces ?? []).map((p) => p.id),
       };
     })()`)),
 
@@ -580,13 +580,13 @@ export function createSession({ page, api, takeErrors, readLog }: SessionDeps): 
      * ref or the optional chain wrong.
      */
     surface: (ref, at) => attempt('surface', () => page.evaluateExpression(`(() => {
-      const surface = window.applicationState?.surface?.(${JSON.stringify(ref)});
-      if (!surface) return { running: false };
-      const context = surface.getSnapshot().context ?? {};
+      const snap = window.applicationState?.readSurface?.(${JSON.stringify(ref)});
+      if (!snap) return { running: false };
+      const data = snap.data ?? {};
       const at = ${JSON.stringify(at ?? '')};
-      // No path asked for: the whole context, which is what a surface publishes
-      if (!at) return { running: true, state: context };
-      const value = at.split('.').reduce((held, key) => (held == null ? held : held[key]), context);
+      // No path asked for: the whole data, which is what a surface publishes
+      if (!at) return { running: true, state: data };
+      const value = at.split('.').reduce((held, key) => (held == null ? held : held[key]), data);
       return { running: true, state: value ?? null };
     })()`)),
 

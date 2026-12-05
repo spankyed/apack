@@ -77,7 +77,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { tell } from '#generated/events.ts'
-import { useSurfaceState } from '#generated/fe.ts'
+import { useState } from '#generated/state-fe.ts'
 import { FilePlus2, FileMinus2, FilePenLine, ArrowRightLeft } from 'lucide-vue-next'
 import type { ArtifactItem } from '@apackdev/sdk/artifacts'
 import type { DiffArtifactContent } from '#features/threads/be/types.ts'
@@ -92,7 +92,8 @@ const props = defineProps<{
 
 const content = computed(() => props.artifact.content)
 
-const currentThread = useSurfaceState('threads', (s) => s.currentThread)
+const { state: threads } = useState('threads')
+const currentThread = computed(() => threads.value.data.currentThread)
 
 /** Asks for the turn to be taken back, through the flows: the files go back as they were when it started */
 function takeBack() {

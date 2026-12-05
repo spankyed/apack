@@ -46,12 +46,12 @@ export async function terminalEchoScenario({ app, appPage, electronApp }: Parame
       // A terminal running `cat` and gone quiet, outside the measured interval
       const terminalId = await appPage.evaluate(async ({ command }) => {
         const win = window as unknown as PerformanceWindow;
-        const code = () => win.applicationState.surface('default-setup/code');
-        const before = code().getSnapshot().context.panelTerminalId ?? null;
+        const code = () => win.applicationState.readSurface('default-setup/code')!.data;
+        const before = code().panelTerminalId ?? null;
         win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/code', events: [{ type: 'terminal.CREATE' }] });
         let terminalId: string | null = null;
         for (let i = 0; i < 200 && !terminalId; i++) {
-          const now = code().getSnapshot().context.panelTerminalId ?? null;
+          const now = code().panelTerminalId ?? null;
           if (now && now !== before) terminalId = now;
           else await new Promise(r => setTimeout(r, 25));
         }

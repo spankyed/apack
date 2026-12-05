@@ -22,7 +22,7 @@ type RecordingEvent =
 /** A surface whose state records every event it receives, and whether the shell had it open */
 function recording(id: string): Surface {
   const record = (event: { type: string }) => {
-    heard.push({ surface: id, type: event.type, open: app?.getSnapshot().context.activeSurface.id === id });
+    heard.push({ surface: id, type: event.type, open: app?.read()?.data.activeSurface.id === id });
   };
   const s = state<{}, RecordingEvent>()({
     on: {
@@ -37,7 +37,7 @@ function recording(id: string): Surface {
   return { id, label: id, icon: 'Zap', state: s, canvas: {} } as unknown as Surface;
 }
 
-const opened = () => app.getSnapshot().context.activeSurface.id;
+const opened = () => app.read()!.data.activeSurface.id;
 const eventsOf = (surface: string) => heard.filter((h) => h.surface === surface && !h.type.startsWith('SURFACE_'));
 
 beforeEach(() => {
@@ -117,7 +117,7 @@ it('drops a request whose pack is unloaded while it waits', async () => {
   loaded();
   await settle();
 
-  expect(app.getSnapshot().context.awaitingSurface).toEqual([]);
+  expect(app.read()!.data.awaitingSurface).toEqual([]);
   expect(opened()).toBe('default-setup/notes');
   expect(eventsOf('memo-pack/memos')).toEqual([]);
   expect(shell.notify.error).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ it('logs rather than toasts for an answer refused after waiting', async () => {
   await connectLoading([{ id: 'memo-pack', surfaces: [recording('memo-pack/memos')] }], release);
 
   app.send({ type: 'SEND_TO_SURFACE', surface: 'memo-pack/memoz', events: [{ type: 'ANSWER' }], asker: { kind: 'window', ref: 'default-setup/notes' }, answering: 'c-asked', from: 'memo-pack' });
-  expect(app.getSnapshot().context.awaitingSurface, 'it waited like any other send').toHaveLength(1);
+  expect(app.read()!.data.awaitingSurface, 'it waited like any other send').toHaveLength(1);
 
   loaded();
   await settle();
@@ -295,7 +295,7 @@ describe('a request from the app to open a surface', () => {
     expect(opened()).toBe('default-setup/notes');
     expect(eventsOf('default-setup/settings')).toEqual([]);
     expect(shell.notify.error).toHaveBeenCalledWith("Couldn't open a surface", expect.stringContaining('default-setup/settings'));
-    expect(app.getSnapshot().status).toBe('active');
+    expect(app.read()).toBeDefined();
   });
 
   it('leaves a popout on the surface it shows', async () => {

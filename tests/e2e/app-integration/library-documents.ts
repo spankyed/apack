@@ -10,13 +10,17 @@ interface LibraryShown { items: ShownItem[]; expandedFolderIds: string[]; expand
  */
 export async function libraryDocuments(appPage: Page): Promise<string[]> {
   return appPage.evaluate(() => {
-    type Actor = { getSnapshot(): { context: LibraryShown }; send(event: { type: 'EXPAND_FOLDER'; folderId: string }): void };
-    const actor = (window as { applicationState?: { surface(id: string): Actor | undefined } }).applicationState?.surface('default-setup/library');
-    if (!actor) return [];
-    const { items, expandedFolderIds, expandedFolderChildren } = actor.getSnapshot().context;
+    type App = {
+      readSurface(id: string): { data: LibraryShown } | undefined;
+      sendToSurface(id: string, event: { type: 'EXPAND_FOLDER'; folderId: string }): void;
+    };
+    const app = (window as { applicationState?: App }).applicationState;
+    const snap = app?.readSurface('default-setup/library');
+    if (!app || !snap) return [];
+    const { items, expandedFolderIds, expandedFolderChildren } = snap.data;
     const shown = [...items, ...Object.values(expandedFolderChildren).flat()];
     for (const item of shown) {
-      if (item.type === 'folder' && !expandedFolderIds.includes(item.id)) actor.send({ type: 'EXPAND_FOLDER', folderId: item.id });
+      if (item.type === 'folder' && !expandedFolderIds.includes(item.id)) app.sendToSurface('default-setup/library', { type: 'EXPAND_FOLDER', folderId: item.id });
     }
     return shown.filter((item) => item.type === 'document').map((item) => item.name);
   });

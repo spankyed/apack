@@ -283,7 +283,8 @@
 </template>
 
 <script setup lang="ts">
-import { useSurfaceStorage } from '@apackdev/sdk/fe'
+import { surfaceStorage } from '@apackdev/sdk/fe'
+import { ref as featureRef } from '#generated/ref.ts'
 import { useState } from '#generated/state-fe.ts'
 
 import { ref, computed, watch, onMounted } from 'vue';
@@ -309,7 +310,7 @@ import {
 import ToastNotification from '@apackdev/ui/design/ToastNotification';
 
 /** This surface's window storage: the prefix is its ref, so these names are scoped to it. */
-const storage = useSurfaceStorage();
+const storage = surfaceStorage(featureRef('database'));
 
 // Get backup info from state
 const { state: database, send } = useState('database');

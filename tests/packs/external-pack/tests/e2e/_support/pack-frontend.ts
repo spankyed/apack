@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 
 /** The registration this window accepted for a pack's frontend, absent while none is loaded */
 export const acceptedRuntime = (page: Page, packId: string): Promise<string | undefined> => page.evaluate(packId =>
-  (window as any).applicationState.getSnapshot().context.acceptedPackRuntimes[packId], packId);
+  (window as any).applicationState.read().data.acceptedPackRuntimes[packId], packId);
 
 /**
  * Waits until the window accepts a frontend for the pack other than `previous`. Enabling a pack registers and

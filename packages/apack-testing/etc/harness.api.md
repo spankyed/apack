@@ -11,8 +11,8 @@ import { EarsClock } from '@apackdev/sdk/ears';
 import { FakeInference } from '@apackdev/sdk/testing';
 import { fakeInference } from '@apackdev/sdk/testing';
 import { FlowDSL } from '@apackdev/sdk/build';
-import type { HostShell } from '@apackdev/sdk/fe';
-import type { HostShellSurfaceRef } from '@apackdev/sdk/fe';
+import type { HostShellEvent } from '@apackdev/sdk/fe';
+import type { HostShellState } from '@apackdev/sdk/fe';
 import { ImportMode } from '@apackdev/sdk/utils';
 import { ImportResult } from '@apackdev/sdk/utils';
 import { Message } from '@apackdev/sdk/events';
@@ -20,6 +20,7 @@ import { PackRegistration } from '@apackdev/sdk/framework';
 import { SettingsAdmin } from '@apackdev/sdk/services';
 import type { SettingsService } from '@apackdev/sdk/services';
 import type { SurfaceDefinition } from '@apackdev/sdk/fe';
+import type { SurfaceEvent as SurfaceEvent_2 } from '@apackdev/sdk/fe';
 import type { System } from '@apackdev/state';
 import { takeSystemErrors } from '@apackdev/sdk/testing';
 import { UntypedAskOutcome } from '@apackdev/sdk/events';
@@ -164,15 +165,23 @@ export function testMediaPath(entityId?: string): string;
 
 // @public (undocumented)
 export interface TestShell {
-    actor: HostShell;
     notices: Array<{
         title: string;
         detail?: string;
     }>;
     opened(): string;
+    read(): {
+        readonly at: string;
+        readonly data: HostShellState;
+    } | undefined;
+    readSurface<D = Record<string, unknown>>(name: string): {
+        readonly at?: string;
+        readonly data: D;
+    };
+    send(event: HostShellEvent): void;
+    sendToSurface(name: string, event: SurfaceEvent_2): void;
     readonly stateSystem: System;
     stop(): void;
-    surface(name: string): HostShellSurfaceRef;
 }
 
 // @public

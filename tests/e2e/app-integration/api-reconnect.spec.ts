@@ -20,9 +20,9 @@ async function apiPid(electronApp: ElectronApplication): Promise<number> {
 }
 
 const shell = (page: Page) => page.evaluate(() => {
-  const snapshot = (window as unknown as { applicationState: { getSnapshot(): { context: { busSubscribed: boolean }; matches(state: string): boolean } } })
-    .applicationState.getSnapshot();
-  return { busSubscribed: snapshot.context.busSubscribed, failed: snapshot.matches('error') };
+  const snapshot = (window as unknown as { applicationState: { read(): { at: string; data: { busSubscribed: boolean } } | undefined } })
+    .applicationState.read();
+  return { busSubscribed: snapshot?.data.busSubscribed ?? false, failed: snapshot?.at === 'error' };
 });
 
 test('subscribes to the bus again once the API it lost is restarted', async ({ appPage, electronApp }) => {

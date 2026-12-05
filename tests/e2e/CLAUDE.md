@@ -33,11 +33,11 @@ When a test worker starts, the fixture runs this sequence:
 
 4. **Find main window** — `findMainWindow()` polls all Electron windows for `window.applicationState` (the app shell exposed on the renderer's `window`). This distinguishes the main renderer from the splash screen. Timeout: 45s. The viewport is then pinned to 1400×900, since the window's default size differs between dev and production builds of main.
 
-5. **Wait for connected state** — `page.waitForFunction()` checks `applicationState.getSnapshot().value` for `'running.connected'` or an onboarding state (45s). If onboarding is detected, calls `window.__disableOnboardingUI()` then waits for `'running.connected'`.
+5. **Wait for connected state** — `page.waitForFunction()` checks `applicationState.read()?.at` for `'running.connected'` or an onboarding state (45s). If onboarding is detected, calls `window.__disableOnboardingUI()` then waits for `'running.connected'`.
 
 6. **Check the pack's applying** (only when `PACK_DIR` is set) — if the pack's entry in the test data dir's `installed-packs.json` has a `lastError` (its data failed to apply), the fixture fails with it.
 
-7. **Wait for pack surfaces** (only when `PACK_DIR` is set) — For each surface ID from the manifest, waits for it to appear in `applicationState.getSnapshot().context.surfaces`. If the renderer logs `[pack-loader] Failed to load FE entry pack://{packId}/…` for the pack under test, the test fails immediately. That failure, and a surface that never registers, include the captured renderer errors and Electron/API error lines, so `DEBUG_E2E=1` is rarely needed to find the cause.
+7. **Wait for pack surfaces** (only when `PACK_DIR` is set) — For each surface ID from the manifest, waits for it to appear in `applicationState.read()?.data.surfaces`. If the renderer logs `[pack-loader] Failed to load FE entry pack://{packId}/…` for the pack under test, the test fails immediately. That failure, and a surface that never registers, include the captured renderer errors and Electron/API error lines, so `DEBUG_E2E=1` is rarely needed to find the cause.
 
 8. **Provide the `appPage` and `app` fixtures** to the test.
 
@@ -253,7 +253,7 @@ Surface IDs are the keys of the pack's `apack.json` `features` entries that decl
 
 The renderer exposes on `window`:
 
-- `applicationState` — app shell runtime (`.send()`, `.getSnapshot()`, `.surface()`, `.onEvent()`, `.system`)
+- `applicationState` — app shell runtime (`.send()`, `.read()`, `.readSurface()`, `.sendToSurface()`, `.onEvent()`, `.system`)
 - `__disableOnboardingUI()` — sends `ONBOARDING_COMPLETE` (fixture calls this automatically)
 - `__e2eSystems` — the door `app.send` and `app.ask` call; a spec never does (`packages/renderer/src/transport/e2e-door.ts`)
 

@@ -52,7 +52,7 @@ test('repairs invalid persisted settings in the app and starts packs only after 
     await waitForAppReady(restarted);
     await expect(restarted.getByRole('heading', { name: 'Settings need attention' })).toHaveCount(0);
     await expect.poll(() => restarted.evaluate(() => (window as any).applicationState
-      .getSnapshot().context.acceptedPackRuntimes['default-setup'])).toBeTruthy();
+      .read().data.acceptedPackRuntimes['default-setup'])).toBeTruthy();
   } finally {
     await app?.close({ keepProfile: false });
     fs.rmSync(userDataDir, { recursive: true, force: true });

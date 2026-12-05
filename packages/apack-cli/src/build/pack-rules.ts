@@ -118,15 +118,13 @@ export interface PackRule {
 const EVENT_SENDS = ['untypedBroadcast', 'untypedTell', '_sendToLocalSurface'];
 
 /**
- * A feature's own component, which is where `useSurface()` is available and so where a cross-surface send has an
- * alternative.
+ * A feature's own component, which uses `useState` from `#generated/state-fe` directly and so has a typed send to its
+ * own surface rather than a cross-surface `sendToSurface`.
  *
  * **Extensions are outside it because they address a surface differently.** A viewer, block or step form is
- * rendered by the host wherever it belongs, in no `SurfaceScope` and by no single surface — the same viewer can
- * be shown by several — so `useSurface()` has no answer for it and is not the verb it is missing. Such a
- * component reaches a surface by its ref, which is the sanctioned route (`apack-sdk/src/fe/surface-state.ts`
- * states it), and `sendToSurface` is that route's send. What a by-ref send does lack is a return address, so
- * the surface it reaches cannot answer it — which costs nothing while every one of them is a notification.
+ * rendered by the host wherever it belongs and by no single surface — the same viewer can be shown by several — so
+ * it reaches a surface by ref via `sendToSurface` / `#generated/fe`. What a by-ref send does lack is a return
+ * address, so the surface it reaches cannot answer it — which costs nothing while every one of them is a notification.
  */
 const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 
@@ -349,7 +347,7 @@ const RULE_LIST = [
   },
   {
     key: 'component-sends',
-    rule: "A feature's component emits to its own surface with useSurface() rather than sending to another "
+    rule: "A feature's component emits to its own surface with useState() from #generated/state-fe rather than sending to another "
       + 'surface: a component runs in no delivery, so sendToSurface from one carries no Message.sender and the '
       + 'surface it reaches cannot answer it',
     check(view, place) {
@@ -394,7 +392,7 @@ const RULE_LIST = [
   },
   {
     key: 'window-storage',
-    rule: 'A surface reaches its own window storage through surfaceStorage or useSurfaceStorage from '
+    rule: 'A surface reaches its own window storage through surfaceStorage from '
       + '@apackdev/sdk/fe, whose prefix is the surface\'s ref. `localStorage` and `sessionStorage` are one flat '
       + 'namespace per window, so a hand-written key is a name two packs can pick, and one a rename cannot '
       + 'reach: the key outlives whatever vocabulary its author typed, because changing it orphans the data',

@@ -16,7 +16,7 @@ import { bindFeHost, unbindFeHost } from '../../src/runtime/fe-host.ts';
 function boundWithIdleExecution() {
   const record = vi.fn();
   bindFeHost({
-    application: {} as never, secrets: {} as never, settings: {} as never, catalog: {} as never,
+    stateSystem: {} as never, secrets: {} as never, settings: {} as never, catalog: {} as never,
     client: { send() {}, watchView: () => () => {} },
     packs: {} as never,
     diagnostics: { record, capture: () => ({}), withCarrier: (_carrier: unknown, run: () => unknown) => run(), carryEvent: () => {}, attach: () => {} } as never,

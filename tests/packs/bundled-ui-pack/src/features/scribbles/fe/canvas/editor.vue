@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSurfaceDraft } from '@apackdev/sdk/fe';
+import { ref as featureRef } from '#generated/ref.ts';
 // Bundled into this pack (apack.json fe.bundleUi); ProseMirror and tiptap's core still come from the host
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor';
 // A component whose classes name the host theme (primary-*): without @apackdev/ui's Tailwind preset
@@ -7,7 +8,7 @@ import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor';
 import Button from '@apackdev/ui/design/button';
 
 // What the user typed, kept across the remount a reconnect causes rather than in a component `ref`, which goes with it
-const text = useSurfaceDraft('text', 'Bundled editor');
+const text = useSurfaceDraft(featureRef('scribbles'), 'text', 'Bundled editor');
 </script>
 
 <template>

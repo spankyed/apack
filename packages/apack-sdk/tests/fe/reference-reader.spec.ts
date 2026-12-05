@@ -23,7 +23,7 @@ function fixture() {
   const state: { status: ReturnType<PackCatalogView['status']>; entries: ReferenceCatalogEntry[] } = { status: 'ready', entries: [entry] };
   const declarations = new Set<() => void>(); const bindings = new Set<() => void>();
   const types = new Map([['note', type]]); const categories = new Map([['notes', category]]);
-  bindFeHost({ application: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
+  bindFeHost({ stateSystem: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
     catalog: { status: () => state.status, problem: () => undefined, frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], references: () => state.entries,
       subscribe(listener) { declarations.add(listener); return () => { declarations.delete(listener); }; } },
     packs: { referenceTypes: () => types, referenceCategories: () => categories,

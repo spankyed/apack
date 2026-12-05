@@ -868,7 +868,7 @@ describe('what /events says about an inbound message', () => {
     const { session, emit } = sessionWith();
     await session.ready();
 
-    emit({ type: 'TRAIL_UPDATE', event: {} });
+    emit({ type: 'SELECT_SURFACE', event: {} });
     await settle();
 
     expect(drained(session.drainEvents()).events[0].sender).toBeUndefined();

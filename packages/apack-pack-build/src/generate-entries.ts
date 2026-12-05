@@ -1588,7 +1588,7 @@ ${views.code}` : '';
     const qualifiedState = depsWithSurfaces.map((depId) => `Qualified<'${depId}', ${depAlias(depId, 'PackSurfaceState')}>`);
 
     return `${HEADER}
-import { surfaceIsRunning, readUntypedSurfaceState, untypedOpenSurface, useUntypedSurfaceState, type SurfaceStateOf } from '@apackdev/sdk/fe';
+import { _surfaceRunning, _readSurfaceData, untypedOpenSurface, _useSurfaceData, type SurfaceStateOf } from '@apackdev/sdk/fe';
 ${qualifiedState.length > 0 ? "import type { Qualified } from '@apackdev/sdk/events';\n" : ''}import type { Ref } from 'vue';
 import type { SendableSurfaceEvents } from './events.ts';
 import { ref } from './ref.ts';
@@ -1638,16 +1638,15 @@ const OWN_SURFACES = new Set<string>([${own.map(id => `'${id}'`).join(', ')}]);
  * dependency's may legitimately not be running yet, and reads as \`undefined\` until its frontend loads.
  *
  * **The spawn is the shell's, not the registration's**, which bounds where "never running is a bug" holds. The
- * shell spawns a pack's surfaces when it handles the \`PACK_FRONTEND_LOADED\` it is sent *after*
+ * shell starts a pack's surfaces when it handles the \`PACK_FRONTEND_LOADED\` it is sent *after*
  * \`registerPackFE\` hands them back — so inside a surface's own views the surface is certainly running, while a
  * component the host renders outside any of them (an app extension, an artifact viewer) can be drawn in
- * between. Such a component reads another surface with the \`untyped\` readers, which answer \`undefined\`; the
- * throw below says so.
+ * between. Inside Vue components, prefer \`useState\` from \`#generated/state-fe\`.
  */
 function ownSurface(name: SurfaceName): string {
   const target = ref(name);
-  if (OWN_SURFACES.has(name) && !surfaceIsRunning(target)) {
-    throw new Error(\`No surface is running at "\${target}", which is this pack's own. Inside that surface's own views this is a bug rather than a state to render. A component the host renders — an app extension, an artifact viewer — can be drawn before the shell has spawned the surfaces it just registered, and there it is a state: read with readUntypedSurfaceState or useUntypedSurfaceState, which answer undefined.\`);
+  if (OWN_SURFACES.has(name) && !_surfaceRunning(target)) {
+    throw new Error(\`No surface is running at "\${target}", which is this pack's own. Inside that surface's own views this is a bug rather than a state to render. Use useState from #generated/state-fe inside Vue components.\`);
   }
   return target;
 }
@@ -1657,23 +1656,21 @@ function ownSurface(name: SurfaceName): string {
  * component's setup or an effect scope, never inside a \`computed\`. The selector takes that surface's published
  * state, not a raw runtime snapshot.
  *
- * This pack's own surfaces are spawned in the step that registers them, so one of those is always running and the
- * value is never \`undefined\`. A dependency's frontend may still be loading, so reading one of its surfaces gives
- * \`undefined\` until it arrives — that is a state to render, not an error.
- *
- * \`useUntypedSurfaceState\` from \`@apackdev/sdk/fe\` is the escape hatch, for a ref that arrives as data.
+ * This pack's own surfaces are started before committing the pack frontend, so one of those is always running and the
+ * value is never \`undefined\` (retaining its last value across reload/teardown). A dependency's frontend may still be
+ * loading, so reading one of its surfaces gives \`undefined\` until it arrives — that is a state to render, not an error.
  */
 export function useSurfaceState<Name extends OwnSurfaceName, TSelected>(name: Name, selector: (state: PackSurfaceState[Name]) => TSelected): Readonly<Ref<TSelected>>;${qualifiedState.length > 0 ? `
 export function useSurfaceState<Name extends DependencySurfaceName, TSelected>(name: Name, selector: (state: DependencySurfaceState[Name]) => TSelected): Readonly<Ref<TSelected | undefined>>;` : ''}
 export function useSurfaceState(name: SurfaceName, selector: (state: never) => unknown): Readonly<Ref<unknown>> {
-  return useUntypedSurfaceState(ownSurface(name), (snapshot: { context: never }) => selector(snapshot.context));
+  return _useSurfaceData(ownSurface(name), selector, { retainOnStop: OWN_SURFACES.has(name) });
 }
 
 /** The same read, once, for code outside a reactive scope — a machine's action, an event handler. */
 export function readSurfaceState<Name extends OwnSurfaceName, TSelected>(name: Name, selector: (state: PackSurfaceState[Name]) => TSelected): TSelected;${qualifiedState.length > 0 ? `
 export function readSurfaceState<Name extends DependencySurfaceName, TSelected>(name: Name, selector: (state: DependencySurfaceState[Name]) => TSelected): TSelected | undefined;` : ''}
 export function readSurfaceState(name: SurfaceName, selector: (state: never) => unknown): unknown {
-  return readUntypedSurfaceState(ownSurface(name), (snapshot: { context: never }) => selector(snapshot.context));
+  return _readSurfaceData(ownSurface(name), selector);
 }
 ${views ? views.code : ''}`;
   }
@@ -2006,23 +2003,8 @@ export const provide = __binding.provide;
 /**
  * Vue binding for this pack's \`@apackdev/state\` surfaces and their started children.
  * Bare surface names resolve to \`${manifest.id}/<name>\`; qualified \`<pack>/<feature>\` names pass through unchanged.
- * Top-level surfaces retain their last committed snapshot across Vue's unmount tick after a synchronous stop.
  */
-export const useState: typeof __binding.useState = ((source: unknown) => {
-  const bound = (__binding.useState as (s: unknown) => { readonly state: { readonly value: unknown } })(source);
-  if (typeof source !== 'string') return bound;
-  let last: unknown = bound.state.value;
-  const state = {
-    __v_isRef: true,
-    __v_isReadonly: true,
-    get value() {
-      const now = bound.state.value;
-      if (now !== undefined) last = now;
-      return now !== undefined ? now : last;
-    },
-  };
-  return { ...bound, state };
-}) as typeof __binding.useState;
+export const useState = __binding.useState;
 `;
   }
 

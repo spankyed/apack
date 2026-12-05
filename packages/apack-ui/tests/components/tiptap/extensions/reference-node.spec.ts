@@ -28,7 +28,7 @@ let dom: JSDOM;
 beforeEach(() => {
   entries = []; bindings = new Map(); ready = true;
   addType('thread'); addType('document');
-  startFeTestRuntime({ application: { send } as never, settings: {} as never, secrets: {} as never, client: {} as never,
+  startFeTestRuntime({ stateSystem: { send: (_handle: unknown, event: unknown) => send(event) } as never, settings: {} as never, secrets: {} as never, client: {} as never,
     catalog: { frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], status: () => ready ? 'ready' : 'disconnected', problem: () => undefined, references: () => entries,
       subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } },
     packs: { referenceTypes: () => bindings } as never });

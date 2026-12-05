@@ -6,11 +6,14 @@ import { bindFeHost, unbindFeHost } from '../../src/runtime/fe-host.ts';
 
 function bindWith(browserRole: string | undefined) {
   const received: unknown[] = [];
-  const browser = { send: (event: unknown) => received.push(event) };
   const openExternal = vi.fn();
   (globalThis as any).window = { electronAPI: { shell: { openExternal } } };
-  bindFeHost({ catalog: {} as never,
-    application: { surface: (id: string) => (id === browserRole ? browser : undefined) } as never,
+  bindFeHost({
+    catalog: {} as never,
+    stateSystem: {
+      read: ({ ref }: { ref: string }) => (ref === browserRole ? { at: 'ready', data: {} } : undefined),
+      send: (_handle: { ref: string }, event: unknown) => received.push(event),
+    } as never,
     secrets: {} as never,
     settings: {} as never,
     client: { send() {}, watchView: () => () => {} },

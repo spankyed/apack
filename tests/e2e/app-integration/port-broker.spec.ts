@@ -79,10 +79,10 @@ test('brokers a direct MessagePort that closes on API crash, re-delivers on rest
   await appPage.reload({ waitUntil: 'domcontentloaded' });
   await expect.poll(async () => appPage.evaluate(() => {
     const snap = (window as unknown as {
-      applicationState?: { getSnapshot(): { value: unknown; context: { busSubscribed?: boolean } } };
-    }).applicationState?.getSnapshot();
-    const state = String(snap?.value ?? '');
-    return (state === 'running.connected' || state.startsWith('onboarding')) && snap?.context?.busSubscribed === true;
+      applicationState?: { read(): { at: string; data: { busSubscribed?: boolean } } | undefined };
+    }).applicationState?.read();
+    const state = String(snap?.at ?? '');
+    return (state === 'running.connected' || state.startsWith('onboarding')) && snap?.data?.busSubscribed === true;
   })).toBe(true);
   expect((await app.ask('host/settings', { type: 'GET_SETTINGS' })).type).toBe('ASK_ANSWERED');
 });

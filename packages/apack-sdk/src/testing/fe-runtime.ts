@@ -1,10 +1,10 @@
 // The frontend host a pack's unit tests run against. bindFeHost is the renderer's, bound once at boot
 // and never taken back; a test binds and unbinds per file, so that lifecycle lives here, next to
 // startTestRuntime, rather than a pack reaching for the host's own unbind.
+import type { System } from '@apackdev/state';
 import { bindFeHost, unbindFeHost, type FeClient, type FeHostRuntime, type FePackRegistryView } from '../runtime/fe-host.ts';
 import type { SecretsClient } from '../fe/secrets-client.ts';
 import type { PackCatalogView } from '../framework/catalog-view.ts';
-import type { HostShell } from '../fe/shell.ts';
 import type { SettingsPort } from '../fe/settings.ts';
 
 /** A frontend with nothing registered: what a test sees before its own pack's frontend is bound */
@@ -29,9 +29,9 @@ const noFrontends: FePackRegistryView = {
  * The shell a test gets when it passes none. The shell is the host's, which the SDK doesn't carry, so reaching this
  * one says where the real one is: `startShell()` from `@apackdev/testing/harness` binds it
  */
-const noShell = new Proxy({} as HostShell, {
+const noStateSystem = new Proxy({} as System, {
   get: (_target, member) => {
-    throw new Error(`This test has no app shell (it reached for its ${String(member)}): start one with startShell() from @apackdev/testing/harness, which binds the frontend host itself`);
+    throw new Error(`This test has no frontend state system (it reached for its ${String(member)}): start one with startShell() from @apackdev/testing/harness or pass stateSystem to startFeTestRuntime`);
   },
 });
 
@@ -84,7 +84,7 @@ export function startFeTestRuntime(options: FeTestRuntimeOptions = {}): () => vo
   bindFeHost({
     ...(options.diagnostics && { diagnostics: options.diagnostics }),
     catalog: options.catalog ?? noCatalog,
-    application: options.application ?? noShell,
+    stateSystem: options.stateSystem ?? noStateSystem,
     secrets: options.secrets ?? noSecrets,
     settings: options.settings ?? noSettings,
     client: options.client ? partClient(options.client) : noClient,

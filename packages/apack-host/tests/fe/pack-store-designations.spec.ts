@@ -8,7 +8,7 @@ import { getDesignated } from '@apackdev/sdk/designations';
 import { bindFeHost } from '@apackdev/sdk/runtime';
 
 const { registerFixture, unregisterPackFE, ...registry } = createNativeFrontendTestRegistry();
-bindFeHost({ catalog: {} as never, application: {} as never, secrets: {} as never, settings: {} as never, client: {} as never, packs: registry });
+bindFeHost({ catalog: {} as never, stateSystem: {} as never, secrets: {} as never, settings: {} as never, client: {} as never, packs: registry });
 
 const surface = (label: string) => ({ label, state: state()({}) }) satisfies SurfaceDefinition;
 

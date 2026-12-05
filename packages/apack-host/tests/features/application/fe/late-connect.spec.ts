@@ -1,6 +1,7 @@
 // A backend that is slow to answer: after half a minute the shell tells the user it cannot connect, and goes on
 // waiting. The clock says when to tell, and never that the backend will not come.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { within } from '@apackdev/state';
 import { createShell, type ShellRuntime } from '../../../../src/fe/index.ts';
 import { fakeShell, surface } from './fakes.ts';
 
@@ -37,7 +38,7 @@ it('takes the page down and carries on when the backend answers after that', asy
 
   backendAnswers();
 
-  expect(app.getSnapshot().value).toBe('running.connected');
+  expect(app.read()!.at).toBe('running.connected');
   expect(shell.notify.clearErrorPage).toHaveBeenCalledWith('Unable to connect');
 });
 
@@ -46,7 +47,7 @@ it('starts a user who has not onboarded there, however late the backend answers'
 
   backendAnswers(false);
 
-  expect(app.getSnapshot().matches('onboarding')).toBe(true);
+  expect(within(app.read()!, 'onboarding')).toBe(true);
   expect(shell.notify.clearErrorPage).toHaveBeenCalledWith('Unable to connect');
 });
 
