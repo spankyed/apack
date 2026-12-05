@@ -12,6 +12,7 @@ import {claudeClientInput,claudeClientReturnFocus,claudeNativeSiteVisible} from 
 import type {ClaudeUiNode} from '#features/code/be/services/claude-code/ui-presentation.ts'
 import type {ClaudeUiClientInput} from '#features/code/be/services/claude-code/ui-controls.ts'
 const props=defineProps<{node:Extract<ClaudeUiNode,{kind:'client'}>}>()
+const emit = defineEmits<{ 'composition-change': [active: boolean] }>()
 const visible=inject(claudeNativeSiteVisible,computed(()=>true))
 const returnFocus=inject(claudeClientReturnFocus,undefined)
 const send=inject(claudeClientInput,undefined),region=ref<HTMLElement|null>(null),textInput=ref<HTMLTextAreaElement|null>(null),compositionPreview=ref(''),measure=ref<HTMLElement|null>(null)
@@ -33,14 +34,19 @@ function restoreFocusAfterMove(event: FocusEvent) {
  })
 }
 
-function cancelComposition(){compositionPreview.value='';composing=false;compositionClient=undefined;completedComposition=undefined;if(textInput.value)textInput.value.value=''}
+function cancelComposition(){
+ const wasComposing = composing
+ compositionPreview.value='';composing=false;compositionClient=undefined;completedComposition=undefined
+ if(textInput.value)textInput.value.value=''
+ if(wasComposing)emit('composition-change',false)
+}
 function commitText(text:string){if(!live||!visible.value||!props.node.keys)return;for(const character of text)send?.(props.node.id,{kind:'key',key:character===' '?'space':character==='\n'?'return':character==='\t'?'tab':character})}
 // Late input and composition events belong to the textarea that owned the preedit.
 function ownsTextInput(event:Event){
  const input=textInput.value
  return live&&visible.value&&props.node.keys&&input!==null&&event.target===input&&input.dataset.nativeClientTextInput===props.node.id
 }
-function compositionStart(event:CompositionEvent){if(!ownsTextInput(event))return;compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined}
+function compositionStart(event:CompositionEvent){if(!ownsTextInput(event))return;compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined;emit('composition-change',true)}
 function compositionUpdate(event:CompositionEvent){if(ownsTextInput(event)&&compositionClient===props.node.id)compositionPreview.value=event.data}
 function compositionEnd(event:CompositionEvent){
  if(!ownsTextInput(event))return
@@ -48,7 +54,7 @@ function compositionEnd(event:CompositionEvent){
  const text=event.data,current=compositionClient===props.node.id
  composing=false;compositionClient=undefined;completedComposition=text
  if(textInput.value)textInput.value.value=''
- if(current)commitText(text)
+ if(current){commitText(text);emit('composition-change',false)}
 }
 function textChanged(event:Event){
  if(!ownsTextInput(event))return

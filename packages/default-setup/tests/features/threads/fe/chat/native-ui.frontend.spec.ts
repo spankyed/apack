@@ -151,6 +151,33 @@ it('keeps the focused keyboard Client when its native drawing moves among siblin
   }
 })
 
+it('applies the latest sibling order after native Client composition commits', async () => {
+  const client = (id: string, label: string) => ({ kind: 'client' as const, id, keys: true, pointer: false,
+    children: [{ kind: 'text' as const, text: label }] })
+  const review = client('review', 'Release review')
+  const summary = client('summary', 'Release summary')
+  const retired = client('retired', 'Old release control')
+  const tree = (children: ClaudeUiNode[]) => ({ kind: 'box' as const, children })
+  const f = await mount({ nativeUi: { status: 'live', tree: tree([summary, review, retired]) } })
+  const order = () => [...f.root.querySelectorAll<HTMLElement>('[data-native-client]')].map(node => node.dataset.nativeClient)
+  const input = f.root.querySelector<HTMLTextAreaElement>('[data-native-client-text-input="review"]')!
+  input.focus()
+  input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  input.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'かな', bubbles: true }))
+  f.state.nativeUi = { status: 'live', tree: tree([review, client('summary', 'Updated summary')]) }
+  await nextTick()
+  expect(order()).toEqual(['summary', 'review'])
+  expect(f.root.textContent).toContain('Updated summary')
+  expect(f.root.querySelector('[data-native-client-composition]')?.textContent).toBe('かな')
+  expect(document.activeElement).toBe(input)
+  f.clientInput.mockClear()
+  input.dispatchEvent(new CompositionEvent('compositionend', { data: '仮名', bubbles: true }))
+  await nextTick()
+  expect(order()).toEqual(['review', 'summary'])
+  expect(f.root.querySelector('[data-native-client-composition]')).toBeNull()
+  expect(f.clientInput.mock.calls).toEqual([['review', { kind: 'key', key: '仮' }], ['review', { kind: 'key', key: '名' }]])
+})
+
 it('retains a Client button DOM identity while its callback retires and redraws', async () => {
   const review = { kind: 'button' as const, label: 'Review release notes', actionId: 'review', focusId: 'review-focus' }
   const later = { kind: 'button' as const, label: 'Save for later', actionId: 'later' }

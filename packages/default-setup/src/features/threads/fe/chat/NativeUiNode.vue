@@ -1,8 +1,8 @@
 <template>
   <div v-if="node.kind === 'box'" :ref="hoverElement" class="min-w-0 native-box" :data-native-scroll-id="node.scrollId" :style="boxStyle" :data-native-border-dim="boxPaint?.borderDimColor === true ? 'true' : undefined" :data-native-plugin="node.plugin">
-    <NativeUiNode v-for="(child, index) in node.children" :key="childKey(child, index)" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
+    <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @client-composition="setClientComposition(child, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </div>
-  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
+  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('client-composition', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
   <NativeUiBrokerImage v-else-if="node.kind === 'broker-image'" :node="node" />
   <NativeUiImage v-else-if="node.kind === 'image'" :node="node" />
   <NativeUiRaster v-else-if="node.kind === 'raster'" :node="node" />
@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, provide, ref, onBeforeUnmount, onBeforeUpdate, onUpdated, type ComponentPublicInstance, type CSSProperties } from 'vue'
+import { computed, inject, provide, ref, shallowRef, onBeforeUnmount, onBeforeUpdate, onUpdated, type ComponentPublicInstance, type CSSProperties } from 'vue'
 import { openLink } from '@apackdev/sdk/fe'
 import NativeUiClient from './NativeUiClient.vue'
 import NativeUiSvg from './NativeUiSvg.vue'
@@ -73,6 +73,28 @@ function childKey(child: ClaudeUiNode, index: number) {
   if (child.kind === 'button') return child.renderId ?? child.actionId ?? index
   if (child.kind === 'input' || child.kind === 'select') return child.actionId ?? index
   return index
+}
+const composition = shallowRef<{ id: string; order: (string | number)[] }>()
+const boxChildren = computed(() => {
+  if (props.node.kind !== 'box') return []
+  const children = props.node.children.map((child, index) => ({ child, index, key: childKey(child, index) }))
+  const held = composition.value
+  if (!held || !children.some(({ child }) => child.kind === 'client' && child.id === held.id && child.keys)) return children
+  // Reordering a focused textarea can discard Chromium's active IME range.
+  // Keep surviving siblings in order until composition ends, using the latest nodes and callbacks.
+  const remaining = new Map(children.map(entry => [entry.key, entry]))
+  const retained = held.order.flatMap(key => {
+    const entry = remaining.get(key)
+    if (!entry) return []
+    remaining.delete(key)
+    return [entry]
+  })
+  return [...retained, ...remaining.values()]
+})
+function setClientComposition(child: ClaudeUiNode, active: boolean) {
+  if (child.kind !== 'client') return
+  if (active) composition.value = { id: child.id, order: boxChildren.value.map(({ key }) => key) }
+  else if (composition.value?.id === child.id) composition.value = undefined
 }
 let movingFocus: HTMLButtonElement | undefined
 onBeforeUpdate(() => {
@@ -164,7 +186,7 @@ const textClasses = computed(() => {
   return [style.size && textSizes[style.size], style.weight ? textWeights[style.weight] : style.bold ? 'font-semibold' : undefined,
     { italic: style.italic, 'font-mono': style.mono, 'tabular-nums': style.tabular }]
 })
-const emit = defineEmits<{ press: [actionId: string, href?: string]; field: [event: ClaudeUiFieldEvent] }>()
+const emit = defineEmits<{ press: [actionId: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'client-composition': [active: boolean] }>()
 </script>
 
 <script lang="ts">
