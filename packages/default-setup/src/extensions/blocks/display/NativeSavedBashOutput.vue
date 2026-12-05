@@ -17,7 +17,7 @@
             @click="closeOutput()">Close</button>
         </div>
       </header>
-      <div class="min-h-0 grow" :aria-busy="loading">
+      <div class="relative isolate min-h-0 grow overflow-hidden" :aria-busy="loading">
         <SimpleMonacoEditor v-if="output !== undefined" :model-value="output" language="plaintext" read-only
           :options="editorOptions" />
         <p v-else-if="problem" role="alert" class="m-4 text-sm text-amber-200">{{ problem }}</p>
