@@ -642,7 +642,7 @@ export type AgentSettings = ThreadsSettings['chat'];
 export type ClaudeUiMountRequest = { type: 'CLAUDE_UI_MOUNT'; promptFocused: boolean; threadId: string; mountId: string; resumeKey?: string; nativeView?: import('#features/code/common/native-terminal.ts').ClaudeNativeAgentUiTarget; backgroundView?: import('#features/code/common/native-background.ts').ClaudeBackgroundUiTarget; messageIds?: string[]; userExpansion?: Record<string, boolean>; blockExpansion?: Record<string, number[]> }
 
 export type ClaudeUiViewRequest =
-  | ({ type: 'CLAUDE_UI_KEY'; threadId: string; mountId: string; sequence: number } & import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiActionKeyRequest)
+  | ({ type: 'CLAUDE_UI_KEY'; threadId: string; mountId: string; attachmentId: string; sequence: number } & import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiActionKeyRequest)
   | { type: 'CLAUDE_UI_AGENTS_GESTURE'; threadId: string; mountId: string; sequence: number; revision: number }
   | { type: 'CLAUDE_UI_BACKGROUND_REVIEW'; threadId: string; mountId: string; revision: number; panelId: string; sourceRevision: string; decision: 'confirm' | 'cancel' }
   | { type: 'CLAUDE_UI_SETTINGS'; threadId: string; mountId: string; revision: number; panelId: string; requestId: string; action: import('#features/code/common/native-settings.ts').ClaudeSettingsOperation }
@@ -758,7 +758,7 @@ export type ThreadsAsks = {
  * fork), the streamed reply's feed, and the few notifications a flow sends a window, none of which carries a row.
  */
 export type OutgoingThreadsEvents =
-  | { type: 'CLAUDE_UI_KEY_RESULT'; threadId: string; mountId: string; sequence: number; handled: boolean; actionKeys?: ClaudeUiMountState['actionKeys'] }
+  | { type: 'CLAUDE_UI_KEY_RESULT'; threadId: string; mountId: string; attachmentId: string; sequence: number; handled: boolean; actionKeys?: ClaudeUiMountState['actionKeys'] }
   | import('./claude-terminal-views.ts').ClaudeTerminalViewReply
   | { type: 'CLAUDE_PROMPT_COMPLETIONS'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptCompletionReply }
   | { type: 'CLAUDE_PROMPT_STATE'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptReply }

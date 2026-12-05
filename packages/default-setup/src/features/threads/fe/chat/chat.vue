@@ -573,7 +573,11 @@ const nativeActionKey = createClaudeActionKeyHandler(() => {
   const mount = nativeUiMount.value
   const view = mount && mount.threadId === currentThread.value?.id ? nativeUiViews.value[mount.mountId] : undefined
   return { scope: mount && view?.attachmentId ? `${mount.mountId}:${view.attachmentId}` : undefined, keys: view?.state.actionKeys, result: view?.actionKeyResult }
-}, request => { const mount = nativeUiMount.value; if (mount) send({ type: 'CLAUDE_UI_KEY', ...mount, ...request }) })
+}, request => {
+  const mount = nativeUiMount.value
+  const attachmentId = mount && nativeUiViews.value[mount.mountId]?.attachmentId
+  if (mount && attachmentId) send({ type: 'CLAUDE_UI_KEY', ...mount, attachmentId, ...request })
+})
 const nativeUiDrawing = computed(() => {
   if (nativeSessionBackgrounded.value) return
   const mount = nativeUiMount.value

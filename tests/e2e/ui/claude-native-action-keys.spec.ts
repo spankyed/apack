@@ -383,11 +383,11 @@ test('routes live native Button actions through the retained main and Agent app 
     return state.nativeUiViews[mountId]?.state.actionKeys?.bindings.length??0
   },old.mountId)).toBe(0)
   const staleSequence=(old.actionKeyResult?.sequence??0)+1,retiredCount=(await receipts()).length
-  await appPage.evaluate(({mountId,revision,sequence})=>{
+  await appPage.evaluate(({mountId,attachmentId,revision,sequence})=>{
     const actor=(window as any).applicationState.system.get('default-setup/threads')
     // The shell supplies the plugin delivery address; raw actor.send has no backend reply channel.
-    ;(window as any).applicationState.send({type:'SEND_TO_SURFACE',surface:'default-setup/threads',events:[{type:'CLAUDE_UI_KEY',threadId:actor.getSnapshot().context.currentThread.id,mountId,revision,sequence,event:{key:'r',ctrl:true,alt:true,super:false,shift:false,from_composer:true}}]})
-  },{mountId:old.mountId,revision:old.state.actionKeys.revision,sequence:staleSequence})
+    ;(window as any).applicationState.send({type:'SEND_TO_SURFACE',surface:'default-setup/threads',events:[{type:'CLAUDE_UI_KEY',threadId:actor.getSnapshot().context.currentThread.id,mountId,attachmentId,revision,sequence,event:{key:'r',ctrl:true,alt:true,super:false,shift:false,from_composer:true}}]})
+  },{mountId:old.mountId,attachmentId:old.attachmentId,revision:old.state.actionKeys.revision,sequence:staleSequence})
   await expect.poll(async()=>appPage.evaluate(({mountId,sequence})=>{
     const result=(window as any).applicationState.system.get('default-setup/threads').getSnapshot().context.nativeUiViews[mountId]?.actionKeyResult
     return result?.sequence===sequence?result.handled:undefined

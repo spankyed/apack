@@ -284,13 +284,24 @@ it('passes the selected phase to an explicit print Send and retires leftover nat
 it('keeps native key acknowledgements in their mounted thread and ignores older or retired replies', () => {
   const actor = createActor(nativeState).start(), identity = { mountId: 'key-view', threadId: 'thread' }
   actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, ...identity })
-  const result = { type: 'CLAUDE_UI_KEY_RESULT' as const, ...identity, sequence: 2, handled: true }
+  const attachmentId = 'first-attachment'
+  const state = { type: 'CLAUDE_UI_STATE' as const, ...identity, attachmentId, resumeKey: 'resume', state: { status: 'connecting' as const } }
+  actor.send(state)
+  const result = { type: 'CLAUDE_UI_KEY_RESULT' as const, ...identity, attachmentId, sequence: 2, handled: true }
   actor.send({ ...result, threadId: 'foreign' })
   expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]?.actionKeyResult).toBeUndefined()
   actor.send(result)
   expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]?.actionKeyResult).toMatchObject({ sequence: 2, handled: true })
   actor.send({ ...result, sequence: 1, handled: false })
   expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]?.actionKeyResult?.sequence).toBe(2)
+
+  const replacementId = 'replacement-attachment'
+  actor.send({ ...state, attachmentId: replacementId })
+  actor.send({ ...result, sequence: 3 })
+  expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]?.actionKeyResult).toBeUndefined()
+  actor.send({ ...result, sequence: 1, attachmentId: replacementId })
+  expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]?.actionKeyResult?.sequence).toBe(1)
+
   actor.send({ type: 'CLAUDE_UI_UNMOUNT', ...identity })
   actor.send({ ...result, sequence: 3 })
   expect(actor.getSnapshot().context.nativeUiViews[identity.mountId]).toBeUndefined()

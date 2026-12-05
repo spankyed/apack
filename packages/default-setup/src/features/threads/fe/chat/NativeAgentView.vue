@@ -262,7 +262,10 @@ let submission: { attachmentId: string; revision: number; text: string; preserve
 const nativeActionKey = createClaudeActionKeyHandler(() => ({
   scope: props.active && uiMount.value && snapshot.value?.attachmentId ? `${uiMount.value}:${snapshot.value.attachmentId}` : undefined,
   keys: state.value?.actionKeys, result: snapshot.value?.actionKeyResult,
-}), request => { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_KEY', ...identity(), ...request }) })
+}), request => {
+  const attachmentId = snapshot.value?.attachmentId
+  if (uiMount.value && attachmentId) sendToThreads({ type: 'CLAUDE_UI_KEY', ...identity(), attachmentId, ...request })
+})
 const identity = () => ({ threadId: props.threadId, mountId: uiMount.value! })
 function retireSubmission() {
   const request = submission

@@ -1805,11 +1805,12 @@ const threadsState = setup({
     } },
     CLAUDE_UI_KEY_RESULT: { actions: assign(({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (!view || view.threadId !== event.threadId || (view.actionKeyResult?.sequence ?? 0) >= event.sequence) return {}
+      if (!view || view.threadId !== event.threadId || !view.attachmentId || view.attachmentId !== event.attachmentId || (view.actionKeyResult?.sequence ?? 0) >= event.sequence) return {}
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...view, actionKeyResult: { sequence: event.sequence, handled: event.handled, actionKeys: event.actionKeys } } } }
     }) },
     CLAUDE_UI_KEY: { actions: ({ context, event }) => {
-      if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event)
+      const view = context.nativeUiViews[event.mountId]
+      if (view?.threadId === event.threadId && view.attachmentId && view.attachmentId === event.attachmentId) tell(id, event)
     } },
     CLAUDE_UI_APPROVAL_ANSWER: { actions: ({context,event}) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id,event) } },
     CLAUDE_UI_QUESTION_REJECT: { actions: ({context,event}) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id,event) } },
@@ -1866,13 +1867,13 @@ const threadsState = setup({
       const retireHostRequest = attachmentChanged || view.resumeKey !== event.resumeKey || ['disconnected', 'connecting'].includes(event.state.status)
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: {
         ...view, resumeKey: event.resumeKey, attachmentId: event.attachmentId, state: event.state,
-        ...(attachmentChanged ? { prompt: undefined, completions: undefined, completionEditRevision: undefined, focus: undefined } : {}),
+        ...(attachmentChanged ? { prompt: undefined, completions: undefined, completionEditRevision: undefined, focus: undefined, actionKeyResult: undefined } : {}),
         ...(retireHostRequest ? { promptHostRequest: undefined } : {}),
       } } }
     })] },
     CLAUDE_UI_LEASE_EXPIRED: {
       guard: ({ context, event }) => context.nativeUiViews[event.mountId]?.threadId === event.threadId && context.nativeUiViews[event.mountId]?.resumeKey === event.resumeKey,
-      actions: [assign(({ context, event }) => ({ nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...context.nativeUiViews[event.mountId], resumeKey: undefined, attachmentId: undefined, prompt: undefined, completions: undefined, completionEditRevision: undefined, promptHostRequest: undefined, focus: undefined } } })), ({ context, event, self }) => {
+      actions: [assign(({ context, event }) => ({ nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...context.nativeUiViews[event.mountId], resumeKey: undefined, attachmentId: undefined, prompt: undefined, completions: undefined, completionEditRevision: undefined, promptHostRequest: undefined, focus: undefined, actionKeyResult: undefined } } })), ({ context, event, self }) => {
         const request = context.nativeUiViews[event.mountId]?.mountRequest
         if (request) self.send({ ...request, resumeKey: undefined })
       }],

@@ -60,7 +60,10 @@ watch(() => JSON.stringify([props.threadId, props.target]), () => {
 const actionKey = createClaudeActionKeyHandler(() => ({
   scope: props.active !== false && !props.disabled && attachment.value?.attachmentId ? `${mountId.value}:${attachment.value.attachmentId}` : undefined,
   keys: state.value?.actionKeys, result: attachment.value?.actionKeyResult,
-}), request => { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_KEY', ...identity(), ...request}) })
+}), request => {
+  const attachmentId = attachment.value?.attachmentId
+  if (mountId.value && attachmentId) sendToThreads({type: 'CLAUDE_UI_KEY', ...identity(), attachmentId, ...request})
+})
 let draftRevision = 0
 function started(token: string, rendered: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiQuestionAnswerIdentity) {
   const question = state.value?.question

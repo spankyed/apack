@@ -4412,6 +4412,7 @@ type ClaudeUiViewRequest = ({
     type: 'CLAUDE_UI_KEY';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     sequence: number;
 } & ClaudeUiActionKeyRequest) | {
     type: 'CLAUDE_UI_AGENTS_GESTURE';
@@ -8148,6 +8149,7 @@ type OutgoingThreadsEvents = {
     type: 'CLAUDE_UI_KEY_RESULT';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     sequence: number;
     handled: boolean;
     actionKeys?: ClaudeUiMountState['actionKeys'];

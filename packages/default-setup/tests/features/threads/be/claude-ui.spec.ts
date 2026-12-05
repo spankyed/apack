@@ -449,7 +449,8 @@ it('routes action keys only through the current connection and mounted thread', 
   const { ui } = await native(), delivery = reply(), foreign = reply()
   handleClaudeUiView(mount, 'owner-window', delivery)
   await vi.advanceTimersByTimeAsync(100)
-  const request = { type: 'CLAUDE_UI_KEY' as const, sequence: 1, threadId: mount.threadId, mountId, revision: 'a'.repeat(64), event: { key: 'u', ctrl: true, alt: true, shift: false, super: false, from_composer: true } }
+  const attachmentId = lease(delivery).attachmentId!
+  const request = { type: 'CLAUDE_UI_KEY' as const, sequence: 1, threadId: mount.threadId, mountId, attachmentId, revision: 'a'.repeat(64), event: { key: 'u', ctrl: true, alt: true, shift: false, super: false, from_composer: true } }
   handleClaudeUiView(request, 'foreign-window', foreign)
   handleClaudeUiView({ ...request, threadId: 'foreign-thread' }, 'owner-window', delivery)
   await vi.advanceTimersByTimeAsync(0)
@@ -457,8 +458,22 @@ it('routes action keys only through the current connection and mounted thread', 
   handleClaudeUiView(request, 'owner-window', delivery)
   await vi.advanceTimersByTimeAsync(0)
   expect(ui.key).toHaveBeenCalledOnce()
-  expect(delivery.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'CLAUDE_UI_KEY_RESULT', sequence: 1, handled: true, mountId })
+  expect(delivery.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'CLAUDE_UI_KEY_RESULT', sequence: 1, handled: true, mountId, attachmentId })
   expect(ui.key).toHaveBeenCalledWith({ client_id: expect.any(String), revision: request.revision, event: request.event })
+
+  await closeIdleConversation(mount.threadId)
+  const replacement = await native()
+  handleClaudeUiView({ ...request, sequence: 2 }, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const replacementId = lease(delivery).attachmentId!
+  expect(replacementId).not.toBe(attachmentId)
+  expect(replacement.ui.key).not.toHaveBeenCalled()
+
+  handleClaudeUiView({ ...request, sequence: 1, attachmentId: replacementId }, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(replacement.ui.key).toHaveBeenCalledOnce()
+  expect(delivery.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'CLAUDE_UI_KEY_RESULT', attachmentId: replacementId })
+
   handleClaudeUiView({ ...mount, type: 'CLAUDE_UI_UNMOUNT' }, 'owner-window', delivery)
   await vi.advanceTimersByTimeAsync(0)
   handleClaudeUiView(request, 'owner-window', delivery)
