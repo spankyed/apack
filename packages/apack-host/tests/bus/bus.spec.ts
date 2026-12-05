@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answered, forNet, state } from '@apackdev/state';
+import { answered, forNet, state, type StepLog } from '@apackdev/state';
 import { untypedAsk, type Message } from '@apackdev/sdk/events';
 import {
   isState,
@@ -221,8 +221,6 @@ describe('native @apackdev/state backend bus', () => {
 
     expect(outgoing).toContainEqual(expect.objectContaining({
       to: COUNTER,
-      from: PACK_ID,
-      sender: COUNTER,
       event: { type: 'COUNTED', count: 42 },
     }));
   });
@@ -336,7 +334,7 @@ describe('native @apackdev/state backend bus', () => {
     expect(bus.getSystem(COUNTER)).toBeUndefined();
   });
 
-  it('preserves true emitting sender and from across synchronous cross-system tell and Def.listen cascades', async () => {
+  it('attributes cross-system tell and setup cascades through native StepLog without misattributing sender', async () => {
     const externalListeners = new Set<() => void>();
     const fireExternal = () => { for (const fn of externalListeners) fn(); };
 
@@ -422,10 +420,12 @@ describe('native @apackdev/state backend bus', () => {
 
     const outgoing: Message[] = [];
     const incomingToBrain: Message[] = [];
+    const steps: StepLog[] = [];
     const cascadeBus = createBus({
       registry: localReg,
       onOutgoing: (msg) => outgoing.push(msg),
       listen: () => () => {},
+      onStep: (step) => steps.push(step),
       onEvent: (ev) => {
         if (ev.type === 'INCOMING' && ev.message.to === 'host-brain/brain') {
           incomingToBrain.push(ev.message);
@@ -436,58 +436,154 @@ describe('native @apackdev/state backend bus', () => {
 
     try {
       // Cross-system synchronous tell cascade: alpha/driver -> beta/worker -> broadcast & role:brain
+      steps.length = 0;
       cascadeBus.send({ type: 'INCOMING', message: { to: 'alpha/driver', event: { type: 'TRIGGER_TELL' } } });
       await flush();
 
       expect(outgoing).toContainEqual(expect.objectContaining({
         to: 'beta/worker',
-        from: 'beta',
-        sender: 'beta/worker',
         event: { type: 'BETA_BROADCAST' },
       }));
+      expect(outgoing.find((m) => m.to === 'beta/worker')?.sender, 'must not misattribute to alpha/driver').toBeUndefined();
       expect(incomingToBrain[0]).toMatchObject({
         to: 'host-brain/brain',
-        sender: 'beta/worker',
         event: { type: 'RESTART_BRAIN' },
       });
+      expect(incomingToBrain[0]?.sender, 'must not misattribute to alpha/driver').toBeUndefined();
+      expect(steps.some((step) =>
+        step.handled.some((h) => h.ref === 'beta/worker' && h.name === 'FROM_ALPHA')
+        && step.sent.some((s) => s.kind === 'broadcast' && s.to === 'beta/worker' && s.name === 'BETA_BROADCAST')
+        && step.sent.some((s) => s.kind === 'peer' && s.to === 'role:brain' && s.name === 'RESTART_BRAIN'),
+      )).toBe(true);
 
-      // Def.listen cascade triggered synchronously inside alpha/driver's delivery: gamma/watcher -> broadcast & role:brain
+      // Setup cascade triggered synchronously inside alpha/driver's delivery: gamma/watcher -> broadcast & role:brain
       outgoing.length = 0;
       incomingToBrain.length = 0;
+      steps.length = 0;
       cascadeBus.send({ type: 'INCOMING', message: { to: 'alpha/driver', event: { type: 'TRIGGER_LISTEN' } } });
       await flush();
 
       expect(outgoing).toContainEqual(expect.objectContaining({
         to: 'gamma/watcher',
-        from: 'gamma',
-        sender: 'gamma/watcher',
         event: { type: 'GAMMA_BROADCAST' },
       }));
+      expect(outgoing.find((m) => m.to === 'gamma/watcher')?.sender).toBeUndefined();
       expect(incomingToBrain[0]).toMatchObject({
         to: 'host-brain/brain',
-        sender: 'gamma/watcher',
         event: { type: 'RESTART_BRAIN' },
       });
+      expect(steps.some((step) =>
+        step.handled.some((h) => h.ref === 'gamma/watcher' && h.name === 'EXTERNAL_FIRED')
+        && step.sent.some((s) => s.kind === 'broadcast' && s.to === 'gamma/watcher' && s.name === 'GAMMA_BROADCAST')
+        && step.sent.some((s) => s.kind === 'peer' && s.to === 'role:brain' && s.name === 'RESTART_BRAIN'),
+      )).toBe(true);
 
-      // Def.listen cascade triggered completely outside any delivery
+      // Setup cascade triggered completely outside any delivery
       outgoing.length = 0;
       incomingToBrain.length = 0;
+      steps.length = 0;
       fireExternal();
       await flush();
 
       expect(outgoing).toContainEqual(expect.objectContaining({
         to: 'gamma/watcher',
-        from: 'gamma',
-        sender: 'gamma/watcher',
         event: { type: 'GAMMA_BROADCAST' },
       }));
       expect(incomingToBrain[0]).toMatchObject({
         to: 'host-brain/brain',
-        sender: 'gamma/watcher',
         event: { type: 'RESTART_BRAIN' },
       });
+      expect(steps.some((step) =>
+        step.handled.some((h) => h.ref === 'gamma/watcher' && h.name === 'EXTERNAL_FIRED')
+        && step.sent.some((s) => s.kind === 'broadcast' && s.to === 'gamma/watcher' && s.name === 'GAMMA_BROADCAST'),
+      )).toBe(true);
     } finally {
       cascadeBus.stop();
+    }
+  });
+
+  it('serializes bus.ask() on the bus queue (no queue bypass) and supports pre-dispatch cancel and stop settlement', async () => {
+    const order: string[] = [];
+    const localReg = createNativePackTestRegistry();
+    const orderMachine = state<
+      { data: { count: number } },
+      { type: 'BUMP' },
+      { READ: { args: Record<string, never>; answer: { count: number } } }
+    >()({
+      data: { count: 0 },
+      on: {
+        BUMP: (_ev, { data }) => {
+          order.push('BUMP');
+          return { data: { count: data.count + 1 } };
+        },
+      },
+      answers: {
+        READ: (_args, { data }) => {
+          order.push(`READ:${data.count}`);
+          return { count: data.count };
+        },
+      },
+    });
+    localReg.registerPack({
+      id: 'order-pack',
+      features: {
+        counter: {
+          system: {
+            machine: orderMachine,
+            receives: ['BUMP', 'READ'],
+            asks: { READ: [] },
+          },
+        },
+      },
+    });
+
+    let askOutcome: unknown;
+    let cancelledAskOutcome: unknown;
+    const queuedBus = createBus({
+      registry: localReg,
+      onOutgoing: () => {},
+      listen: () => () => {},
+      onEvent: (ev) => {
+        if (ev.type === 'INCOMING' && ev.message.event.type === 'BUMP' && order.length === 0) {
+          // Called re-entrantly while drain() is actively processing BUMP: asks must queue behind BUMP, not bypass!
+          const cancelSecond = queuedBus.ask({
+            to: 'order-pack/counter',
+            name: 'READ',
+            args: {},
+            onProgress: () => {},
+            onDone: (o) => { cancelledAskOutcome = o; },
+          });
+          cancelSecond();
+          queuedBus.ask({
+            to: 'order-pack/counter',
+            name: 'READ',
+            args: {},
+            onProgress: () => {},
+            onDone: (o) => { askOutcome = o; },
+          });
+        }
+      },
+    }).start();
+
+    try {
+      queuedBus.send({ type: 'INCOMING', message: { to: 'order-pack/counter', event: { type: 'BUMP' } } });
+      expect(order, 'READ ran strictly after BUMP, never bypassing the active drain').toEqual(['BUMP', 'READ:1']);
+      expect(askOutcome).toEqual({ ok: true, value: { count: 1 } });
+      expect(cancelledAskOutcome, 'cancelled queued ask was skipped before dispatch').toBeUndefined();
+
+      // Stopping settles an ask made against a stopped bus as unavailable
+      queuedBus.stop();
+      let stoppedOutcome: unknown;
+      queuedBus.ask({
+        to: 'order-pack/counter',
+        name: 'READ',
+        args: {},
+        onProgress: () => {},
+        onDone: (o) => { stoppedOutcome = o; },
+      });
+      expect(stoppedOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable' } });
+    } finally {
+      queuedBus.stop();
     }
   });
 

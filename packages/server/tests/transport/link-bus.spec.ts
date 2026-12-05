@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { dial, join, memoryPair, type Port } from '@apackdev/link';
-import { state, system as createStateSystem } from '@apackdev/state';
-import { createParticipantClaims, HOST, type BackendBus } from '@apackdev/host/bus';
+import { dial, join, memoryPair, type Origin, type Port } from '@apackdev/link';
+import { state, type StepLog } from '@apackdev/state';
+import { createBus, createParticipantClaims, HOST, type BackendBus } from '@apackdev/host/bus';
 import {
   BUS_CLAIM_ASK,
   BUS_LINK_TARGET,
@@ -208,22 +208,48 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
 
   it('forwards native system asks with cancellation via @apackdev/link left frames', async () => {
     const cancelled = vi.fn();
-    let resolvePending: ((outcome: { ok: true; value: unknown }) => void) | undefined;
-    const fakeBus = {
-      getSystem: (id: string) => (id === HOST.application ? {} : undefined),
-      port: {
-        ask: (_to: string, _name: string, args: unknown, _heard: unknown, ended: (o: { ok: true; value: unknown }) => void) => {
-          if ((args as { id: string }).id === 'slow') {
-            resolvePending = ended;
-            return () => { cancelled(); };
+    let resolvePending: (() => void) | undefined;
+    const registry = createNativePackTestRegistry();
+    const appMachine = state<
+      {},
+      never,
+      { ENTITY_EXISTS: { args: { id: string }; answer: { exists: boolean } } }
+    >()({
+      answers: {
+        ENTITY_EXISTS: async ({ id }, { signal }) => {
+          if (id === 'slow') {
+            await new Promise<void>((resolve) => {
+              resolvePending = resolve;
+              signal.addEventListener('abort', () => {
+                cancelled();
+                resolve();
+              }, { once: true });
+            });
           }
-          ended({ ok: true, value: { exists: (args as { id: string }).id === 'Note-1' } });
-          return () => {};
+          return { exists: id === 'Note-1' };
         },
       },
-    } as unknown as BackendBus;
+    });
+    registry.registerPack({
+      id: 'host',
+      features: {
+        application: {
+          system: {
+            machine: appMachine,
+            receives: ['ENTITY_EXISTS'],
+            asks: { ENTITY_EXISTS: [] },
+          },
+        },
+      },
+    });
+    const liveBus = createBus({
+      registry,
+      onOutgoing: () => {},
+      listen: () => () => {},
+    }).start();
+    cleanups.push(() => liveBus.stop());
 
-    const { connectClient } = setup({ bus: fakeBus });
+    const { connectClient } = setup({ bus: liveBus, packs: registry });
     const client = connectClient('window:30:1');
 
     expect(await askPromise(client.remote, HOST.application, 'ENTITY_EXISTS', { id: 'Note-1' })).toEqual({
@@ -241,18 +267,19 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
     await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
   });
 
-  it('preserves currentClient() and aborts on disconnect for native @apackdev/link asks', async () => {
+  it('preserves currentClient(), propagates wire origin both ways, and aborts on disconnect for native @apackdev/link asks', async () => {
     let observedClient: string | undefined;
     let askAborted = false;
     let releaseAsk: (() => void) | undefined;
 
     type AskDefs = {
-      ENTITY_EXISTS: { args: { id: string }; answer: { exists: boolean; client?: string } };
+      ENTITY_EXISTS: { args: { id: string }; answer: { exists: boolean; client?: string }; progress: { pct: number } };
     };
     const appState = state<{}, never, AskDefs>()({
       answers: {
-        ENTITY_EXISTS: async (args, { signal }) => {
+        ENTITY_EXISTS: async (args, { signal, progress }) => {
           observedClient = currentClient();
+          progress({ pct: 50 });
           if (args.id === 'hold') {
             await new Promise<void>((resolve) => {
               releaseAsk = resolve;
@@ -267,21 +294,50 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
       },
     });
 
-    const sys = createStateSystem({ side: 'backend' });
-    sys.start(HOST.application, appState);
-    cleanups.push(() => sys.stop());
+    const registry = createNativePackTestRegistry();
+    registry.registerPack({
+      id: 'host',
+      features: {
+        application: {
+          system: {
+            machine: appState,
+            receives: ['ENTITY_EXISTS'],
+            asks: { ENTITY_EXISTS: [] },
+          },
+        },
+      },
+    });
+    const steps: StepLog[] = [];
+    const liveBus = createBus({
+      registry,
+      onOutgoing: () => {},
+      listen: () => () => {},
+      onStep: (step) => steps.push(step),
+    }).start();
+    cleanups.push(() => liveBus.stop());
 
-    const liveBus = {
-      getSystem: (id: string) => (id === HOST.application ? {} : undefined),
-      port: sys.port,
-    } as unknown as BackendBus;
-
-    const { connectClient, acceptor } = setup({ bus: liveBus });
+    const { connectClient, acceptor } = setup({ bus: liveBus, packs: registry });
     const client = connectClient('window:31:1:session-a');
 
-    const immediate = await askPromise(client.remote, HOST.application, 'ENTITY_EXISTS', { id: 'fast' });
+    const inboundOrigin: Origin = { from: 'win-sys-1', step: 7, opId: 3, ref: 'host/application' };
+    let progressOrigin: Origin | undefined;
+    let answerOrigin: Origin | undefined;
+    const immediate = await new Promise<{ ok: true; value: unknown } | { ok: false; failure: { kind: string; message: string } }>((resolve) => {
+      client.remote.ask(
+        HOST.application,
+        'ENTITY_EXISTS',
+        { id: 'fast' },
+        (_update, how) => { progressOrigin = how?.origin; },
+        (outcome, how) => { answerOrigin = how?.origin; resolve(outcome); },
+        { origin: inboundOrigin },
+      );
+    });
     expect(immediate).toEqual({ ok: true, value: { exists: true, client: 'window:31:1:session-a' } });
     expect(observedClient).toBe('window:31:1:session-a');
+    expect(steps.some((step) => step.handled.some((h) => h.kind === 'ask' && h.origin?.from === 'win-sys-1' && h.origin?.step === 7))).toBe(true);
+    expect(progressOrigin?.from).toBeDefined();
+    expect(answerOrigin?.from).toBeDefined();
+    expect(steps.some((step) => step.systemId === answerOrigin?.from && step.number === answerOrigin?.step)).toBe(true);
 
     // Start a long-running native ask and disconnect the link -> handler's AbortSignal must abort
     client.remote.ask(HOST.application, 'ENTITY_EXISTS', { id: 'hold' }, () => {}, () => {});
@@ -335,11 +391,25 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
 
   it('holds outgoing tell events and ask answers behind dirty elmdb view updates via caughtUp', async () => {
     const engine = _createTestEngine({ entityTypes: ['Memo'] });
+    const memoMachine = state<{}, never, { CREATE: { args: { title: string }; answer: { created: string } } }>()({
+      answers: {
+        CREATE: ({ title }) => {
+          engine.create('Memo', { title });
+          return { created: title };
+        },
+      },
+    });
     const registry = createNativePackTestRegistry();
     registry.registerPack({
       id: 'memo-pack',
       features: {
         memos: {
+          system: {
+            machine: memoMachine,
+            receives: ['CREATE'],
+            asks: { CREATE: [] },
+          },
+          surface: { receives: ['MEMO_CREATED'] },
           views: defineViews({
             titles: () => engine.query('Memo').ids().map((id) => String(engine.getAttr(id, 'title'))),
           }),
@@ -349,29 +419,14 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
     const views = createViewHost({ ears: () => engine, packs: registry });
     cleanups.push(() => views.close());
 
-    const sys = createStateSystem({ side: 'backend' });
-    cleanups.push(() => sys.stop());
-    const memoMachine = state<{}, never, { CREATE: { args: { title: string }; answer: { created: string } } }>()({
-      answers: {
-        CREATE: ({ title }) => {
-          engine.create('Memo', { title });
-          return { created: title };
-        },
-      },
-    });
-    sys.start('memo-pack/memos', memoMachine);
+    const liveBus = createBus({
+      registry,
+      onOutgoing: () => {},
+      listen: () => () => {},
+    }).start();
+    cleanups.push(() => liveBus.stop());
 
-    const packs: LinkBusPacks = {
-      getEventValidationMap: () => new Map([['memo-pack/memos', new Set(['CREATE'])]]),
-      getSurfaceEventValidationMap: () => new Map([['memo-pack/memos', new Set(['MEMO_CREATED'])]]),
-      askKinds: (ref, type) => (ref === 'memo-pack/memos' && type === 'CREATE' ? [] : undefined),
-    };
-    const fakeBus = {
-      port: sys.port,
-      getSystem: (ref: string) => (ref === 'memo-pack/memos' ? {} : undefined),
-    } as unknown as BackendBus;
-
-    const { acceptor, emitter } = setup({ views, packs, bus: fakeBus });
+    const { acceptor, emitter } = setup({ views, packs: registry, bus: liveBus });
     const [clientTransport, serverTransport] = memoryPair();
     const link = dial(clientTransport);
     cleanups.push(() => link.close());
