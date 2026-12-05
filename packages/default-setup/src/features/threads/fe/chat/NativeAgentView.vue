@@ -95,7 +95,7 @@
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
     <NativeAgentComposer v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || !selectedOwner || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="openSettings"
-      @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="returnToParent" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @focus-report="focus" />
+      @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="returnToParent" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <slot name="decision" :restore-focus="restoreComposerFocus" />
   </section>
 </template>
@@ -128,7 +128,7 @@ import NativeManagedSettingsNotice from './NativeManagedSettingsNotice.vue'
 import type { ThreadsState } from '../state.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
-import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent } from '#generated/types.ts'
+import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
 const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition }>()
 const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
@@ -399,6 +399,7 @@ function press(actionId: string, href?: string) { if (uiMount.value) sendToThrea
 provide(claudeTranscriptLayout, event => { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_TRANSCRIPT_LAYOUT', ...identity(), ...event }) })
 function field(value: ClaudeUiFieldEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FIELD', ...identity(), ...value }) }
 function scroll(value: ClaudeUiScrollEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_SCROLL', ...identity(), ...value }) }
+function notice(value: ClaudeUiNoticeEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_NOTICE', ...identity(), ...value }) }
 function focus(value: ClaudeUiFocusEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FOCUS', ...identity(), ...value }) }
 function edit(value: ClaudePromptEdit) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), ...value }) }
 function complete(value: ClaudePromptCompletionRequest) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), ...value }) }

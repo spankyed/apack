@@ -7,7 +7,7 @@
     <NativeAgentComposer v-show="!state?.question && !state?.approval" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
       :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :send="send"
-      @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @focus-report="focus" />
+      @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <p v-if="state?.status === 'error'" role="alert" class="text-xs text-red-300">{{ state.message }}</p>
   </div>
 </template>
@@ -27,7 +27,7 @@ import {createClaudeActionKeyHandler} from './native-action-keys.ts'
 import type {ClaudeAgentComposerSubmitResult} from './native-submit.ts'
 import type {ClaudeAgentDraftSnapshot} from './native-agent-draft.ts'
 import type {ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget} from '#features/code/common/native-background.ts'
-import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent} from '#generated/types.ts'
+import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent} from '#generated/types.ts'
 import type {ThreadsState} from '../state.ts'
 const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
 const emit = defineEmits<{leave: []; 'open-native': [question?: ClaudeBackgroundQuestionTarget]; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]}>()
@@ -89,6 +89,7 @@ function leaveQuestion(rendered: import('#features/code/be/services/claude-code/
 function press(actionId: string, href?: string) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_PRESS', ...identity(), actionId, ...(href ? {href} : {})}) }
 function field(value: ClaudeUiFieldEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_FIELD', ...identity(), ...value}) }
 function scroll(value: ClaudeUiScrollEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_SCROLL', ...identity(), ...value}) }
+function notice(value: ClaudeUiNoticeEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_NOTICE', ...identity(), ...value}) }
 function focus(value: ClaudeUiFocusEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_FOCUS', ...identity(), ...value}) }
 function edit(value: ClaudePromptEdit) { if (mountId.value) sendToThreads({type: 'CLAUDE_PROMPT_EDIT', ...identity(), ...value}) }
 function complete(value: ClaudePromptCompletionRequest) { if (mountId.value) sendToThreads({type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), ...value}) }
