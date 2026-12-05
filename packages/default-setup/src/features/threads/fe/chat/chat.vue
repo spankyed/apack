@@ -652,7 +652,7 @@ function editNativePrompt(edit: import('#generated/types.ts').ClaudePromptEdit) 
 }
 let heartbeat: ReturnType<typeof setInterval> | undefined
 let stopNativeUiWatch: (() => void) | undefined
-function detachNativeUi(nextThreadId = currentThread.value?.id, retiredOwnerId?: string) {
+function detachNativeUi() {
   nativeClientSequence=0
   if (heartbeat) clearInterval(heartbeat)
   heartbeat = undefined
@@ -667,12 +667,9 @@ function detachNativeUi(nextThreadId = currentThread.value?.id, retiredOwnerId?:
     unmountView('CLAUDE_UI_UNMOUNT', mount)
     const pending = pendingNativeSends.get(mount.threadId)
     if (pending?.mount.mountId !== mount.mountId) unmountView('CLAUDE_TERMINAL_UNMOUNT', mount)
-    else if (mount.threadId === nextThreadId && pending.ownerId !== retiredOwnerId) {
-      finishNativeSend(pending)
-      pending.reject(new Error('Claude conversation view changed'))
-    } else {
-      // The drawing and controls retire immediately. The originating terminal
-      // lease is only retained long enough for the submitted message to settle.
+    else {
+      // Switching views retires the controls, but the submitted message still
+      // needs its receipt from the original terminal mount.
       pending.retire = setTimeout(() => {
         finishNativeSend(pending)
         pending.reject(new ClaudeSendUnconfirmedError())
@@ -709,9 +706,9 @@ function pressNativeUi(actionId: string, href?: string) {
   const mount = nativeUiMount.value
   if (mount) send({ type: 'CLAUDE_UI_PRESS', ...mount, actionId, ...(href !== undefined ? { href } : {}) })
 }
-function mountNativeUi(retiredOwnerId?: string) {
+function mountNativeUi() {
   const threadId = currentThread.value?.id, owner = taskView.value?.[1].state
-  detachNativeUi(threadId, retiredOwnerId)
+  detachNativeUi()
   if (!threadId || !currentThread.value?.context?.claudeCode || nativeTerminalActive.value || agentSelection.value || owner?.ownerId && owner.view?.kind !== 'main') return
   nativeUiMount.value = { threadId, mountId: crypto.randomUUID() }
   renewNativeUi()
@@ -732,11 +729,7 @@ onMounted(() => {
     () => taskView.value?.[1].state?.ownerId,
     () => taskView.value?.[1].state?.view?.kind === 'agent' ? taskView.value[1].state!.view!.revision : 0,
     () => !!agentSelection.value,
-  ], ([threadId, , , ownerId], [previousThreadId, , , previousOwnerId]) => {
-    // The task view can report broker loss before the composer receives the final receipt.
-    const retiredOwnerId = threadId === previousThreadId && ownerId !== previousOwnerId ? previousOwnerId : undefined
-    mountNativeUi(retiredOwnerId)
-  }, { immediate: true })
+  ], mountNativeUi, { immediate: true })
 })
 onUnmounted(() => {
   window.removeEventListener('focus', renewNativeUi)
