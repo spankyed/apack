@@ -898,7 +898,7 @@ function pauseWork() {
 
 let lastGlobalEscTime = 0
 const handleGlobalEsc = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
+  if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
   // Skip if focus is inside the ProseMirror editor — the editor's own handler covers that case
   if ((e.target as HTMLElement)?.closest?.('.ProseMirror')) return
   // Skip if the revert menu is already open

@@ -140,6 +140,11 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
     })
   }
   editor.on('transaction', remember)
+  // Keep IME Escape in the editor without preventing its default action.
+  const compositionEscape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && (event.isComposing || event.keyCode === 229 || editor.view.composing)) event.stopPropagation()
+  }
+  compositionDom.addEventListener('keydown', compositionEscape)
   compositionDom.addEventListener('compositionend', composed)
   compositionDom.addEventListener('pointerdown', pointer, true)
   compositionDom.addEventListener('pointercancel', blur)
@@ -148,6 +153,7 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
   cleanup(() => {
     focusActive = false
     editor.off('transaction', remember)
+    compositionDom.removeEventListener('keydown', compositionEscape)
     compositionDom.removeEventListener('compositionend', composed)
     compositionDom.removeEventListener('pointerdown', pointer, true)
     compositionDom.removeEventListener('pointercancel', blur)

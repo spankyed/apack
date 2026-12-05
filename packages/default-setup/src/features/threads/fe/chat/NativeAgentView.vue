@@ -388,7 +388,13 @@ function panelResize(size: import('#features/code/common/native-terminal.ts').Cl
   if (panelActive.value && ownerId) sendToThreads({ type: 'CLAUDE_TERMINAL_RESIZE', ...terminalIdentity(), ownerId, ...size })
 }
 watch(commandActive, value => emit('pending', value || pending.value || returning.value || stopping.value))
-function escape(event: KeyboardEvent) { if (!props.panelDecisionPending && !event.isComposing && !event.defaultPrevented && !pending.value) { event.preventDefault(); event.stopPropagation(); if (commandActive.value) decideCommand('cancel'); else returnToParent() } }
+function escape(event: KeyboardEvent) {
+  if (props.panelDecisionPending || event.isComposing || event.keyCode === 229 || event.defaultPrevented || pending.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (commandActive.value) decideCommand('cancel')
+  else returnToParent()
+}
 function press(actionId: string, href?: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_PRESS', ...identity(), actionId, ...(href ? { href } : {}) }) }
 provide(claudeTranscriptLayout, event => { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_TRANSCRIPT_LAYOUT', ...identity(), ...event }) })
 function field(value: ClaudeUiFieldEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FIELD', ...identity(), ...value }) }

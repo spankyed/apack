@@ -216,6 +216,22 @@ it('keeps composition and other native controls outside the composer navigation 
   expect(f.leave).not.toHaveBeenCalled(); expect(editor.state.doc.textContent).toBe('Unsent Agent draft')
 })
 
+it('keeps an Escape from active editor composition out of ancestor shortcuts', async () => {
+  const f = await mount(), ancestor = vi.fn()
+  f.root.addEventListener('keydown', ancestor)
+  const editorListener = vi.fn()
+  editor.view.dom.addEventListener('keydown', editorListener)
+  const composing = vi.spyOn(editor.view, 'composing', 'get').mockReturnValue(true)
+  try {
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    editor.view.dom.dispatchEvent(escape)
+    expect(ancestor).not.toHaveBeenCalled()
+    expect(editorListener).toHaveBeenCalledExactlyOnceWith(escape)
+    expect(escape.defaultPrevented).toBe(false)
+    expect(f.leave).not.toHaveBeenCalled()
+  } finally { composing.mockRestore() }
+})
+
 it('adopts the cleaned draft for review and requires another explicit submission', async () => {
   const send = vi.fn(async (): Promise<ClaudeNativeAgentInputReview | { commandPending: true } | void> => ({ text: 'Clean Agent draft', removed: 1 }))
   const f = await mount(send, true)
