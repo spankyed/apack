@@ -397,9 +397,12 @@ export function mountClaudeUi(options: {
       if (owner.nativeView || !attached || !current()) throw new Error('Claude composer is not attached')
       if (!Number.isSafeInteger(revision) || revision <= (agentInput?.revision ?? 0) || ['pending', 'confirmation', 'deciding', 'panel'].includes(agentInput?.status ?? '')) throw new Error('A native command is pending')
       const prepared = await owner.handle.ui.prepareParentCommand({ client_id: client.client_id, text })
-      if (prepared.kind !== 'prepared') { if (current()) { agentInput = undefined; messages.refresh(); publish(lastState) } return prepared }
-      if (hasReferences) throw new Error('Remove attachments or references before running a native command')
       if (!current()) throw new Error('Claude composer changed before command execution')
+      if (prepared.kind !== 'prepared') {
+        agentInput = undefined; messages.refresh(); publish(lastState)
+        return prepared
+      }
+      if (hasReferences) throw new Error('Remove attachments or references before running a native command')
       agentInput = { revision, status: 'pending' }; messages.refresh(); publish(lastState)
       const ticket = { client_id: client.client_id, command_id: prepared.id }
       try {

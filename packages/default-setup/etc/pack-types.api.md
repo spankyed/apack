@@ -3306,6 +3306,7 @@ type ClaudeTerminalViewRequest = {
     type: 'CLAUDE_TERMINAL_SUBMIT';
     ownerId: string;
     sessionId: string;
+    attachmentId?: string;
     revision: number;
     text: string;
     references?: MessageReferences;

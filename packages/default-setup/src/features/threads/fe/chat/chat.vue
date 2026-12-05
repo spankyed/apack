@@ -1074,10 +1074,12 @@ function submitNativeMessage(text: string, references: MessageReferences): Promi
   const mount = nativeUiMount.value, owner = nativeComposerOwner.value
   if (nativeQuotaDecisionPending.value) return Promise.reject(new Error('Choose how to continue before sending'))
   if (!mount || !owner || pendingNativeSend.value) return Promise.reject(new Error('Claude input is not ready'))
+  const attachmentId = nativeUiViews.value[mount.mountId]?.attachmentId
+  if (text.trim() && !attachmentId) return Promise.reject(new Error('Claude input is not ready'))
   return new Promise((resolve, reject) => {
     const revision = ++nativeSendRevision
     pendingNativeSends.set(mount.threadId, { ownerId: owner.ownerId, sessionId: owner.sessionId, revision, mount, stageRevision: readClaudeComposerPhase(mount.threadId)?.revision, resolve, reject })
-    send({ type: 'CLAUDE_TERMINAL_SUBMIT', ...mount, ownerId: owner.ownerId, sessionId: owner.sessionId, revision, text, references, phase: currentPhase.value === 'Plan' ? 'Plan' : 'Edit' })
+    send({ type: 'CLAUDE_TERMINAL_SUBMIT', ...mount, ownerId: owner.ownerId, sessionId: owner.sessionId, attachmentId, revision, text, references, phase: currentPhase.value === 'Plan' ? 'Plan' : 'Edit' })
     pendingScrollOnSend.value = true
   })
 }

@@ -185,11 +185,11 @@ function bind(view: ClaudeUiView): void {
 }
 
 /** Route only through the submitting window's existing native UI attachment. */
-export async function submitClaudeParentCommand(client: string, threadId: string, mountId: string, revision: number, text: string, hasReferences: boolean) {
+export async function submitClaudeParentCommand(client: string, threadId: string, mountId: string, attachmentId: string | undefined, revision: number, text: string, hasReferences: boolean) {
   const key = keyOf(client, mountId), view = views.get(key)
   if (!view || view.threadId !== threadId || view.nativeView || view.backgroundView || view.expires <= Date.now()) throw new Error('Claude composer is not attached')
   bind(view)
-  if (!view.mount) throw new Error('Claude composer is not attached')
+  if (!view.mount || !attachmentId || view.attachmentId !== attachmentId) throw new Error('Claude composer changed before command execution')
   return view.mount.submitParentCommand(revision, text, hasReferences)
 }
 

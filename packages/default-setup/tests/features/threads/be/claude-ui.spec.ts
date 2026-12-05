@@ -2,7 +2,7 @@ import * as uiOwners from '#features/code/be/services/claude-code/ui-owner.ts'
 import type { ClaudePromptHost } from '#features/code/be/services/claude-code/ui-prompt-host.ts'
 import { PassThrough } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { handleClaudeUiView, clearClaudeUiViews, releaseClaudeUiViews, suspendClaudeUiThreadViews } from '#features/threads/be/claude-ui.ts'
+import { handleClaudeUiView, clearClaudeUiViews, releaseClaudeUiViews, submitClaudeParentCommand, suspendClaudeUiThreadViews } from '#features/threads/be/claude-ui.ts'
 import { openConversation, killAllHandles, closeIdleConversation, getConversation } from '#features/code/be/services/claude-code/handle-store.ts'
 import { runThreadTeardown } from '#features/threads/be/thread-teardown.ts'
 import type { QueryHandle } from '#features/code/be/services/claude-code/query.ts'
@@ -13,6 +13,7 @@ async function native(threadId = 'thread') {
   const ui = { dismissIde:vi.fn(async()=>({handled:true})), scroll: vi.fn(async () => ({ moved: true, offset: 0 })), panes: vi.fn(async () => ({ panes: [], shown_id: null, focused_id: null, focus_requested_id: null })), showPane: vi.fn(async () => ({ shown_id: null })), focusPane: vi.fn(async () => ({ focused_id: null })), closePane: vi.fn(async () => ({ closed: true })), servePrompt: vi.fn((_id: string, _host: ClaudePromptHost) => () => {}), focus: vi.fn(async () => ({ moved: true, element: null as { plugin: string; key: string } | null })), promptAutocomplete: vi.fn(async () => ({ suggestions: [{ text: 'native', label: 'Native row' }], start: 0 })), promptEdit: vi.fn(async () => ({ text: 'native draft', cursor: 12 })), input: vi.fn(async () => ({ handled: true })), select: vi.fn(async () => ({ handled: true })), attach: vi.fn(async () => ({ surfaces: ['desktop'] })), detach: vi.fn(async () => ({ detached: true, surfaces: [] })),
     render: vi.fn(async () => ({ tree: { type: 'Button', props: { label: 'Run', key: 'run' }, press: { plugin: 'fixture', handle: 1 } }, props: {}, hooked: true, rewritten: true })),
     key: vi.fn(async () => ({ handled: true, action_keys: { revision: 'a'.repeat(64), bindings: [], continuations: [], pending: null } })),
+    prepareParentCommand: vi.fn(async (): Promise<{ kind: 'not_command' }> => ({ kind: 'not_command' })),
     press: vi.fn(async () => ({ handled: true })) }
   const handle = { ui, events, kill: () => events.end(), close: async () => { events.end() } } as unknown as QueryHandle
   const owner = await openConversation(threadId, 'fixture', async () => handle, async () => {})
@@ -279,6 +280,36 @@ function lease(delivery: ReturnType<typeof reply>) {
   expect(event.resumeKey).toEqual(expect.any(String))
   return { resumeKey: event.resumeKey, attachmentId: event.attachmentId }
 }
+it('refuses a stale main composer Send across reattachment of the same native owner', async () => {
+  const { ui } = await native(), delivery = reply()
+  handleClaudeUiView(mount, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const oldAttachment = lease(delivery).attachmentId
+  let finishPrepare!: (result: { kind: 'not_command' }) => void
+  ui.prepareParentCommand.mockImplementationOnce(() => new Promise(resolve => { finishPrepare = resolve }))
+  const held = submitClaudeParentCommand('window', mount.threadId, mountId, oldAttachment, 1, 'Held draft', false)
+  const refused = expect(held).rejects.toThrow('Claude composer changed before command execution')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ui.prepareParentCommand).toHaveBeenCalledOnce()
+
+  const release = await suspendClaudeUiThreadViews(mount.threadId)
+  release()
+  await vi.advanceTimersByTimeAsync(100)
+  const freshAttachment = lease(delivery).attachmentId
+  expect(freshAttachment).toBeTruthy()
+  expect(freshAttachment).not.toBe(oldAttachment)
+
+  finishPrepare({ kind: 'not_command' })
+  await refused
+  await expect(submitClaudeParentCommand('window', mount.threadId, mountId, oldAttachment, 2, '/clear', false))
+    .rejects.toThrow('Claude composer changed before command execution')
+  expect(ui.prepareParentCommand).toHaveBeenCalledOnce()
+
+  await expect(submitClaudeParentCommand('window', mount.threadId, mountId, freshAttachment, 3, 'Fresh draft', false))
+    .resolves.toEqual({ kind: 'not_command' })
+  expect(ui.prepareParentCommand).toHaveBeenCalledTimes(2)
+})
+
 it('resumes the same native attachment on a new delivery identity and retires the old identity', async () => {
   const { ui } = await native(), first = reply(), next = reply()
   handleClaudeUiView(mount, 'old-connection', first); await vi.advanceTimersByTimeAsync(100)

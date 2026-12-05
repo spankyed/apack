@@ -32,7 +32,7 @@ export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & 
   | { type: 'CLAUDE_TERMINAL_UNMOUNT' }
   | { type: 'CLAUDE_TERMINAL_OPEN'; expectedOwner?: ClaudeNativeTerminalOpenTarget }
   | { type: 'CLAUDE_TERMINAL_CANCEL_OPEN'; openingId: string }
-  | { type: 'CLAUDE_TERMINAL_SUBMIT'; ownerId: string; sessionId: string; revision: number; text: string; references?: MessageReferences; phase?: 'Plan' | 'Edit' }
+  | { type: 'CLAUDE_TERMINAL_SUBMIT'; ownerId: string; sessionId: string; attachmentId?: string; revision: number; text: string; references?: MessageReferences; phase?: 'Plan' | 'Edit' }
   | { type: 'CLAUDE_TERMINAL_INPUT'; ownerId: string; text: string }
   | { type: 'CLAUDE_TERMINAL_RESIZE'; ownerId: string; columns: number; rows: number; cell?: {width:number;height:number} }
   | ({ type: 'CLAUDE_TERMINAL_TASK'; ownerId: string; sessionId: string; revision: number; taskId: string } & ({ operation: 'inspect' | 'stop' | 'pause_workflow' | 'resume_workflow' } | { operation: 'foreground' | 'background'; fromAgent?: ClaudeNativeAgentViewSource } | { operation: 'send' | 'input'; text: string } | { operation: 'skip_worker' | 'retry_worker'; worker: import('#features/code/common/native-terminal.ts').ClaudeNativeWorkflowWorkerTarget }))
@@ -214,7 +214,7 @@ export function createClaudeTerminalViews(dependencies: {
   open(threadId: string, signal: AbortSignal): Promise<ClaudeNativeTerminalOwner>
   accepted?(owner: ClaudeNativeTerminalOwner, receipt: ClaudeNativeSubmissionReceipt, references: MessageReferences): void
   beforeViewChange?(client: string, threadId: string): Promise<void | (() => void)>
-  command?(client: string, threadId: string, mountId: string, revision: number, text: string, hasReferences: boolean): Promise<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeParentCommandResult>
+  command?(client: string, threadId: string, mountId: string, attachmentId: string | undefined, revision: number, text: string, hasReferences: boolean): Promise<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeParentCommandResult>
   prepareInput?(text: string, references?: MessageReferences): Promise<{ text: string; images: ClaudeNativeImage[]; previewText?: string }>
 }) {
   const views = new Map<string, View>()
@@ -1035,7 +1035,7 @@ export function createClaudeTerminalViews(dependencies: {
         void Promise.resolve().then(async () => {
           if (!current()) return undefined
           requireSession()
-          const command = event.text.trim() ? await dependencies.command?.(target.client, target.threadId, target.mountId, event.revision, event.text, !!references && Object.values(references).some(value => value?.length)) : undefined
+          const command = event.text.trim() ? await dependencies.command?.(target.client, target.threadId, target.mountId, event.attachmentId, event.revision, event.text, !!references && Object.values(references).some(value => value?.length)) : undefined
           if (command && command.kind !== 'not_command') return { command }
           if (!current()) return undefined
           requireSession()

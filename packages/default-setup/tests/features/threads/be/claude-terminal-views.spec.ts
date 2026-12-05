@@ -368,7 +368,7 @@ it.each([false, true])('awaits prompt host release and rechecks owner replacemen
 })
 
 it('returns the submitting window native command outcome without a fabricated human receipt', async () => {
-  const nextSession = randomUUID()
+  const nextSession = randomUUID(), attachmentId = randomUUID()
   const command = vi.fn(async () => {
     f.owner.state.sessionId = nextSession
     return { kind: 'command_complete' as const, commandName: 'clear', messageId: randomUUID(), sessionId: nextSession, conversationId: randomUUID() }
@@ -376,9 +376,9 @@ it('returns the submitting window native command outcome without a fabricated hu
   const f = fixture(undefined, undefined, command)
   try {
     f.views.handle(mount, 'window', f.send)
-    f.views.handle({ ...mount, type: 'CLAUDE_TERMINAL_SUBMIT', ownerId: f.owner.state.ownerId, sessionId: f.owner.state.sessionId, revision: 1, text: '/clear' }, 'window', f.send)
+    f.views.handle({ ...mount, type: 'CLAUDE_TERMINAL_SUBMIT', ownerId: f.owner.state.ownerId, sessionId: f.owner.state.sessionId, attachmentId, revision: 1, text: '/clear' }, 'window', f.send)
     await vi.waitFor(() => expect(f.send.mock.calls.at(-1)![0].submission).toMatchObject({ status: 'accepted', command: { kind: 'command_complete' } }))
-    expect(command).toHaveBeenCalledExactlyOnceWith('window', 'thread', mount.mountId, 1, '/clear', false)
+    expect(command).toHaveBeenCalledExactlyOnceWith('window', 'thread', mount.mountId, attachmentId, 1, '/clear', false)
     expect(f.owner.submit).not.toHaveBeenCalled(); expect(f.accepted).not.toHaveBeenCalled()
     expect(f.send.mock.calls.at(-1)![0].submission?.receipt).toBeUndefined()
   } finally { f.views.clear() }
