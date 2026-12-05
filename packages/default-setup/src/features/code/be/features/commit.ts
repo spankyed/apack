@@ -497,6 +497,7 @@ const autoFetchState = standaloneState<
 export interface CodeCommitSystemContext {
   baseDirectory: string | null;
   gitRepository: RepositoryHandle | null;
+  githubRuntime: string | null;
 }
 
 export type CommitReport =
@@ -531,6 +532,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
   data: {
     baseDirectory: given,
     gitRepository: given,
+    githubRuntime: given,
   },
   starts: (start) => ({
     statusRefresh: start(statusRefreshState, {
@@ -542,7 +544,11 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
   }),
   run: ({ data, tell, child, onExit }) => {
     if (data.gitRepository || !data.baseDirectory) return;
-    const owned = registerRepository(openGitRepository(data.baseDirectory));
+    const owned = registerRepository(
+      openGitRepository(data.baseDirectory, {
+        readGitHubToken: () => storedSignIn(data.githubRuntime)?.token,
+      }),
+    );
     onExit(() => {
       void releaseRepository(owned);
     });
@@ -1175,7 +1181,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       if (!isHostName(host)) throw new Error(`Not a host name: ${JSON.stringify(host)}`);
       if (host !== 'github.com') throw refuse('git', `The app signs git in to GitHub, not to ${host}.`, during);
       // Still the sign-in that is missing, so the offer stays
-      if (!storedSignIn()) {
+      if (!storedSignIn(data.githubRuntime)) {
         throw refuse('git', `Sign in to GitHub to give git a sign-in for ${host}.`, {
           ...during,
           code: 'authentication',

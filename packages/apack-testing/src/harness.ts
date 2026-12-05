@@ -59,6 +59,8 @@ export function resetTestData(): void {
   fs.rmSync(testMediaPath(), { recursive: true, force: true });
 }
 export { startApp, type StartAppOptions, type TestApp, type TestSystem, type TestView, type Message, type SurfaceEvent, type FlowRun, type FlowRunStep, type RunFlowOptions } from './app.ts';
+export { manualClock, type ManualClock } from '@apackdev/state/testing/core';
+export type { Clock } from '@apackdev/state';
 
 const serviceMocks = new Map<string, unknown>();
 /**
@@ -123,8 +125,8 @@ export function unregisterPack(packId: string): void {
 
 /**
  * Replaces a service in `services` for the current test, restored after it: call it in the test or a
- * `beforeEach`, not `beforeAll`. Type it with the pack's services (`mockService<Services>('scheduler',
- * { registerSchedule: … })`); give only the members the code under test uses. Code that imports a
+ * `beforeEach`, not `beforeAll`. Type it with the pack's services (`mockService<Services>('prompt',
+ * { usePrompt: … })`); give only the members the code under test uses. Code that imports a
  * service module directly instead of using `services` isn't affected.
  */
 export function mockService<S extends object = Record<string, object>, K extends keyof S & string = keyof S & string>(name: K, implementation: Partial<S[K]>): void {

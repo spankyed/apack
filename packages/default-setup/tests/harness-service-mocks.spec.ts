@@ -4,22 +4,22 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockService } from '@apackdev/testing/harness'
 import { services } from '#generated/services.ts'
 
-const scripted = { clearAllSchedules: vi.fn() }
+const scripted = { findByLabel: vi.fn() }
 
 describe('mockService in beforeEach', () => {
   beforeEach(() => {
-    scripted.clearAllSchedules.mockClear()
-    mockService('scheduler', scripted)
+    scripted.findByLabel.mockClear()
+    mockService('prompt', scripted)
   })
 
   it('applies to the first test', () => {
-    services.scheduler.clearAllSchedules()
-    expect(scripted.clearAllSchedules).toHaveBeenCalledTimes(1)
+    services.prompt.findByLabel('test')
+    expect(scripted.findByLabel).toHaveBeenCalledTimes(1)
   })
 
   it('applies to the next test', () => {
-    services.scheduler.clearAllSchedules()
-    expect(scripted.clearAllSchedules).toHaveBeenCalledTimes(1)
+    services.prompt.findByLabel('test')
+    expect(scripted.findByLabel).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -27,16 +27,16 @@ describe('mockService outside a test', () => {
   let failure: unknown
   beforeAll(() => {
     try {
-      mockService('scheduler', scripted)
+      mockService('prompt', scripted)
     } catch (error) {
       failure = error
     }
   })
 
   it('fails naming where to make the mock', () => {
-    expect(String(failure)).toContain("mockService('scheduler') ran outside a test")
-    scripted.clearAllSchedules.mockClear()
-    services.scheduler.clearAllSchedules()
-    expect(scripted.clearAllSchedules).not.toHaveBeenCalled()
+    expect(String(failure)).toContain("mockService('prompt') ran outside a test")
+    scripted.findByLabel.mockClear()
+    services.prompt.findByLabel('test')
+    expect(scripted.findByLabel).not.toHaveBeenCalled()
   })
 })

@@ -1616,9 +1616,6 @@
         },
         "isPinned": true
       },
-      "services": {
-        "scheduler": "src/features/brain/be/services/scheduler.ts#schedulerService"
-      },
       "repositories": {
         "brainQueries": "src/features/brain/be/repository/index.ts#brainQueries",
         "brainCommands": "src/features/brain/be/repository/index.ts#brainCommands"

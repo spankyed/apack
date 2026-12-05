@@ -255,7 +255,7 @@ it('summarizes a note', async () => {
   - It doesn't connect the app: flows run, and events from `fire` steps and schedule ticks reach the brain, without a client. Connect only to read what systems send to surfaces (`emitted`, `nextEmit`).
 - **`flowSteps(label)`** returns the steps a flow has run so far in the app, the root flow or a subflow, by the flow's label (not the label of the step that runs it). It still reads after `stop()`: rows are kept as the brain last reported them.
 - **Without a root flow** the brain doesn't start: it reports that no flow has the root role when flows exist, and stays stopped with no flows at all.
-- **Schedule triggers** register through the `scheduler` service. Mock it (`registerSchedule`, `unregisterByPrefix`, `clearAllSchedules`) and call the tick it receives to run the track. Unmocked, real cron jobs run while the app runs and stop when it stops.
+- **Schedule triggers** arm state-owned timers on each running flow. Pass `clock: manualClock(...)` to `startApp` and call `clock.advance(ms)` to drive scheduled ticks deterministically; with the default clock, real timers run while the app runs and disarm automatically when it stops.
 
 ## Exports
 

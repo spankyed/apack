@@ -4,71 +4,30 @@ import { errorMessage } from '@apackdev/sdk/utils/pure';
 
 const logger = createLogger('scheduler');
 
-/** Active cron jobs keyed by `${flowRunNodeId}:${nodeId}` */
-const activeJobs = new Map<string, Cron>();
+/**
+ * Maximum delay passed to a single timer arm (Node.js 32-bit signed `setTimeout` cap, ~24.8 days).
+ * Longer waits are chunked across consecutive arms until `now >= targetAt`.
+ */
+export const MAX_ARM_DELAY_MS = 0x7fffffff;
 
 /**
- * Register a cron job that fires the given callback on each tick.
+ * Pure cron calculation: returns the next timestamp (epoch ms) strictly after `afterMs` matching
+ * `cronExpression`, or `null` if the expression is invalid or has no future occurrence.
  */
-export function registerSchedule(key: string, cronExpression: string, callback: () => void): void {
-  // Unregister any existing job with this key first
-  unregisterSchedule(key);
-
+export function nextScheduleAt(cronExpression: string, afterMs: number): number | null {
   try {
-    const job = new Cron(cronExpression, () => {
-      try {
-        callback();
-      } catch (err) {
-        logger.error(`Schedule ${key} tick failed: ${errorMessage(err)}`);
-      }
-    });
-    activeJobs.set(key, job);
-    logger.info(`Registered schedule: ${key} (${cronExpression})`);
+    const job = new Cron(cronExpression, { paused: true });
+    const next = job.nextRun(new Date(afterMs));
+    return next ? next.getTime() : null;
   } catch (err) {
-    logger.error(`Failed to register schedule ${key}: ${errorMessage(err)}`);
+    logger.error(`Invalid schedule expression "${cronExpression}": ${errorMessage(err)}`);
+    return null;
   }
 }
 
 /**
- * Stop and remove a single cron job by key.
+ * Returns the clamped positive millisecond delay for arming a timer toward `targetAt` from `now`.
  */
-function unregisterSchedule(key: string): void {
-  const job = activeJobs.get(key);
-  if (job) {
-    job.stop();
-    activeJobs.delete(key);
-  }
+export function armDelayFor(targetAt: number, now: number): number {
+  return Math.max(1, Math.min(targetAt - now, MAX_ARM_DELAY_MS));
 }
-
-/**
- * Stop and remove all cron jobs whose key starts with the given prefix.
- * Used to clean up all jobs for a specific flow actor.
- */
-export function unregisterByPrefix(prefix: string): void {
-  const prefixWithSep = prefix + ':';
-  for (const [key, job] of activeJobs) {
-    if (key.startsWith(prefixWithSep)) {
-      job.stop();
-      activeJobs.delete(key);
-    }
-  }
-}
-
-/**
- * Stop and remove all cron jobs. Called on brain kill/restart.
- */
-export function clearAllSchedules(): void {
-  if (activeJobs.size === 0) return;
-  for (const job of activeJobs.values()) {
-    job.stop();
-  }
-  activeJobs.clear();
-  logger.info('Cleared all schedules');
-}
-
-/** `services.scheduler`: cron jobs for the schedule step and the brain systems */
-export const schedulerService = {
-  registerSchedule,
-  unregisterByPrefix,
-  clearAllSchedules,
-};

@@ -157,18 +157,21 @@ describe('the grid a terminal runs at', () => {
     // the older answer writes last, `info` describes a size the pty is not running at — which every window
     // is then told, and which the next fit reads as a move.
     const { broker, app, terminalId } = await aTerminal()
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
     await app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 120, rows: 40 }, { client: BIG })
     await app.settle()
 
     broker.deferResize('broker-1')
-    const inFlight = terminalService.resize(terminalId, 50, 15, SMALL)
-    // Decided while that one is still open, and it answers first
-    await terminalService.forgetClient(SMALL)
+    const inFlight = app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 50, rows: 15 }, { client: SMALL })
+    // Wait until the first resize has been sent to the broker, then detach SMALL so the superseding resize finishes first
+    await vi.waitFor(() => expect(broker.resized.some((r) => r.cols === 50 && r.rows === 15)).toBe(true))
+    await app.send('code', { type: 'terminal.STOPPED_FITTING', terminalId }, { sender: CODE, client: SMALL })
+    await app.settle()
     broker.settleResize('broker-1')
     await inFlight
+    await app.settle()
 
-    expect(terminalService.get(terminalId)!.info, 'the grid in force is the one that was decided last')
+    const listed = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: BIG }))
+    expect(listed.find((t) => t.id === terminalId), 'the grid in force is the one that was decided last')
       .toMatchObject({ cols: 120, rows: 40 })
     await app.stop()
     resetTestData()
@@ -239,9 +242,7 @@ describe('the grid a terminal runs at', () => {
   })
 
   it('releases a disconnected window fit through terminalSystem onConnectionEnded and unsubscribes on stop', async () => {
-    recordingBroker()
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    const forgetSpy = vi.spyOn(terminalService, 'forgetClient')
+    const broker = recordingBroker()
     const app = await startApp({ systems: ['code'] })
     await app.connect()
     const opened = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', title: 'one' }, { client: BIG }))
@@ -261,21 +262,19 @@ describe('the grid a terminal runs at', () => {
 
     // When SMALL disconnects, terminalSystem's setup listener triggers forgetClient and broadcasts BIG's grid.
     await app.endConnection(SMALL)
-    expect(forgetSpy).toHaveBeenCalledWith(SMALL)
     expect(announcedFor(terminalId)).toEqual([{ cols: 140, rows: 45 }, { cols: 60, rows: 20 }, { cols: 140, rows: 45 }])
 
     // Stop the code app, then fire a late disconnect through another app (without `code`):
-    // terminalSystem's setup cleanup must have unsubscribed so forgetClient is not called again.
+    // terminalSystem's setup cleanup must have unsubscribed so no resize or error occurs.
+    const resizeCountBeforeStop = broker.resized.length
     await app.stop()
-    forgetSpy.mockClear()
     const observer = await startApp({ systems: ['notes'] })
     try {
       await observer.endConnection(BIG)
-      expect(forgetSpy).not.toHaveBeenCalled()
+      expect(broker.resized.length).toBe(resizeCountBeforeStop)
       expect(takeSystemErrors()).toEqual([])
     } finally {
       await observer.stop()
-      forgetSpy.mockRestore()
       resetTestData()
     }
   })

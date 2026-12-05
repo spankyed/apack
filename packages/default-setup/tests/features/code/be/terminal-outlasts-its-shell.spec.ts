@@ -9,6 +9,7 @@ import { mockService, resetTestData, startApp, takeSystemErrors } from '@apackde
 import { recordingBroker } from './_support/recording-broker.ts'
 import { featureSettings } from '#generated/settings.ts'
 import { repository } from '#generated/repository.ts'
+import { services } from '#generated/services.ts'
 import { EARS, newId } from '#generated/ears.ts'
 import { defaultShell } from '#features/code/be/services/known-shells.ts'
 import type { TerminalInfo } from '#features/code/be/types.ts'
@@ -18,13 +19,14 @@ const WINDOW = 'c-main'
 
 type App = Awaited<ReturnType<typeof startApp>>
 
-async function started() {
+async function started(beforeStart?: (broker: ReturnType<typeof recordingBroker>) => Promise<void> | void) {
   const removed: string[] = []
   mockService('filesystem', {
     writeFile: async () => {},
     remove: async (file: string) => { removed.push(file) },
   })
   const broker = recordingBroker({ pidBase: 5000 })
+  await beforeStart?.(broker)
   const app = await startApp({ systems: ['code'] })
   await app.connect()
   return { app, broker, removed }
@@ -37,10 +39,6 @@ async function created(app: App, title = 'one'): Promise<TerminalInfo> {
 }
 
 afterEach(() => { resetTestData() })
-
-import { applyTerminalDbWrite, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
-
-const handlers = (): TerminalHandlers => ({ onEvent: () => {}, onExit: () => {}, onCrashed: () => {}, onPersist: (effect) => applyTerminalDbWrite(effect.write) })
 
 /** A row as the run before this one left it, naming the session it had if it had one */
 function aRowNaming(session?: string) {
@@ -66,11 +64,12 @@ describe("a terminal's recording", () => {
   })
 
   it('is what a terminal restored at the next start begins from', async () => {
-    const { app, broker } = await started()
-    // The app quit: the session went with it, and the row is what is left
-    const id = aRowNaming()
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll(handlers())
+    let id!: string
+    const { app, broker } = await started(() => {
+      // The app quit: the session went with it, and the row is what is left
+      id = aRowNaming()
+    })
+    answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
     const restored = broker.opened.filter(({ options }) => options.record?.includes(id))
     expect(restored.map(({ options }) => options.restore), 'a new shell on an empty screen').toEqual([true])
     await app.stop()
@@ -114,18 +113,19 @@ describe('a terminal asked to keep running', () => {
   })
 
   it('is taken up again at the next start as the kept terminal it was', async () => {
-    const { app, broker } = await started()
-    // Two sessions the last run left running, one of them asked to be
-    const { services } = await import('#generated/services.ts')
-    const keptOn = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
-    await keptOn.keep(true)
-    const other = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
-    const [keptId, otherId] = [aRowNaming(keptOn.id), aRowNaming(other.id)]
+    let keptId!: string
+    let otherId!: string
+    const { app, broker } = await started(async () => {
+      // Two sessions the last run left running, one of them asked to be
+      const keptOn = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
+      await keptOn.keep(true)
+      const other = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
+      keptId = aRowNaming(keptOn.id)
+      otherId = aRowNaming(other.id)
+    })
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll(handlers())
+    const listed = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
     expect(broker.opened, 'a shell was started beside one that kept running').toHaveLength(2)
-    const listed = terminalService.list()
     expect(listed.find(({ id }) => id === keptId)?.kept).toBe(true)
     expect(listed.find(({ id }) => id === otherId)?.kept).toBeUndefined()
     await app.stop()
@@ -160,23 +160,19 @@ describe('a terminal asked to keep running', () => {
   })
 
   it('has its shell ended at the next start when no terminal takes it up', async () => {
-    const { app, broker } = await started()
-    const { services } = await import('#generated/services.ts')
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    // The service is one object for the file, and a terminal an earlier case left in it would claim a
-    // session of this case's by having the same name
-    for (const left of terminalService.list()) await terminalService.kill(left.id, handlers())
-    // Two shells left running: one a row still names, one whose terminal is gone
-    const claimed = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
-    await claimed.keep(true)
-    const orphan = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
-    await orphan.keep(true)
-    aRowNaming(claimed.id)
+    let orphanId!: string
+    const { app, broker } = await started(async () => {
+      // Two shells left running: one a row still names, one whose terminal is gone
+      const claimed = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
+      await claimed.keep(true)
+      const orphan = await services.terminal.open({ cols: 80, rows: 24 }, { onExit() {} })
+      await orphan.keep(true)
+      orphanId = orphan.id
+      aRowNaming(claimed.id)
+    })
 
-    await terminalService.restoreAll(handlers())
-    await terminalService.endUnclaimedKept()
-
-    expect(broker.terminated, 'a shell nothing can reach was left running, or one a terminal shows was ended').toEqual([orphan.id])
+    answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
+    expect(broker.terminated, 'a shell nothing can reach was left running, or one a terminal shows was ended').toEqual([orphanId])
     await app.stop()
   })
 
@@ -245,11 +241,10 @@ describe('looking back through a terminal', () => {
     const { app, broker } = await started()
     const terminal = await created(app)
     answered(await app.ask('code', { type: 'terminal.REWIND', terminalId: terminal.id, cols: 80, rows: 24 }, { client: WINDOW }))
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.forgetClient('c-another')
+    await app.endConnection('c-another')
     await app.settle()
     expect(broker.rewound[0]!.closed, 'closed for a window that never opened it').toBe(false)
-    await terminalService.forgetClient(WINDOW)
+    await app.endConnection(WINDOW)
     await app.settle()
     expect(broker.rewound[0]!.closed).toBe(true)
     await app.stop()

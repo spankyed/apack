@@ -5,6 +5,7 @@
 ```ts
 
 import { addTestSecret } from '@apackdev/sdk/testing';
+import { Clock } from '@apackdev/state';
 import { ContentApplier } from '@apackdev/sdk/utils';
 import { ContentRuntime } from '@apackdev/sdk/framework';
 import { EarsClock } from '@apackdev/sdk/ears';
@@ -15,6 +16,8 @@ import type { HostShellEvent } from '@apackdev/sdk/fe';
 import type { HostShellState } from '@apackdev/sdk/fe';
 import { ImportMode } from '@apackdev/sdk/utils';
 import { ImportResult } from '@apackdev/sdk/utils';
+import { ManualClock } from '@apackdev/state/testing/core';
+import { manualClock } from '@apackdev/state/testing/core';
 import { Message } from '@apackdev/sdk/events';
 import { PackRegistration } from '@apackdev/sdk/framework';
 import { SettingsAdmin } from '@apackdev/sdk/services';
@@ -28,6 +31,8 @@ import { UntypedAskOutcome } from '@apackdev/sdk/events';
 import type { ViewUpdate } from '@apackdev/sdk/framework';
 
 export { addTestSecret }
+
+export { Clock }
 
 export { ContentRuntime }
 
@@ -65,6 +70,10 @@ export interface ImportContentOptions {
 
 // @public
 export function importFlows(dsl: FlowDSL): void;
+
+export { ManualClock }
+
+export { manualClock }
 
 export { Message }
 
@@ -104,6 +113,7 @@ export function startApp(options: StartAppOptions): Promise<TestApp>;
 
 // @public (undocumented)
 export interface StartAppOptions {
+    clock?: Clock;
     onStep?: (step: StepLog) => void;
     systems: readonly string[] | '*';
 }

@@ -133,7 +133,6 @@ Ordinary pack source imports its own `services` and `Services` from `#generated/
 | `services.library` | Library documents and folders (`find`, `findByCode`, `findByName`, `findByPath`, `getText`, `list`, `create`, `update`, `createFolder`, `rename`, `move`, `remove`). The chat's slash commands are not here: they are a derivation over stored documents, read with `getCommands()` (see [Slash commands](#slash-commands)) |
 | `services.prompt` | Prompt templates (`usePrompt`, `findByLabel`) |
 | `services.action` | Look up and run actions (`findByLabel`, `executeAction`, `executeIfFound`) |
-| `services.scheduler` | Cron schedules for flow triggers (`registerSchedule`, `unregisterByPrefix`, `clearAllSchedules`) |
 | `services.database` | Live-data schema and topology context for AI query generation (`buildQueryContext`) |
 | `services.cli` | CLI tools: `git`, `github` (pull requests, with the app's GitHub sign-in), `claudeCode`, `codex`, plus `testCli` |
 | `services.codex` | The Codex app-server (threads, turns, approvals, sessions) |

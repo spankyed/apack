@@ -44,6 +44,7 @@ function startCommit(options: { baseDirectory: string | null; gitRepository?: Ap
         given: () => ({
           baseDirectory: options.baseDirectory,
           gitRepository: initialRepoHandle,
+          githubRuntime: null,
         }),
       }),
     }),

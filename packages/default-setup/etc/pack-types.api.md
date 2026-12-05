@@ -785,6 +785,8 @@ interface CliServiceType {
         getHandle(key: string): QueryHandle | undefined;
         /** Clear a stored handle (call on query end to avoid leaking references). */
         clearHandle(key: string): void;
+        /** Kill and clear an active handle for `key` (used on thread delete/revert/summarize). */
+        endHandle(key: string): void;
         /**
          * Low-level one-shot CLI invocation. Used by `CC: Handle Revert` to run
          * `claude --resume <sid> --rewind-files <uuid>` for file-rewind on revert.
@@ -973,6 +975,7 @@ interface CodeSystemContext {
     openedDirectory: string | null;
     gitRepository: RepositoryHandle | null;
     gitWatcher: WatcherHandle | null;
+    githubRuntime: string | null;
 }
 
 interface CodeSystemError {
@@ -2161,8 +2164,6 @@ type DocumentView = {
     onDisk: false;
     document: DocumentDTO | null;
 };
-
-type DocumentsListener = () => void;
 
 declare namespace EARS {
     namespace Entity {
@@ -7134,11 +7135,6 @@ declare const chatQueries: {
     readonly messageById: (messageId: EARS.EntityId) => MessageEntity | null;
 };
 
-/**
- * Stop and remove all cron jobs. Called on brain kill/restart.
- */
-declare function clearAllSchedules(): void;
-
 declare function clearHandle(key: string): void;
 
 /**
@@ -7201,6 +7197,9 @@ declare const databaseViews: {
     /** The names the data holds */
     readonly schema: () => DatabaseSchemaInfo;
 };
+
+/** Aborts and forgets any active Codex turn for `key` (typically a threadId). */
+declare function endHandle(key: string): void;
 
 declare const featureServices: {
     chat: {
@@ -7290,6 +7289,7 @@ declare const featureServices: {
         storeHandle: typeof storeHandle;
         getHandle: typeof getHandle;
         clearHandle: typeof clearHandle;
+        endHandle: typeof endHandle;
         listAllSessions: typeof listAll;
         viewSessionByFile: typeof viewByFile;
     };
@@ -7297,11 +7297,6 @@ declare const featureServices: {
     library: LibraryService;
     action: ActionService;
     prompt: PromptService;
-    scheduler: {
-        registerSchedule: typeof registerSchedule;
-        unregisterByPrefix: typeof unregisterByPrefix;
-        clearAllSchedules: typeof clearAllSchedules;
-    };
     database: {
         buildQueryContext: typeof buildQueryContext;
     };
@@ -7388,8 +7383,6 @@ declare function getHandle(key: string): CodexTurnHandle | undefined;
 declare const gitHandle: unique symbol;
 
 declare const libraryCommands: {
-    /** Follows every write above, until the returned function is called */
-    readonly onDocumentsChanged: (listener: DocumentsListener) => () => void;
     readonly createDocument: (name: string, content: ContentSection[], tags: string[], collectionId?: EARS.EntityId, id?: string, contentHash?: string, documentType?: string) => DocumentDTO;
     readonly updateDocument: (id: EARS.EntityId, name: string, content: ContentSection[], tags: string[], collectionId?: EARS.EntityId, contentHash?: string, documentType?: string) => DocumentDTO;
     readonly deleteDocument: (id: EARS.EntityId) => void;
@@ -7589,11 +7582,6 @@ declare const promptViews: {
         id: EARS.EntityId;
     }) => _apackdev_sdk.PromptEntity | null;
 };
-
-/**
- * Register a cron job that fires the given callback on each tick.
- */
-declare function registerSchedule(key: string, cronExpression: string, callback: () => void): void;
 
 /**
  * Removes a message's block of that type.
@@ -7924,12 +7912,6 @@ declare const threadViews: {
         threadId: string;
     }) => ThreadTabView | null;
 };
-
-/**
- * Stop and remove all cron jobs whose key starts with the given prefix.
- * Used to clean up all jobs for a specific flow actor.
- */
-declare function unregisterByPrefix(prefix: string): void;
 
 /**
  * Patch an artifact's title and/or content in place: for artifacts that change across turns (the Claude Code session

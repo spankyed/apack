@@ -269,11 +269,10 @@ export const brainSystem = state<
       }),
       run: ({ data, onExit, tell, child, broadcast }) => {
         // Register `onExit` first so every leave from `running` (KILL_BRAIN, DATA_REPLACED, RESTART_BRAIN, root
-        // completion, or stop) runs after child flows/steps exit: marks still-active RunNodes `'stopped'` and
-        // clears schedules.
+        // completion, or stop) runs after child flows/steps exit (which disarms their schedule arms) and marks
+        // still-active RunNodes `'stopped'`.
         onExit(() => {
           services.runHistory.stopActive();
-          services.scheduler.clearAllSchedules();
         });
 
         const currentRootFlowId = rootFlowToRun();

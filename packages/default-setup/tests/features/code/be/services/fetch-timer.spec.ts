@@ -161,7 +161,7 @@ it('fetches on the commit system with no window asking, and announces what it br
   });
   const repoHandle = registerRepository(repo);
   closing.unshift(() => unregisterRepository(repoHandle));
-  sys.start('default-setup/code/commit', commitSystem, { baseDirectory: null, gitRepository: repoHandle });
+  sys.start('default-setup/code/commit', commitSystem, { baseDirectory: null, gitRepository: repoHandle, githubRuntime: null });
   closing.unshift(() => sys.stop());
 
   await announcement;

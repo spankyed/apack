@@ -73,9 +73,9 @@ export function withGitHubSignIn(environment: NodeJS.ProcessEnv, token: string |
 }
 
 /** The app's GitHub sign-in as git is given it; none in a tool that opens a repository outside the app */
-function appGitHubSignIn(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function appGitHubSignIn(environment: NodeJS.ProcessEnv, readToken: () => string | undefined = () => storedSignIn()?.token): NodeJS.ProcessEnv {
   try {
-    return withGitHubSignIn(environment, storedSignIn()?.token, services.github.endpoints.web)
+    return withGitHubSignIn(environment, readToken(), services.github.endpoints.web)
   } catch {
     return environment
   }
@@ -468,8 +468,17 @@ export class AppGitRepository extends GitRepository {
 
 /** The repository of a working directory, as this app runs it */
 /** A working directory's repository, run with the git the user set or the first found (`resolveGitPath`) */
-export const openGitRepository = (workingDirectory: string): AppGitRepository =>
-  new AppGitRepository(workingDirectory, { ...APP_TIES, git: resolveGitPath() })
+export const openGitRepository = (
+  workingDirectory: string,
+  options?: { readGitHubToken?: () => string | undefined },
+): AppGitRepository =>
+  new AppGitRepository(workingDirectory, {
+    ...APP_TIES,
+    ...(options?.readGitHubToken
+      ? { environment: () => appGitHubSignIn(agentChildEnvironment(process.env), options.readGitHubToken) }
+      : {}),
+    git: resolveGitPath(),
+  })
 
 /** The watcher of a working directory's repository, logging where this app logs */
 export const openGitWatcher = (workingDirectory: string): GitWatcherService =>

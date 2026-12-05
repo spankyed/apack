@@ -124,7 +124,13 @@ export interface RecordingBroker {
  * Installs the double. `pidBase` only keeps one spec's pids apart from another's in a failure message; no
  * behaviour reads a pid, which is the service's own rule — nothing addresses a session by it.
  */
-export function recordingBroker({ pidBase = 1000 }: { pidBase?: number } = {}): RecordingBroker {
+export function recordingBroker({
+  pidBase = 1000,
+  beforeOpen,
+}: {
+  pidBase?: number
+  beforeOpen?: () => Promise<void> | void
+} = {}): RecordingBroker {
   const opened: OpenedSession[] = []
   const resized: Array<{ id: string; cols: number; rows: number; cell?: TerminalCellSize }> = []
   const written: Array<{ id: string; data: string }> = []
@@ -220,6 +226,7 @@ export function recordingBroker({ pidBase = 1000 }: { pidBase?: number } = {}): 
   /** The service for one broker: this machine's, or the one a target's command reaches */
   const serviceFor = (target: readonly string[] | null): TerminalService => ({
     open: async (options: OpenOptions, listeners: TerminalListeners) => {
+      if (beforeOpen) await beforeOpen()
       reach(target)
       next += 1
       const refusal = refusals.get(next)
