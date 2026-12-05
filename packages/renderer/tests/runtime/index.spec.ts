@@ -29,7 +29,7 @@ const { unbindFeHost } = await import('@apackdev/sdk/runtime/internals');
 const stateSystem = {
   read: () => ({
     at: 'running.connected',
-    data: { surfaces: [{ id: 'default-setup/notes' }, { id: 'default-setup/settings' }], activeSurface: { id: 'default-setup/notes' }, defaultToggles: { canvas: false } },
+    data: { surfaceIds: ['default-setup/notes', 'default-setup/settings'], activeSurfaceId: 'default-setup/notes', defaultToggles: { canvas: false } },
   }),
   subscribe: () => () => {},
   send: vi.fn(),

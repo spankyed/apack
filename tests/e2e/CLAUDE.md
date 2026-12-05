@@ -37,7 +37,7 @@ When a test worker starts, the fixture runs this sequence:
 
 6. **Check the pack's applying** (only when `PACK_DIR` is set) — if the pack's entry in the test data dir's `installed-packs.json` has a `lastError` (its data failed to apply), the fixture fails with it.
 
-7. **Wait for pack surfaces** (only when `PACK_DIR` is set) — For each surface ID from the manifest, waits for it to appear in `applicationState.read()?.data.surfaces`. If the renderer logs `[pack-loader] Failed to load FE entry pack://{packId}/…` for the pack under test, the test fails immediately. That failure, and a surface that never registers, include the captured renderer errors and Electron/API error lines, so `DEBUG_E2E=1` is rarely needed to find the cause.
+7. **Wait for pack surfaces** (only when `PACK_DIR` is set) — For each surface ID from the manifest, waits for it to appear in `applicationState.read()?.data.surfaceIds`. If the renderer logs `[pack-loader] Failed to load FE entry pack://{packId}/…` for the pack under test, the test fails immediately. That failure, and a surface that never registers, include the captured renderer errors and Electron/API error lines, so `DEBUG_E2E=1` is rarely needed to find the cause.
 
 8. **Provide the `appPage` and `app` fixtures** to the test.
 

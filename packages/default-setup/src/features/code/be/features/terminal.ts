@@ -18,26 +18,19 @@ const logger = createLogger('terminal');
 
 const surfaceId = 'code' as const;
 
-/** Gate held open once initial terminal restoration finishes (or when the terminal system exits). */
-class RestoreGate {
-  private resolve!: () => void;
-  readonly ready: Promise<void>;
-
-  constructor() {
-    this.ready = new Promise<void>((resolve) => {
-      this.resolve = resolve;
-    });
-  }
-
-  open(): void {
-    this.resolve();
-  }
+interface TerminalRuntime {
+  readonly restoreReady: Promise<void>;
+  readonly openRestore: () => void;
+  readonly handlers: TerminalHandlers;
 }
 
+let nextTerminalRuntimeId = 0;
+const terminalRuntimes = new Map<string, TerminalRuntime>();
+
 /** Waits for terminal restoration, aborting immediately if the ask or system was cancelled. */
-async function awaitRestore(restore: { readonly ready: PromiseLike<void> } | null, signal: AbortSignal): Promise<void> {
+async function awaitRestore(restoreReady: Promise<void> | null, signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw new Error('Cancelled');
-  if (restore) {
+  if (restoreReady) {
     await new Promise<void>((resolve) => {
       if (signal.aborted) {
         resolve();
@@ -45,7 +38,7 @@ async function awaitRestore(restore: { readonly ready: PromiseLike<void> } | nul
       }
       const onAbort = () => resolve();
       signal.addEventListener('abort', onAbort, { once: true });
-      void restore.ready.then(() => {
+      void restoreReady.then(() => {
         signal.removeEventListener('abort', onAbort);
         resolve();
       });
@@ -56,8 +49,7 @@ async function awaitRestore(restore: { readonly ready: PromiseLike<void> } | nul
 
 export interface CodeTerminalSystemContext {
   baseDirectory: string | null;
-  restore: RestoreGate | null;
-  handlers: TerminalHandlers | null;
+  runtimeId: string;
 }
 
 /** What the terminal child handles: a window's input that nobody answers, and the code system's own */
@@ -89,7 +81,7 @@ const failTerminal = (operation: string, error: unknown): void => {
 const nameOf = (terminalId: string) => terminalService.get(terminalId)?.info.title ?? 'Terminal';
 
 type TerminalInternalEvent =
-  | { type: 'INIT'; restore: RestoreGate; handlers: TerminalHandlers }
+  | { type: 'ATTACH_RUNTIME'; runtimeId: string }
   | { type: 'CLIENT_DISCONNECTED'; client: string }
   | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
   | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null }
@@ -111,13 +103,16 @@ type TerminalShape = {
 export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<TerminalAsks>>()({
   data: {
     baseDirectory: given,
-    restore: null,
-    handlers: null,
+    runtimeId: '',
   },
   initial: 'booting',
   setup: ({ raise }) => {
     let active = true;
-    const restore = new RestoreGate();
+    const runtimeId = `terminal-runtime:${++nextTerminalRuntimeId}`;
+    let openRestore!: () => void;
+    const restoreReady = new Promise<void>((resolve) => {
+      openRestore = resolve;
+    });
     // Follows connections ending, so a terminal stops being held to the fit of a window that has gone.
     const stopSizing = onConnectionEnded((client) => {
       if (!active) return;
@@ -153,11 +148,13 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         if ('error' in outcome) throw outcome.error;
       },
     };
-    raise({ type: 'INIT', restore, handlers });
+    terminalRuntimes.set(runtimeId, { restoreReady, openRestore, handlers });
+    raise({ type: 'ATTACH_RUNTIME', runtimeId });
     return () => {
       active = false;
       stopSizing();
-      restore.open();
+      openRestore();
+      terminalRuntimes.delete(runtimeId);
     };
   },
   calls: ({ many }) => ({
@@ -278,7 +275,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
   },
   // Stateless handlers safe during initialization. The asks are taken in every state: those about the terminals
-  // the restore takes up wait for `data.restore.ready`, so they are answered from the list as restored
+  // the restore takes up wait for the instance runtime's `restoreReady`, so they are answered from the list as restored
   on: {
     /** Keystrokes: a terminal that is not there is reported, and nothing is answered */
     'terminal.TERMINAL_INPUT': ({ terminalId, data }) => {
@@ -318,8 +315,9 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   answers: {
     // **The answer waits for the session**, because the process is the broker's and a socket away
     'terminal.CREATE_TERMINAL': async (args, { data, signal, refuse }) => {
-      await awaitRestore(data.restore, signal);
-      const handlers = data.handlers;
+      const runtime = terminalRuntimes.get(data.runtimeId);
+      await awaitRestore(runtime?.restoreReady ?? null, signal);
+      const handlers = terminalRuntimes.get(data.runtimeId)?.handlers;
       if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const cwd = args.cwd || data.baseDirectory;
       return await terminalService.create(
@@ -336,16 +334,18 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
 
     'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, signal, refuse }) => {
-      await awaitRestore(data.restore, signal);
-      const handlers = data.handlers;
+      const runtime = terminalRuntimes.get(data.runtimeId);
+      await awaitRestore(runtime?.restoreReady ?? null, signal);
+      const handlers = terminalRuntimes.get(data.runtimeId)?.handlers;
       if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const info = await terminalService.restart(terminalId, handlers);
       if (!info) throw refuse('not-found', `No terminal ${terminalId}`);
     },
 
     'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, signal, refuse }) => {
-      await awaitRestore(data.restore, signal);
-      const handlers = data.handlers;
+      const runtime = terminalRuntimes.get(data.runtimeId);
+      await awaitRestore(runtime?.restoreReady ?? null, signal);
+      const handlers = terminalRuntimes.get(data.runtimeId)?.handlers;
       if (!handlers) throw refuse('not-ready', 'Terminal system is not initialized');
       const terminalName = nameOf(terminalId);
       const outcome = await terminalService.kill(terminalId, handlers);
@@ -380,12 +380,12 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
 
     'terminal.REFRESH_LIST': async (_args, { data, signal }) => {
-      await awaitRestore(data.restore, signal);
+      await awaitRestore(terminalRuntimes.get(data.runtimeId)?.restoreReady ?? null, signal);
       return terminalService.list();
     },
 
     'terminal.OPEN_TERMINAL_TAB': async ({ terminalId }, { data, signal, refuse }) => {
-      await awaitRestore(data.restore, signal);
+      await awaitRestore(terminalRuntimes.get(data.runtimeId)?.restoreReady ?? null, signal);
       const terminal = terminalService.list().find((t) => t.id === terminalId);
       if (!terminal) throw refuse('not-found', 'Terminal not found');
       return terminal;
@@ -393,7 +393,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
 
     /** Every window showing the terminal marks it as one that keeps running, which is news rather than the answer */
     'terminal.KEEP_TERMINAL': async ({ terminalId, kept }, { data, broadcast, signal, refuse }) => {
-      await awaitRestore(data.restore, signal);
+      await awaitRestore(terminalRuntimes.get(data.runtimeId)?.restoreReady ?? null, signal);
       if (!(await terminalService.keep(terminalId, kept))) throw refuse('not-found', `No running terminal ${terminalId}`);
       broadcast('code', { type: 'terminal.KEPT', data: { terminalId, kept } });
     },
@@ -401,14 +401,14 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     /** A recording is opened for the window that asked to look, and nobody else is looking */
     'terminal.REWIND': async ({ terminalId, cols, rows }, { data, signal, refuse }) => {
       const client = currentClient();
-      await awaitRestore(data.restore, signal);
+      await awaitRestore(terminalRuntimes.get(data.runtimeId)?.restoreReady ?? null, signal);
       const opened = await terminalService.rewind(terminalId, { cols, rows }, client);
       if (!opened) throw refuse('not-found', `No terminal ${terminalId}`);
       return opened;
     },
 
     'terminal.REWIND_SEEK': async ({ session, at }, { data, signal }) => {
-      await awaitRestore(data.restore, signal);
+      await awaitRestore(terminalRuntimes.get(data.runtimeId)?.restoreReady ?? null, signal);
       const sought = await terminalService.seekRewind(session, at);
       return sought === null ? null : { session, at: sought };
     },
@@ -416,23 +416,23 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   states: {
     booting: {
       internal: {
-        INIT: ({ restore, handlers }) => ({
+        ATTACH_RUNTIME: ({ runtimeId }) => ({
           at: 'initializing',
-          data: { restore, handlers },
+          data: { runtimeId },
         }),
       },
     },
     initializing: {
       run: async ({ data, defer, outside, signal }) => {
         defer(() => {
-          if (signal.aborted) data.restore?.open();
+          if (signal.aborted) terminalRuntimes.get(data.runtimeId)?.openRestore();
         });
         const codeSettings = featureSettings.forFeature('code').get();
+        const runtime = terminalRuntimes.get(data.runtimeId);
         if (codeSettings?.restoreTerminals === false) {
           logger.info('Terminal restoration disabled by settings');
-        } else if (data.handlers) {
-          const handlers = data.handlers;
-          await outside(() => terminalService.restoreAll(handlers));
+        } else if (runtime) {
+          await outside(() => terminalService.restoreAll(runtime.handlers));
           logger.info('Terminal restoration complete');
         }
         // Whatever was left running and is under no terminal now: every one of them, where nothing is restored.
@@ -456,7 +456,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
     idle: {
       setup: ({ data }) => {
-        data.restore?.open();
+        terminalRuntimes.get(data.runtimeId)?.openRestore();
       },
       on: {
         /** News: what one window's person has looked at, every window stops marking */

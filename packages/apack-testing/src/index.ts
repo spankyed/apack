@@ -638,11 +638,11 @@ async function awaitShell(page: Page, condition: ShellCondition, timeout: number
     const holds = (): boolean => {
       const snapshot = actor.read();
       return what.kind === 'surface'
-        ? (snapshot?.data?.surfaces ?? []).some((surface: { id: string }) => surface.id === what.ref)
+        ? (snapshot?.data?.surfaceIds ?? []).includes(what.ref)
         : atPath(snapshot?.at, what.path);
     };
     const describe = (): string => what.kind === 'surface'
-      ? `no surface at ${what.ref}; the app has ${JSON.stringify((actor.read()?.data?.surfaces ?? []).map((s: { id: string }) => s.id))}`
+      ? `no surface at ${what.ref}; the app has ${JSON.stringify(actor.read()?.data?.surfaceIds ?? [])}`
       : `the shell is ${JSON.stringify(actor.read()?.at)}, waiting for ${what.path}`;
     if (holds()) return resolve();
     const timer = setTimeout(() => {
@@ -723,8 +723,8 @@ export function createAppDriver(page: Page, screenshotDir: string, appPid?: numb
       return page.evaluate(() => {
         const snap = (window as any).applicationState?.read();
         return {
-          activeSurfaceId: snap?.data?.activeSurface?.id ?? '',
-          surfaceIds: (snap?.data?.surfaces ?? []).map((p: any) => p.id),
+          activeSurfaceId: snap?.data?.activeSurfaceId ?? '',
+          surfaceIds: [...(snap?.data?.surfaceIds ?? [])],
         };
       });
     },
@@ -754,7 +754,7 @@ export function createAppDriver(page: Page, screenshotDir: string, appPid?: numb
       }, id0);
       await page.waitForFunction((id) => {
         const snap = (window as any).applicationState?.read();
-        if (snap?.data?.activeSurface?.id !== id) return false;
+        if (snap?.data?.activeSurfaceId !== id) return false;
         // The state switching is not the canvas being on screen: Vue renders on the next flush, and a
         // test that clicks or screenshots straight after a navigate needs that flush to have happened.
         // data-active-surface (WebApp.vue) is written in the flush that swaps the canvas.
@@ -1019,7 +1019,7 @@ export function createTest(options: CreateTestOptions = {}) {
               packFeFailed,
               page.waitForFunction((id) => {
                 const snap = (window as any).applicationState?.read();
-                return snap?.data?.surfaces?.some((p: any) => p.id === id);
+                return snap?.data?.surfaceIds?.includes(id);
               }, surfaceId, { timeout: 30_000 }),
             ]));
           }

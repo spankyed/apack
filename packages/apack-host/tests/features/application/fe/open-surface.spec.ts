@@ -22,7 +22,7 @@ type RecordingEvent =
 /** A surface whose state records every event it receives, and whether the shell had it open */
 function recording(id: string): Surface {
   const record = (event: { type: string }) => {
-    heard.push({ surface: id, type: event.type, open: app?.read()?.data.activeSurface.id === id });
+    heard.push({ surface: id, type: event.type, open: app?.read()?.data.activeSurfaceId === id });
   };
   const s = state<{}, RecordingEvent>()({
     on: {
@@ -37,7 +37,7 @@ function recording(id: string): Surface {
   return { id, label: id, icon: 'Zap', state: s, canvas: {} } as unknown as Surface;
 }
 
-const opened = () => app.read()!.data.activeSurface.id;
+const opened = () => app.read()!.data.activeSurfaceId;
 const eventsOf = (surface: string) => heard.filter((h) => h.surface === surface && !h.type.startsWith('SURFACE_'));
 
 beforeEach(() => {

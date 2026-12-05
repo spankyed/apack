@@ -38,7 +38,7 @@ function fixture() {
     } } };
     return { entry, pack, registration, declare() { entries.push(entry); publish(); },
       accept() { const surfaces = packs.registerPackFE({ kind: 'loaded', pack }, registration);
-        app!.send({ type: 'PACK_FRONTEND_LOADED', packId: id, registrationId: pack.registrationId, surfaces }); return surfaces; } };
+        app!.send({ type: 'PACK_FRONTEND_LOADED', packId: id, registrationId: pack.registrationId, surfaceIds: surfaces.map((s) => s.id) }); return surfaces; } };
   };
   return { packs, shell, entries, catalog, listeners, candidate, publish };
 }
@@ -46,11 +46,11 @@ function fixture() {
 it('chooses the declared default independently of frontend delivery order, retaining host settings while it loads', () => {
   const f = fixture(); const first = f.candidate('alpha', true); const second = f.candidate('zeta', true);
   first.declare(); second.declare(); second.accept();
-  expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
-  expect(app!.read()!.data.defaultSurface).toBeNull();
+  expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
+  expect(app!.read()!.data.defaultSurfaceId).toBeNull();
   first.accept();
-  expect(app!.read()!.data.activeSurface.id).toBe('alpha/view');
-  expect(app!.read()!.data.defaultSurface?.id).toBe('alpha/view');
+  expect(app!.read()!.data.activeSurfaceId).toBe('alpha/view');
+  expect(app!.read()!.data.defaultSurfaceId).toBe('alpha/view');
   app!.stop(); expect(f.listeners.size).toBe(0);
 });
 
@@ -58,10 +58,10 @@ it('preserves saved selection and explicit navigation over a later default', () 
   const f = fixture(); const preferred = f.candidate('preferred'); const defaultView = f.candidate('default', true);
   preferred.declare(); defaultView.declare();
   f.shell.client.receive({ to: 'host/application', event: { type: 'CLIENT_CONNECTED', surfaceVisibility: {}, lastActiveSurface: 'preferred/view' } });
-  defaultView.accept(); expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
-  preferred.accept(); expect(app!.read()!.data.activeSurface.id).toBe('preferred/view');
+  defaultView.accept(); expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
+  preferred.accept(); expect(app!.read()!.data.activeSurfaceId).toBe('preferred/view');
   app!.send({ type: 'SELECT_SURFACE', surface: 'host/settings' });
-  f.publish(); expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
+  f.publish(); expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
 });
 
 it('distinguishes unknown, disabled and failed destinations, without waiting for unrelated frontend imports', () => {
@@ -88,15 +88,15 @@ it('reconciles admission before the catalog frame and rejects a stale completion
   f.entries.push(next.entry); f.catalog.status.mockReturnValue('ready'); f.publish();
   expect(app!.readSurface('external/view')).toBeDefined();
   const gen = app!.read()!.data.surfaceGenerations['external/view'];
-  expect(app!.read()!.data.activeSurface.id).toBe('external/view');
-  app!.send({ type: 'PACK_FRONTEND_LOADED', packId: 'external', registrationId: 'retired', surfaces });
+  expect(app!.read()!.data.activeSurfaceId).toBe('external/view');
+  app!.send({ type: 'PACK_FRONTEND_LOADED', packId: 'external', registrationId: 'retired', surfaceIds: surfaces.map((s) => s.id) });
   expect(app!.read()!.data.surfaceGenerations['external/view']).toBe(gen);
   expect(app!.read()!.data.acceptedPackRuntimes.external).toBe(next.pack.registrationId);
   f.catalog.status.mockReturnValue('disconnected'); f.publish();
   app!.send({ type: 'SELECT_SURFACE', surface: 'host/settings' });
-  expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
+  expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
   app!.send({ type: 'OPEN_SURFACE', surface: 'external/view', events: [] });
-  expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
+  expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
 });
 
 it('does not route new requests to an actor while its replacement binding awaits shell admission', () => {
@@ -106,7 +106,7 @@ it('does not route new requests to an actor while its replacement binding awaits
   try {
     f.packs.replacePackFE({ kind: 'loaded', pack: { ...next.pack, registrationId: 'replacement' } }, next.registration);
     app!.send({ type: 'SELECT_SURFACE', surface: 'external/view' });
-    expect(app!.read()!.data.activeSurface.id).toBe('host/settings');
+    expect(app!.read()!.data.activeSurfaceId).toBe('host/settings');
     app!.send({ type: 'SEND_TO_SURFACE', surface: 'external/view', events: [{ type: 'DO_WORK' }] });
     expect(delivered).toEqual([]);
     expect(app!.read()!.data.awaitingSurface).toHaveLength(1);
@@ -121,9 +121,9 @@ it('steps the switch-surface hotkeys over a declared tab whose frontend has not 
   alpha.accept(); gamma.accept();
   app!.send({ type: 'SELECT_SURFACE', surface: 'alpha/view' });
   app!.send({ type: 'SWITCH_SURFACE_DOWN' });
-  expect(app!.read()!.data.activeSurface.id).toBe('gamma/view');
+  expect(app!.read()!.data.activeSurfaceId).toBe('gamma/view');
   app!.send({ type: 'SWITCH_SURFACE_UP' });
-  expect(app!.read()!.data.activeSurface.id).toBe('alpha/view');
+  expect(app!.read()!.data.activeSurfaceId).toBe('alpha/view');
 });
 
 it('takes back a frontend whose pack the catalog disabled while it loaded, and ignores one only while the catalog settles', () => {
@@ -151,13 +151,13 @@ it('starts every newly loaded surface actor before notifying shell subscribers',
     if (!changed.includes('host/application')) return;
     const snap = app!.read();
     if (!snap) return;
-    for (const surface of snap.data.surfaces) {
-      if (!app!.readSurface(surface.id)) missingOnNotify.push(surface.id);
+    for (const surfaceId of snap.data.surfaceIds) {
+      if (!app!.readSurface(surfaceId)) missingOnNotify.push(surfaceId);
     }
   });
   try {
     f.shell.client.connect();
-    await vi.waitFor(() => expect(app!.read()!.data.surfaces.some((s) => s.id === resolveName('view', 'external'))).toBe(true));
+    await vi.waitFor(() => expect(app!.read()!.data.surfaceIds).toContain(resolveName('view', 'external')));
     expect(missingOnNotify).toEqual([]);
   } finally {
     stop();

@@ -355,6 +355,11 @@ it('asks for the model catalog as it starts, and takes what it is answered', asy
   }
 });
 
+const flushMicrotasks = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
 it('does not apply a late layout to a different graph', async () => {
   const ctx = start();
   try {
@@ -363,10 +368,10 @@ it('does not apply a late layout to a different graph', async () => {
     ctx.send({ type: 'NODE.REVEAL', flowId: 'Flow-second', nodeId: 'Node-second' });
     ctx.pushNodes('Flow-second', node('Node-second'));
     layouts[0]({ 'Node-first': { x: 10, y: 20 } });
-    await Promise.resolve();
+    await flushMicrotasks();
     expect(ctx.data().graph.positions).toEqual({});
     layouts[1]({ 'Node-second': { x: 30, y: 40 } });
-    await Promise.resolve();
+    await flushMicrotasks();
     expect(ctx.data().graph.positions).toEqual({ 'Node-second': { x: 30, y: 40 } });
   } finally {
     ctx.cleanup();
@@ -378,9 +383,22 @@ it('applies a layout to the same flow even when its graph was rebuilt while the 
   try {
     ctx.send({ type: 'NODE.UPDATE', nodeId: 'Node-first' as EARS.EntityId, updates: { label: 'Renamed' } });
     layouts[0]({ 'Node-first': { x: 10, y: 20 } });
-    await Promise.resolve();
+    await flushMicrotasks();
     expect(ctx.data().graph.positions).toEqual({ 'Node-first': { x: 10, y: 20 } });
     expect(ctx.labels()).toEqual(['Renamed']);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('drops an in-flight layout cleanly when the flows surface stops', async () => {
+  const ctx = open();
+  try {
+    const pending = layouts[0];
+    expect(pending).toBeDefined();
+    ctx.sys.stop();
+    pending({ 'Node-first': { x: 99, y: 88 } });
+    await flushMicrotasks();
   } finally {
     ctx.cleanup();
   }

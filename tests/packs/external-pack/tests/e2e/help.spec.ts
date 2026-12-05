@@ -17,7 +17,7 @@ test('installed pack help remains navigable without its runtime', async ({ app, 
     await appPage.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(appPage.getByTestId('help-article-title')).toHaveText('Fixture guide');
     const toggle = () => appPage.evaluate(() => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId: 'e2e-fixture' }));
-    const surfaceIds = () => appPage.evaluate(() => (window as any).applicationState.read().data.surfaces.map((surface: { id: string }) => surface.id) as string[]);
+    const surfaceIds = () => appPage.evaluate(() => [...(window as any).applicationState.read().data.surfaceIds] as string[]);
     await toggle();
     try {
       await frontendUnloaded(appPage, 'e2e-fixture');

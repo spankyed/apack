@@ -34,7 +34,7 @@ import type {
   NormalizeAsks,
 } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
-import type { AskScope, Asks, Outcome, Read } from '@apackdev/state';
+import { given, state as standaloneState, type AskScope, type Asks, type Outcome, type Read } from '@apackdev/state';
 import { clearCliPathCache, isCliName, testCli, type CliName } from './utils/resolve-cli.ts';
 import { terminalService } from './services/terminal.ts';
 import { createLogger, setDebugEnabled } from '@apackdev/sdk/logger';
@@ -43,9 +43,10 @@ import {
   GIT_COMMAND_LOG,
   openGitRepository,
   openGitWatcher,
-  repositoryHandle,
+  registerRepository,
+  registerWatcher,
+  releaseRepository,
   repositoryOf,
-  watcherHandle,
   watcherOf,
 } from './services/app-git-repository.ts';
 import { gitWatcherState, type GitWatcherReport } from './git-watcher-actor.ts';
@@ -59,7 +60,7 @@ import { forgetHeldSignIn, githubSystem } from './features/github.ts';
 import { terminalSystem } from './features/terminal.ts';
 import { actionsSystem } from './features/actions.ts';
 import { promptsSystem } from './features/prompts.ts';
-import type { CodeSettings, CodeSystemContext } from './types.ts';
+import type { CodeSettings, CodeSystemContext, RepositoryHandle } from './types.ts';
 
 const cliLogger = createLogger('code');
 
@@ -88,7 +89,49 @@ function resolveInitialDirectory(codeSettings: CodeSettings | undefined, project
   return null;
 }
 
+/** Owns the active `RepositoryHandle` so repo switches and `codeSystem` exit always close and unregister it. */
+const repositoryOwnerState = standaloneState<
+  {
+    data: { initial: RepositoryHandle | null };
+    states: {
+      empty: {};
+      holding: { data: { active: RepositoryHandle } };
+    };
+  },
+  { type: 'HOLD'; repository: RepositoryHandle | null }
+>()({
+  data: { initial: given },
+  initial: 'empty',
+  run: ({ data }) => (data.initial ? { at: 'holding', data: { active: data.initial } } : undefined),
+  on: {
+    HOLD: ({ repository }, { snapshot }) => {
+      if (snapshot.at === 'holding' && repository === snapshot.data.active) return;
+      if (snapshot.at === 'empty' && !repository) return;
+      return repository
+        ? { at: 'holding', data: { active: repository } }
+        : { at: 'empty' };
+    },
+  },
+  states: {
+    empty: {},
+    holding: {
+      data: { active: given },
+      setup: ({ data }) => {
+        const handle = data.active;
+        return () => {
+          void releaseRepository(handle).catch((error: unknown) =>
+            cliLogger.warn('The repository left behind could not be closed', {
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        };
+      },
+    },
+  },
+});
+
 type CodeStarts = {
+  repositoryOwner: typeof repositoryOwnerState;
   gitWatcher: typeof gitWatcherState;
   explorer: typeof explorerSystem;
   search: typeof searchSystem;
@@ -100,34 +143,13 @@ type CodeStarts = {
   codePrompts: typeof promptsSystem;
 };
 
-/** Owns the active `AppGitRepository` handle so repo switches and `codeSystem` exit always close it. */
-class RepositoryOwner {
-  private current: AppGitRepository | null = null;
-
-  replace(next: AppGitRepository | null): void {
-    const prev = this.current;
-    this.current = next;
-    if (prev && prev !== next) {
-      void prev.close().catch((error: unknown) =>
-        cliLogger.warn('The repository left behind could not be closed', {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
-  }
-
-  close(): void {
-    this.replace(null);
-  }
-}
-
 type TestCliCallInput = {
   readonly provider: CliName;
   readonly configuredPath?: string;
 };
 
 type CodeShape = {
-  data: CodeSystemContext & { repositoryOwner: RepositoryOwner | null };
+  data: CodeSystemContext;
   starts: CodeStarts;
   calls: { testCli: { readonly each: TestCliCallInput } };
 };
@@ -327,9 +349,8 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
     openedDirectory: null,
     gitRepository: null,
     gitWatcher: null,
-    repositoryOwner: null,
   },
-  run: ({ onExit }) => {
+  run: () => {
     const codeSettings = featureSettings.forFeature('code').get();
     const projects = services.settings.get<AppSettings>({ kind: 'app' }).projects;
 
@@ -344,27 +365,25 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       gitRepo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
     }
 
-    const repositoryOwner = new RepositoryOwner();
-    repositoryOwner.replace(gitRepo);
-    onExit(() => repositoryOwner.close());
-
     return {
       data: {
         baseDirectory: baseDir,
         defaultBaseDirectory: codeSettings?.defaultBaseDirectory ?? null,
         openedDirectory: baseDir,
-        gitRepository: repositoryHandle(gitRepo),
-        gitWatcher: watcherHandle(baseDir ? openGitWatcher(baseDir) : null),
-        repositoryOwner,
+        gitRepository: gitRepo ? registerRepository(gitRepo) : null,
+        gitWatcher: baseDir ? registerWatcher(openGitWatcher(baseDir)) : null,
       },
     };
   },
   starts: (start) => ({
+    repositoryOwner: start(repositoryOwnerState, {
+      given: (data) => ({ initial: data.gitRepository }),
+    }),
     gitWatcher: start(gitWatcherState, {
       given: (data) => ({
         selection: {
-          watcher: watcherOf(data.gitWatcher),
-          repository: repositoryOf(data.gitRepository),
+          watcher: data.gitWatcher,
+          repository: data.gitRepository,
         },
       }),
     }),
@@ -373,10 +392,10 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
     commit: start(commitSystem, {
       given: (data) => ({
         baseDirectory: data.baseDirectory,
-        gitRepository: repositoryOf(data.gitRepository),
+        gitRepository: data.gitRepository,
       }),
     }),
-    pr: start(pullRequestSystem, { given: (data) => ({ gitRepository: repositoryOf(data.gitRepository) }) }),
+    pr: start(pullRequestSystem, { given: (data) => ({ gitRepository: data.gitRepository }) }),
     terminal: start(terminalSystem, { given: (data) => ({ baseDirectory: data.baseDirectory }) }),
     github: githubSystem,
     codeActions: actionsSystem,
@@ -488,32 +507,21 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
       const codeSettings = featureSettings.forFeature('code').get();
       repo.setFetchConfig(codeSettings?.autoFetchRemote ?? false, codeSettings?.autoFetchIntervalSeconds ?? 180);
 
-      // The repository it replaces lets go of what it holds open — its readers, a fetch under way — which on
-      // Windows would hold its directory
-      if (data.repositoryOwner) {
-        data.repositoryOwner.replace(repo);
-      } else {
-        const replaced = repositoryOf(data.gitRepository);
-        if (replaced) {
-          void replaced.close().catch((error: unknown) =>
-            cliLogger.warn('The repository left behind could not be closed', {
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        }
-      }
+      const repoHandle = registerRepository(repo);
+      const watcherHandle = registerWatcher(openGitWatcher(event.path));
 
-      const watcher = openGitWatcher(event.path);
-
-      // Update child systems
+      // Update child systems first so they unbind the previous handle before repositoryOwner closes and unregisters it
       tell(child('explorer'), { type: 'explorer.UPDATE_BASE_DIRECTORY', path: event.path });
       tell(child('search'), { type: 'search.UPDATE_BASE_DIRECTORY', path: event.path });
-      tell(child('commit'), { type: 'commit.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repo });
-      tell(child('pr'), { type: 'pr.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repo });
+      tell(child('commit'), { type: 'commit.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
+      tell(child('pr'), { type: 'pr.UPDATE_BASE_DIRECTORY', path: event.path, gitRepository: repoHandle });
       // Note: Updates terminal's base directory for new terminal creation.
       // Individual terminal processes track their own cwd independently.
       tell(child('terminal'), { type: 'terminal.UPDATE_BASE_DIRECTORY', path: event.path });
-      tell(child('gitWatcher'), { type: 'WATCH', selection: { watcher, repository: repo } });
+      tell(child('gitWatcher'), { type: 'WATCH', selection: { watcher: watcherHandle, repository: repoHandle } });
+      // The repository it replaces lets go of what it holds open — its readers, a fetch under way — which on
+      // Windows would hold its directory
+      tell(child('repositoryOwner'), { type: 'HOLD', repository: repoHandle });
 
       // News for every window; each asks again for what it shows of the new directory
       broadcast('code', { type: 'BASE_DIRECTORY_CHANGED', baseDirectory: event.path });
@@ -523,8 +531,8 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
           baseDirectory: event.path,
           // A folder the user opened is what the picker lists; one the picker chose is a repository inside it
           openedDirectory: event.fromPicker ? data.openedDirectory : event.path,
-          gitRepository: repositoryHandle(repo),
-          gitWatcher: watcherHandle(watcher),
+          gitRepository: repoHandle,
+          gitWatcher: watcherHandle,
         },
       };
     },

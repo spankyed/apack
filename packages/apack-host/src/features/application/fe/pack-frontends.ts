@@ -1,7 +1,6 @@
 // One cancellable read/load cycle: reconcile absent owners, accept new frontends, and refresh existing
 // resources on reconnect. Refused candidates leave accepted resources to their owner.
 import { Cancelled, state } from '@apackdev/state';
-import type { Surface } from '@apackdev/sdk/fe';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 import type { ShellClient } from '../../../fe/client.ts';
 import type { ShellPackFrontends } from '../../../fe/pack-frontends.ts';
@@ -12,7 +11,7 @@ export type PackFrontendLoaderEvent =
 
 export type PackFrontendLoaderReport =
   | { type: 'PACK_SURFACES_UNLOADED'; packId: string }
-  | { type: 'PACK_FRONTEND_LOADED'; packId: string; registrationId: string; surfaces: Surface[] | null }
+  | { type: 'PACK_FRONTEND_LOADED'; packId: string; registrationId: string; surfaceIds: string[] | null }
   | { type: 'PACK_FRONTENDS_SETTLED'; loadedPacksError?: string; failedPacks?: { packId: string; error: string }[] };
 
 export type PackFrontendLoaderShape = {
@@ -72,7 +71,12 @@ export function createPackFrontendLoaderState(client: ShellClient, packFrontends
             try {
               // null: the pack has no frontend code, so there's nothing to merge or ask startup data for
               const surfaces = await outside((signal) => packFrontends.load(pack, signal));
-              report({ type: 'PACK_FRONTEND_LOADED', packId: pack.id, registrationId: pack.registrationId, surfaces });
+              report({
+                type: 'PACK_FRONTEND_LOADED',
+                packId: pack.id,
+                registrationId: pack.registrationId,
+                surfaceIds: surfaces ? surfaces.map((surface) => surface.id) : null,
+              });
             } catch (err: unknown) {
               if (err instanceof Cancelled) throw err;
               failedPacks.push({ packId: pack.id, error: errorMessage(err) });

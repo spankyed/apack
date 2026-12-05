@@ -200,7 +200,7 @@ it('reads the details of several nodes at once, each its own', async () => {
     await ctx.answer(ctx.asked('GET_NODE_DETAILS', 1), { nodeId: 'n2', details: { id: 'n2' } });
     await ctx.answer(ctx.asked('GET_NODE_DETAILS', 0), { nodeId: 'n1', details: { id: 'n1' } });
 
-    expect([...ctx.read().data.nodeDetails.keys()].sort()).toEqual(['n1', 'n2']);
+    expect(Object.keys(ctx.read().data.nodeDetails).sort()).toEqual(['n1', 'n2']);
   } finally {
     ctx.cleanup();
   }

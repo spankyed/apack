@@ -145,7 +145,7 @@ describe('a surface handling what the shell gave it', () => {
       });
       const later = { id: 'ext/own', label: 'own', icon: 'Zap', state: s, canvas: {} } as unknown as Surface;
       w.shell.acceptSurface(later);
-      w.app.send({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'ext', surfaces: [later] });
+      w.app.send({ type: 'PACK_FRONTEND_LOADED', registrationId: 'runtime', packId: 'ext', surfaceIds: [later.id] });
       await settle();
 
       expect(receiverFor(seen, 'SURFACE_STARTED')).toBe('ext/own');

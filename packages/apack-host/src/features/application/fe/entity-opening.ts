@@ -16,12 +16,52 @@ import type { ShellClient } from '../../../fe/client.ts';
 
 export const ENTITY_OPENING_ID = 'entity-opening';
 
+/** Plain serializable identity for an accepted `SurfaceFrontendBinding` held outside machine `data`. */
+export interface SurfaceBindingIdentity {
+  readonly token: string;
+  readonly packId: string;
+  readonly declarationRevision?: string;
+  readonly registrationId?: string;
+  readonly buildRevision?: string;
+}
+
+let nextBindingToken = 0;
+const bindingTokens = new WeakMap<SurfaceFrontendBinding, string>();
+
+function bindingIdentityOf(binding: SurfaceFrontendBinding | undefined): SurfaceBindingIdentity | undefined {
+  if (!binding) return undefined;
+  let token = bindingTokens.get(binding);
+  if (!token) {
+    token = `surface-binding:${++nextBindingToken}`;
+    bindingTokens.set(binding, token);
+  }
+  return {
+    token,
+    packId: binding.packId,
+    ...(binding.declarationRevision !== undefined && { declarationRevision: binding.declarationRevision }),
+    ...(binding.registrationId !== undefined && { registrationId: binding.registrationId }),
+    ...(binding.buildRevision !== undefined && { buildRevision: binding.buildRevision }),
+  };
+}
+
+function matchesBindingIdentity(
+  current: SurfaceFrontendBinding | undefined,
+  captured: SurfaceBindingIdentity,
+): boolean {
+  return current !== undefined
+    && bindingTokens.get(current) === captured.token
+    && current.packId === captured.packId
+    && current.declarationRevision === captured.declarationRevision
+    && current.registrationId === captured.registrationId
+    && current.buildRevision === captured.buildRevision;
+}
+
 export interface EntityOpenRequest {
   readonly id: EARS.EntityId;
   readonly token: string;
   readonly target?: {
     readonly declaration: SurfaceCatalogEntry;
-    readonly binding?: SurfaceFrontendBinding;
+    readonly binding?: SurfaceBindingIdentity;
   };
 }
 
@@ -78,7 +118,7 @@ export function destinationProblem(
   const selection = selectEntityDestination(options.catalog, entityTypeOf(request.id));
   if (selection.status !== 'declared') return destinationDetail(selection);
   if (request.target && (!isEqual(selection.destination, request.target.declaration)
-    || (request.target.binding && options.bindings().get(selection.destination.featureRef) !== request.target.binding))) {
+    || (request.target.binding && !matchesBindingIdentity(options.bindings().get(selection.destination.featureRef), request.target.binding)))) {
     return 'The destination changed while this entity was opening. Open it again.';
   }
 }
@@ -126,7 +166,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         if (selection.status !== 'declared') throw new Error('Entity destination was not resolved');
         const declaration = selection.destination;
         const binding = getEligibleSurface(catalog, bindings(), declaration.featureRef)
-          ? bindings().get(declaration.featureRef)
+          ? bindingIdentityOf(bindings().get(declaration.featureRef))
           : undefined;
         return {
           at: 'checking',
@@ -188,7 +228,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
             if (selection.status !== 'declared') throw new Error('Entity destination was not resolved');
             const declaration = selection.destination;
             const binding = getEligibleSurface(catalog, bindings(), declaration.featureRef)
-              ? bindings().get(declaration.featureRef)
+              ? bindingIdentityOf(bindings().get(declaration.featureRef))
               : undefined;
             return {
               at: 'checking',
@@ -243,7 +283,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
                   ...request,
                   target: {
                     ...request.target!,
-                    binding: request.target!.binding ?? bindings().get(request.target!.declaration.featureRef),
+                    binding: request.target!.binding ?? bindingIdentityOf(bindings().get(request.target!.declaration.featureRef)),
                   },
                 },
               },

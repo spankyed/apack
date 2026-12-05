@@ -1,12 +1,11 @@
 // The shell's surfaces: their order, moving between them, and surface history.
-import type { Surface } from '@apackdev/sdk/fe';
 import { HOST_PACK_ID, splitRef } from '@apackdev/sdk/ids';
 import type { ShellContext } from './types.ts';
 
-/** `surfaces` with the app's own (the host's: the Packs tab) after every pack's, each group in its order */
-export function withHostLast(surfaces: Surface[]): Surface[] {
-  const isHost = (surface: Surface) => splitRef(surface.id)?.packId === HOST_PACK_ID;
-  return [...surfaces.filter((surface) => !isHost(surface)), ...surfaces.filter(isHost)];
+/** `surfaceIds` with the app's own (the host's: the Packs tab) after every pack's, each group in its order */
+export function withHostLast(surfaceIds: readonly string[]): string[] {
+  const isHost = (id: string) => splitRef(id)?.packId === HOST_PACK_ID;
+  return [...surfaceIds.filter((id) => !isHost(id)), ...surfaceIds.filter(isHost)];
 }
 
 /** The adjacent declared tab, wrapping around; absent when the current tab is hidden. */

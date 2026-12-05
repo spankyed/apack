@@ -8,7 +8,17 @@ import browserState from '#features/browser/fe/state.ts';
 function startBrowserInstance(name: string) {
   const tells: Array<{ to: string; event: { type: string; [key: string]: unknown } }> = [];
   const guard = defectGuard();
-  const sys = system({ side: 'window', onDefect: guard.onDefect });
+  const sys = system({
+    side: 'window',
+    clock: {
+      now: () => Date.now(),
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    onDefect: guard.onDefect,
+  });
   sys.attach({
     tell: (to, event) => {
       tells.push({ to, event: event as { type: string; [key: string]: unknown } });

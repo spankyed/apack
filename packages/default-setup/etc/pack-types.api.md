@@ -862,7 +862,7 @@ type CodeContext = {
         path: string;
         order: number;
     }> | undefined;
-    pendingPersistedMetadata: Map<string, {
+    pendingPersistedMetadata: Record<string, {
         groupId?: string;
         isPinned?: boolean;
         isPreview?: boolean;
@@ -2023,8 +2023,8 @@ interface DatabaseContext {
     flowRuns: RunNode[];
     currentFlowId: string | null;
     flowEvents: RunTree[];
-    expandedNodes: Set<string>;
-    nodeDetails: Map<string, RunNode>;
+    expandedNodes: Record<string, true>;
+    nodeDetails: Record<string, RunNode>;
     runPagination: {
         offset: number;
         limit: number;
@@ -5177,12 +5177,12 @@ type RepositoryChange = Record<RepositoryPart, boolean> & {
 
 /**
  * The checkout's repository, as the system's context holds it. The context is part of the pack's published
- * contract, which names no type of the git engine's, so it is a handle there: the feature's own code reads it as
- * the repository it is (`repositoryOf`, `be/services/app-git-repository.ts`).
+ * contract, which names no type of the git engine's, so it is an opaque serializable handle id there: the
+ * feature's own code resolves it through `repositoryOf` (`be/services/app-git-repository.ts`).
  */
-interface RepositoryHandle {
+type RepositoryHandle = string & {
     readonly [gitHandle]: 'repository';
-}
+};
 
 /** What git is in the middle of in a checkout */
 interface RepositoryOperation {
@@ -6475,10 +6475,10 @@ interface UuidLine extends PassthroughFields {
     session_id?: string;
 }
 
-/** The repository's watcher, held the same way (`watcherOf`) */
-interface WatcherHandle {
+/** The repository's watcher, held as an opaque serializable handle id (`watcherOf`) */
+type WatcherHandle = string & {
     readonly [gitHandle]: 'watcher';
-}
+};
 
 interface WorktreeEntry {
     path: string;

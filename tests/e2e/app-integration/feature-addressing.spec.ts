@@ -74,7 +74,7 @@ test('a link to another surface opens it and hands it the events', async ({ app,
   await app.navigate('default-setup/logs');
   await appPage.getByTitle('Click to manage excluded sources').click();
 
-  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.activeSurface.id))
+  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.activeSurfaceId))
     .toBe('host/settings');
   const settings = () => appPage.evaluate(() => {
     const { activeTab, selectedFeatureId } = (window as any).applicationState.readSurface('host/settings').data;

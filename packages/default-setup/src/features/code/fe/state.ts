@@ -162,7 +162,7 @@ function pruneEmptyTabGroups(
   stillExpected: Read<CodeContext['pendingPersistedMetadata']>,
 ): TabGroup[] {
   const groupIds = groupIdsForOpenTabs(openFiles);
-  for (const metadata of stillExpected?.values() ?? []) {
+  for (const metadata of Object.values(stillExpected ?? {})) {
     if (metadata.groupId) groupIds.add(metadata.groupId);
   }
   return (tabGroups as TabGroup[]).filter((group) => groupIds.has(group.id));
@@ -179,9 +179,10 @@ function prunePersistedTabGroups(groups: TabGroup[], tabs: Array<{ groupId?: str
 
 function unarrivedPaths(data: Read<CodeContext>): ReadonlySet<string> {
   const expected = data.pendingPersistedMetadata;
-  if (!expected || expected.size === 0) return new Set();
+  const expectedKeys = expected ? Object.keys(expected) : [];
+  if (expectedKeys.length === 0) return new Set();
   const open = new Set(data.openFiles.map((file) => file.path));
-  return new Set([...expected.keys()].filter((path) => !open.has(path)));
+  return new Set(expectedKeys.filter((path) => !open.has(path)));
 }
 
 /**
@@ -217,9 +218,13 @@ function finalizeRestoreState(data: Read<CodeContext>): Partial<CodeContext> {
   }
 
   const openPaths = new Set(data.openFiles.map((file) => file.path));
-  const stillExpected = new Map(
-    [...(data.pendingPersistedMetadata ?? [])].filter(([path]) => !openPaths.has(path)),
-  ) as Map<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }>;
+  const stillExpectedEntries = Object.entries(data.pendingPersistedMetadata ?? {}).filter(
+    ([path]) => !openPaths.has(path),
+  );
+  const stillExpected: Record<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> | undefined =
+    stillExpectedEntries.length > 0
+      ? Object.fromEntries(stillExpectedEntries.map(([path, meta]) => [path, { ...meta }]))
+      : undefined;
   const activeFilePath =
     data.activeFilePath && openPaths.has(data.activeFilePath)
       ? data.activeFilePath
@@ -227,7 +232,7 @@ function finalizeRestoreState(data: Read<CodeContext>): Partial<CodeContext> {
 
   return {
     pendingTabOrder: undefined,
-    pendingPersistedMetadata: stillExpected.size > 0 ? stillExpected : undefined,
+    pendingPersistedMetadata: stillExpected,
     pendingTerminalTabIds: undefined,
     tabGroups: pruneEmptyTabGroups(data.openFiles, data.tabGroups, stillExpected),
     activeFilePath,
@@ -243,7 +248,7 @@ function addTabPatch(
   const enablePreview = data.settings?.enablePreview ?? true;
   let openFiles: any[] = [...data.openFiles];
 
-  const persistedMetadata = data.pendingPersistedMetadata?.get(tab.path);
+  const persistedMetadata = data.pendingPersistedMetadata?.[tab.path];
   const incomingTab = persistedMetadata
     ? {
         ...tab,
@@ -272,12 +277,13 @@ function addTabPatch(
       : sortTabsByPinned([...openFiles, newTab]);
   }
 
-  let pendingPersistedMetadata = data.pendingPersistedMetadata
-    ? (new Map(data.pendingPersistedMetadata) as Map<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }>)
-    : undefined;
+  let pendingPersistedMetadata: Record<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> | undefined =
+    data.pendingPersistedMetadata
+      ? Object.fromEntries(Object.entries(data.pendingPersistedMetadata).map(([p, meta]) => [p, { ...meta }]))
+      : undefined;
   if (persistedMetadata && pendingPersistedMetadata) {
-    pendingPersistedMetadata.delete(incomingTab.path);
-    if (pendingPersistedMetadata.size === 0) pendingPersistedMetadata = undefined;
+    delete pendingPersistedMetadata[incomingTab.path];
+    if (Object.keys(pendingPersistedMetadata).length === 0) pendingPersistedMetadata = undefined;
   }
 
   let pendingTabOrder = data.pendingTabOrder ? [...data.pendingTabOrder] : undefined;
@@ -331,12 +337,13 @@ function removeTabPatch(data: Read<CodeContext>, path: string): Partial<CodeCont
   }
 
   const pendingTabOrder = data.pendingTabOrder?.filter((tab) => tab.path !== path);
-  let pendingPersistedMetadata = data.pendingPersistedMetadata
-    ? (new Map(data.pendingPersistedMetadata) as Map<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }>)
-    : undefined;
-  if (pendingPersistedMetadata?.has(path)) {
-    pendingPersistedMetadata.delete(path);
-    if (pendingPersistedMetadata.size === 0) pendingPersistedMetadata = undefined;
+  let pendingPersistedMetadata: Record<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> | undefined =
+    data.pendingPersistedMetadata
+      ? Object.fromEntries(Object.entries(data.pendingPersistedMetadata).map(([p, meta]) => [p, { ...meta }]))
+      : undefined;
+  if (pendingPersistedMetadata && path in pendingPersistedMetadata) {
+    delete pendingPersistedMetadata[path];
+    if (Object.keys(pendingPersistedMetadata).length === 0) pendingPersistedMetadata = undefined;
   }
 
   const openPaths = new Set(newOpenFiles.map((f) => f.path));
@@ -548,13 +555,13 @@ const codeState = state<CodeShape, CodeEvent>()({
     const persistedGroups = prunePersistedTabGroups(loadTabGroups(storage, 'tab-groups'), persistedTabs);
 
     const tabOrder = persistedTabs.map((tab) => ({ path: tab.path, order: tab.order }));
-    const metadataMap = new Map<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }>();
+    const metadataMap: Record<string, { groupId?: string; isPinned?: boolean; isPreview?: boolean }> = {};
     for (const tab of persistedTabs) {
-      metadataMap.set(tab.path, {
+      metadataMap[tab.path] = {
         groupId: tab.groupId,
         isPinned: tab.isPinned,
         isPreview: tab.isPreview,
-      });
+      };
     }
 
     const persistedPaths = new Set(persistedTabs.map((t) => t.path));
@@ -594,7 +601,7 @@ const codeState = state<CodeShape, CodeEvent>()({
       data: {
         tabsRestored: true,
         pendingTabOrder: tabOrder.length > 0 ? tabOrder : undefined,
-        pendingPersistedMetadata: metadataMap.size > 0 ? metadataMap : undefined,
+        pendingPersistedMetadata: Object.keys(metadataMap).length > 0 ? metadataMap : undefined,
         tabGroups: persistedGroups,
         activeFilePath: restoredActive,
         panelTerminalId: restoredPanelTerminal,

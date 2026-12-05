@@ -19,7 +19,7 @@ it.each([
     app.send({ type: 'CLOSE_DEV_LETTER' });
     expect(app.read()).toBeDefined();
     expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
-    expect(app.read()!.data.activeSurface?.id).toBe(selected);
+    expect(app.read()!.data.activeSurfaceId).toBe(selected);
     expect(app.read()!.data.awaitingSurface).toEqual([]);
     expect(shell.notify.error).not.toHaveBeenCalled();
   } finally { app.stop(); }
@@ -35,7 +35,7 @@ it('resolves the role when Welcome closes, after its provider was removed', () =
     delete designations.threads;
     app.send({ type: 'CLOSE_DEV_LETTER' });
     expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
-    expect(app.read()!.data.activeSurface.id).toBe('other/notes');
+    expect(app.read()!.data.activeSurfaceId).toBe('other/notes');
   } finally { app.stop(); }
 });
 
@@ -55,7 +55,7 @@ it('resolves each window independently without a process-global designation', ()
     }
     for (const { id, app } of windows) {
       app.send({ type: 'CLOSE_DEV_LETTER' });
-      expect(app.read()!.data.activeSurface.id).toBe(id);
+      expect(app.read()!.data.activeSurfaceId).toBe(id);
       expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
     }
   } finally { windows.forEach(({ app }) => app.stop()); }

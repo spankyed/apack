@@ -170,7 +170,7 @@ test("the pack's feature settings are defaults in the app", async ({ appPage, ap
 
 test("a re-enabled pack's surface gets its startup data again", async ({ appPage, app }) => {
   await app.waitForSurface('memos');
-  const surfaceIds = () => appPage.evaluate(() => (window as any).applicationState.read().data.surfaces.map((p: { id: string }) => p.id) as string[]);
+  const surfaceIds = () => appPage.evaluate(() => [...(window as any).applicationState.read().data.surfaceIds] as string[]);
   const toggle = () => appPage.evaluate(() => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId: 'e2e-fixture' }));
 
   // Disabled while active: its surface actor must stop, or re-enabling can't spawn it again

@@ -26,8 +26,8 @@ function emptyDatabaseResults() {
     flowRuns: [],
     currentFlowId: null,
     flowEvents: [],
-    expandedNodes: new Set<string>(),
-    nodeDetails: new Map<string, RunNode>(),
+    expandedNodes: {} as Record<string, true>,
+    nodeDetails: {} as Record<string, RunNode>,
     runPagination: { offset: 0, limit: 50, hasMore: false },
   };
 }
@@ -143,13 +143,6 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
     backupInfo: null,
     backupResult: null,
   },
-  // Give each started window instance its own Set and Map rather than sharing the initial empty instances
-  run: () => ({
-    data: {
-      expandedNodes: new Set<string>(),
-      nodeDetails: new Map<string, RunNode>(),
-    },
-  }),
   follows: (follow) => ({
     // The schema, followed from the shell's start, in a delivery naming the surface
     schemaView: follow('database', 'schema', {
@@ -226,9 +219,7 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
       args: (nodeId) => ({ nodeId }),
       done: (outcome, { data }) => {
         if (!outcome.ok || !outcome.value.details) return;
-        const newDetails = new Map(data.nodeDetails);
-        newDetails.set(outcome.value.nodeId, outcome.value.details);
-        return { data: { nodeDetails: newDetails } };
+        return { data: { nodeDetails: { ...data.nodeDetails, [outcome.value.nodeId]: outcome.value.details } } };
       },
     }),
     backupInfo: single('database', 'GET_BACKUP_INFO', {
@@ -354,17 +345,15 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
           };
         },
         'RUNS.EXPAND_NODE': (event, { data, snapshot, call }) => {
-          const newExpanded = new Set(data.expandedNodes);
-          if (newExpanded.has(event.nodeId)) {
-            newExpanded.delete(event.nodeId);
-          } else {
-            newExpanded.add(event.nodeId);
-            // Its details are asked for unless they are held or already being read
-            if (!data.nodeDetails.has(event.nodeId) && !(event.nodeId in snapshot.pending.nodeDetails)) {
-              call('nodeDetails', event.nodeId);
-            }
+          if (data.expandedNodes[event.nodeId]) {
+            const { [event.nodeId]: _collapsed, ...expandedNodes } = data.expandedNodes;
+            return { data: { expandedNodes } };
           }
-          return { data: { expandedNodes: newExpanded } };
+          // Its details are asked for unless they are held or already being read
+          if (!(event.nodeId in data.nodeDetails) && !(event.nodeId in snapshot.pending.nodeDetails)) {
+            call('nodeDetails', event.nodeId);
+          }
+          return { data: { expandedNodes: { ...data.expandedNodes, [event.nodeId]: true as const } } };
         },
         // One page at a time: a page asked for while another is coming would move the offset the list is built from
         'RUNS.LOAD_MORE': (_event, { data, snapshot, call }) => {

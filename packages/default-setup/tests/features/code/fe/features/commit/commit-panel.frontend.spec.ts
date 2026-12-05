@@ -55,7 +55,7 @@ async function panel(status: { files?: File[]; commitsAhead?: number; hasUpstrea
 
   const shellSnap = {
     at: 'running.connected',
-    data: { surfaces: [], activeSurface: null, surfaceVisibility: {}, commands: [], panelSizes: {} },
+    data: { surfaceIds: [], activeSurfaceId: '', surfaceVisibility: {}, commands: [], panelSizes: {} },
   };
   stopRuntime = startFeTestRuntime({
     stateSystem: {

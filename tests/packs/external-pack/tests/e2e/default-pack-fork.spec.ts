@@ -43,7 +43,7 @@ if (!restarting) test('an externally built default fork refreshes both windows a
   await appPage.evaluate(() => (window as any).electronAPI.surfaces.popout('host/packs', 'Packs'));
   const second = await opened;
   let replaced = false;
-  const label = (page: typeof appPage) => page.evaluate(() => (window as any).applicationState.read().data.surfaces.find((surface: any) => surface.id === 'default-setup/notes')?.label);
+  const label = (page: typeof appPage) => page.evaluate(() => (window as any).applicationState.surface('default-setup/notes')?.label);
   const runtime = (page: typeof appPage) => page.evaluate(() => (window as any).applicationState?.read()?.data.acceptedPackRuntimes['default-setup'] as string | undefined);
   // The window's Packs surface holds `installing` from an install's start until it answers, complete or failed with
   // its error: started before the install is asked for, so neither end is missed
@@ -119,14 +119,14 @@ if (restarting) test('default lifecycle survives normal boot', async ({ app, app
     expect(fs.existsSync(path.join(context.packsDir, 'default-setup'))).toBe(false);
     const { packs: records } = JSON.parse(fs.readFileSync(context.installedPacksFile, 'utf8'));
     expect(records.find((record: any) => record.id === 'default-setup')).toMatchObject({ suppressAppInstall: true });
-    await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.surfaces.some((surface: any) => surface.id.startsWith('default-setup/')))).toBe(false);
+    await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.surfaceIds.some((id: string) => id.startsWith('default-setup/')))).toBe(false);
     await app.navigate('host/packs');
     await expect(appPage.getByTestId('missing-app-defaults')).toBeVisible();
   } else {
     if (bootCheck === 'fork') expect(fs.readFileSync(path.join(context.packsDir, 'default-setup', 'integrity.json'), 'utf8'))
       .toBe(fs.readFileSync(path.join(data, 'accepted-fork-receipt.json'), 'utf8'));
     else if (bootCheck !== 'restored') throw new Error(`Unknown fork boot phase: ${bootCheck}`);
-    await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.surfaces.find((surface: any) => surface.id === 'default-setup/notes')?.label)).toBe(bootCheck === 'fork' ? 'Fork Notes' : 'Notes');
+    await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.surface('default-setup/notes')?.label)).toBe(bootCheck === 'fork' ? 'Fork Notes' : 'Notes');
     await app.navigate('host/packs');
     await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.readSurface('host/packs').data.packs.find((pack: any) => pack.id === 'default-setup')?.updatesWith)).toBe(bootCheck === 'fork' ? 'user' : 'app');
   }

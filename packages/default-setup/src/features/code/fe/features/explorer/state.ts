@@ -44,9 +44,9 @@ function getParentDir(filePath: string): string {
 export interface CodeExplorerData {
   baseDirectory: string;
   rootFiles: FileInfo[];
-  expandedDirs: Set<string>;
+  expandedDirs: Record<string, true>;
   dirContents: Record<string, FileInfo[]>;
-  loadingDirs: Set<string>;
+  loadingDirs: Record<string, true>;
   selectedPaths: string[];
   revealPath: string | null;
   pendingEditorMode: Record<string, 'richText' | 'plainText'>;
@@ -56,9 +56,9 @@ function emptyTreeState(baseDirectory: string): CodeExplorerData {
   return {
     baseDirectory,
     rootFiles: [],
-    expandedDirs: new Set(),
+    expandedDirs: {},
     dirContents: {},
-    loadingDirs: new Set(),
+    loadingDirs: {},
     selectedPaths: [],
     revealPath: null,
     pendingEditorMode: {},
@@ -143,8 +143,7 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
     list: each('code', 'explorer.LIST_FILES', {
       args: (_key, input) => input,
       done: (outcome, { key, data, report }) => {
-        const loadingDirs = new Set(data.loadingDirs);
-        loadingDirs.delete(key);
+        const { [key]: _done, ...loadingDirs } = data.loadingDirs;
 
         if (!outcome.ok) {
           reportFailure(outcome.failure, report);
@@ -235,11 +234,9 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
         const parentDir = getParentDir(outcome.value.path);
         cancel('list', parentDir);
         call('list', parentDir, { path: parentDir });
-        const expandedDirs = new Set(data.expandedDirs);
-        expandedDirs.add(parentDir);
         return {
           data: {
-            expandedDirs,
+            expandedDirs: { ...data.expandedDirs, [parentDir]: true as const },
             selectedPaths: [outcome.value.path],
           },
         };
@@ -291,15 +288,14 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
       cancel('list', baseDirectory);
       call('list', baseDirectory, { path: baseDirectory });
 
-      for (const dir of data.expandedDirs) {
+      for (const dir of Object.keys(data.expandedDirs)) {
         if (dir !== baseDirectory) {
           cancel('list', dir);
           call('list', dir, { path: dir });
         }
       }
 
-      const loadingDirs = new Set(data.expandedDirs);
-      loadingDirs.add(baseDirectory);
+      const loadingDirs: Record<string, true> = { ...data.expandedDirs, [baseDirectory]: true };
 
       return {
         data: {
@@ -339,23 +335,20 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
       return { data: emptyTreeState(path) };
     },
     'explorer.EXPAND_DIRECTORY': ({ path }, { data, cancel, call }) => {
-      const expandedDirs = new Set(data.expandedDirs);
-      expandedDirs.add(path);
+      const expandedDirs: Record<string, true> = { ...data.expandedDirs, [path]: true };
 
       if (data.dirContents[path]) {
         return { data: { expandedDirs } };
       }
 
-      const loadingDirs = new Set(data.loadingDirs);
-      loadingDirs.add(path);
+      const loadingDirs: Record<string, true> = { ...data.loadingDirs, [path]: true };
       cancel('list', path);
       call('list', path, { path });
 
       return { data: { expandedDirs, loadingDirs } };
     },
     'explorer.COLLAPSE_DIRECTORY': ({ path }, { data }) => {
-      const expandedDirs = new Set(data.expandedDirs);
-      expandedDirs.delete(path);
+      const { [path]: _collapsed, ...expandedDirs } = data.expandedDirs;
       return { data: { expandedDirs } };
     },
     'explorer.SELECT_ITEMS': ({ paths }) => ({ data: { selectedPaths: paths } }),
@@ -387,13 +380,13 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
         current = getParentDir(current);
       }
 
-      const expandedDirs = new Set(data.expandedDirs);
-      const loadingDirs = new Set(data.loadingDirs);
+      const expandedDirs: Record<string, true> = { ...data.expandedDirs };
+      const loadingDirs: Record<string, true> = { ...data.loadingDirs };
 
       for (const dir of ancestors) {
-        expandedDirs.add(dir);
+        expandedDirs[dir] = true;
         if (!data.dirContents[dir]) {
-          loadingDirs.add(dir);
+          loadingDirs[dir] = true;
           cancel('list', dir);
           call('list', dir, { path: dir });
         }

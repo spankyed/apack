@@ -42,13 +42,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { ArrowLeft } from 'lucide-vue-next';
-import { openHelp, openLink } from '@apackdev/sdk/fe';
+import { openHelp, openLink, useShell } from '@apackdev/sdk/fe';
 import { splitRef } from '@apackdev/sdk/ids';
 import { useHostState } from '@apackdev/host/fe';
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor';
 import { DISCORD_URL, MEMORIAL_URL } from '@/views/settings/constants';
-const { state: shell } = useHostState('application');
-const surfaces = computed(() => shell.value.data.surfaces);
+const { surfaces } = useShell();
 const { state: settings, send } = useHostState('settings');
 const context = computed(() => settings.value.data.help);
 const selected = computed(() => context.value.catalog.articles.find(a => a.packId === context.value.target.packId && a.id === context.value.target.articleId));

@@ -9,6 +9,7 @@ import { system, type Clock } from '@apackdev/state';
 import { execFileWhileWorking } from '@apackdev/sdk/progress';
 import { AppGitRepository } from '../../../../../src/features/code/be/services/app-git-repository.ts';
 import { commitSystem } from '../../../../../src/features/code/be/features/commit.ts';
+import { registerRepository, unregisterRepository } from '../../../../../src/features/code/be/services/app-git-repository.ts';
 
 const directories: string[] = [];
 const closing: Array<() => unknown> = [];
@@ -158,7 +159,9 @@ it('fetches on the commit system with no window asking, and announces what it br
       return { stop: () => {} };
     },
   });
-  sys.start('default-setup/code/commit', commitSystem, { baseDirectory: null, gitRepository: repo });
+  const repoHandle = registerRepository(repo);
+  closing.unshift(() => unregisterRepository(repoHandle));
+  sys.start('default-setup/code/commit', commitSystem, { baseDirectory: null, gitRepository: repoHandle });
   closing.unshift(() => sys.stop());
 
   await announcement;

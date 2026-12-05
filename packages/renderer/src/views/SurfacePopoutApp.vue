@@ -10,12 +10,12 @@
         <PopoutTitlebar
           :breadcrumbs="trail.crumbs"
           :menu-items="allMenuItems"
-          :header-class="shell.data.activeSurface.options?.headerClass"
+          :header-class="activeSurface.options?.headerClass"
           @crumb-click="(target: string, info?: any) => send({ type: 'TRAIL_CLICK', target, info })"
           @menu-action="handleMenuAction"
         />
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <SurfacePane :surface="shell.data.activeSurface" area="canvas" :target="trail.target ?? ''" />
+          <SurfacePane :surface="activeSurface" area="canvas" :target="trail.target ?? ''" />
         </div>
       </div>
 
@@ -30,9 +30,9 @@
       <InspectionPanel
         v-if="canShowPanel && shell.data.panelSizes.inspectionWidth > 0"
         :style="{ width: `${shell.data.panelSizes.inspectionWidth}px` }"
-        :label="`${shell.data.activeSurface.label} Inspection`"
+        :label="`${activeSurface.label} Inspection`"
       >
-        <SurfacePane :surface="shell.data.activeSurface" area="panel" />
+        <SurfacePane :surface="activeSurface" area="panel" />
       </InspectionPanel>
     </div>
   </div>
@@ -59,10 +59,13 @@ onMounted(() => registerGlobalToast(toast.value))
 onUnmounted(() => registerGlobalToast(null))
 
 const { state: shell } = useHostState('application')
-const activeSurface = computed(() => shell.value.data.activeSurface)
+const activeSurface = computed(() => {
+  void shell.value.data.surfaceGenerations[shell.value.data.activeSurfaceId]
+  return applicationState.surface(shell.value.data.activeSurfaceId)!
+})
 const trail = useSurfaceTrail(activeSurface)
 
-const canShowPanel = computed(() => !!shell.value.data.activeSurface.panel)
+const canShowPanel = computed(() => !!activeSurface.value.panel)
 const isPanelOpen = computed(() => shell.value.data.panelSizes.inspectionWidth > 0)
 
 const allMenuItems = computed<ContextMenuItem[]>(() => [
@@ -96,7 +99,7 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
 
   // Through the funnel, as the main window's does. The lookup stays guarded here rather than inside it:
   // whether a missing surface is a bug or a race is the call site's to know.
-  const surfaceId = shell.value.data.activeSurface.id
+  const surfaceId = shell.value.data.activeSurfaceId
   if (applicationState.readSurface(surfaceId)) {
     notifySurfaceActor({ send: (ev) => applicationState.sendToSurface(surfaceId, ev) }, surfaceId, event)
   }
