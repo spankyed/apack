@@ -697,11 +697,13 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
     },
     async vimState(id: string): Promise<ClaudeUiVimState> {
       const valid = clientId.parse(id)
+      if (printClients?.vim) { await admit(); return vimState.parse(await printClients.vim(valid)) }
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) return { enabled: false }
       return vimState.parse(await request({ subtype: 'apack_ui_vim', client_id: valid, operation: 'state' }))
     },
     async vimInput(id: string, input: ClaudeUiVimInput): Promise<ClaudeUiVimResult> {
       const valid = clientId.parse(id)
+      if (printClients?.vim) { await admit(); return vimResult.parse(await printClients.vim(valid, vimInput.parse(input))) }
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) return { enabled: false }
       return vimResult.parse(await request({ subtype: 'apack_ui_vim', client_id: valid, ...vimInput.parse(input) }))
     },

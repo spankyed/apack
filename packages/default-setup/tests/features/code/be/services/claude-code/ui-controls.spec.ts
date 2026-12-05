@@ -386,3 +386,32 @@ it('does not treat background snapshots as decision acknowledgements or the reve
   request.mockResolvedValue({ answered: true })
   await expect(ui.backgroundReview({ ...identity, operation: 'read' })).rejects.toThrow()
 })
+
+
+it('routes Vim through the admitted print projection and validates the original response', async () => {
+  const request = vi.fn(async () => ({}))
+  const projection = {
+    managedSettingsDiagnostics: vi.fn(async () => []),
+    project: vi.fn(async (_request, value) => value),
+    action: vi.fn(async () => undefined),
+    event: vi.fn(async () => ({ handled: false })),
+    release: vi.fn(async () => ({ released: true })),
+    detach: vi.fn(async () => {}),
+    vim: vi.fn(async (_clientId: string, input?: object) => input
+      ? { enabled: true, mode: 'NORMAL', pending: false, consumed: true, undo: false, text: 'draft', cursor: 3 }
+      : { enabled: true, mode: 'INSERT', pending: false }),
+  }
+  const original = () => Promise.resolve({ capabilities: ['ui_surface_v1'] })
+  const print = createClaudeUiControls(original, { request }, undefined, projection)
+  const input = { operation: 'key', key: { name: 'escape', sequence: '\x1b', ctrl: false, alt: false, shift: false, super: false },
+    text: 'draft', cursor: 4, columns: 80 } as const
+  await expect(print.vimState('composer')).resolves.toEqual({ enabled: true, mode: 'INSERT', pending: false })
+  await expect(print.vimInput('composer', input)).resolves.toMatchObject({ mode: 'NORMAL', text: 'draft', cursor: 3 })
+  expect(projection.vim).toHaveBeenNthCalledWith(1, 'composer')
+  expect(projection.vim).toHaveBeenNthCalledWith(2, 'composer', input)
+  expect(request).not.toHaveBeenCalled()
+
+  const ineligible = createClaudeUiControls(() => Promise.resolve({ capabilities: [] }), { request }, undefined, projection)
+  await expect(ineligible.vimState('composer')).rejects.toThrow('capability is unavailable')
+  expect(projection.vim).toHaveBeenCalledTimes(2)
+})

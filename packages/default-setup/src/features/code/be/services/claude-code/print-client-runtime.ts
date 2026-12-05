@@ -4,12 +4,16 @@ import { withClaudeNativePlatformRuntime } from './native-platform-runtime.ts'
 import { claudeNativeThemeRuntime } from './native-theme-runtime.ts'
 import { claudePrintMcpTranscriptRuntime } from './print-mcp-transcript-runtime.ts'
 import { claudeTerminalClientRuntime } from './terminal-client-runtime.ts'
+import { claudeTerminalVimRuntime } from './terminal-vim-runtime.ts'
+import { CLAUDE_UI_TEXT_MAX_LENGTH } from './ui-text-limits.ts'
 
 /** Runs inside the original print CLI; authored UI modules stay in its original sandbox. */
 export function createClaudePrintClientRuntime(config: { socketPath: string; token: string; epoch: string; originalBunOptions?: string; costProof?: string }): string {
   return withClaudeNativePlatformRuntime(`import {createServer} from 'node:http';import {randomUUID,createHash} from 'node:crypto';import {readFileSync} from 'node:fs';import {AsyncLocalStorage} from 'node:async_hooks';
 const config=${JSON.stringify(config)};
 ${claudeTerminalClientRuntime}
+const nativeUiTextMaxLength=${CLAUDE_UI_TEXT_MAX_LENGTH};
+${claudeTerminalVimRuntime}
 ${claudeNativeThemeRuntime}
 ${claudeNativeToolResultRuntime}
 ${claudePrintMcpTranscriptRuntime}
@@ -35,6 +39,28 @@ if(config.costProof){
 if(['1','true'].includes(process.env.CLAUDE_CODE_MCP_APPS_HOST))await observePrintMcpTranscript();
 const scopes=new Map(),latest=new Map(),pendingInvalidations=new Map(),latestAt=new Map();let initialization,host,engine,gate,clients,roster,invalidating,themeSettings,themeResolver,themeFiles,themePalette,stopThemeWatch,loadingTheme;
 const scopeKey=(client,component,instance)=>JSON.stringify([client,component,instance]);
+const vimClients=new Set();
+let vimModules,printSession,vimSession;
+const attached=id=>roster.Kw.list().some(client=>client.clientId===id);
+const nativeVim=createNativeVimBridge((n,id)=>attached(id)&&vimSession===printSession.q());
+async function operateVim(value,abort){
+ if(!value||typeof value.client_id!=='string'||!attached(value.client_id))throw Error('Print prompt owner is unavailable');
+ await gate._Jo('desktop');
+ const session=printSession.q();
+ if(vimSession!==session){nativeVim.clear();vimClients.clear();vimSession=session;}
+ vimModules??=(async()=>{
+  const terminalComponents=await import('/$bunfs/root/chunk-tdpa6qc1.js');
+  const nativeKeyEvents=await import('/$bunfs/root/chunk-174fh6cj.js');
+  const jsx=await import('/$bunfs/root/chunk-4hec5rn1.js');
+  const questionVim=await import('/$bunfs/root/chunk-kqt0j411.js');
+  return {terminalComponents,nativeKeyEvents,jsx,questionVim};
+ })();
+ const modules=await vimModules;
+ abort.signal.throwIfAborted();
+ if(session!==printSession.q()||!attached(value.client_id))throw Error('Print prompt owner changed');
+ vimClients.add(value.client_id);
+ return nativeVim.operate(modules,value,abort.signal);
+}
 function invalidate(entry){
  const key=scopeKey(entry.client,entry.component,entry.requestId);pendingInvalidations.set(key,entry);
  if(!invalidating){invalidating=setTimeout(()=>{invalidating=undefined;for(const[key,entry]of pendingInvalidations){if(!scopes.has(key))continue;process.stdout.write(JSON.stringify({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id:entry.client,instances:[{surface:'desktop',component:entry.component,instance_id:entry.requestId}]})+'\n');}pendingInvalidations.clear();},25);invalidating.unref();}
@@ -52,7 +78,7 @@ async function palette(){
 function initialize(){return initialization??=(async()=>{
  themeSettings=await import('/$bunfs/root/chunk-c7857g1z.js');themeResolver=await import('/$bunfs/root/chunk-4z4q4qvr.js');themeFiles=await import('/$bunfs/root/chunk-5feck2gp.js');
  const source=await import('/$bunfs/root/chunk-hqtnbrjd.js'),session=await import('/$bunfs/root/chunk-hdxpvbx1.js');
- engine=await import('/$bunfs/root/chunk-c7wcn77x.js');gate=await import('/$bunfs/root/chunk-wn0572jb.js');clients=await import('/$bunfs/root/chunk-e980bbar.js');roster=await import('/$bunfs/root/chunk-nkxb8t4d.js');
+ printSession=session;engine=await import('/$bunfs/root/chunk-c7wcn77x.js');gate=await import('/$bunfs/root/chunk-wn0572jb.js');clients=await import('/$bunfs/root/chunk-e980bbar.js');roster=await import('/$bunfs/root/chunk-nkxb8t4d.js');
  const originalRender=engine.I9e.run;
  engine.I9e.run=async function(value){
   const native=nativePrintToolRender(value,source.ey(),session.q(),engine.aK.isInterruptedCall);
@@ -78,6 +104,7 @@ async function operation(body,live,abort){
  const value=body.value;
  if(body.operation==='mcp-transcript')return printMcpTranscriptOperation(value,abort);
  await initialize();
+ if(body.operation==='vim')return operateVim(value,abort);
  if(body.operation==='managed-settings-diagnostics'){if(!value||typeof value.client_id!=='string')throw Error('Invalid print settings diagnostic owner');await gate._Jo('desktop');return readNativeManagedSettingsDiagnostics(()=>live()&&roster.Kw.list().some(client=>client.clientId===value.client_id));}
  if(body.operation==='decorations'){if(!value||typeof value.client_id!=='string'||!roster.Kw.list().some(client=>client.clientId===value.client_id))throw Error('Print prompt owner is unavailable');await gate._Jo('desktop');return nativePaletteDecorations(await palette(),value.decorations);}
  if(body.operation==='prepare-render'){validSite(value);if(value.surface!=='desktop')throw Error('Print render surface is unavailable');return {ready:true};}
@@ -105,6 +132,7 @@ async function operation(body,live,abort){
   remember(key,body.sequence);scopes.delete(key);pendingInvalidations.delete(key);host.release(value.client_id,value.component,value.instance_id);await host.settle(value.client_id,value.component,value.instance_id);return{released:true};
  }
  if(body.operation==='detach'){
+  vimClients.delete(value.client_id);nativeVim.release(value.client_id);
   for(const[key]of scopes){if(JSON.parse(key)[0]===value.client_id){remember(key,body.sequence);scopes.delete(key);pendingInvalidations.delete(key);}}
   host.detach(value.client_id);if(!scopes.size){stopThemeWatch?.();stopThemeWatch=undefined;themePalette=undefined;}return{detached:true};
  }
@@ -132,8 +160,8 @@ const server=createServer(async(request,response)=>{
  }catch(error){answer(400,{error:error instanceof Error?error.message:'Print Client request failed'});}
 });
 server.on('error',()=>{});server.listen(config.socketPath);server.unref();
-const sweep=setInterval(()=>{const now=Date.now();for(const[key,at]of latestAt){if(!scopes.has(key)&&now-at>10000){latestAt.delete(key);latest.delete(key);}}if(roster){const attached=new Set(roster.Kw.list().map(client=>client.clientId));for(const[key]of scopes){const[client,component,instance]=JSON.parse(key);if(!attached.has(client)){scopes.delete(key);pendingInvalidations.delete(key);host.release(client,component,instance);}}if(!scopes.size){stopThemeWatch?.();stopThemeWatch=undefined;themePalette=undefined;}}},1000);sweep.unref();
-process.once('exit',()=>{clearInterval(sweep);stopThemeWatch?.();host?.detach();if(invalidating)clearTimeout(invalidating);server.close();});
+const sweep=setInterval(()=>{const now=Date.now();for(const[key,at]of latestAt){if(!scopes.has(key)&&now-at>10000){latestAt.delete(key);latest.delete(key);}}if(roster){const attached=new Set(roster.Kw.list().map(client=>client.clientId));for(const id of vimClients){if(!attached.has(id)){vimClients.delete(id);nativeVim.release(id);}}for(const[key]of scopes){const[client,component,instance]=JSON.parse(key);if(!attached.has(client)){scopes.delete(key);pendingInvalidations.delete(key);host.release(client,component,instance);}}if(!scopes.size){stopThemeWatch?.();stopThemeWatch=undefined;themePalette=undefined;}}},1000);sweep.unref();
+process.once('exit',()=>{nativeVim.clear();clearInterval(sweep);stopThemeWatch?.();host?.detach();if(invalidating)clearTimeout(invalidating);server.close();});
 }
 `, 'print')
 }

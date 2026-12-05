@@ -597,13 +597,13 @@ const composerVimMode = ref<string>()
 const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value || historyIndex.value !== -1)
 watch(nativeCompletionBlocked, blocked => { if (blocked) promptEditor?.dismissCompletions() }, { flush: 'sync' })
 watch(() => props.nativeDecisionPending, pending => { if (pending) promptEditor?.dismissSuggestion() })
-watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId, () => props.currentThread?.id, () => Boolean(props.nativeSubmit)], ([editor, mountId, attachmentId, threadId, hasNativeSubmit]) => {
+watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId, () => props.currentThread?.id], ([editor, mountId, attachmentId, threadId]) => {
   promptEditor?.dispose(); promptEditor = undefined; nativePromptProblem.value = undefined
   if (editor && mountId && attachmentId) promptEditor = bindClaudePromptEditor(editor, edit => emit('native-prompt-edit', edit, attachmentId), message => { nativePromptProblem.value = message }, props.nativePrompt?.revision, { initialRevision: props.nativePrompt?.completionRevision, available: () => !nativeCompletionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: request => emit('native-prompt-autocomplete', request, attachmentId), update: (rows, offerId) => {
     nativeCompletions.value = offerId ? rows.map(row => ({ ...row, offerId })) : []
     const owner = promptEditor
     setEditorCompletionOffer(editor, offerId && rows.length ? { id: offerId, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, offerId) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)
-  } }, { viewport: editorAreaRef.value, canSuggest: () => !props.disabled && !props.nativeDecisionPending && !props.isBusy && !submitting.value && !hasAttachments.value && !hostPopupActive.value && !nativeCompletions.value.length && document.hasFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') }, threadId && hasNativeSubmit ? {
+  } }, { viewport: editorAreaRef.value, canSuggest: () => !props.disabled && !props.nativeDecisionPending && !props.isBusy && !submitting.value && !hasAttachments.value && !hostPopupActive.value && !nativeCompletions.value.length && document.hasFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') }, threadId ? {
     target: { threadId, mountId, attachmentId },
     available: () => !props.disabled && !props.nativeDecisionPending && !submitting.value && !hostPopupActive.value,
     change: state => { composerVimMode.value = state?.mode },

@@ -7,9 +7,11 @@ import { request as httpRequest, type ClientRequest } from 'node:http'
 import { isDescendantOfOurChild } from './native-process-ownership.ts'
 import { createClaudePrintClientRuntime } from './print-client-runtime.ts'
 import type { ClaudePromptHostFill } from './ui-prompt-host.ts'
+import type { ClaudeUiVimInput } from '../../../common/native-vim.ts'
 import type { ClaudeUiRender, ClaudeUiRenderResult, ClaudeUiPress, ClaudeUiInput, ClaudeUiSelect, ClaudeUiClientInput } from './ui-controls.ts'
 
 export interface ClaudePrintClientProjection {
+  vim?(clientId: string, input?: ClaudeUiVimInput): Promise<unknown>
   managedSettingsDiagnostics(clientId:string):Promise<import('./ui-controls.ts').ClaudeManagedSettingsDiagnostic[]>
   prepareRender?(request: ClaudeUiRender): Promise<void>
   project(request: ClaudeUiRender, frame: ClaudeUiRenderResult): Promise<ClaudeUiRenderResult>
@@ -33,6 +35,7 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
   await writeFile(preload, createClaudePrintClientRuntime(config), { mode: 0o600 })
   let closed = false, sequence = 0, nativePid: number | undefined, handshake: Promise<void> | undefined
   const pending = new Set<ClientRequest>(), scopes = new Map<string, { clientId: string; clients: boolean }>()
+  const vimClients = new Set<string>()
   const keyOf = (request: { client_id: string; component: string; instance_id: string }) => JSON.stringify([request.client_id, request.component, request.instance_id])
   async function send(operation: string, value: unknown, frame?: ClaudeUiRenderResult, signal?: AbortSignal): Promise<unknown> {
     const launcherPid = options.currentPid(), ownerPid = nativePid ?? launcherPid
@@ -69,6 +72,10 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
   }
   const projection: ClaudePrintClientProjection = {
     async managedSettingsDiagnostics(clientId){return await request('managed-settings-diagnostics',{client_id:clientId}) as import('./ui-controls.ts').ClaudeManagedSettingsDiagnostic[]},
+    async vim(clientId, input) {
+      vimClients.add(clientId)
+      return request('vim', { client_id: clientId, ...(input ?? { operation: 'state' }) })
+    },
     async prepareRender(value) { await request('prepare-render', value) },
     async project(value, frame) {
       const key = keyOf(value), clients = hasClient(frame.tree)
@@ -80,7 +87,7 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
     event(value) { return [...scopes.values()].some(scope => scope.clientId === value.client_id && scope.clients) ? request('event', value) : Promise.resolve({ handled: false }) },
     async release(value) { const key = keyOf(value); if (!scopes.has(key)) return { released: false }; const result = await request('release', value) as { released: boolean }; if (result.released) scopes.delete(key); return result },
     async prompt(clientId, decorations) { return await request('decorations', { client_id: clientId, decorations }) as NonNullable<ClaudePromptHostFill['decorations']> },
-    async detach(clientId) { const keys = [...scopes].filter(([, scope]) => scope.clientId === clientId).map(([key]) => key); if (!keys.length) return; for (const key of keys) scopes.delete(key); await request('detach', { client_id: clientId }) },
+    async detach(clientId) { const keys = [...scopes].filter(([, scope]) => scope.clientId === clientId).map(([key]) => key); if (!vimClients.delete(clientId) && !keys.length) return; for (const key of keys) scopes.delete(key); await request('detach', { client_id: clientId }) },
   }
   return {
     projection,
@@ -93,6 +100,6 @@ export async function prepareClaudePrintClients(options: { bunOptions?: string; 
       return { type: 'system', subtype: 'apack_print_session_cost', session_id: line.session_id, total_cost_usd: line.total_cost_usd }
     },
     bunOptions: [options.bunOptions, '--preload=' + pathToFileURL(preload).href].filter(Boolean).join(' '),
-    async close() { if (closed) return; closed = true; scopes.clear(); for (const call of pending) call.destroy(Error('Print Client owner closed')); await rm(directory, { recursive: true, force: true }) },
+    async close() { if (closed) return; closed = true; scopes.clear(); vimClients.clear(); for (const call of pending) call.destroy(Error('Print Client owner closed')); await rm(directory, { recursive: true, force: true }) },
   }
 }

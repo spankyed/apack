@@ -2567,6 +2567,7 @@ type ClaudePlanPresentation = {
 };
 
 interface ClaudePrintClientProjection {
+    vim?(clientId: string, input?: ClaudeUiVimInput): Promise<unknown>;
     managedSettingsDiagnostics(clientId: string): Promise<ClaudeManagedSettingsDiagnostic[]>;
     prepareRender?(request: ClaudeUiRender): Promise<void>;
     project(request: ClaudeUiRender, frame: ClaudeUiRenderResult): Promise<ClaudeUiRenderResult>;
