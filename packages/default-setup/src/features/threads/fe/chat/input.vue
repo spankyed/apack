@@ -66,12 +66,13 @@
 
         <p v-if="nativeSubmit" class="sr-only" role="status">{{ nativePromptQueue ? `${nativePromptQueue.count} ${nativePromptQueue.count === 1 ? 'prompt' : 'prompts'} in Claude’s queue.` : 'No prompts in Claude’s queue.' }}</p>
         <section v-if="nativePromptQueue" class="border-b border-white/10 px-5 py-2 text-xs" aria-label="Claude prompt queue">
-          <div class="flex min-w-0 items-baseline gap-2">
+          <div class="flex min-w-0 gap-2" :class="nativePromptQueue.items[0]?.imageCount ? 'items-center' : 'items-baseline'">
             <button v-if="nativePromptQueue.count > 1" type="button" :aria-expanded="queueExpanded"
               class="shrink-0 rounded font-medium text-neutral-300 hover:text-white focus-visible:outline focus-visible:outline-2"
               @click="queueExpanded = !queueExpanded">{{ nativePromptQueue.count }} queued <span aria-hidden="true">{{ queueExpanded ? '▴' : '▾' }}</span></button>
             <span v-else class="shrink-0 font-medium text-neutral-300">1 queued</span>
-            <span v-if="!queueExpanded || nativePromptQueue.count === 1" class="min-w-0 flex-1 truncate text-neutral-400">{{ nativePromptQueue.items[0]?.text }}</span>
+            <span v-if="!queueExpanded || nativePromptQueue.count === 1" class="min-w-0 flex-1 text-neutral-400"
+              :class="nativePromptQueue.items[0]?.imageCount ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'">{{ nativePromptQueue.items[0]?.text }}</span>
             <span v-if="(!queueExpanded || nativePromptQueue.count === 1) && nativePromptQueue.items[0]?.imageCount"
               class="shrink-0 text-neutral-300">{{ queuedImageLabel(nativePromptQueue.items[0].imageCount) }}</span>
             <button v-if="nativePromptQueue.count === 1 && nativePromptQueue.items[0]?.editable && nativeQueueSendAvailable"
@@ -85,7 +86,8 @@
           </div>
           <ul v-if="queueExpanded && nativePromptQueue.count > 1" class="mt-1 max-h-24 space-y-0.5 overflow-y-auto">
             <li v-for="item in nativePromptQueue.items" :key="item.id" class="flex min-w-0 items-center gap-2">
-              <span class="min-w-0 flex-1 truncate text-neutral-400">{{ item.text }}</span>
+              <span class="min-w-0 flex-1 text-neutral-400"
+                :class="item.imageCount ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'">{{ item.text }}</span>
               <span v-if="item.imageCount" class="shrink-0 text-neutral-300">{{ queuedImageLabel(item.imageCount) }}</span>
               <button v-if="item.editable && nativeQueueSendAvailable" :aria-label="`Edit queued prompt: ${queuedPromptLabel(item)}`" type="button"
                 class="shrink-0 rounded px-1.5 py-1 text-neutral-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-50"
