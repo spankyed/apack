@@ -123,7 +123,7 @@ describe('createHostRuntime', () => {
       runtime.services.settings.getAll();
       const changes: string[] = [];
       const stopFollowing = runtime.services.settings.onChange((change) => changes.push(change));
-      engine.upsert('Settings', { id: SETTINGS_ROW, data: { app: { personal: {} } } });
+      engine.transact(() => engine.upsert('Settings', { id: SETTINGS_ROW, data: { app: { personal: {} } } }));
       found();
       vi.advanceTimersByTime(250);
       expect(changes).toEqual(['written']);
@@ -246,8 +246,8 @@ describe('createHostRuntime', () => {
     const second = runtime(secondEngine);
     const previous = _bindEars(secondEngine);
     try {
-      first.services.settings.set({ kind: 'app' }, ['personal', 'name'], 'First');
-      second.services.settings.set({ kind: 'app' }, ['personal', 'name'], 'Second');
+      firstEngine.transact(() => first.services.settings.set({ kind: 'app' }, ['personal', 'name'], 'First'));
+      secondEngine.transact(() => second.services.settings.set({ kind: 'app' }, ['personal', 'name'], 'Second'));
       expect(first.services.settings.getAll().app.personal.name).toBe('First');
       expect(second.services.settings.getAll().app.personal.name).toBe('Second');
       first.services.onboarding.complete();
@@ -345,11 +345,11 @@ describe('createHostRuntime', () => {
       packs,
     });
     expect(() => {
-      engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: 'not settings' });
+      engine.transact(() => engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: 'not settings' }));
     }).toThrow(/JSON object/i);
     expect(engine.getRow('Settings-app' as EARS.EntityId)).toBeUndefined();
 
-    engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { app: { personal: { name: 'Ada' } } } });
+    engine.transact(() => engine.upsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { app: { personal: { name: 'Ada' } } } }));
     expect(engine.getRow('Settings-app' as EARS.EntityId)?.data).toEqual({ app: { personal: { name: 'Ada' } } });
   });
 });

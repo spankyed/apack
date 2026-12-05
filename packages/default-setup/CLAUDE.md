@@ -483,7 +483,7 @@ supported data changes may declare versioned migrations in `apack.json`; see
 
 The pack registers lifecycle hooks via `__generated__/pack-entry.ts`:
 - `onInit` — from `boot.onInit` (`src/features/hooks.ts`): nothing to do at present. The Settings row is the host's and is written on the user's first change
-- `onShutdown` — from `boot.onShutdown`: kills terminal processes, clears brain schedules, removes ad-hoc listeners and clears the flow actor registry
+- `onShutdown` — from `boot.onShutdown`: kills agent processes, clears brain schedules and stops terminal sizing
 
 ## Build
 

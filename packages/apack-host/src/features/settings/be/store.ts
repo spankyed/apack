@@ -216,6 +216,7 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
       const stopCatalog = onCatalogChanged?.(() => listener('written'));
       return () => { listeners.delete(listener); stopCatalog?.(); };
     },
+    isInReplacementScope: () => replacement.getStore()?.active === true,
     async whileReplacingData<T>(replace: () => Promise<T>): Promise<T> {
       // Database hydration bypasses the writer. Readers retain the published view until replacement settles.
       if (replacingData === 0) replacementSnapshot = { values: publishable(), catalog: declarations() };

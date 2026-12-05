@@ -17,6 +17,7 @@ import type { CallSiteNaming, Create, Ears, Query, Upsert, Write } from '@elmdb/
 // writes any EARS type it infers from here (`THROUGH_SDK`, `@apackdev/host/build/shared-deps`), which holds only
 // while this is `export *`: a name EARS exports and this entry doesn't would be a facade naming nothing
 export * from '@elmdb/ears';
+export { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from './write-unit-guard.ts';
 
 let bound: Ears | undefined;
 

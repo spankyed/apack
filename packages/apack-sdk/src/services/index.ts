@@ -1,4 +1,5 @@
 import { boundHost, _boundHostGeneration, type HostRuntimeServices } from '../runtime/host-runtime.ts';
+import type { EarsEngine } from '@elmdb/ears';
 import { createSends, untypedBroadcast, untypedSendToWindow, untypedTell } from '../events/index.ts';
 import { resolveRegistered } from '../ids/refs.ts';
 import { createLogger, type Logger } from '../logger/logger.ts';
@@ -157,14 +158,49 @@ export function _settingsAdmin(): SettingsAdmin {
   return boundHost().services.settings;
 }
 
+/**
+ * Action-scoped repository proxy: wraps synchronous write-repository calls in `ears.transact(...)` so
+ * Category B flow actions (running outside `@apackdev/state` steps) execute DB writes in explicit units,
+ * while backend state systems (importing `#generated/repository` directly) stay guarded by `WROTE_OUTSIDE_A_STEP`.
+ */
+function createActionRepository(
+  packs: Pick<ReturnType<typeof boundHost>['packs'], 'repository'>,
+  ears: () => Pick<EarsEngine, 'transact'>,
+): typeof repository {
+  return new Proxy({}, {
+    get(_target, name) {
+      if (typeof name !== 'string') return undefined;
+      const value = packs.repository(name);
+      if (value === undefined) {
+        throw new Error(`[repository] "${name}" is not registered: a pack declares its repositories in apack.json (features[].repositories)`);
+      }
+      if (name.endsWith('Queries') || !value || typeof value !== 'object') return value;
+      return new Proxy(value as Record<PropertyKey, unknown>, {
+        get(target, prop, receiver) {
+          const member = Reflect.get(target, prop, receiver);
+          if (typeof member !== 'function' || member.constructor.name === 'AsyncFunction') return member;
+          return (...args: unknown[]) => ears().transact(() => Reflect.apply(member, target, args));
+        },
+      });
+    },
+  });
+}
+
 /** @internal Capture the host behind an accepted service binding, without ambient redirection. */
 export function _captureHostServices() {
   const runtime = boundHost();
   const generation = _boundHostGeneration();
+  const capturedEars = () => runtime.ears;
   return {
     current: () => _boundHostGeneration() === generation,
+    ears: capturedEars,
+    rootEvents: runtime.transport.rootEvents,
     forAction(sender: ActionSender) {
-      return { logger: createLogger(sender.via), emitter: createActionEmitter(sender) };
+      return {
+        logger: createLogger(sender.via),
+        emitter: createActionEmitter(sender),
+        repository: createActionRepository(runtime.packs, capturedEars),
+      };
     },
     get(name: string): unknown {
       if (name === 'logger') return logger;

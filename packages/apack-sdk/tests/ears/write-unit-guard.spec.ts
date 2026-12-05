@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import type { EARS } from '@elmdb/ears';
+import { _createTestEngine } from '../../src/testing/index.ts';
+import { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '../../src/ears/index.ts';
+import { _guardBareWrites, _setWriteUnitEnforcement } from '../../src/ears/write-unit-guard.ts';
+
+const guardedEngine = (enforced = true) => _guardBareWrites(
+  _createTestEngine({
+    entityTypes: ['Note'],
+    relationKinds: ['links'],
+    roles: ['pinned'],
+  }),
+  { enforced },
+);
+
+describe('_guardBareWrites', () => {
+  it('refuses bare mutations outside transact() with WROTE_OUTSIDE_A_STEP when enforced', () => {
+    const engine = guardedEngine(true);
+    const { id, otherId, relId } = engine.transact(() => {
+      const a = engine.create('Note', { title: 'a' }).id();
+      const b = engine.create('Note', { title: 'b' }).id();
+      engine.write(a).link('links', b);
+      const [rel] = engine.findRelations({ source: a, target: b, kind: 'links' });
+      return { id: a, otherId: b, relId: rel!.id };
+    });
+
+    const bareOps: Array<[string, () => unknown]> = [
+      ['create', () => engine.create('Note', { title: 'bare' })],
+      ['upsert', () => engine.upsert('Note', { id, title: 'bare' })],
+      ['write().set', () => engine.write(id).set('title', 'bare')],
+      ['write().setMany', () => engine.write(id).setMany({ title: 'bare' })],
+      ['write().destroy', () => engine.write(id).destroy()],
+      ['write().link', () => engine.write(otherId).link('links', id)],
+      ['write().grant', () => engine.write(id).grant('pinned')],
+      ['updateRelation', () => engine.updateRelation(relId, { info: { order: 1 } })],
+      ['removeRelation', () => engine.removeRelation(relId)],
+      ['nextLabel', () => engine.nextLabel('Note', 'Draft')],
+      ['embed', () => engine.embed([])],
+    ];
+
+    for (const [label, run] of bareOps) {
+      let caught: unknown;
+      try {
+        run();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, label).toBeInstanceOf(WriteOutsideUnitError);
+      expect((caught as WriteOutsideUnitError).code, label).toBe(WROTE_OUTSIDE_A_STEP);
+    }
+  });
+
+  it('refuses a stashed WriteBuilder mutated after its enclosing transact() exits', () => {
+    const engine = guardedEngine(true);
+    let stashed!: ReturnType<typeof engine.write<'Note'>>;
+    const id = engine.transact(() => {
+      const created = engine.create('Note', { title: 'initial' }).id();
+      stashed = engine.write(created);
+      return created;
+    });
+
+    expect(() => stashed.set('title', 'after-await')).toThrow(WriteOutsideUnitError);
+    expect(engine.query.ids(id).pickOne()?.title).toBe('initial');
+  });
+
+  it('allows nested transact() and admin.transactWithoutHook(), and restores depth on throw', () => {
+    const engine = guardedEngine(true);
+
+    const id = engine.transact(() => {
+      const created = engine.create('Note', { title: 'outer' }).id();
+      engine.transact(() => {
+        engine.write(created).set('title', 'inner');
+      });
+      return created;
+    });
+    expect(engine.query.ids(id).pickOne()?.title).toBe('inner');
+
+    expect(() => engine.transact(() => {
+      engine.write(id).set('title', 'rolled-back');
+      throw new Error('boom');
+    })).toThrow('boom');
+    expect(engine.query.ids(id).pickOne()?.title).toBe('inner');
+    // Depth must return to 0 after the thrown transaction so subsequent bare writes are still refused.
+    expect(() => engine.write(id).set('title', 'bare-after-throw')).toThrow(WriteOutsideUnitError);
+
+    engine.admin.transactWithoutHook(() => {
+      engine.write(id).set('title', 'projection');
+    });
+    expect(engine.query.ids(id).pickOne()?.title).toBe('projection');
+    expect(() => engine.write(id).set('title', 'bare-after-projection')).toThrow(WriteOutsideUnitError);
+  });
+
+  it('supports toggling enforcement dynamically for test runtimes', () => {
+    const engine = guardedEngine(false);
+    const id = engine.create('Note', { title: 'fixture' }).id() as EARS.EntityId;
+    expect(engine.query.ids(id).pickOne()?.title).toBe('fixture');
+
+    expect(_setWriteUnitEnforcement(engine, true)).toBe(false);
+    expect(() => engine.write(id).set('title', 'blocked')).toThrow(WriteOutsideUnitError);
+
+    expect(_setWriteUnitEnforcement(engine, false)).toBe(true);
+    engine.write(id).set('title', 'allowed-again');
+    expect(engine.query.ids(id).pickOne()?.title).toBe('allowed-again');
+  });
+});

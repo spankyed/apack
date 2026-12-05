@@ -5,7 +5,7 @@
  * again after each of these writes, so nothing here tells a window anything.
  */
 
-import { EARS, getAttr } from '#generated/ears.ts';
+import { EARS, getAttr, transact } from '#generated/ears.ts';
 
 import { repository } from '#generated/repository.ts';
 import type { ArtifactType } from '#features/threads/be/types.ts';
@@ -29,7 +29,7 @@ export interface UpdateArtifactOptions {
  * const { artifactId } = create({ artifactType: 'todo', title: 'Tasks', content: { tasks: [...] }, threadId });
  */
 export function create(options: CreateArtifactOptions): { artifactId: EARS.EntityId } {
-  return repository.chatCommands.createArtifact(options);
+  return transact(() => repository.chatCommands.createArtifact(options));
 }
 
 /** An artifact's content as it is stored, or nothing when there is no such artifact */
@@ -42,7 +42,7 @@ export function contentOf(artifactId: EARS.EntityId): unknown {
  * card, which tracks live status, cost and turn count)
  */
 export function update(artifactId: EARS.EntityId, options: UpdateArtifactOptions): void {
-  repository.chatCommands.updateArtifact(artifactId, { title: options.title, content: options.content });
+  transact(() => repository.chatCommands.updateArtifact(artifactId, { title: options.title, content: options.content }));
 }
 
 /**
@@ -55,18 +55,20 @@ export function findOrCreateByType(
   artifactType: ArtifactType,
   initial: { title: string; content: any; color?: string },
 ): { artifactId: EARS.EntityId; created: boolean } {
-  const existing = repository.chatCommands.findArtifactByType(threadId, artifactType);
-  if (existing?.id) {
-    return { artifactId: existing.id, created: false };
-  }
-  const { artifactId } = create({
-    artifactType,
-    title: initial.title,
-    content: initial.content,
-    ...(initial.color ? { color: initial.color } : {}),
-    threadId,
+  return transact(() => {
+    const existing = repository.chatCommands.findArtifactByType(threadId, artifactType);
+    if (existing?.id) {
+      return { artifactId: existing.id, created: false };
+    }
+    const { artifactId } = create({
+      artifactType,
+      title: initial.title,
+      content: initial.content,
+      ...(initial.color ? { color: initial.color } : {}),
+      threadId,
+    });
+    return { artifactId, created: true };
   });
-  return { artifactId, created: true };
 }
 
 /** `services.artifact`: a thread's artifact writes, and the content one holds */

@@ -5,7 +5,7 @@
 ```ts
 
 import type { DeepPartial } from 'ai';
-import type { Ears } from '@elmdb/ears';
+import { Ears } from '@elmdb/ears';
 import { EARS as EARS_2 } from '@elmdb/ears';
 import type { embed } from 'ai';
 import type { EmbeddingModel } from 'ai';
@@ -74,6 +74,8 @@ export interface BackupSummary {
 // @internal
 export function _captureHostServices(): {
     current: () => boolean;
+    ears: () => Ears;
+    rootEvents: RootEvents;
     forAction(sender: ActionSender): {
         logger: Logger;
         emitter: {
@@ -81,6 +83,7 @@ export function _captureHostServices(): {
             sendToWindow: typeof untypedSendToWindow;
             tell: typeof untypedTell;
         };
+        repository: Record<string, unknown>;
     };
     get(name: string): unknown;
 };

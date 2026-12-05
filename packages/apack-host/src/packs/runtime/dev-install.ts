@@ -25,16 +25,34 @@ export class DevPackBusyError extends Error {
 export async function prepareDevPackInstall(
   registry: PackRegistry,
   packRoot: string,
-): Promise<{ id: string; dir: string; commit(backendActor: PackBusTarget): DevPackCommitOutcome; release(): void }> {
+): Promise<{
+  id: string;
+  dir: string;
+  commit(backendActor: PackBusTarget): DevPackCommitOutcome;
+  abort(): void;
+  release(): void;
+}> {
+  // Yield out of any caller's synchronous `@apackdev/state` step before `acceptInstalledPack`
+  // triggers EARS schema DDL (`admin.declare`).
+  await Promise.resolve();
   const { packsDir, installedPacksFile } = resolveAppEnvironment();
   const claims = new DisposableStack();
   let activeBus: PackBusTarget | undefined;
+  let committed = false;
+  let hadPrevious = false;
   const pendingEvents: Array<{ type: string; [key: string]: unknown }> = [];
   const deferredBus: PackBusTarget = {
     send: (event) => {
       if (activeBus) activeBus.send(event);
       else pendingEvents.push(event);
     },
+  };
+  const drainPendingDisposers = () => {
+    for (const event of pendingEvents.splice(0)) {
+      if (typeof event.afterStop === 'function') {
+        try { (event.afterStop as () => void)(); } catch { /* best-effort cleanup */ }
+      }
+    }
   };
   let start: (() => boolean) | undefined;
   try {
@@ -50,7 +68,10 @@ export async function prepareDevPackInstall(
         claims.use(claim);
       },
       accept: candidate => {
-        if (recordUserInstall(installedPacksFile, candidate.id)) start = acceptInstalledPack(registry, candidate.id, deferredBus);
+        if (recordUserInstall(installedPacksFile, candidate.id)) {
+          hadPrevious = registry.getPackRegistration(candidate.id) !== null;
+          start = acceptInstalledPack(registry, candidate.id, deferredBus);
+        }
       },
     });
     const held = claims.move();
@@ -58,6 +79,7 @@ export async function prepareDevPackInstall(
       id: result.id,
       dir: result.dir,
       commit(backendActor: PackBusTarget): DevPackCommitOutcome {
+        committed = true;
         activeBus = backendActor;
         for (const event of pendingEvents.splice(0)) backendActor.send(event);
         if (start) {
@@ -71,11 +93,23 @@ export async function prepareDevPackInstall(
         }
         return { ok: true };
       },
+      abort(): void {
+        if (committed) return;
+        committed = true;
+        drainPendingDisposers();
+        if (!start) return;
+        if (hadPrevious) {
+          registry.runShutdownHooksForKey(result.id);
+        } else if (registry.getPackRegistration(result.id)) {
+          registry.unregisterPack(result.id);
+        }
+      },
       release(): void {
         held.dispose();
       },
     };
   } catch (error) {
+    drainPendingDisposers();
     claims.dispose();
     throw error;
   }

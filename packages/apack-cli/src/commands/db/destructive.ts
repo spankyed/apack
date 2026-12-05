@@ -160,7 +160,9 @@ export async function dbClearSettings(args: string[], io: DbIo): Promise<void> {
       io.out(`\n${DRY_RUN}`);
       return null;
     }
-    for (const row of rows) db.ears.write(row.id as EARS.EntityId).destroy();
+    db.ears.transact(() => {
+      for (const row of rows) db.ears.write(row.id as EARS.EntityId).destroy();
+    });
     return `\nDestroyed ${rows.length} Settings row(s). apack recreates the defaults on its next start.`;
   });
   if (done) io.out(done);

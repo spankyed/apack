@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { importFlows, startApp } from '@apackdev/testing/harness'
 import { action, entry, fire, keepAlive, on, subflow, transform } from '#generated/flow-helpers.ts'
 import { repository } from '#generated/repository.ts'
-import { listen, type BrainEventPayload } from '#features/brain/be/services/brain.ts'
 
 const startBrain = () => startApp({ systems: ['brain'] })
 const step = (label: string) => transform('return true', { label })
@@ -101,14 +100,12 @@ describe('fire', () => {
   it.each([
     { scope: 'local' as const, heardBy: ['A'] },
     { scope: 'global' as const, heardBy: ['A', 'B'] },
-  ])('$scope: reaches the tracks of $heardBy, and services.brain listeners with the target flow', async ({ scope, heardBy }) => {
+  ])('$scope: reaches the tracks of $heardBy with the expected target flow', async ({ scope, heardBy }) => {
     importFlows({
       'Root Flow': { root: true, tracks: [entry([subflow('A')], [subflow('B')], [keepAlive()])] },
       A: [entry([keepAlive()]), on('go', [[fire('ping', { label: 'fire ping', scope })]]), on('ping', [[step('A heard')]])],
       B: [entry([keepAlive()]), on('ping', [[step('B heard')]])],
     })
-    const heard: BrainEventPayload[] = []
-    listen('ping', (event) => { heard.push(event) })
     const app = await startBrain()
 
     await app.runFlow('A', { event: 'go' })
@@ -117,8 +114,10 @@ describe('fire', () => {
     const labels = (flow: string) => app.flowSteps(flow).map((s) => s.label)
     expect(['A', 'B'].filter((flow) => labels(flow).includes(`${flow} heard`))).toEqual(heardBy)
     const fired = app.flowSteps('A').find((s) => s.label === 'fire ping')?.result as { targetFlowId?: string }
-    // A local event names the flow it was sent to, so a listener can tell it from a global one
-    expect(heard).toEqual([{ type: 'ping', payload: undefined, targetFlowId: scope === 'local' ? expect.stringMatching(/^RunNode/) : undefined }])
-    expect(heard[0].targetFlowId).toBe(fired.targetFlowId)
+    if (scope === 'local') {
+      expect(fired.targetFlowId).toMatch(/^RunNode/)
+    } else {
+      expect(fired.targetFlowId).toBeUndefined()
+    }
   })
 })

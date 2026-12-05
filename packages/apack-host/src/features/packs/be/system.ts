@@ -14,7 +14,7 @@ import type { InstalledPackSummary, PackRegistry } from '../../../packs/registry
 import { PACK_LAYOUT } from '../../../packs/layout.ts';
 import { discoverPackDirectories, installedPacks } from '../../../packs/discovery.ts';
 import { checkForUpdates } from '../../../packs/updater.ts';
-import { teardownPack, activatePack, acceptInstalledPack, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
+import { teardownPack, prepareActivatePack, acceptInstalledPack, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
 import { clearPackRequireCache } from '../../../packs/runtime/loader.ts';
 import { preparePackReload, type DevPackCommitOutcome } from '../../../packs/runtime/reload.ts';
 import { DevPackBusyError, prepareDevPackInstall } from '../../../packs/runtime/dev-install.ts';
@@ -192,7 +192,7 @@ type PacksInternalEvent =
   | { type: 'COMMIT_UPDATE'; packId: string; enabled: boolean; start?: (bus: PackBusTarget) => boolean; settle: CommitSettlement<{ problem?: string }> }
   | { type: 'COMMIT_UNINSTALL'; packId: string; cacheDir: string; settle: CommitSettlement<void> }
   | { type: 'COMMIT_DISABLE'; packId: string; emitEnabled: boolean; settle: CommitSettlement<void> }
-  | { type: 'COMMIT_ENABLE'; packId: string; settle: CommitSettlement<void> }
+  | { type: 'COMMIT_ENABLE'; packId: string; start?: (bus: PackBusTarget) => boolean; settle: CommitSettlement<void> }
   | { type: 'EMIT_ENABLED'; packId: string; enabled: boolean; settle: CommitSettlement<void> }
   | { type: 'EMIT_LIST'; settle: CommitSettlement<void> }
   | { type: 'COMMIT_DEV'; commit: (bus: PackBusTarget) => DevPackCommitOutcome; settle: CommitSettlement<DevPackCommitOutcome> };
@@ -346,9 +346,9 @@ export function createPacksSystem(registry: PackRegistry) {
         }
       },
 
-      COMMIT_ENABLE: ({ packId, settle }, { broadcast, tell }) => {
+      COMMIT_ENABLE: ({ packId, start, settle }, { broadcast, tell }) => {
         try {
-          if (activatePack(registry, packId, busTarget(tell))) {
+          if (start?.(busTarget(tell))) {
             broadcast('packs', { type: 'PACK_ACTIVATED', packId });
           }
           broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
@@ -549,6 +549,9 @@ export function createPacksSystem(registry: PackRegistry) {
         const deferredBus: PackBusTarget = { send: (event) => (activeBus ?? busTarget(tell)).send(event) };
         let startAccepted: (() => boolean) | undefined;
         try {
+          // Yield out of `@apackdev/state`'s initial step transaction so `acceptInstalledPack`
+          // runs schema DDL (`admin.declare`) outside any EARS data unit.
+          await Promise.resolve();
           const result = await runInstall(packSlug, sourceKind, undefined, {
             installedPacksFile: resolveAppEnvironment().installedPacksFile,
             sha256,
@@ -618,6 +621,9 @@ export function createPacksSystem(registry: PackRegistry) {
         const deferredBus: PackBusTarget = { send: (event) => (activeBus ?? busTarget(tell)).send(event) };
         let startAccepted: (() => boolean) | undefined;
         try {
+          // Yield out of `@apackdev/state`'s initial step transaction so `acceptInstalledPack`
+          // runs schema DDL (`admin.declare`) outside any EARS data unit.
+          await Promise.resolve();
           const result = await runInstall(packSlug, sourceKind, undefined, {
             installedPacksFile: resolveAppEnvironment().installedPacksFile,
             sha256,
@@ -691,6 +697,8 @@ export function createPacksSystem(registry: PackRegistry) {
             throw new Error(`App default "${packId}" changed; refresh before restoring`);
           }
           const { packsDir, installedPacksFile } = resolveAppEnvironment();
+          // Yield out of `@apackdev/state`'s initial step transaction before `acceptInstalledPack` runs schema DDL.
+          await Promise.resolve();
           const result = await restoreShippedPack(packId, source.dir, packsDir, {
             installedPacksFile,
             expectedSourceRevision: sourceRevision,
@@ -769,6 +777,8 @@ export function createPacksSystem(registry: PackRegistry) {
             throw new Error(`App source "${packId}" changed; refresh before updating`);
           }
           const { packsDir, installedPacksFile } = resolveAppEnvironment();
+          // Yield out of `@apackdev/state`'s initial step transaction before `acceptInstalledPack` runs schema DDL.
+          await Promise.resolve();
           const result = await updateShippedPack(packId, source.dir, packsDir, {
             installedPacksFile,
             expectedSourceRevision: sourceRevision,
@@ -927,6 +937,7 @@ export function createPacksSystem(registry: PackRegistry) {
         if (!newEnabled) {
           const hadSystems = registry.getRegisteredPackSystemIds(packId).length > 0;
           if (!hadSystems) {
+            await Promise.resolve();
             await teardownPack(registry, packId, busTarget(tell));
             await commitInStep<void>((settle) => raise({ type: 'COMMIT_DISABLE', packId, emitEnabled: true, settle }));
             return { packId, enabled: false };
@@ -946,7 +957,21 @@ export function createPacksSystem(registry: PackRegistry) {
           }
         }
 
-        await commitInStep<void>((settle) => raise({ type: 'COMMIT_ENABLE', packId, settle }));
+        // Yield out of `@apackdev/state`'s initial step transaction so `prepareActivatePack` runs
+        // schema DDL (`admin.declare`) outside any EARS data unit before `COMMIT_ENABLE` runs data writes.
+        await Promise.resolve();
+        const prepared = prepareActivatePack(registry, packId);
+        try {
+          await commitInStep<void>((settle) => raise({
+            type: 'COMMIT_ENABLE',
+            packId,
+            ...(prepared ? { start: (bus: PackBusTarget) => prepared.start(bus) } : {}),
+            settle,
+          }));
+        } catch (err) {
+          prepared?.abort();
+          throw err;
+        }
         return { packId, enabled: true };
       },
 
@@ -959,14 +984,16 @@ export function createPacksSystem(registry: PackRegistry) {
         if (!claim) throw refuse('busy', 'another operation on this pack is in progress');
         using claims = new DisposableStack();
         claims.use(claim);
+        let prepared: Awaited<ReturnType<typeof preparePackReload>> | undefined;
         try {
-          const prepared = await preparePackReload(registry, args.packId);
+          prepared = await preparePackReload(registry, args.packId);
           const outcome = await commitInStep<DevPackCommitOutcome>(
-            (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared.commit(bus), settle }),
+            (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared!.commit(bus), settle }),
           );
           if (!outcome.ok) throw refuse('refused', outcome.problem);
           return { ok: true as const };
         } catch (err) {
+          prepared?.abort();
           if (isRefusal(err) || err instanceof Cancelled) throw err;
           throw refuse('refused', errorMessage(err));
         }
@@ -985,6 +1012,9 @@ export function createPacksSystem(registry: PackRegistry) {
             );
             if (!outcome.ok) throw refuse('refused', outcome.problem);
             return { packId: prepared.id };
+          } catch (err) {
+            prepared.abort();
+            throw err;
           } finally {
             prepared.release();
           }

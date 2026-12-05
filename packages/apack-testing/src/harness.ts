@@ -16,15 +16,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, inject, type RunnerTask, type RunnerTestCase } from 'vitest';
-import { resetTestData as resetSdkTestData, startTestRuntime, takeSystemErrors, addTestSecret, fakeInference, nativePackDeclarationFixture, type FakeInference } from '@apackdev/sdk/testing';
+import { resetTestData as resetSdkTestData, startTestRuntime, takeSystemErrors, addTestSecret, fakeInference, nativePackDeclarationFixture, testRootEvents, type FakeInference } from '@apackdev/sdk/testing';
 import type { PackRegistryView } from '@apackdev/sdk/runtime';
 import { _settingsAdmin, type SettingsAdmin } from '@apackdev/sdk/services';
 import type { FeatureRef } from '@apackdev/sdk/ids';
 import { _parseEventContracts, type PackEventContracts, type PackRegistration } from '@apackdev/sdk/framework';
 import { GENERATED_EVENT_CONTRACTS_FILE } from '@apackdev/pack-build';
 import { createPackRegistry, readCachedDependency, readPackBuild, assertPackServiceRequirements, type PackOrigin } from '@apackdev/host/packs';
-import { APPLICATION_SYSTEM_EVENTS, createApplicationSystem, createPacksSystem, createSettingsSystem, hostRegistration, hostDeclaration, packsEvents, settingsEvents } from '@apackdev/host/features';
-import { appState, HOST_ENTITY_TYPES } from '@apackdev/host/app-state';
+import { APPLICATION_SYSTEM_EVENTS, createApplicationSystem, createOnboarding, createPacksSystem, createSettingsSystem, hostRegistration, hostDeclaration, packsEvents, settingsEvents } from '@apackdev/host/features';
+import { HOST_ENTITY_TYPES } from '@apackdev/host/app-state';
 import { createSettingsService, createSettingsStore, settingsDeclarationDiagnostics } from '@apackdev/host/settings';
 import { getSettingsCatalog, onPackCatalogChanged, type ContentRuntime } from '@apackdev/sdk/framework';
 import { loadDependencyRuntime } from './dependency-runtime.ts';
@@ -309,10 +309,7 @@ export async function setupPackTests(options: PackTestOptions): Promise<void> {
     packs: runtimePacks,
     serviceOverrides: serviceMocks,
     ...(options.clock && { clock: options.clock }),
-    onboarding: {
-      isComplete: () => appState.get().hasOnboarded,
-      complete: () => appState.update({ hasOnboarded: true }),
-    },
+    onboarding: createOnboarding(boundEars, testRootEvents),
     // The app's own settings store, so a test writes and reads settings the way the app does rather than a fake
     settings: createSettingsService(createSettingsStore({ ears: boundEars,
       catalog: getSettingsCatalog,

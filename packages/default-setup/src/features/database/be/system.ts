@@ -75,6 +75,10 @@ export const databaseSystem = state<
       }
       raise({ type: 'ACQUIRE', operation: 'transaction' });
       try {
+        // Yield out of `@apackdev/state`'s `host.transact` step before running user transaction code so
+        // `runTransactionCode`'s own `transact()` is outermost and `beforeCommit` refusals are caught cleanly
+        // rather than aborting the system step.
+        await Promise.resolve();
         return await ran('Transaction execution', () => executeTransaction(args.code));
       } finally {
         raise({ type: 'RELEASE' });

@@ -1,5 +1,6 @@
 // The app's bus: the `@apackdev/state` bus wired to the app's root event bus (the api's tRPC clients), which the
 // SDK reaches through the bound HostRuntime's transport.
+import { boundEars } from '@apackdev/sdk/ears';
 import { _rootEvents } from '@apackdev/sdk/runtime';
 import type { HostSurfaceEvents } from '@apackdev/sdk/events';
 import { appState } from '../app-state/index.ts';
@@ -17,6 +18,7 @@ export type ApplicationConnectedEvent = Extract<HostSurfaceEvents['host/applicat
 export function createAppBus(registry: PackRegistry, claims?: ParticipantClaims): BackendBus {
   return createBus({
     registry,
+    transact: (fn) => boundEars().transact(fn),
     participantClient: claims && ((ref) => claims.clientFor(ref)),
     onOutgoing: (message) => _rootEvents.emitOutgoing(message),
     listen: (send) => {

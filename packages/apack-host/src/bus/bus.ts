@@ -287,6 +287,36 @@ function dispatchStateAsk(
   );
 }
 
+interface IncomingAskObserver {
+  accepted: boolean;
+  active: boolean;
+  onDone: (outcome: PortOutcome) => void;
+}
+
+const incomingAskObservers = new WeakMap<object, IncomingAskObserver>();
+
+/**
+ * @internal Attaches a synchronous outcome observer to an incoming ask emitted on `rootEvents`.
+ * Used by host services (`services.onboarding.complete`, pack/action `services.settings.set`/`reset`)
+ * to route mutations through their owning backend systems (`applicationSystem`, `settingsSystem`)
+ * without reporting refusals as unhandled `reportError` diagnostics or silently deferring while draining.
+ */
+export function _observeIncomingAsk(
+  event: object,
+  onDone: (outcome: PortOutcome) => void,
+): { readonly accepted: boolean; done(): void } {
+  const observer: IncomingAskObserver = { accepted: false, active: true, onDone };
+  incomingAskObservers.set(event, observer);
+  return {
+    get accepted() {
+      return observer.accepted;
+    },
+    done() {
+      observer.active = false;
+    },
+  };
+}
+
 /** Dispatches an `INCOMING` bus message representing a declared ask and bridges replies/errors back onto the bus. */
 function dispatchIncomingAsk(
   sys: System,
@@ -297,6 +327,7 @@ function dispatchIncomingAsk(
   const { event: incoming, sender, client, call, diagnostics } = message;
   const { type: asked, [_CALL_KEY]: _ignoredCall, ...args } = incoming;
   carrySettingsRequest(incoming, args);
+  const observer = incomingAskObservers.get(incoming);
 
   let reply: ReturnType<typeof _replyTo> | undefined;
   dispatchStateAsk(sys, ref, asked, args, {
@@ -313,6 +344,10 @@ function dispatchIncomingAsk(
       reply?.(_progressed(asked, update));
     },
     onDone: (outcome) => {
+      if (observer?.active) {
+        observer.onDone(outcome);
+        return;
+      }
       if (outcome.ok) {
         reply?.(_answered(asked, outcome.value));
         return;
@@ -355,11 +390,20 @@ export function createBus(options: BusOptions): BackendBus {
     }
   };
 
+  let kernelStepDepth = 0;
+
   const sys = system({
     side: 'backend',
     name: 'backend',
     clock: options.clock ?? defaultClock,
-    ...(options.transact ? { transact: options.transact } : {}),
+    transact: (fn) => {
+      kernelStepDepth++;
+      try {
+        return options.transact ? options.transact(fn) : fn();
+      } finally {
+        kernelStepDepth--;
+      }
+    },
     ...(options.onStep ? { log: options.onStep } : {}),
     onDefect: (defect) => {
       const error = defect.error ?? new Error(defect.message);
@@ -840,6 +884,32 @@ export function createBus(options: BusOptions): BackendBus {
     if (status === 'stopped') {
       settlePendingOnStop([event as BackendEvents]);
       return;
+    }
+    if (event.type === 'INCOMING') {
+      const msg = (event as Extract<BackendEvents, { type: 'INCOMING' }>).message;
+      const observer = incomingAskObservers.get(msg.event);
+      if (observer) {
+        if (!handles.has(msg.to)) return;
+        if (draining || kernelStepDepth > 0) {
+          // Cannot re-enter the state kernel synchronously while a step is draining or running
+          // (including async call/run/arm settlement callbacks). Refuse synchronously if
+          // `host/settings` is busy; otherwise let the caller run inside the active outer
+          // step transaction (never enqueue a deferred ask whose refusal or rollback would be
+          // detached from the caller).
+          if (msg.to === HOST.settings) {
+            const at = handles.get(HOST.settings)?.read()?.at;
+            if (at === 'replacingData' || at === 'resetting') {
+              const message = at === 'replacingData'
+                ? 'App data is being replaced. Change the settings once it has finished.'
+                : 'The app is being reset. Change the settings once it has finished.';
+              observer.accepted = true;
+              observer.onDone({ ok: false, failure: { kind: 'refused', message } });
+            }
+          }
+          return;
+        }
+        observer.accepted = true;
+      }
     }
     queue.push(event as BackendEvents);
     drain();

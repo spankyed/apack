@@ -36,6 +36,10 @@ export function createAppData({ database, engine, history, registry, settings, o
     using guard = new DisposableStack();
     replacing = true;
     guard.defer(() => { replacing = false; });
+    // Yield out of any caller's synchronous `@apackdev/state` step (`host.transact`) before running
+    // whole-store operations (`engine.admin.clear()`, `adoptReplacement()`, `importDatabase()`) that
+    // require no open EARS unit.
+    await Promise.resolve();
     return await operation();
   }
 
@@ -55,7 +59,7 @@ export function createAppData({ database, engine, history, registry, settings, o
         history.database.reset();
         // Stored API keys go too, with their data keys, after the database is emptied, since the settings system hears of it
         secretsStore.clearAll();
-        startPacks(registry);
+        startPacks(registry, engine);
         await projections.catchUp();
       }));
     },
@@ -75,7 +79,7 @@ export function createAppData({ database, engine, history, registry, settings, o
         if (!adopted) throw new Error('Another process replaced the data again while this app started over');
         // Their stored keys may have gone with it, and this process's store hears only its own changes
         secretsStore.changedElsewhere();
-        startPacks(registry);
+        startPacks(registry, engine);
         await projections.catchUp();
       }));
     },
