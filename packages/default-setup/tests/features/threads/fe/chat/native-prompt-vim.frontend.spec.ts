@@ -44,3 +44,25 @@ it('keeps an unconsumed Visual transition out of the draft but preserves queued 
     vim.dispose()
   }
 })
+
+it('lets the browser type while native Insert history is pending', async () => {
+  const initial = report('INSERT')
+  const record = Promise.withResolvers<typeof initial>()
+  ask.mockResolvedValueOnce(initial).mockReturnValueOnce(record.promise)
+  const apply = vi.fn(() => true)
+  const change = vi.fn()
+  const vim = bindClaudePromptVim({ target, available: () => true, change }, () => ({ prompt, apply }), vi.fn())
+  try {
+    await vi.waitFor(() => expect(change).toHaveBeenCalledWith(initial.value.state))
+    vim.insert('a')
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+    const next = key('b')
+    expect(vim.key(next)).toBe(false)
+    expect(next.defaultPrevented).toBe(false)
+    expect(apply).not.toHaveBeenCalled()
+    record.resolve(initial)
+    await vim.settle()
+  } finally {
+    vim.dispose()
+  }
+})

@@ -22,7 +22,7 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
 } | undefined, problem: (message: string | undefined) => void) {
   const lifetime = new AbortController()
   let state: VimState | undefined
-  let queue = Promise.resolve(), pending = 0
+  let queue = Promise.resolve(), pending = 0, pendingKeys = 0
   let retired = 0
 
   function show(next: ClaudeUiVimState) {
@@ -36,19 +36,23 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
     return outcome.value
   }
 
-  function enqueue(work: () => Promise<void>, editing = false) {
+  function enqueue(work: () => Promise<void>, operation?: ClaudeUiVimInput['operation']) {
     const revision = retired
-    if (editing) pending++
+    if (operation) pending++
+    if (operation === 'key') pendingKeys++
     queue = queue.then(async () => {
       if (lifetime.signal.aborted || revision !== retired) return
       try { await work() }
       catch (error) {
-        if (!lifetime.signal.aborted && revision === retired && editing) {
+        if (!lifetime.signal.aborted && revision === retired && operation) {
           show({ enabled: false })
           problem(error instanceof Error ? error.message : 'Claude Vim editor is unavailable')
         }
       }
-    }).finally(() => { if (editing) pending-- })
+    }).finally(() => {
+      if (operation) pending--
+      if (operation === 'key') pendingKeys--
+    })
   }
 
   function refresh() {
@@ -67,9 +71,9 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
         || event.ctrlKey || event.metaKey || event.altKey) return false
       const name = namedKeys[event.key] ?? event.key
       if (!name || name.length > 32 || !(Object.hasOwn(namedKeys, event.key) || [...event.key].length === 1)) return false
-      const composing = state.mode === 'INSERT' && pending === 0
-      if (composing && name !== 'escape') return false
-      if (name === 'escape' && state.mode === 'NORMAL' && !state.pending && pending === 0) return false
+      const ordinaryInsert = state.mode === 'INSERT' && pendingKeys === 0
+      if (ordinaryInsert && name !== 'escape') return false
+      if (name === 'escape' && state.mode === 'NORMAL' && !state.pending && pendingKeys === 0) return false
       // Preserve editor traversal and submission outside a Visual selection.
       if (name === 'tab' || name === 'return' && state.mode !== 'VISUAL' && state.mode !== 'VISUAL LINE') return false
       const printable = [...event.key].length === 1
@@ -91,7 +95,7 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
         const fallback = wasInsert && reply.edit.mode === 'INSERT' && !reply.edit.consumed && printable
           ? key.sequence : undefined
         editor.apply(reply.edit, fallback)
-      }, true)
+      }, 'key')
       return true
     },
     insert(inserted: string) {
@@ -99,7 +103,7 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
       enqueue(async () => {
         const editor = read()
         if (editor) await request({ ...editor.prompt, operation: 'insert', inserted })
-      }, true)
+      }, 'insert')
     },
     settle() { return pending ? queue : undefined },
     dispose() { lifetime.abort(); retired++; options.change(undefined) },
