@@ -341,9 +341,9 @@ export function mountClaudeUi(options: {
         const page = await read(before)
         if (!current() || !agent) return
         const latest = mergeAgentMessages(baseline.messages, agent.messages)
-        const messages = mergeAgentMessages(page.messages, latest)
+        const mergedMessages = mergeAgentMessages(page.messages, latest)
         earlierAgentHistory = { olderBefore: page.olderBefore, textTruncated: page.textTruncated || agent.textTruncated }
-        agent = { ...agent, ...earlierAgentHistory, messages,
+        agent = { ...agent, ...earlierAgentHistory, messages: mergedMessages,
           truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
         agentHistory = undefined
         messages.refresh()

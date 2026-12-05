@@ -77,6 +77,7 @@ describe('native UI mounted lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1000)
     firstPage.resolve(details(['archived'], 'archived'))
     await earlier
+    expect(f.states.at(-1)?.agentHistory).toBeUndefined()
     const messages = () => f.states.at(-1)?.agent?.messages.map(message => message.uuid)
     expect(messages()).toEqual(['archived', 'baseline', 'current', 'saved-late', 'fresh'])
 
