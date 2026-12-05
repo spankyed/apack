@@ -4,6 +4,7 @@ import { featureSettings } from '#generated/settings.ts';
 // ticks via flow state arms (`manualClock`), the steps a flow ran, and how the brain starts.
 import { describe, expect, it } from 'vitest'
 import { importFlows, manualClock, startApp, takeSystemErrors, type StartAppOptions, type TestApp } from '@apackdev/testing/harness'
+import { settles } from '@apackdev/sdk/testing'
 import { action, entry, on, keepAlive, schedule, subflow, transform } from '#generated/flow-helpers.ts'
 import { repository } from '#generated/repository.ts'
 import { services } from '#generated/services.ts'
@@ -253,14 +254,14 @@ describe('schedule triggers', () => {
     const app = await startBrain({ clock })
     // A tick reaches the brain through the bus, which routes events once a client is connected
     await app.connect()
-    await app.settle()
+    // The schedule trigger loads its runtime asynchronously before arming the flow state's schedule arm
+    await settles(() => expect(clock.pending).toBeGreaterThan(0))
 
     const root = services.runHistory.findRuns().find((run) => run.parentId === undefined && run.status === 'active')
     expect(root).toBeDefined()
     expect(app.flowSteps('Nightly')).toEqual([])
 
     clock.advance(1_000)
-    await app.settle()
-    expect(app.flowSteps('Nightly').map((s) => [s.label, s.status])).toEqual([['cleanup', 'completed']])
+    await settles(() => expect(app.flowSteps('Nightly').map((s) => [s.label, s.status])).toEqual([['cleanup', 'completed']]))
   })
 })
