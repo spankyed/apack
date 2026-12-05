@@ -287,8 +287,14 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     available: () => !disposed && !editor.isDestroyed && editor.isFocused && dom.ownerDocument.hasFocus() && vimOptions.available(),
   }, () => {
     synchronizeSelection()
-    const { doc, selection } = editor.state
-    const snapshot = captureClaudePromptDocument(doc, selection.head, serialize, editor.state.storedMarks ?? undefined)
+    const { doc, selection, storedMarks } = editor.state
+    const paragraph = doc.firstChild
+    // Claude's Vim editor works on the visible text. A plain Apack draft
+    // doesn't need Markdown escapes that have no caret positions on screen.
+    const plain = doc.childCount === 1 && paragraph?.type.name === 'paragraph' && !storedMarks?.length
+      && (paragraph.childCount === 0 || paragraph.childCount === 1 && paragraph.firstChild?.isText && !paragraph.firstChild.marks.length)
+    const vimSerialize: typeof serialize = plain ? value => value.textContent : serialize
+    const snapshot = captureClaudePromptDocument(doc, selection.head, vimSerialize, storedMarks ?? undefined)
     if (!snapshot || snapshot.text.length > CLAUDE_UI_TEXT_MAX_LENGTH || editor.view.composing) return
     const columns = Math.min(500, Math.max(1, Math.floor(dom.clientWidth / 8)))
     return {
@@ -302,8 +308,11 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
         }
         if (edit.undo) return editor.commands.undo()
         if (!edit.consumed && edit.anchor === undefined && edit.text === snapshot.text && edit.cursor === snapshot.cursor) return false
-        const next = rewriteClaudePromptDocument(snapshot, edit, serialize, parse) ?? rewriteClaudePromptSource(snapshot, edit, serialize, parse)
-        const anchor = edit.anchor === undefined ? next?.position : next && findClaudePromptPosition(next.doc, edit.anchor, serialize)
+        const motionOnly = edit.text === snapshot.text
+        const next = plain || motionOnly
+          ? rewriteClaudePromptDocument(snapshot, edit, vimSerialize)
+          : rewriteClaudePromptDocument(snapshot, edit, serialize, parse) ?? rewriteClaudePromptSource(snapshot, edit, serialize, parse)
+        const anchor = edit.anchor === undefined ? next?.position : next && findClaudePromptPosition(next.doc, edit.anchor, vimSerialize)
         if (!next || anchor === undefined) {
           onProblem('Claude Vim edit cannot be represented without changing the draft structure')
           return false
