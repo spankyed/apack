@@ -1,6 +1,6 @@
 <template>
   <div v-if="node.kind === 'box'" :ref="hoverElement" class="min-w-0 native-box" :data-native-scroll-id="node.scrollId" :style="boxStyle" :data-native-border-dim="boxPaint?.borderDimColor === true ? 'true' : undefined" :data-native-plugin="node.plugin">
-    <NativeUiNode v-for="(child, index) in node.children" :key="child.kind === 'button' ? child.renderId ?? child.actionId ?? index : child.kind === 'input' || child.kind === 'select' ? child.actionId ?? index : index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
+    <NativeUiNode v-for="(child, index) in node.children" :key="childKey(child, index)" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </div>
   <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
   <NativeUiBrokerImage v-else-if="node.kind === 'broker-image'" :node="node" />
@@ -68,17 +68,25 @@ function hoverElement(value: Element | ComponentPublicInstance | null) {
   if (registeredElement instanceof HTMLElement && surface) unregister = surface.register({ element: registeredElement, underPointer, group })
 }
 onBeforeUnmount(() => unregister?.())
-let movingFocus: HTMLButtonElement | undefined
+function childKey(child: ClaudeUiNode, index: number) {
+  if (child.kind === 'client') return `client:${child.id}`
+  if (child.kind === 'button') return child.renderId ?? child.actionId ?? index
+  if (child.kind === 'input' || child.kind === 'select') return child.actionId ?? index
+  return index
+}
+let movingFocus: HTMLElement | undefined
 onBeforeUpdate(() => {
   const active = document.activeElement
-  movingFocus = props.node.kind === 'box' && active instanceof HTMLButtonElement && registeredElement?.contains(active) ? active : undefined
+  const retainable = active instanceof HTMLButtonElement || active instanceof HTMLElement
+    && active.matches('[data-native-client], [data-native-client-text-input]')
+  movingFocus = props.node.kind === 'box' && retainable && registeredElement?.contains(active) ? active : undefined
 })
 onUpdated(() => {
   const target = movingFocus
   movingFocus = undefined
   // Moving a keyed DOM node can blur it in Chromium. Never reacquire a replaced control
   // or override focus deliberately moved elsewhere during the redraw.
-  if (target?.isConnected && !target.disabled && registeredElement?.contains(target) && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
+  if (target?.isConnected && !target.matches(':disabled') && registeredElement?.contains(target) && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
   surface?.refresh()
 })
 function childScopeEnabled(index: number): boolean {

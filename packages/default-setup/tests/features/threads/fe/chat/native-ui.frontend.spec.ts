@@ -118,6 +118,39 @@ it('keeps keyboard focus and activation on the same native button when siblings 
   expect(f.submit).not.toHaveBeenCalled()
 })
 
+it('keeps the focused keyboard Client when its native drawing moves among siblings', async () => {
+  const review = { kind: 'client' as const, id: 'release-review', pointer: false, keys: true,
+    children: [{ kind: 'text' as const, text: 'Release review' }] }
+  const summary = { kind: 'text' as const, text: 'Release summary' }
+  const tree = (children: ClaudeUiNode[]) => ({ kind: 'box' as const, children })
+  const f = await mount({ nativeUi: { status: 'live', tree: tree([summary, review]) } })
+  const client = f.root.querySelector<HTMLElement>('[data-native-client="release-review"]')!
+  const input = client.querySelector<HTMLTextAreaElement>('[data-native-client-text-input]')!
+  const editor = f.root.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')!
+  editor.value = 'Keep my release draft'
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const insertBefore = Node.prototype.insertBefore
+  const move = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <T extends Node>(this: Node, node: T, before: Node | null): T {
+    // Chromium blurs the focused textarea when its parent moves.
+    if ((node as Node) === client && client.parentNode === this) input.blur()
+    return insertBefore.call(this, node, before) as T
+  })
+  try {
+    input.focus()
+    f.state.nativeUi = { status: 'live', tree: tree([{ ...review }, summary]) }
+    await nextTick()
+    expect(f.root.querySelector('[data-native-client-text-input]')).toBe(input)
+    expect(document.activeElement).toBe(input)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'R', bubbles: true, cancelable: true }))
+    expect(f.clientInput).toHaveBeenCalledWith('release-review', { kind: 'key', key: 'R' })
+    expect(editor.value).toBe('Keep my release draft')
+    expect(f.submit).not.toHaveBeenCalled()
+  } finally {
+    move.mockRestore()
+    vi.mocked(document.hasFocus).mockRestore()
+  }
+})
+
 it('retains a Client button DOM identity while its callback retires and redraws', async () => {
   const review = { kind: 'button' as const, label: 'Review release notes', actionId: 'review', focusId: 'review-focus' }
   const later = { kind: 'button' as const, label: 'Save for later', actionId: 'later' }
