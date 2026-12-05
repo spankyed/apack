@@ -79,6 +79,9 @@ Backend systems wired via `__generated__/pack-entry.ts`, each feature's with `pa
 
 Code names a system by feature id, and reaches another system with the typed `tell(name, event)` from `#generated/events`, never its actor. Each system file defines its `@apackdev/state` system matching its `be/contract.ts`; its identity is its feature's, from `apack.json`. A feature's designation comes only from `apack.json` `features.<id>.designation`. It is a role, not a name: it need not equal the feature id, and every one default-setup declares happens to.
 
+- **Register independent backend domains as headless system-only features** (`system` + `contract`, no `surface` in `apack.json`) so multi-panel surfaces `load`/`call`/`ask` sibling systems directly over `PackNet` instead of routing dozens of asks through one parent delegation wrapper.
+- **Address started frontend child states directly in Vue** with `useState(() => child('...'))` (`#generated/state-fe.ts`) and call `send(...)` on the child directly — never forward child UI events through a parent trampoline. Scope `calls` and `{}`-arg `follows`/`loads` to the substate that owns their lifetime, and gate field-dependent `follows`/`loads` with `if (!id) return` in `args`.
+
 ## What a system sends a surface: data is a view, a result is an ask's answer, news is a broadcast
 
 **A system sends a surface three kinds of thing, and each has one channel.** Which kind an event is decides how it

@@ -7,6 +7,9 @@ type __PASCAL__Event =
   | IncomingOnlyEventsOf<Contract>
   | Extract<HostLifecycleEvents, { type: 'SEND_STATE' }>;
 
+// Declare request/response operations under `asks` in `./contract.ts` and implement them under `answers` here.
+// Split independent backend domains into separate system-only features (no `surface` in apack.json) so surfaces
+// address each domain directly over PackNet rather than forwarding asks through a parent router.
 export const __CAMEL__System = state<{}, __PASCAL__Event>()({
   on: {
     // The app asks every system for its state whenever anything could have changed it — a client
