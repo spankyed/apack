@@ -12,7 +12,6 @@ import * as _elmdb_ears from '@apackdev/sdk/ears';
 import { ShortCode } from '@apackdev/sdk/ears';
 import { ContractAsks, HostSurfaceEvents, HostSystemEvents, IncomingEventsOf, OutgoingEventsOf, PublicSurfaceInboxOf, Qualified, SurfaceInboxOf, TypedSendToSurface, TypedSendToWindow, TypedTell } from '@apackdev/sdk/events';
 import { HotkeysMap, NavHistory, SurfaceInbox, SurfaceStateOf, TabGroup } from '@apackdev/sdk/fe';
-import { Simplify as Simplify$1 } from '@apackdev/sdk/helpers';
 import { ModelCatalogEntry, ModelId } from '@apackdev/sdk/models';
 import * as _apackdev_sdk_repositories from '@apackdev/sdk/repositories';
 import { FlowEdge } from '@apackdev/sdk/repositories';
@@ -183,24 +182,6 @@ type ActionsInboxEvent = {
     type: 'ACTION.SELECT';
     actionId: EARS.EntityId;
 };
-
-interface AgentMode {
-    id: string;
-    name: string;
-    description: string;
-    phases?: AgentPhase[];
-    hidden?: boolean;
-    disabled?: boolean;
-}
-
-interface AgentPhase {
-    id: string;
-    name: string;
-    description: string;
-    color?: string;
-}
-
-type AgentSettings = ThreadsSettings['chat'];
 
 type AgentThreadData = {
     id?: ThreadEntity['id'];
@@ -699,8 +680,6 @@ type ChatStart = {
     /** The threads feature's settings now; each change after reaches the surface as \`FEATURE_SETTINGS_UPDATED\` */
     settings: ThreadsSettings;
 };
-
-type ChatState = 'error' | 'idle' | 'paused' | 'success' | 'working';
 
 interface CliServiceType {
     git: {
@@ -5504,17 +5483,6 @@ interface SystemLine extends UuidLine {
     subtype: string;
 }
 
-interface Tab {
-    id: string;
-    label: string;
-    artifacts: ArtifactItem[];
-    selectedArtifactId?: string;
-    pinned?: boolean;
-    groupId?: string;
-}
-
-type TabGroupColor = 'blue' | 'gray' | 'green' | 'orange' | 'pink' | 'purple' | 'red' | 'teal' | 'yellow';
-
 /**
  * What a window asks of the terminals, answered by the code system's terminal child (`terminalSystem`). A terminal
  * that is not there, or a broker that refused, is a failure whoever asked is answered with and shows
@@ -5895,12 +5863,6 @@ type ThreadLinkedFields = {
     linkedThreads?: ThreadLinkItem[];
 };
 
-type ThreadListItem = Simplify$1<ThreadEntity & {
-    tags?: string[];
-    isNew?: boolean;
-    parentId?: string;
-}>;
-
 interface ThreadListParams {
     cursor?: string | null;
     limit?: number | null;
@@ -5956,15 +5918,6 @@ interface ThreadStartParams {
     approvalsReviewer?: 'auto_review' | 'user';
 }
 
-interface ThreadTabGroup {
-    id: string;
-    name: string;
-    color: TabGroupColor;
-    isCollapsed: boolean;
-    order: number;
-    isPinned?: boolean;
-}
-
 /** An open tab's thread: its label, whether it is pinned, and its artifacts (the \`tab\` view) */
 type ThreadTabView = {
     topic: string;
@@ -5972,24 +5925,8 @@ type ThreadTabView = {
     artifacts: ArtifactItem[];
 };
 
-interface ThreadTagOption {
-    name: string;
-    color?: string;
-}
-
 /** A thread's short code, `THR-<n>`: the engine numbers it with the prefix Thread's apack.json entry declares */
 type ThreadTypeShortCode = ShortCodeOf<'Thread'>;
-
-type ThreadViewData = Simplify<ThreadCreateData & {
-    id: ThreadEntity['id'];
-    /** `''` while the view holds a thread not yet created */
-    shortCode: ThreadTypeShortCode | '';
-    status: ThreadEntity['status'];
-    timestamp: ThreadEntity['timestamp'];
-    archived?: ThreadEntity['archived'];
-    lastMessageTimestamp?: ThreadEntity['lastMessageTimestamp'];
-    messages?: ThreadExtendedData['messages'];
-}>;
 
 /**
  * What the threads system answers. What it stores is its views (\`be/views.ts\`); a window's writes and commands are
@@ -6099,129 +6036,8 @@ type ThreadsAsks = {
 };
 
 interface ThreadsContext {
-    threadMap: Record<string, ThreadListItem>;
-    threadIds: string[];
-    selectedThreadIds: string[];
-    selectedThreadCode?: string;
-    view: ThreadViewData;
-    create: ThreadCreateData & {
-        parentThreadId?: string;
-        parentThread?: ThreadListItem;
-        tagsExpanded?: boolean;
-        linkedExpanded?: boolean;
-    };
-    availableTags: ThreadTagOption[];
-    settings: ThreadsSettings | null;
-    showArchived: boolean;
-    filters: {
-        statuses: string[];
-        tags: string[];
-        chatStates: string[];
-        search: string;
-        showRootOnly: boolean;
-    };
-    threadsImport: {
-        status: 'error' | 'idle' | 'importing' | 'success';
-        errors: string[];
-        importedCount: number;
-    };
-    threadsExport: {
-        status: 'error' | 'exporting' | 'idle' | 'success';
-        errors: string[];
-        filePath: string;
-        threadCount: number;
-    };
-    currentThread: AgentThreadData | null;
-    recentThreadIds: string[];
-    messageInput: string;
-    pendingActionId?: string;
-    chatStates: Record<string, ChatState>;
-    chatStateOverrides: Record<string, {
-        id: string;
-        expiresAt: number;
-    }>;
-    tabs: Tab[];
-    activeTabId: string;
-    tabGroups: ThreadTabGroup[];
-    mode: string;
-    phase: string;
-    phaseByModeName: Record<string, string | undefined>;
-    modes: AgentMode[];
-    hotkeys: HotkeysMap;
-    chatSettings: AgentSettings;
-    quickPromptCursor: {
-        x: number;
-        y: number;
-    } | null;
-    pendingThreadCwd?: string;
-    pendingForceDirectoryPicker?: boolean;
     navHistory: NavHistory<string>;
-    messagePagination: {
-        hasMore: boolean;
-        isLoading: boolean;
-    };
-    sidebarArchivedThreads: ThreadListItem[];
-    /** The panel's message search: the query typed, and the results answering it once they arrive */
-    messageSearch: {
-        query: string;
-        results: MessageSearchResult[];
-        searching: boolean;
-    };
-    /** A message the chat brings into view once its thread has loaded it, older pages included */
-    focusMessage: {
-        threadId: string;
-        messageId: string;
-    } | null;
-    lists: {
-        list: ThreadExtended[];
-        recent: Partial<ThreadEntity>[];
-        archived: Partial<ThreadEntity>[];
-    };
-    /** How many of the open thread's messages the chat's view asks for */
-    chatLimit: number;
-    /** The messages the chat and the detail page list, by id, in display order */
-    chatMessageIds: string[];
-    detailMessageIds: string[];
-    /** Each listed message as its own view last gave it */
-    messageContents: Record<string, Partial<MessageEntity>>;
-    /**
-     * The characters of a streamed reply that have arrived since the message's row was last written, by
-     * message id: `at` is the offset the run starts at (G1).
-     *
-     * **The run is spliced onto the row rather than replacing it**, so the two channels cannot disagree: the
-     * row is what the view gave, the run is what has arrived since, and a window that opened mid-stream has a
-     * run starting past the end of its row and shows the row until the next durable write catches it up.
-     */
-    messageStreams: Record<string, {
-        at: number;
-        text: string;
-    }>;
-    /** A growing block's run, per message: which block it belongs to, from where, and what has arrived */
-    messageBlockStreams: Record<string, {
-        blockId: string;
-        at: number;
-        text: string;
-    }>;
-    /** The messages a view is followed for */
-    messageViews: string[];
-    /** The open tabs a view is followed for */
-    tabViews: string[];
-    /** The open tabs whose view has given a result, so a new artifact in one is selected */
-    tabsRead: string[];
-    /** The thread this window just opened, whose first read applies its forced mode */
-    openedThreadId: string | null;
-    /** The threads this window just created, marked new in the list for its animation */
-    freshThreadIds: string[];
-    /** The ask the link form's last save is, by the key it was made under, until it ends, and why that save was refused, if it was */
-    linkSave: string | null;
-    linkRefusal: string | null;
-    /**
-     * The messages, commands and forks of this window's that were not done, until the chat has told the person. A new
-     * object for each, so two failures with one message are two
-     */
-    sendFailures: readonly {
-        readonly message: string;
-    }[];
+    hotkeys: HotkeysMap;
 }
 
 interface ThreadsContext$1 {

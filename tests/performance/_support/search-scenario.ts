@@ -38,9 +38,9 @@ export async function searchScenario({ app, appPage, electronApp }: Parameters<t
         try {
           await win.__waitForPerformanceView({
             check: () => {
-              const context = win.applicationState.readSurface('default-setup/threads').data;
-              const search = context.messageSearch;
-              if (search.query !== query || search.searching) return false;
+              const sys = win.applicationState.system;
+              const search = (sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))?.data as { messageSearch?: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> } } | undefined)?.messageSearch;
+              if (!search || search.query !== query || search.searching) return false;
               work.observedResults = search.results.length;
               work.expectedResults = expectedTimestamps.length;
               if (search.results.length > 20) throw Error('result-bound');
@@ -71,7 +71,12 @@ export async function searchScenario({ app, appPage, electronApp }: Parameters<t
               lastDelivery = metadata ? { subscription: metadata.subscription, delivery: metadata.delivery, commit: update.commit } : undefined;
               return true;
             },
-            dispatch: () => { action.within(() => win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEARCH_MESSAGES', query: replaced }, { type: 'SEARCH_MESSAGES', query }] })); },
+            dispatch: () => { action.within(() => {
+              const sys = win.applicationState.system;
+              const catalog = sys.child({ ref: 'default-setup/threads' }, 'catalog');
+              sys.send(catalog, { type: 'SEARCH_MESSAGES', query: replaced });
+              sys.send(catalog, { type: 'SEARCH_MESSAGES', query });
+            }); },
             errors: ['result-bound', 'result-correctness'],
           });
         } catch (error) { failure = error instanceof Error && ['view-correctness', 'result-bound', 'result-correctness'].includes(error.message) ? error.message : 'missing-view-ready'; }

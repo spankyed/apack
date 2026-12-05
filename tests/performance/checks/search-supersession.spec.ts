@@ -16,13 +16,15 @@ test('a late old result cannot replace current search results, including after c
     await app.navigate('default-setup/threads');
     await app.send('default-setup/threads', { type: 'IMPORT_THREADS', directory });
     await appPage.waitForFunction(() => {
-      const context = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads').data as unknown as { threadMap: Record<string, unknown> };
-      return !!context.threadMap['Thread-search-11'];
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      const catalog = sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))?.data as { threadMap?: Record<string, unknown> } | undefined;
+      return !!catalog?.threadMap?.['Thread-search-11'];
     });
     const stale = await appPage.evaluate(async () => {
-      const win = window as unknown as PerformanceWindow;
-      const readSearch = () => win.applicationState.readSurface('default-setup/threads')!.data.messageSearch;
-      win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEARCH_MESSAGES', query: 'quartzalpha' }] });
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      const catalog = sys.child({ ref: 'default-setup/threads' }, 'catalog');
+      const readSearch = () => (sys.read(catalog)!.data as { messageSearch: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> } }).messageSearch;
+      sys.send(catalog, { type: 'SEARCH_MESSAGES', query: 'quartzalpha' });
       await new Promise<void>((resolve, reject) => {
         const started = performance.now();
         const poll = () => {
@@ -35,21 +37,25 @@ test('a late old result cannot replace current search results, including after c
       });
       return readSearch().results;
     });
-    const dispatch = (query: string) => appPage.evaluate(query => (window as unknown as PerformanceWindow).applicationState.send({
-      type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEARCH_MESSAGES', query }],
-    }), query);
+    const dispatch = (query: string) => appPage.evaluate(query => {
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      sys.send(sys.child({ ref: 'default-setup/threads' }, 'catalog'), { type: 'SEARCH_MESSAGES', query });
+    }, query);
     await dispatch('quartzbeta');
     await expect.poll(() => appPage.evaluate(() => {
-      const search = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads')!.data.messageSearch;
+      const sys = (window as unknown as PerformanceWindow).applicationState.system;
+      const search = (sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))!.data as { messageSearch: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> } }).messageSearch;
       return search.query === 'quartzbeta' && !search.searching && search.results.length === 20 && search.results.every(row => row.threadId === 'Thread-search-1');
     })).toBe(true);
     for (const cancelled of [false, true]) {
       if (cancelled) await dispatch('');
       const search = await appPage.evaluate(async stale => {
         const win = window as unknown as PerformanceWindow;
-        win.applicationState.sendToSurface('default-setup/threads', { type: 'SEARCH.READ', query: 'quartzalpha', results: stale });
+        const sys = win.applicationState.system;
+        const catalog = sys.child({ ref: 'default-setup/threads' }, 'catalog');
+        sys.send(catalog, { type: 'SEARCH.READ', query: 'quartzalpha', results: stale });
         await win.__performance.flushView();
-        return win.applicationState.readSurface('default-setup/threads')!.data.messageSearch;
+        return (sys.read(catalog)!.data as { messageSearch: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> } }).messageSearch;
       }, stale);
       expect(search.query).toBe(cancelled ? '' : 'quartzbeta');
       expect(search.searching).toBe(false);

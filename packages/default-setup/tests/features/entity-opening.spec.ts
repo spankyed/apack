@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { system, type AnyState, type State, type ViewHost, type ViewUpdate } from '@apackdev/state';
+import { system, within, type AnyState, type State, type ViewHost, type ViewUpdate } from '@apackdev/state';
 import { defectGuard } from '@apackdev/state/testing';
 import type { OpenEntity } from '@apackdev/sdk/events';
 import type { NoteSummary } from '#generated/types.ts';
@@ -122,19 +122,26 @@ it('opens an unlisted thread and fills only the current target without replaying
     follow: () => ({ stop: () => {} }),
   });
   const handle = sys.start('default-setup/threads', threads);
+  const detail = sys.child(handle, 'detail');
   try {
     sys.send(handle, { type: 'SHOW_CREATE_FORM' });
     sys.send(handle, { type: 'OPEN_ENTITY', id: 'Thread-first' });
     expect(tell).toHaveBeenLastCalledWith('default-setup/threads', { type: 'VIEW_THREAD', threadId: 'Thread-first' });
     sys.send(handle, { type: 'OPEN_ENTITY', id: 'Thread-second' });
     detailSubs.get('Thread-first')?.({ ok: true, value: { id: 'Thread-first', topic: 'Abandoned', messageIds: [] } });
-    expect(sys.read(handle).data.view.id).toBe('Thread-second');
-    expect(sys.read(handle).data.view.topic).not.toBe('Abandoned');
+    const afterStale = sys.read(detail)!;
+    expect(within(afterStale, 'open')).toBe(true);
+    if (within(afterStale, 'open')) {
+      expect(afterStale.data.view.id).toBe('Thread-second');
+      expect(afterStale.data.view.topic).not.toBe('Abandoned');
+    }
     detailSubs.get('Thread-second')?.({ ok: true, value: { id: 'Thread-second', topic: 'Current', messageIds: [] } });
-    expect(sys.read(handle).data.view.topic).toBe('Current');
+    const afterCurrent = sys.read(detail)!;
+    expect(within(afterCurrent, 'open') && afterCurrent.data.view.topic).toBe('Current');
     sys.send(handle, { type: 'VIEW_LIST' });
     detailSubs.get('Thread-second')?.({ ok: true, value: { id: 'Thread-second', topic: 'Updated', messageIds: [] } });
     expect(sys.read(handle).at).toBe('list');
+    expect(sys.read(detail)?.at).toBe('closed');
   } finally {
     guard.assertNone();
     sys.stop();

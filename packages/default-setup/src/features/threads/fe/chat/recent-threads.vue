@@ -319,15 +319,20 @@ watch(isOpen, async (open) => {
   }
 })
 
-// Get threads from the threads surface state
-const { state: threads, send } = useState('threads')
+// Get threads from the threads surface catalog child
+const { child } = useState('threads')
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'))
 
 function getThreadDotColorLocal(threadId: string): string | undefined {
-  return getThreadDotColor(threadId, threads.value.data.chatStates, threads.value.data.chatStateOverrides, threads.value.data.settings)
+  const data = catalog.value?.data
+  if (!data) return undefined
+  return getThreadDotColor(threadId, data.chatStates, data.chatStateOverrides, data.settings)
 }
 
 function isThreadBusyLocal(threadId: string): boolean {
-  return isThreadBusy(threadId, threads.value.data.chatStates, threads.value.data.chatStateOverrides, threads.value.data.settings)
+  const data = catalog.value?.data
+  if (!data) return false
+  return isThreadBusy(threadId, data.chatStates, data.chatStateOverrides, data.settings)
 }
 
 const recentThreads = computed(() => props.recentThreads)
@@ -440,7 +445,7 @@ const confirmRename = () => {
   if (!threadId) return
   const trimmed = editingName.value.trim()
   if (trimmed) {
-    send({ type: 'RENAME_THREAD', threadId, topic: trimmed })
+    sendCatalog({ type: 'RENAME_THREAD', threadId, topic: trimmed })
   }
   editingThreadId.value = null
 }
@@ -466,7 +471,7 @@ const confirmTitleBarRename = () => {
   if (!threadId) return
   const trimmed = editingName.value.trim()
   if (trimmed) {
-    send({ type: 'RENAME_THREAD', threadId, topic: trimmed })
+    sendCatalog({ type: 'RENAME_THREAD', threadId, topic: trimmed })
   }
   editingTitleBar.value = false
 }
@@ -477,19 +482,19 @@ const cancelTitleBarRename = () => {
 
 const handleArchiveThread = (id: string | undefined) => {
   if (!id) return
-  if (threads.value.data.settings?.skipArchiveConfirm || confirm('Archive this thread? It will be hidden from all lists.')) {
-    send({ type: 'ARCHIVE_THREAD', threadId: id })
+  if (catalog.value?.data.settings?.skipArchiveConfirm || confirm('Archive this thread? It will be hidden from all lists.')) {
+    sendCatalog({ type: 'ARCHIVE_THREAD', threadId: id })
   }
 }
 
 const handleUnpinThread = (id: string | undefined) => {
   if (!id) return
-  send({ type: 'UNPIN_THREAD', threadId: id })
+  sendCatalog({ type: 'UNPIN_THREAD', threadId: id })
 }
 
 const handlePinThread = (id: string | undefined) => {
   if (!id) return
-  send({ type: 'PIN_THREAD', threadId: id })
+  sendCatalog({ type: 'PIN_THREAD', threadId: id })
 }
 
 const handleDeleteThread = (id: string | undefined) => {
@@ -497,7 +502,7 @@ const handleDeleteThread = (id: string | undefined) => {
   const thread = recentThreads.value.find(t => t.id === id)
   const confirmed = confirm(`Permanently delete thread "${thread?.topic || 'Untitled'}"? This cannot be undone.`)
   if (confirmed) {
-    send({ type: 'DELETE_THREAD', threadId: id })
+    sendCatalog({ type: 'DELETE_THREAD', threadId: id })
   }
 }
 

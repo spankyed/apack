@@ -319,8 +319,10 @@ const props = defineProps<{
   artifact: ArtifactItem<SessionContent>
 }>()
 
-const { state: threads } = useState('threads')
-const currentThread = computed(() => threads.value.data.currentThread)
+const { child } = useState('threads')
+const { state: activeChat } = useState(() => child('activeChat'))
+const { state: catalog } = useState(() => child('catalog'))
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 const currentThreadId = computed(() => currentThread.value?.id as string | undefined)
 
 // The thread context is the source of truth for session data.
@@ -363,8 +365,8 @@ function fmt(n: number): string {
   return String(n)
 }
 
-const settings = computed(() => threads.value.data.settings)
-const overrides = computed(() => threads.value.data.chatStateOverrides)
+const settings = computed(() => catalog.value?.data.settings)
+const overrides = computed(() => catalog.value?.data.chatStateOverrides)
 const stateConfig = computed(() => {
   const configs = settings.value?.chatStates;
   const threadId = currentThreadId.value ?? '';

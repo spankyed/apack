@@ -31,11 +31,11 @@
     <!-- Scrollable list -->
     <div class="flex-1 overflow-y-auto py-1" @scroll="onSidebarScroll">
       <!-- Search results -->
-      <template v-if="!showArchive && threads.data.messageSearch.query">
-        <div v-if="threads.data.messageSearch.searching" class="py-6 text-center text-xs text-neutral-500">Searching…</div>
-        <div v-else-if="threads.data.messageSearch.results.length === 0" class="py-6 text-center text-xs text-neutral-500">No messages match</div>
+      <template v-if="!showArchive && messageSearch.query">
+        <div v-if="messageSearch.searching" class="py-6 text-center text-xs text-neutral-500">Searching…</div>
+        <div v-else-if="messageSearch.results.length === 0" class="py-6 text-center text-xs text-neutral-500">No messages match</div>
         <button
-          v-for="result in threads.data.messageSearch.results" :key="result.messageId"
+          v-for="result in messageSearch.results" :key="result.messageId"
           class="block w-full text-left px-3 py-2 hover:bg-neutral-800 transition-colors"
           data-testid="message-search-result"
           @click="emit('open-message', result)"
@@ -53,10 +53,10 @@
 
       <!-- Archive view -->
       <template v-else-if="showArchive">
-        <div v-if="threads.data.sidebarArchivedThreads.length === 0" class="py-8 text-center">
+        <div v-if="sidebarArchivedThreads.length === 0" class="py-8 text-center">
           <p class="text-sm text-neutral-500">No archived threads</p>
         </div>
-        <ContextMenuRoot v-for="thread in threads.data.sidebarArchivedThreads.slice(0, archiveDisplayCount)" :key="thread.id">
+        <ContextMenuRoot v-for="thread in sidebarArchivedThreads.slice(0, archiveDisplayCount)" :key="thread.id">
           <ContextMenuTrigger as-child>
             <div
               class="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer transition-colors group hover:bg-neutral-800 text-neutral-300 hover:text-white"
@@ -107,9 +107,9 @@
                 <div v-if="!collapsed.has(pg.group.id)" class="ml-[13px] border-l border-neutral-700/25">
                   <SidebarThreadItem
                     v-for="thread in pg.threads" :key="thread.id"
-                    :thread="thread" :is-active="thread.id === threads.data.currentThread?.id" :is-pinned="!!thread.pinned"
+                    :thread="thread" :is-active="thread.id === currentThreadId" :is-pinned="!!thread.pinned"
                     :dot-color="getDotColor(thread.id)" :is-busy="getBusy(thread.id)"
-                    :group-id="pg.group.id" :tab-groups="threads.data.tabGroups"
+                    :group-id="pg.group.id" :tab-groups="tabGroups"
                     @select="emit('select-thread', thread.id!)" @rename="handleRename(thread.id!, thread.topic)"
                     @pin="handlePin(thread.id!)" @unpin="handleUnpin(thread.id!)"
                     @archive="handleArchive(thread.id!)" @delete="handleDelete(thread)"
@@ -123,9 +123,9 @@
               <!-- Ungrouped pinned threads -->
               <SidebarThreadItem
                 v-for="thread in ungroupedPinnedThreads" :key="thread.id"
-                :thread="thread" :is-active="thread.id === threads.data.currentThread?.id" :is-pinned="!!thread.pinned"
+                :thread="thread" :is-active="thread.id === currentThreadId" :is-pinned="!!thread.pinned"
                 :dot-color="getDotColor(thread.id)" :is-busy="getBusy(thread.id)"
-                :group-id="undefined" :tab-groups="threads.data.tabGroups"
+                :group-id="undefined" :tab-groups="tabGroups"
                 @select="emit('select-thread', thread.id!)" @rename="handleRename(thread.id!, thread.topic)"
                 @pin="handlePin(thread.id!)" @unpin="handleUnpin(thread.id!)"
                 @archive="handleArchive(thread.id!)" @delete="handleDelete(thread)"
@@ -149,9 +149,9 @@
             <div v-if="!collapsed.has(ug.group.id)" class="ml-[15px] border-l border-neutral-700/30">
               <SidebarThreadItem
                 v-for="thread in ug.threads" :key="thread.id"
-                :thread="thread" :is-active="thread.id === threads.data.currentThread?.id" :is-pinned="!!thread.pinned"
+                :thread="thread" :is-active="thread.id === currentThreadId" :is-pinned="!!thread.pinned"
                 :dot-color="getDotColor(thread.id)" :is-busy="getBusy(thread.id)"
-                :group-id="ug.group.id" :tab-groups="threads.data.tabGroups"
+                :group-id="ug.group.id" :tab-groups="tabGroups"
                 @select="emit('select-thread', thread.id!)" @rename="handleRename(thread.id!, thread.topic)"
                 @pin="handlePin(thread.id!)" @unpin="handleUnpin(thread.id!)"
                 @archive="handleArchive(thread.id!)" @delete="handleDelete(thread)"
@@ -175,9 +175,9 @@
             <div v-if="!collapsed.has(tg.label)" class="ml-[15px] border-l border-neutral-700/30">
               <SidebarThreadItem
                 v-for="thread in tg.threads" :key="thread.id"
-                :thread="thread" :is-active="thread.id === threads.data.currentThread?.id" :is-pinned="!!thread.pinned"
+                :thread="thread" :is-active="thread.id === currentThreadId" :is-pinned="!!thread.pinned"
                 :dot-color="getDotColor(thread.id)" :is-busy="getBusy(thread.id)"
-                :group-id="tabGroupMap.get(thread.id!)" :tab-groups="threads.data.tabGroups"
+                :group-id="tabGroupMap.get(thread.id!)" :tab-groups="tabGroups"
                 @select="emit('select-thread', thread.id!)" @rename="handleRename(thread.id!, thread.topic)"
                 @pin="handlePin(thread.id!)" @unpin="handleUnpin(thread.id!)"
                 @archive="handleArchive(thread.id!)" @delete="handleDelete(thread)"
@@ -223,18 +223,26 @@ const emit = defineEmits<{
   'close': []
 }>()
 
-// State from threads surface
-const { state: threads, send } = useState('threads')
+// State from threads surface children
+const { child } = useState('threads')
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'))
+const { state: tabBar, send: sendTabBar } = useState(() => child('tabBar'))
+const { state: activeChat } = useState(() => child('activeChat'))
+
+const messageSearch = computed(() => catalog.value?.data.messageSearch ?? { query: '', results: [], searching: false })
+const sidebarArchivedThreads = computed(() => catalog.value?.data.sidebarArchivedThreads ?? [])
+const tabGroups = computed(() => tabBar.value?.data.tabGroups ?? [])
+const currentThreadId = computed(() => activeChat.value?.data.currentThread?.id)
 
 // The message search box: what is typed is sent once typing pauses, and its results are the surface's
-const searchText = ref(threads.value.data.messageSearch.query)
+const searchText = ref(messageSearch.value.query)
 const { debounced: debouncedSearch, cancel: cancelSearch } = useDebounce(() => {
-  send({ type: 'SEARCH_MESSAGES', query: searchText.value })
+  sendCatalog({ type: 'SEARCH_MESSAGES', query: searchText.value })
 }, 200)
 function clearSearch() {
   cancelSearch()
   searchText.value = ''
-  send({ type: 'SEARCH_MESSAGES', query: '' })
+  sendCatalog({ type: 'SEARCH_MESSAGES', query: '' })
 }
 
 /** A result's snippet as runs of text, each marked where the search matched it */
@@ -268,13 +276,15 @@ function toggleCollapsed(key: string) {
 
 // Thread status helpers
 function getDotColor(threadId: string | undefined): string | undefined {
-  if (!threadId) return undefined
-  return getThreadDotColor(threadId, threads.value.data.chatStates, threads.value.data.chatStateOverrides, threads.value.data.settings)
+  const data = catalog.value?.data
+  if (!threadId || !data) return undefined
+  return getThreadDotColor(threadId, data.chatStates, data.chatStateOverrides, data.settings)
 }
 
 function getBusy(threadId: string | undefined): boolean {
-  if (!threadId) return false
-  return isThreadBusy(threadId, threads.value.data.chatStates, threads.value.data.chatStateOverrides, threads.value.data.settings)
+  const data = catalog.value?.data
+  if (!threadId || !data) return false
+  return isThreadBusy(threadId, data.chatStates, data.chatStateOverrides, data.settings)
 }
 
 // Render limiting
@@ -286,7 +296,7 @@ function onSidebarScroll(e: Event) {
   const el = e.target as HTMLElement
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) {
     if (showArchive.value) {
-      archiveDisplayCount.value = Math.min(archiveDisplayCount.value + BATCH_SIZE, threads.value.data.sidebarArchivedThreads.length)
+      archiveDisplayCount.value = Math.min(archiveDisplayCount.value + BATCH_SIZE, sidebarArchivedThreads.value.length)
     } else {
       displayCount.value += BATCH_SIZE
     }
@@ -307,7 +317,7 @@ function sortTs(t: ThreadListItem): number {
 
 // All threads sorted by recency
 const allThreads = computed(() =>
-  Object.values(threads.value.data.threadMap)
+  Object.values(catalog.value?.data.threadMap ?? {})
     .filter(t => !t.archived)
     .sort((a, b) => sortTs(b) - sortTs(a))
 )
@@ -318,7 +328,7 @@ const unpinnedThreads = computed(() => allThreads.value.filter(t => !t.pinned))
 // Map threadId -> groupId from open tabs
 const tabGroupMap = computed(() => {
   const map = new Map<string, string>()
-  for (const tab of threads.value.data.tabs) {
+  for (const tab of tabBar.value?.data.tabs ?? []) {
     if (tab.groupId) map.set(tab.id, tab.groupId)
   }
   return map
@@ -326,7 +336,7 @@ const tabGroupMap = computed(() => {
 
 // Pinned groups
 const pinnedGroups = computed(() =>
-  threads.value.data.tabGroups
+  tabGroups.value
     .filter(g => g.isPinned)
     .sort((a, b) => a.order - b.order)
     .map(group => ({
@@ -344,7 +354,7 @@ const ungroupedPinnedThreads = computed(() => {
 
 // Unpinned groups
 const unpinnedGroups = computed(() =>
-  threads.value.data.tabGroups
+  tabGroups.value
     .filter(g => !g.isPinned)
     .sort((a, b) => a.order - b.order)
     .map(group => ({
@@ -402,46 +412,46 @@ watchEffect(() => {
 
 // Actions
 function handlePin(threadId: string) {
-  send({ type: 'PIN_THREAD', threadId })
+  sendCatalog({ type: 'PIN_THREAD', threadId })
 }
 
 function handleUnpin(threadId: string) {
-  send({ type: 'UNPIN_THREAD', threadId })
+  sendCatalog({ type: 'UNPIN_THREAD', threadId })
 }
 
 function handleRename(threadId: string, topic: string | undefined) {
   const newName = prompt('Rename thread:', topic || '')
   if (newName?.trim()) {
-    send({ type: 'RENAME_THREAD', threadId, topic: newName.trim() })
+    sendCatalog({ type: 'RENAME_THREAD', threadId, topic: newName.trim() })
   }
 }
 
 function handleArchive(threadId: string) {
-  if (threads.value.data.settings?.skipArchiveConfirm || confirm('Archive this thread? It will be hidden from all lists.')) {
-    send({ type: 'ARCHIVE_THREAD', threadId })
+  if (catalog.value?.data.settings?.skipArchiveConfirm || confirm('Archive this thread? It will be hidden from all lists.')) {
+    sendCatalog({ type: 'ARCHIVE_THREAD', threadId })
   }
 }
 
 function handleDelete(thread: ThreadListItem) {
   if (confirm(`Permanently delete thread "${thread.topic || 'Untitled'}"? This cannot be undone.`)) {
-    send({ type: 'DELETE_THREAD', threadId: thread.id! })
+    sendCatalog({ type: 'DELETE_THREAD', threadId: thread.id! })
   }
 }
 
 function handleUnarchive(threadId: string) {
-  send({ type: 'UNARCHIVE_THREAD', threadId })
+  sendCatalog({ type: 'UNARCHIVE_THREAD', threadId })
 }
 
 function handleAddToGroup(tabId: string, groupId: string) {
-  send({ type: 'ADD_TAB_TO_GROUP', tabId, groupId })
+  sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId, groupId })
 }
 
 function handleRemoveFromGroup(tabId: string) {
-  send({ type: 'REMOVE_TAB_FROM_GROUP', tabId })
+  sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId })
 }
 
 function handleCreateGroup(tabId: string) {
-  send({ type: 'CREATE_TAB_GROUP', tabIds: [tabId] })
+  sendTabBar({ type: 'CREATE_TAB_GROUP', tabIds: [tabId] })
 }
 
 // Archive view

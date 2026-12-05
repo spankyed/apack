@@ -11,8 +11,8 @@
     >
       <template #actions>
         <Button
-          v-if="isViewMode"
-          @click="send({ type: 'OPEN_THREAD_CHAT', threadId: threads.data.view.id })"
+          v-if="viewData"
+          @click="send({ type: 'OPEN_THREAD_CHAT', threadId: viewData.view.id })"
           variant="ghost"
           class="shrink-0"
         >
@@ -40,13 +40,13 @@
         ]"
       >
         <option
-          v-for="statusOption in (threads.data.settings?.statuses || [])"
+          v-for="statusOption in (catalog?.data.settings?.statuses || [])"
           :key="statusOption.label"
           :value="statusOption.label"
         >
           {{ statusOption.label }}
         </option>
-        <option v-if="!threads.data.settings?.statuses?.length" value="Backlog">Backlog</option>
+        <option v-if="!catalog?.data.settings?.statuses?.length" value="Backlog">Backlog</option>
       </select>
     </NameSaveHeader>
 
@@ -62,7 +62,7 @@
                 mode="editor"
                 show-gutter
                 :model-value="instructions"
-                :entity-id="threads.data.view.id || mediaEntityId"
+                :entity-id="viewData?.view.id || mediaEntityId"
                 placeholder="Enter instructions for the agent"
                 @update:model-value="v => updateField('instructions', v)"
               />
@@ -95,7 +95,7 @@
             <TagInput
               data-onboarding-id="thread-tags-section"
               :modelValue="tags || []"
-              :available-tags="threads.data.availableTags"
+              :available-tags="catalog?.data.availableTags ?? []"
               @update:modelValue="(newTags) => updateField('tags', newTags)"
               class="w-full"
             />
@@ -134,8 +134,8 @@
                 Link Thread
               </button>
               <button
-                v-if="isViewMode"
-                @click.stop="send({ type: 'SHOW_CREATE_FORM_AS_CHILD', parentThreadId: threads.data.view.id })"
+                v-if="viewData"
+                @click.stop="send({ type: 'SHOW_CREATE_FORM_AS_CHILD', parentThreadId: viewData.view.id })"
                 type="button"
                 class="flex items-center gap-2 px-3 py-1.5 text-sm font-medium transition-colors rounded-md text-neutral-300 bg-neutral-800 hover:bg-neutral-700 hover:text-neutral-100"
               >
@@ -148,27 +148,27 @@
               :lite="!isViewMode"
               v-model="linkedThreads"
               :available-threads="threadsList"
-              :available-tags="threads.data.availableTags"
-              :settings="threads.data.settings"
-              :refusal="isViewMode ? threads.data.linkRefusal : null"
+              :available-tags="catalog?.data.availableTags ?? []"
+              :settings="catalog?.data.settings ?? null"
+              :refusal="viewData?.linkRefusal ?? null"
               @chat-click="(id) => send({ type: 'OPEN_THREAD_CHAT', threadId: id })"
               @select="(id) => send({ type: 'SELECT_THREAD', id })"
-              @status-change="(id, status) => send({ type: 'UPDATE_THREAD_STATUS', id, status })"
+              @status-change="(id, status) => sendCatalog({ type: 'UPDATE_THREAD_STATUS', id, status })"
               @update:modelValue="(links) => updateField('linkedThreads', links)"
-              @set-parent="(childIds, parentId) => send({ type: 'SET_THREAD_PARENT', childIds, parentId })"
+              @set-parent="(childIds, parentId) => sendCatalog({ type: 'SET_THREAD_PARENT', childIds, parentId })"
             />
           </CollapsibleSection>
         </div>
 
         <!-- Metadata Section (view only) -->
-        <div v-if="isViewMode" class="border-t border-neutral-800">
+        <div v-if="viewData" class="border-t border-neutral-800">
           <CollapsibleSection :default-open="false" button-class="py-3">
             <template #label>Metadata</template>
             <div class="flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-neutral-500">
-              <span>ID <span class="font-mono text-neutral-400">{{ threads.data.view.id }}</span></span>
-              <span>Short Code <span class="text-neutral-400">{{ threads.data.view.shortCode || '—' }}</span></span>
-              <span>Created <span class="text-neutral-400">{{ formatDate(threads.data.view.timestamp) }}</span></span>
-              <span>Last Activity <span class="text-neutral-400">{{ formatDate(threads.data.view.lastMessageTimestamp || threads.data.view.timestamp) }}</span></span>
+              <span>ID <span class="font-mono text-neutral-400">{{ viewData.view.id }}</span></span>
+              <span>Short Code <span class="text-neutral-400">{{ viewData.view.shortCode || '—' }}</span></span>
+              <span>Created <span class="text-neutral-400">{{ formatDate(viewData.view.timestamp) }}</span></span>
+              <span>Last Activity <span class="text-neutral-400">{{ formatDate(viewData.view.lastMessageTimestamp || viewData.view.timestamp) }}</span></span>
             </div>
           </CollapsibleSection>
         </div>
@@ -179,6 +179,7 @@
 
 <script setup lang="ts">
 import { ref, computed, nextTick } from 'vue'
+import { within } from '@apackdev/state'
 import { Plus, MessageSquare, Link } from 'lucide-vue-next'
 import Button from '@apackdev/ui/design/button'
 import { threadsFromStore } from '#features/threads/fe/state.ts'
@@ -195,34 +196,39 @@ import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
 const mediaEntityId = crypto.randomUUID();
 
 // Mode derivation from state machine
-const { state: threads, send } = useState('threads');
-const isViewMode = computed(() => threads.value.at === 'view');
-const mode = computed<'view' | 'create'>(() => isViewMode.value ? 'view' : 'create');
+const { state: threads, send, child } = useState('threads');
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'));
+const { state: detail, send: sendDetail } = useState(() => child('detail'));
+const viewData = computed(() => (detail.value && within(detail.value, 'open') ? detail.value.data : null));
+const createData = computed(() => (within(threads.value, 'create') ? threads.value.data.create : null));
+const isViewMode = computed(() => within(threads.value, 'view'));
 
 // Unified context selectors
-const contextSlice = computed(() =>
-  isViewMode.value ? threads.value.data.view : threads.value.data.create
-);
-const topic = computed(() => contextSlice.value.topic || '');
-const instructions = computed(() => contextSlice.value.instructions || '');
-const tags = computed(() => contextSlice.value.tags || []);
-const linkedThreads = computed(() => contextSlice.value.linkedThreads || []);
+const contextSlice = computed(() => viewData.value?.view ?? createData.value);
+const topic = computed(() => contextSlice.value?.topic || '');
+const instructions = computed(() => contextSlice.value?.instructions || '');
+const tags = computed(() => contextSlice.value?.tags || []);
+const linkedThreads = computed(() => contextSlice.value?.linkedThreads || []);
 
 // Shared selectors
-const threadsList = computed(() => threadsFromStore(threads.value.data.threadMap, threads.value.data.threadIds));
+const threadsList = computed(() => catalog.value ? threadsFromStore(catalog.value.data.threadMap, catalog.value.data.threadIds) : []);
 
 // View-only selectors
-const messages = computed(() => threads.value.data.view.messages || []);
-const status = computed(() => threads.value.data.view.status || 'Backlog');
+const messages = computed(() => viewData.value?.view.messages || []);
+const status = computed(() => viewData.value?.view.status || 'Backlog');
 
 const statusValue = computed(() =>
-  isViewMode.value ? status.value : (threads.value.data.settings?.statuses?.[0]?.label || 'Backlog')
+  isViewMode.value ? status.value : (catalog.value?.data.settings?.statuses?.[0]?.label || 'Backlog')
 );
 
 const isValid = computed(() => topic.value.trim() !== '');
 
 const updateField = (key: keyof ThreadEditFields, value: ThreadEditFields[keyof ThreadEditFields]) => {
-  send({ type: 'UPDATE_THREAD_FIELD', key, value, state: mode.value });
+  if (isViewMode.value) {
+    sendDetail({ type: 'UPDATE_THREAD_FIELD', key, value });
+  } else {
+    send({ type: 'UPDATE_THREAD_FIELD', key, value, state: 'create' });
+  }
 };
 
 // Section scroll handling
@@ -252,7 +258,7 @@ const formatDate = (ts?: number) => {
 };
 
 const getTagStyles = (tagName: string) => {
-  const color = threads.value.data.availableTags?.find(t => t.name === tagName)?.color || '#A855F7';
+  const color = catalog.value?.data.availableTags?.find(t => t.name === tagName)?.color || '#A855F7';
   return {
     backgroundColor: `${color}1A`,
     color,
