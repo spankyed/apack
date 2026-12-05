@@ -209,12 +209,13 @@ interface DispatchAskOptions {
   readonly kinds: readonly string[];
   readonly sender?: string;
   readonly client?: string;
-  readonly call: string;
+  readonly call?: string;
   readonly diagnostics?: Message['diagnostics'];
   readonly how?: PortSending;
   readonly onProgress: (update: unknown, how?: PortSending) => void;
   readonly onDone: (outcome: PortOutcome, how?: PortSending) => void;
-  readonly onAbortedBeforeStart?: () => void;
+  readonly onAborted?: () => void;
+  readonly onEnter?: (delivery: ReturnType<typeof _currentDelivery>) => void;
 }
 
 /**
@@ -233,20 +234,26 @@ function dispatchStateAsk(
   const ask = { kinds, taken: false };
 
   return _withPerformanceCarrier(diagnostics, () =>
-    deliverAs({ to: ref, sender, client, call, ...(diagnostics ? { diagnostics } : {}) }, incomingEvent, () => {
+    deliverAs({ to: ref, sender, client, ...(call !== undefined ? { call } : {}), ...(diagnostics ? { diagnostics } : {}) }, incomingEvent, () => {
       const delivery = _currentDelivery();
       if (delivery?.ask) delivery.ask.taken = true;
+      options.onEnter?.(delivery);
       const signal = _askSignal(call, _clientOf(delivery));
       if (signal.aborted) {
         _askEnded(call);
-        options.onAbortedBeforeStart?.();
+        options.onAborted?.();
         return () => {};
       }
 
       let settled = false;
       let cancel: (() => void) | undefined;
-      const onAbort = () => {
+      const abortActive = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abortActive);
+        _askEnded(call);
         cancel?.();
+        options.onAborted?.();
       };
       const onProgress = (update: unknown, outHow?: PortSending) => {
         if (!settled && !signal.aborted) options.onProgress(update, outHow);
@@ -254,7 +261,7 @@ function dispatchStateAsk(
       const onDone = (outcome: PortOutcome, outHow?: PortSending) => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener('abort', onAbort);
+        signal.removeEventListener('abort', abortActive);
         _askEnded(call);
         if (signal.aborted) return;
         options.onDone(outcome, outHow);
@@ -262,14 +269,14 @@ function dispatchStateAsk(
 
       cancel = sys.port.ask(ref, asked, args, onProgress, onDone, how);
       if (!settled) {
-        if (signal.aborted) cancel();
-        else signal.addEventListener('abort', onAbort, { once: true });
+        if (signal.aborted) abortActive();
+        else signal.addEventListener('abort', abortActive, { once: true });
       }
 
       return () => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener('abort', onAbort);
+        signal.removeEventListener('abort', abortActive);
         _askEnded(call);
         cancel?.();
       };
@@ -284,22 +291,21 @@ function dispatchIncomingAsk(
   message: Message,
   kinds: readonly string[],
 ): void {
-  const { to, event: incoming, sender, client, call, diagnostics } = message;
+  const { event: incoming, sender, client, call, diagnostics } = message;
   const { type: asked, [_CALL_KEY]: _ignoredCall, ...args } = incoming;
   carrySettingsRequest(incoming, args);
 
-  // Resolve the reply target synchronously from the delivery before dispatching the ask.
-  const reply = sender !== undefined
-    ? deliverAs({ to, sender, client, call, diagnostics }, incoming, () => _replyTo(_currentDelivery()))
-    : undefined;
-
+  let reply: ReturnType<typeof _replyTo> | undefined;
   dispatchStateAsk(sys, ref, asked, args, {
     incomingEvent: incoming,
     kinds,
     sender,
     client,
-    call: call ?? newCall(),
+    call,
     diagnostics,
+    onEnter: (delivery) => {
+      if (sender !== undefined) reply = _replyTo(delivery);
+    },
     onProgress: (update) => {
       reply?.(_progressed(asked, update));
     },
@@ -405,7 +411,7 @@ export function createBus(options: BusOptions): BackendBus {
   /**
    * Delivers an `OUTGOING` broadcast from `@apackdev/state`'s `down` port during `flush()`.
    * `notifyOutgoing` never re-enters `sys`, so when no outer `drain()` is active we deliver it synchronously
-   * (preserving synchronous broadcast visibility for `listen`-triggered updates such as `onPackCatalogChanged`).
+   * (preserving synchronous broadcast visibility for `setup`-triggered updates such as `onPackCatalogChanged`).
    * Any non-`OUTGOING` events enqueued by listeners while `sys` is still flushing defer to a microtask.
    */
   const deliverOutgoingFromFlush = (event: Extract<BackendEvents, { type: 'OUTGOING' }>) => {
@@ -676,19 +682,24 @@ export function createBus(options: BusOptions): BackendBus {
     }
     const payload = isPlainObject(args) ? args : {};
     const incomingEvent = { ...payload, type: name };
-    const call = request.call ?? newCall();
     entry.cancel = dispatchStateAsk(sys, to, name, args, {
       incomingEvent,
       kinds,
       sender,
       client,
-      call,
+      call: request.call,
       diagnostics,
       how,
-      onProgress,
-      onDone,
-      onAbortedBeforeStart: () => {
-        onDone({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
+      onProgress: (update, outHow) => {
+        if (!entry.cancelled) onProgress(update, outHow);
+      },
+      onDone: (outcome, outHow) => {
+        if (!entry.cancelled) onDone(outcome, outHow);
+      },
+      onAborted: () => {
+        if (!entry.cancelled) {
+          onDone({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
+        }
       },
     });
     if (entry.cancelled) entry.cancel();

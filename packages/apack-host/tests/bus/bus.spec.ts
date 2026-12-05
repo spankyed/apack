@@ -571,6 +571,27 @@ describe('native @apackdev/state backend bus', () => {
       expect(askOutcome).toEqual({ ok: true, value: { count: 1 } });
       expect(cancelledAskOutcome, 'cancelled queued ask was skipped before dispatch').toBeUndefined();
 
+      // Missing system and undeclared ask return unavailable
+      let missingSystemOutcome: unknown;
+      queuedBus.ask({
+        to: 'order-pack/missing',
+        name: 'READ',
+        args: {},
+        onProgress: () => {},
+        onDone: (o) => { missingSystemOutcome = o; },
+      });
+      expect(missingSystemOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable' } });
+
+      let undeclaredOutcome: unknown;
+      queuedBus.ask({
+        to: 'order-pack/counter',
+        name: 'NO_SUCH_ASK',
+        args: {},
+        onProgress: () => {},
+        onDone: (o) => { undeclaredOutcome = o; },
+      });
+      expect(undeclaredOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable' } });
+
       // Stopping settles an ask made against a stopped bus as unavailable
       queuedBus.stop();
       let stoppedOutcome: unknown;
@@ -584,6 +605,114 @@ describe('native @apackdev/state backend bus', () => {
       expect(stoppedOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable' } });
     } finally {
       queuedBus.stop();
+    }
+  });
+
+  it('settles queued bus.ask() entries as unavailable when bus.stop() runs mid-drain and handles re-entrant cancel + disconnect', async () => {
+    const localReg = createNativePackTestRegistry();
+    const slowMachine = state<
+      {},
+      { type: 'STOP_NOW' },
+      {
+        PING: { args: Record<string, never>; answer: { ok: true }; progress: { step: number } };
+        HOLD: { args: Record<string, never>; answer: { ok: true } };
+      }
+    >()({
+      on: { STOP_NOW: () => {} },
+      answers: {
+        PING: (_args, { progress }) => {
+          progress({ step: 1 });
+          progress({ step: 2 });
+          return { ok: true as const };
+        },
+        HOLD: async (_args, { signal }) => {
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { ok: true as const };
+        },
+      },
+    });
+    localReg.registerPack({
+      id: 'edge-pack',
+      features: {
+        worker: {
+          system: {
+            machine: slowMachine,
+            receives: ['STOP_NOW', 'PING', 'HOLD'],
+            asks: { PING: [], HOLD: [] },
+          },
+        },
+      },
+    });
+
+    // 1. Queued ask settled by bus.stop() mid-drain (exercises settlePendingOnStop BUS_ASK branch)
+    let queuedStoppedOutcome: unknown;
+    const stopBus = createBus({
+      registry: localReg,
+      onOutgoing: () => {},
+      listen: () => () => {},
+      onEvent: (ev) => {
+        if (ev.type === 'INCOMING' && ev.message.event.type === 'STOP_NOW') {
+          stopBus.ask({
+            to: 'edge-pack/worker',
+            name: 'PING',
+            args: {},
+            onProgress: () => {},
+            onDone: (o) => { queuedStoppedOutcome = o; },
+          });
+          stopBus.stop();
+        }
+      },
+    }).start();
+    try {
+      stopBus.send({ type: 'INCOMING', message: { to: 'edge-pack/worker', event: { type: 'STOP_NOW' } } });
+      expect(queuedStoppedOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable' } });
+    } finally {
+      stopBus.stop();
+    }
+
+    // 2. Re-entrant cancel inside onProgress suppresses further synchronous callbacks, and client disconnect settles in-flight ask
+    const seenProgress: unknown[] = [];
+    let doneAfterCancel = false;
+    let cancelPing: (() => void) | undefined;
+    const liveBus = createBus({
+      registry: localReg,
+      onOutgoing: () => {},
+      listen: () => () => {},
+      onEvent: (ev) => {
+        if (ev.type === 'INCOMING' && ev.message.event.type === 'STOP_NOW') {
+          cancelPing = liveBus.ask({
+            to: 'edge-pack/worker',
+            name: 'PING',
+            args: {},
+            onProgress: (u) => {
+              seenProgress.push(u);
+              cancelPing?.();
+            },
+            onDone: () => { doneAfterCancel = true; },
+          });
+        }
+      },
+    }).start();
+    try {
+      liveBus.send({ type: 'INCOMING', message: { to: 'edge-pack/worker', event: { type: 'STOP_NOW' } } });
+      expect(seenProgress).toEqual([{ step: 1 }]);
+      expect(doneAfterCancel).toBe(false);
+
+      let disconnectedOutcome: unknown;
+      liveBus.ask({
+        to: 'edge-pack/worker',
+        name: 'HOLD',
+        args: {},
+        client: 'c-disconnect-test',
+        onProgress: () => {},
+        onDone: (o) => { disconnectedOutcome = o; },
+      });
+      testRootEvents.emitConnectionEnded('c-disconnect-test');
+      expect(disconnectedOutcome).toMatchObject({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
+    } finally {
+      liveBus.stop();
     }
   });
 

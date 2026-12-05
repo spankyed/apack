@@ -55,7 +55,7 @@ const logger = createLogger('app-events');
 
 export type LinkBusPacks = Pick<
   PackRegistry,
-  'getEventValidationMap' | 'getSurfaceEventValidationMap' | 'askKinds'
+  'getEventValidationMap' | 'getSurfaceEventValidationMap'
 >;
 
 export interface LinkBusDeps {

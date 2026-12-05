@@ -69,7 +69,6 @@ describe('createLinkBus (@apackdev/link bus hub)', () => {
         ['memo-pack/memos', new Set(['MEMO_ADDED'])],
         [HOST.settings, new Set(['SETTINGS_LOADED'])],
       ]),
-      askKinds: (ref, type) => (ref === HOST.application && type === 'ENTITY_EXISTS' ? [] : undefined),
     };
     const views: ViewHost = options.views ?? {
       watch: () => ({ stop: () => {}, caughtUp: (then) => then() }),
