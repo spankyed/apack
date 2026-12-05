@@ -81,11 +81,15 @@ export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () =>
       enqueue(async () => {
         const editor = read()
         if (!editor) return
+        const wasInsert = state?.mode === 'INSERT'
         const reply = await request({ ...editor.prompt, operation: 'key', key })
         if (lifetime.signal.aborted || revision !== retired) return
         show(reply.state)
         if (!reply.edit) return
-        const fallback = !reply.edit.consumed && printable ? key.sequence : undefined
+        // The native hook can enter Visual without preventing the event. Only
+        // a key queued into Insert can fall through to ordinary text insertion.
+        const fallback = wasInsert && reply.edit.mode === 'INSERT' && !reply.edit.consumed && printable
+          ? key.sequence : undefined
         editor.apply(reply.edit, fallback)
       }, true)
       return true

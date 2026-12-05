@@ -301,7 +301,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
           return true
         }
         if (edit.undo) return editor.commands.undo()
-        if (!edit.consumed) return false
+        if (!edit.consumed && edit.anchor === undefined && edit.text === snapshot.text && edit.cursor === snapshot.cursor) return false
         const next = rewriteClaudePromptDocument(snapshot, edit, serialize, parse) ?? rewriteClaudePromptSource(snapshot, edit, serialize, parse)
         const anchor = edit.anchor === undefined ? next?.position : next && findClaudePromptPosition(next.doc, edit.anchor, serialize)
         if (!next || anchor === undefined) {
