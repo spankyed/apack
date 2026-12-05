@@ -111,9 +111,13 @@ it('routes only the current prompt host response and retires requests when the o
 it('forwards an Agent input once for its mounted thread and refuses foreign or retired slots', () => {
   const actor = createActor(nativeState).start(), identity = { mountId: 'agent-view', threadId: 'thread' }
   actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, ...identity, nativeView: { ownerId: 'owner', sessionId: 'session', revision: 2, taskId: 'agent' } })
+  const attachmentId = 'current-attachment'
+  actor.send({ type: 'CLAUDE_UI_STATE', ...identity, resumeKey, attachmentId, state: { status: 'rendering' } })
   sent.mockClear()
-  const input = { type: 'CLAUDE_UI_AGENT_INPUT' as const, ...identity, revision: 1, text: 'User reply' }
-  actor.send({ ...input, threadId: 'foreign' }); actor.send(input)
+  const input = { type: 'CLAUDE_UI_AGENT_INPUT' as const, ...identity, attachmentId, revision: 1, text: 'User reply' }
+  actor.send({ ...input, threadId: 'foreign' })
+  actor.send({ ...input, attachmentId: 'retired-attachment' })
+  actor.send(input)
   actor.send({ type: 'CLAUDE_UI_UNMOUNT', ...identity }); actor.send({ ...input, revision: 2 })
   const inputs = sent.mock.calls.filter(call => JSON.stringify(call).includes('CLAUDE_UI_AGENT_INPUT'))
   expect(inputs).toHaveLength(1); expect(JSON.stringify(inputs)).toContain('User reply')

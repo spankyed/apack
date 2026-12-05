@@ -326,8 +326,9 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     return
   }
   if (event.type === 'CLAUDE_UI_AGENT_INPUT') {
-    if (!view?.nativeView || typeof event.text !== 'string') return
+    if (!view?.nativeView || !validId(event.attachmentId) || typeof event.text !== 'string') return
     bind(view)
+    if (event.attachmentId !== view.attachmentId) return
     void view.mount?.submitAgent(event.revision, event.text)
     return
   }

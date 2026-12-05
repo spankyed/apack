@@ -4458,6 +4458,7 @@ type ClaudeUiViewRequest = ({
     type: 'CLAUDE_UI_AGENT_INPUT';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     revision: number;
     text: string;
 } | ({

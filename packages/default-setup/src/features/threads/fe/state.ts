@@ -1795,7 +1795,10 @@ const threadsState = setup({
     CLAUDE_UI_COMMAND_PANEL: { actions: ({ context, event }) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_UI_COMMAND_DECISION: { actions: ({ context, event }) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_UI_AGENT_HISTORY: { actions: ({ context, event }) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
-    CLAUDE_UI_AGENT_INPUT: { actions: ({ context, event }) => { if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
+    CLAUDE_UI_AGENT_INPUT: { actions: ({ context, event }) => {
+      const view = context.nativeUiViews[event.mountId]
+      if (view?.threadId === event.threadId && view.attachmentId && view.attachmentId === event.attachmentId) tell(id, event)
+    } },
     CLAUDE_UI_CLIENT: { actions: ({context,event})=>{if(context.nativeUiViews[event.mountId]?.threadId===event.threadId)tell(id,event)} },
     CLAUDE_UI_FIELD: { actions: ({ context, event }) => {
       if (context.nativeUiViews[event.mountId]?.threadId === event.threadId) tell(id, event)

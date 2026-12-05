@@ -3,11 +3,12 @@ import NativeAgentView from '#features/threads/fe/chat/NativeAgentView.vue'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import type { ClaudeNativeTaskDetails, ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 const send = vi.fn(), latest = vi.fn(), keepReading = vi.fn(), following = ref(true)
-let context: { nativeUiViews: Record<string, { state: { agent: ClaudeNativeTaskDetails; agentHistory?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentHistory']; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
+let submitAgentDraft: (text: string) => Promise<unknown>
+let context: { nativeUiViews: Record<string, { attachmentId?: string; state: { agent: ClaudeNativeTaskDetails; agentHistory?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentHistory']; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
 vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ fit: () => ({ columns: 80, rows: 24 }), write: () => {},setInputBlocked:vi.fn(), focus: () => {}, detach: () => {} }) }))
 vi.mock('@apackdev/sdk/fe', async () => { const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }),  useSurface: () => ({ send, getSnapshot: () => ({ context, status: 'active' }) }) }) })
 vi.mock('#features/threads/fe/chat/native-agent-scroll.ts', () => ({ useClaudeAgentScroll: () => ({ following, keepReading, latest, intentRevision: () => 0 }) }))
-vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue', () => ({ default: { props: ['disabled', 'focus', 'openSettings'], setup(_props: unknown, { expose }: { expose(value: unknown): void }) { expose({ focus: () => document.querySelector<HTMLInputElement>('[aria-label="Agent draft"]')?.focus() }) }, template: '<div><input aria-label="Agent draft" :disabled="disabled" /><button @click="openSettings">Claude settings</button></div>' } }))
+vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue', () => ({ default: { props: ['disabled', 'focus', 'openSettings', 'send'], setup(props: { send(text: string): Promise<unknown> }, { expose }: { expose(value: unknown): void }) { submitAgentDraft = text => props.send(text); expose({ focus: () => document.querySelector<HTMLInputElement>('[aria-label="Agent draft"]')?.focus() }) }, template: '<div><input aria-label="Agent draft" :disabled="disabled" /><button @click="openSettings">Claude settings</button></div>' } }))
 vi.mock('#features/threads/fe/chat/NativeTranscriptMessage.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', () => ({ default: { props: ['modelValue'], template: '<div>{{ modelValue }}</div>' } }))
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); send.mockClear(); latest.mockClear(); keepReading.mockClear(); following.value = true; context = reactive({ nativeUiViews: {}, nativeTerminalViews: {} }) })
@@ -19,7 +20,7 @@ async function mount(draft = 'Keep this draft') {
   const requests = send.mock.calls.map(([value]) => value), ui = requests.find(value => value.type === 'CLAUDE_UI_MOUNT').mountId, terminal = requests.find(value => value.type === 'CLAUDE_TERMINAL_MOUNT').mountId
   const owner: ClaudeNativeTerminalState = { ownerId: 'owner', sessionId: 'session', cwd: '/private/tmp', status: 'live', busy: true, view: { kind: 'agent', revision: 3, registryId: 'registry-agent', taskId: 'agent' }, tasks: [{ id: 'agent', name: 'Worker', status: 'running' }] }
   context.nativeTerminalViews[terminal] = { state: owner, opening: false, output: [] }
-  context.nativeUiViews[ui] = { state: { agent: { taskId: 'agent', name: 'Worker', status: 'running', canInput: true, canMessage: false, messages: [], truncated: false, metadata: { prompt: 'Original prompt', promptTruncated: false, model: 'native-model', effort: 'high', elapsedMs: 1234, tokenCount: 42, toolUseCount: 2, errorTruncated: false } } } }
+  context.nativeUiViews[ui] = { attachmentId: 'original-attachment', state: { agent: { taskId: 'agent', name: 'Worker', status: 'running', canInput: true, canMessage: false, messages: [], truncated: false, metadata: { prompt: 'Original prompt', promptTruncated: false, model: 'native-model', effort: 'high', elapsedMs: 1234, tokenCount: 42, toolUseCount: 2, errorTruncated: false } } } }
   await nextTick()
   const button = (text: string) => [...root.querySelectorAll('button')].find(element => element.textContent === text)!
   return { root, ui, terminal, owner, pending, returned, draftChange, approvalPending, button }
@@ -268,6 +269,26 @@ it('keeps the complete attributed report in the transcript outside collapsed met
   expect(reports[0].textContent).toContain('Check the migration example before publishing.')
   expect(reports[0].querySelector('[role="alert"]')?.textContent).toBe('Original classifier warning')
   expect(f.button('Back to conversation').disabled).toBe(false)
+})
+
+it('retires an unacknowledged reply when the native Agent attachment changes', async () => {
+  const f = await mount()
+  const view = context.nativeUiViews[f.ui]
+  const original = submitAgentDraft('Keep this draft')
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'CLAUDE_UI_AGENT_INPUT', attachmentId: 'original-attachment', revision: 1 }))
+
+  context.nativeUiViews[f.ui] = {
+    attachmentId: 'replacement-attachment',
+    state: { ...view.state, agentInput: { revision: 1, status: 'done', receipt: { messageId: 'late-receipt' } } },
+  }
+  await expect(original).rejects.toThrow('Agent view changed before acknowledgment')
+  expect(latest).not.toHaveBeenCalled()
+  expect(f.draftChange).not.toHaveBeenCalled()
+
+  const fresh = submitAgentDraft('Keep this draft')
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'CLAUDE_UI_AGENT_INPUT', attachmentId: 'replacement-attachment', revision: 2 }))
+  context.nativeUiViews[f.ui].state.agentInput = { revision: 2, status: 'done', receipt: { messageId: 'fresh-receipt' } }
+  await expect(fresh).resolves.toEqual({ accepted: true })
 })
 
 it('preserves even a /config draft when Settings opens, with Agent identity in the compact panel header',async()=>{

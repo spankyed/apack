@@ -258,12 +258,20 @@ let heartbeat: ReturnType<typeof setInterval> | undefined, revision = 0, returnR
 let ancestorTarget: string | undefined
 const canNavigateAncestor = computed(() => props.active && !props.approvalPending && !props.panelDecisionPending &&
   !!selectedOwner.value && !selectedOwner.value.inputBlocked && !pending.value && !returning.value && !stopping.value && !commandActive.value)
-let submission: { revision: number; text: string; preserveDraft: boolean; scrollIntent: number; resolve(result?: ClaudeAgentComposerSubmitResult): void; reject(error: Error): void } | undefined
+let submission: { attachmentId: string; revision: number; text: string; preserveDraft: boolean; scrollIntent: number; resolve(result?: ClaudeAgentComposerSubmitResult): void; reject(error: Error): void } | undefined
 const nativeActionKey = createClaudeActionKeyHandler(() => ({
   scope: props.active && uiMount.value && snapshot.value?.attachmentId ? `${uiMount.value}:${snapshot.value.attachmentId}` : undefined,
   keys: state.value?.actionKeys, result: snapshot.value?.actionKeyResult,
 }), request => { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_KEY', ...identity(), ...request }) })
 const identity = () => ({ threadId: props.threadId, mountId: uiMount.value! })
+function retireSubmission() {
+  const request = submission
+  submission = undefined
+  request?.reject(Error('Agent view changed before acknowledgment. Your draft was kept.'))
+}
+watch(() => snapshot.value?.attachmentId, attachmentId => {
+  if (submission && submission.attachmentId !== attachmentId) retireSubmission()
+})
 const terminalIdentity = () => ({ threadId: props.threadId, mountId: terminalMount })
 function renew() { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_MOUNT', promptFocused: document.hasFocus(), ...identity(), nativeView: props.target }); sendToThreads({ type: 'CLAUDE_TERMINAL_MOUNT', ...terminalIdentity() }) }
 function detach() {
@@ -275,16 +283,20 @@ function detach() {
     unmountView('CLAUDE_UI_UNMOUNT', identity())
   }
   uiMount.value = undefined
-  submission?.reject(Error('Agent view changed before acknowledgment')); submission = undefined
+  retireSubmission()
 }
 watch(() => props.active, active => { detach(); if (active) { uiMount.value = crypto.randomUUID(); renew(); heartbeat = setInterval(renew, 10000) } }, { immediate: true })
 function setPending(value: boolean) { pending.value = value; emit('pending', value || returning.value || stopping.value || commandActive.value) }
 function send(text: string, options: { preserveDraft?: boolean } = {}): Promise<ClaudeAgentComposerSubmitResult> {
   if (text.length > CLAUDE_UI_TEXT_MAX_LENGTH) return Promise.reject(Error(CLAUDE_UI_TEXT_LIMIT_MESSAGE))
-  if (!uiMount.value || props.approvalPending || props.panelDecisionPending || commandActive.value || stopping.value || returning.value || !selectedOwner.value || submission || !text.trim()) return Promise.reject(Error('Agent input is unavailable. Your draft was kept.'))
+  const attachmentId = snapshot.value?.attachmentId
+  if (!uiMount.value || !attachmentId || props.approvalPending || props.panelDecisionPending || commandActive.value || stopping.value || returning.value || !selectedOwner.value || submission || !text.trim()) return Promise.reject(Error('Agent input is unavailable. Your draft was kept.'))
   problem.value = undefined
   const request = ++revision
-  return new Promise((resolve, reject) => { submission = { revision: request, text, preserveDraft: options.preserveDraft === true, scrollIntent: transcriptScroll.intentRevision(), resolve, reject }; sendToThreads({ type: 'CLAUDE_UI_AGENT_INPUT', ...identity(), revision: request, text }) })
+  return new Promise((resolve, reject) => {
+    submission = { attachmentId, revision: request, text, preserveDraft: options.preserveDraft === true, scrollIntent: transcriptScroll.intentRevision(), resolve, reject }
+    sendToThreads({ type: 'CLAUDE_UI_AGENT_INPUT', ...identity(), attachmentId, revision: request, text })
+  })
 }
 async function openSettings() {
   const result = await send('/config', { preserveDraft: true })
@@ -303,7 +315,7 @@ watch(() => state.value?.agentInput, value => {
     emit('pending', pending.value || returning.value || stopping.value)
     if (restoreFocus) void nextTick(() => { if (props.active && document.activeElement === document.body) agentComposer.value?.focus() })
   }
-  if (!submission || value?.revision !== submission.revision || value.status === 'pending') return
+  if (!submission || submission.attachmentId !== snapshot.value?.attachmentId || value?.revision !== submission.revision || value.status === 'pending') return
   const request = submission; submission = undefined
   if (value.status === 'done' && value.receipt) { transcriptScroll.latest(request.scrollIntent); request.resolve({ accepted: true }) }
   else if (value.status === 'panel' && value.panel) { if (!request.preserveDraft && props.draft === request.text) emit('draft', props.target, ''); request.resolve() }

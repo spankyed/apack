@@ -76,6 +76,37 @@ it('rebinds to a replacement process with fresh authority and removes a mount ex
   expect(first.ui.detach).toHaveBeenCalledOnce(); expect(second.ui.detach).toHaveBeenCalledOnce()
 })
 
+it('does not deliver an Agent reply to the attachment that replaced its addressed view', async () => {
+  const { owner: base } = await native()
+  const target = { ownerId: 'native-owner', sessionId: 'session', taskId: 'agent', revision: 3 }
+  const nativeView = { session_id: target.sessionId, agent_id: target.taskId, revision: target.revision }
+  const submitAgent = vi.fn(async () => ({ kind: 'input' as const, messageId: 'accepted', previousStatus: 'running' }))
+  const first = { ...base, nativeView }
+  const replacement = { ...first, handle: { ui: { ...first.handle.ui, submitAgent } } }
+  const read = vi.spyOn(uiOwners, 'getClaudeUiOwner').mockReturnValue(first)
+  const delivery = reply()
+  const mounted = { ...mount, nativeView: target }
+  const attachment = () => {
+    const event = delivery.mock.calls.at(-1)?.[0]
+    if (event?.type !== 'CLAUDE_UI_STATE' || !event.attachmentId) throw Error('expected an attached Agent view')
+    return event.attachmentId
+  }
+  try {
+    handleClaudeUiView(mounted, 'window', delivery)
+    await vi.advanceTimersByTimeAsync(100)
+    const input = { ...mount, type: 'CLAUDE_UI_AGENT_INPUT' as const, attachmentId: attachment(), revision: 1, text: 'Reply from the old view' }
+    read.mockReturnValue(replacement)
+    handleClaudeUiView(input, 'window', delivery)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(attachment()).not.toBe(input.attachmentId)
+    expect(submitAgent).not.toHaveBeenCalled()
+
+    handleClaudeUiView({ ...input, attachmentId: attachment(), revision: 2, text: 'Reply from the current view' }, 'window', delivery)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(submitAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Reply from the current view' }))
+  } finally { read.mockRestore() }
+})
+
 it('ignores requests without a return connection and malformed mount identities', async () => {
   const { ui } = await native()
   handleClaudeUiView(mount)
