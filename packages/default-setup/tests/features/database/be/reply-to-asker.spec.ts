@@ -232,6 +232,27 @@ describe('replacing the data', () => {
     expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 2' }, window))
       .toMatchObject({ ok: true, value: { result: 2 } })
   })
+
+  it('releases the exclusive guard after a failing transaction or reset', async () => {
+    let failReset = true
+    mockService('appData', {
+      reset: async () => {
+        if (failReset) throw new AppDataBusyError('Another host reset is running.')
+      },
+    })
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'throw new Error("tx boom")' }, window))
+      .toMatchObject({ ok: false, failure: { kind: 'failed' } })
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 7' }, window))
+      .toMatchObject({ ok: true, value: { result: 7 } })
+
+    expect(await app.ask('database', { type: 'RESET_DATABASE' }, window))
+      .toMatchObject({ ok: false, failure: { kind: 'busy', message: 'Another host reset is running.' } })
+    failReset = false
+    expect(await app.ask('database', { type: 'RESET_DATABASE' }, window)).toMatchObject({ ok: true })
+  })
 })
 
 describe('generating a query', () => {

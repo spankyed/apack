@@ -352,18 +352,21 @@ describe('asking for what the surface starts from', () => {
 });
 
 describe('toggling quick open', () => {
-  it('starts a file search when opening and does not fire one when closing', () => {
+  it('starts a file search when opening, cancels it when closing, and does not fire a second search', () => {
     const h = started();
     h.reset();
 
     h.send({ type: 'TOGGLE_QUICK_OPEN' });
     expect(dataOf(h).isQuickOpenVisible).toBe(true);
     expect(dataOf(h).quickOpenLoading).toBe(true);
-    expect(h.asksOf('explorer.QUICK_OPEN_SEARCH')).toHaveLength(1);
+    const first = h.asksOf('explorer.QUICK_OPEN_SEARCH');
+    expect(first).toHaveLength(1);
+    expect(first[0]!.stopped).toBe(false);
 
     h.send({ type: 'TOGGLE_QUICK_OPEN' });
     expect(dataOf(h).isQuickOpenVisible).toBe(false);
     expect(dataOf(h).quickOpenLoading).toBe(false);
+    expect(first[0]!.stopped, 'closing quick open cancels the in-flight search').toBe(true);
     expect(h.asksOf('explorer.QUICK_OPEN_SEARCH'), 'closing quick open must not fire a new search').toHaveLength(1);
   });
 });

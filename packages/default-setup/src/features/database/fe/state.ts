@@ -335,6 +335,8 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
           cancel('flowRuns');
           if (viewMode === 'runs') {
             call('flowRuns');
+          } else {
+            cancel('flowEvents');
           }
           return { data: { viewMode } };
         },

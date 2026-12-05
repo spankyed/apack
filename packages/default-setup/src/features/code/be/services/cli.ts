@@ -163,18 +163,22 @@ function createCliService(): CliServiceType {
     github: {
       async findPRForBranch(branch?: string): Promise<GhPullRequest | null> {
         try {
-          const repository = getGitRepo()
-          const branchName = branch || await repository.readCurrentBranch()
-          return await (await gitHubApiFor(repository)).findPRForBranch(branchName)
+          const { api, branchName } = await withGitRepo(async (repository) => ({
+            branchName: branch || await repository.readCurrentBranch(),
+            api: await gitHubApiFor(repository),
+          }))
+          return await api.findPRForBranch(branchName)
         } catch {
           return null
         }
       },
       async getPRDetails(number: number, repo?: { owner: string; name: string }): Promise<GhPullRequest & { comments: GhPRComment[] }> {
-        return (await gitHubApiFor(getGitRepo(), repo)).getPRDetails(number)
+        const api = await withGitRepo((repository) => gitHubApiFor(repository, repo))
+        return api.getPRDetails(number)
       },
       async getReviewThreads(number: number, repo?: { owner: string; name: string }): Promise<GhReviewThread[]> {
-        return (await gitHubApiFor(getGitRepo(), repo)).getReviewThreads(number)
+        const api = await withGitRepo((repository) => gitHubApiFor(repository, repo))
+        return api.getReviewThreads(number)
       },
     },
     claudeCode: {

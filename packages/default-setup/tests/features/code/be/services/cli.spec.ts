@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppGitRepository } from '#features/code/be/services/app-git-repository.ts';
+import * as githubFeature from '#features/code/be/features/github.ts';
 import { featureSettings } from '#generated/settings.ts';
 import { cliService } from '#features/code/be/services/cli.ts';
 
-describe('cliService.git repository lifecycle', () => {
+describe('cliService repository lifecycle', () => {
   let baseDirectory: string | null = '/repo-a';
   const opened: AppGitRepository[] = [];
   const closed: AppGitRepository[] = [];
@@ -30,7 +31,7 @@ describe('cliService.git repository lifecycle', () => {
 
     vi.spyOn(AppGitRepository.prototype, 'readCurrentBranch').mockImplementation(async function (this: AppGitRepository) {
       opened.push(this);
-      return `main-${this.workingDirectory}`;
+      return `main-${this.getWorkingDir()}`;
     });
     vi.spyOn(AppGitRepository.prototype, 'commit').mockImplementation(async function (this: AppGitRepository) {
       opened.push(this);
@@ -50,7 +51,7 @@ describe('cliService.git repository lifecycle', () => {
     baseDirectory = '/repo-b';
     expect(await cliService.git.readCurrentBranch()).toBe('main-/repo-b');
 
-    expect(opened.map((repo) => repo.workingDirectory)).toEqual(['/repo-a', '/repo-b']);
+    expect(opened.map((repo) => repo.getWorkingDir())).toEqual(['/repo-a', '/repo-b']);
     expect(closed).toEqual(opened);
   });
 
@@ -58,7 +59,31 @@ describe('cliService.git repository lifecycle', () => {
     baseDirectory = '/repo-fail';
     await expect(cliService.git.commit('boom')).rejects.toThrow('commit failed');
 
-    expect(opened.map((repo) => repo.workingDirectory)).toEqual(['/repo-fail']);
+    expect(opened.map((repo) => repo.getWorkingDir())).toEqual(['/repo-fail']);
+    expect(closed).toEqual(opened);
+  });
+
+  it('closes the AppGitRepository opened by cliService.github methods before returning', async () => {
+    let closedBeforeHttp = false;
+    const api = {
+      findPRForBranch: vi.fn(async () => {
+        closedBeforeHttp = closed.length === opened.length && closed.length > 0;
+        return null;
+      }),
+      getPRDetails: vi.fn(async () => ({ number: 1, comments: [] }) as never),
+      getReviewThreads: vi.fn(async () => []),
+    };
+    vi.spyOn(githubFeature, 'gitHubApiFor').mockImplementation(async (repo) => {
+      if (!opened.includes(repo)) opened.push(repo);
+      return api as never;
+    });
+
+    await cliService.github.findPRForBranch();
+    expect(closedBeforeHttp).toBe(true);
+    await cliService.github.getPRDetails(1);
+    await cliService.github.getReviewThreads(1);
+
+    expect(opened.map((repo) => repo.getWorkingDir())).toEqual(['/repo-a', '/repo-a', '/repo-a']);
     expect(closed).toEqual(opened);
   });
 });

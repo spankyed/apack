@@ -94,6 +94,7 @@ export type CodeExplorerEvent =
   | { type: 'explorer.MOVE_ITEMS'; sourcePaths: string[]; targetDir: string }
   // Quick open events
   | { type: 'explorer.QUICK_OPEN_SEARCH'; baseDirectory: string }
+  | { type: 'explorer.CANCEL_QUICK_OPEN_SEARCH' }
   | { type: 'explorer.COPY_FILES'; sourcePaths: string[]; targetDir: string }
   // Reveal in tree
   | { type: 'explorer.REVEAL_IN_TREE'; path: string }
@@ -429,6 +430,9 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
       }),
       run: ({ call }) => {
         call('findFiles');
+      },
+      on: {
+        'explorer.CANCEL_QUICK_OPEN_SEARCH': () => ({ at: 'idle' }),
       },
     },
   },

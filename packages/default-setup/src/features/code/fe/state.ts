@@ -923,12 +923,14 @@ const codeState = state<CodeShape, CodeEvent>()({
         },
       };
     },
-    EXPLORER_QUICK_OPEN_RESULTS: ({ results }) => ({
-      data: { quickOpenResults: results, quickOpenLoading: false },
-    }),
-    EXPLORER_QUICK_OPEN_ERROR: ({ message }) => ({
-      data: { error: message, quickOpenLoading: false },
-    }),
+    EXPLORER_QUICK_OPEN_RESULTS: ({ results }, { data }) => {
+      if (!data.isQuickOpenVisible) return;
+      return { data: { quickOpenResults: results, quickOpenLoading: false } };
+    },
+    EXPLORER_QUICK_OPEN_ERROR: ({ message }, { data }) => {
+      if (!data.isQuickOpenVisible) return;
+      return { data: { error: message, quickOpenLoading: false } };
+    },
 
     TERMINAL_LIST_LOADED: ({ terminals }, { data }) => {
       const pendingTabIds = data.pendingTerminalTabIds;
@@ -1495,6 +1497,8 @@ const codeState = state<CodeShape, CodeEvent>()({
       const opening = !data.isQuickOpenVisible;
       if (opening) {
         tell(child('explorer'), { type: 'explorer.QUICK_OPEN_SEARCH', baseDirectory: data.baseDirectory });
+      } else {
+        tell(child('explorer'), { type: 'explorer.CANCEL_QUICK_OPEN_SEARCH' });
       }
       return {
         data: {
@@ -1518,15 +1522,18 @@ const codeState = state<CodeShape, CodeEvent>()({
         },
       };
     },
-    HIDE_QUICK_OPEN: () => ({
-      data: {
-        isQuickOpenVisible: false,
-        quickOpenQuery: '',
-        quickOpenResults: [],
-        quickOpenSelectedIndex: 0,
-        quickOpenLoading: false,
-      },
-    }),
+    HIDE_QUICK_OPEN: (_event, { tell, child }) => {
+      tell(child('explorer'), { type: 'explorer.CANCEL_QUICK_OPEN_SEARCH' });
+      return {
+        data: {
+          isQuickOpenVisible: false,
+          quickOpenQuery: '',
+          quickOpenResults: [],
+          quickOpenSelectedIndex: 0,
+          quickOpenLoading: false,
+        },
+      };
+    },
     UPDATE_QUICK_OPEN_QUERY: ({ query }) => ({
       data: { quickOpenQuery: query, quickOpenSelectedIndex: 0 },
     }),
@@ -1536,6 +1543,7 @@ const codeState = state<CodeShape, CodeEvent>()({
     },
     OPEN_QUICK_OPEN_RESULT: ({ path }, { data, tell, child }) => {
       const recentlyOpenedFiles = addRecentFile(data.recentlyOpenedFiles as string[], path, data.baseDirectory);
+      tell(child('explorer'), { type: 'explorer.CANCEL_QUICK_OPEN_SEARCH' });
       tell(child('explorer'), { type: 'explorer.OPEN_FILE', path });
       return {
         data: {
