@@ -8,11 +8,11 @@
       <template #actions>
         <button
           @click="refreshStatus()"
-          :disabled="pullRequest?.data.isPrLoading"
+          :disabled="isPrLoading"
           class="p-0 transition-colors rounded text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800"
           title="Refresh PR changes"
         >
-          <RefreshCw :size="16" :class="{ 'animate-spin': pullRequest?.data.isPrLoading }" />
+          <RefreshCw :size="16" :class="{ 'animate-spin': isPrLoading }" />
         </button>
       </template>
     </CodePanelHeader>
@@ -29,26 +29,26 @@
     <NoDirectoryState v-else-if="!code.data.baseDirectory" />
 
     <!-- Main content -->
-    <template v-else-if="pullRequest">
+    <template v-else-if="openPr">
       <!-- Not signed in to GitHub: the sign-in itself, here where it is needed -->
       <div
-        v-if="pullRequest.data.githubAccess === 'signed-out' && !pullRequest.data.isPrLoading"
+        v-if="authBlocked?.reason === 'signed-out' && !isPrLoading"
         class="px-3 py-3 text-xs border-b border-neutral-800"
       >
-        <p class="mb-2 text-neutral-400">{{ pullRequest.data.githubAccessMessage }}</p>
+        <p class="mb-2 text-neutral-400">{{ authBlocked.message }}</p>
         <GitHubAccount />
       </div>
 
       <!-- Signed in, but GitHub will not show this repository's pull requests to it, or the remote is elsewhere -->
       <div
-        v-else-if="pullRequest.data.githubAccess && pullRequest.data.githubAccess !== 'ok' && !pullRequest.data.isPrLoading"
+        v-else-if="authBlocked && !isPrLoading"
         class="flex items-start gap-2 px-3 py-2 text-xs text-yellow-400 bg-yellow-900/20 border-b border-yellow-800/30"
       >
         <AlertTriangle :size="12" class="shrink-0 mt-0.5" />
         <div class="flex-1">
-          <span>{{ pullRequest.data.githubAccessMessage }}</span>
+          <span>{{ authBlocked.message }}</span>
           <button
-            v-if="pullRequest.data.githubAccess !== 'not-github'"
+            v-if="authBlocked.reason !== 'not-github'"
             @click="send({ type: 'pr.NAVIGATE_TO_HELP' })"
             class="ml-1 underline text-yellow-300 hover:text-yellow-200 transition-colors"
           >Learn more</button>
@@ -56,7 +56,7 @@
       </div>
 
       <!-- Top action row (always rendered to prevent layout shift, hidden in PR view) -->
-      <div v-if="topRowStatus !== 'hidden'" class="flex items-center gap-1.5 px-4 py-2 border-b border-neutral-800 bg-neutral-800/50" :class="{ 'hidden': pullRequest.data.viewMode === 'pr' }">
+      <div v-if="topRowStatus !== 'hidden'" class="flex items-center gap-1.5 px-4 py-2 border-b border-neutral-800 bg-neutral-800/50" :class="{ 'hidden': isInPrView }">
         <!-- Checking spinner (replaces selector while checking) -->
         <button
           v-if="topRowStatus === 'checking'"
@@ -81,14 +81,15 @@
 
           <!-- PR Selector — always shown when not checking -->
           <PRSelector
-            :list="pullRequest.data.prList"
+            v-if="prList"
+            :list="prList.data"
             :reading="prListReading"
             :selectedPR="selectedPR"
             @select-pr="handleSelectPRFromDropdown"
-            @shown="send({ type: 'pr.LIST_SHOWN' })"
-            @set-state="(state) => send({ type: 'pr.SET_LIST_STATE', state })"
-            @set-query="(query) => send({ type: 'pr.SET_LIST_QUERY', query })"
-            @load-more="send({ type: 'pr.LOAD_MORE_PRS' })"
+            @shown="sendList({ type: 'pr.LIST_SHOWN' })"
+            @set-state="(state) => sendList({ type: 'pr.SET_LIST_STATE', state })"
+            @set-query="(query) => sendList({ type: 'pr.SET_LIST_QUERY', query })"
+            @load-more="sendList({ type: 'pr.LOAD_MORE_PRS' })"
           />
         </template>
 
@@ -137,7 +138,7 @@
 
       <template v-else>
       <!-- PR view (create form or info) -->
-      <template v-if="pullRequest.data.viewMode === 'pr'">
+      <template v-if="isInPrView">
         <!-- Back to files bar -->
         <div
           @click="send({ type: 'pr.SET_VIEW_MODE', mode: 'files' })"
@@ -160,41 +161,41 @@
 
         <!-- No PR → create form -->
         <CreatePRForm
-          v-if="!selectedPR"
-          :title="pullRequest.data.createTitle"
-          :body="pullRequest.data.createBody"
-          :baseBranch="pullRequest.data.createBaseBranch"
-          :defaultBaseBranch="pullRequest.data.prBaseBranch"
+          v-if="createState"
+          :title="createState.data.createTitle"
+          :body="createState.data.createBody"
+          :baseBranch="createState.data.createBaseBranch"
+          :defaultBaseBranch="openPr.data.prBaseBranch"
           :headBranch="gitBranch ?? ''"
           :branches="availableBranches"
-          :isCreating="pullRequest.data.isCreating"
+          :isCreating="Boolean(openPr.pending.createPR)"
           @update-field="handleUpdateField"
           @submit="handleSubmitCreate"
           @submit-draft="handleSubmitDraft"
         />
 
         <!-- Existing PR → info + action bar -->
-        <template v-else>
+        <template v-else-if="selectedState">
           <PRInfo
-            :pr="selectedPR"
-            :comments="pullRequest.data.prComments"
+            :pr="selectedState.data.selectedPR"
+            :comments="selectedState.data.prComments"
             :branches="availableBranches"
             :isLoading="isLoadingDetails"
-            :isUpdating="pullRequest.data.isUpdatingPR"
-            :answered="pullRequest.data.lastWriteAnswer"
+            :isUpdating="Boolean(openPr.pending.updatePR)"
+            :answered="selectedState.data.lastWriteAnswer"
             @save="handleSavePR"
             @start-editing="sendRemotes({ type: 'GET_ALL_BRANCHES' })"
           >
             <PRComments
-              :comments="pullRequest.data.prComments"
-              :reviewThreads="pullRequest.data.reviewThreads"
-              :tab="pullRequest.data.commentTab"
-              :prNumber="selectedPR.number"
-              :isOpen="selectedPR.state === 'OPEN'"
+              :comments="selectedState.data.prComments"
+              :reviewThreads="selectedState.data.reviewThreads"
+              :tab="openPr.data.commentTab"
+              :prNumber="selectedState.data.selectedPR.number"
+              :isOpen="selectedState.data.selectedPR.state === 'OPEN'"
               :isSubmitting="isSubmittingComment"
-              :answered="pullRequest.data.lastWriteAnswer"
+              :answered="selectedState.data.lastWriteAnswer"
               @set-tab="(tab) => send({ type: 'pr.SET_COMMENT_TAB', tab })"
-              @create-comment="(body) => send({ type: 'pr.CREATE_COMMENT', number: selectedPR!.number, body })"
+              @create-comment="(body) => send({ type: 'pr.CREATE_COMMENT', number: selectedState!.data.selectedPR.number, body })"
               @edit-comment="(id, body) => send({ type: 'pr.EDIT_COMMENT', commentId: id, body })"
               @delete-comment="(id) => send({ type: 'pr.DELETE_COMMENT', commentId: id })"
               @reply-thread="(prNum, commentId, body) => send({ type: 'pr.REPLY_TO_THREAD', prNumber: prNum, commentId, body })"
@@ -205,13 +206,13 @@
             />
           </PRInfo>
           <PRActionBar
-            :pr="selectedPR"
-            :isMerging="pullRequest.data.isMerging"
-            :isClosing="pullRequest.data.isClosing"
-            :isTogglingDraft="pullRequest.data.isTogglingDraft"
-            :isDeletingBranch="pullRequest.data.isDeletingBranch"
-            :canDeleteBranch="branchDeletable(selectedPR)"
-            :isCheckingOut="pullRequest.data.isCheckingOut"
+            :pr="selectedState.data.selectedPR"
+            :isMerging="Boolean(openPr.pending.merge)"
+            :isClosing="Boolean(openPr.pending.close)"
+            :isTogglingDraft="Boolean(openPr.pending.toggleDraft)"
+            :isDeletingBranch="Boolean(openPr.pending.deleteBranch)"
+            :canDeleteBranch="branchDeletable(selectedState.data.selectedPR)"
+            :isCheckingOut="Boolean(openPr.pending.checkout)"
             :isCheckedOut="isOnPRBranch"
             @checkout="send({ type: 'pr.CHECKOUT' })"
             @merge="handleMerge"
@@ -227,21 +228,21 @@
       <PRComparison
         v-else
         :files="prFiles"
-        :baseBranch="pullRequest.data.prBaseBranch"
+        :baseBranch="openPr.data.prBaseBranch"
         :currentBranch="displayBranch ?? undefined"
-        :isLoading="pullRequest.data.isPrLoading"
+        :isLoading="isPrLoading"
         :baseDirectory="code.data.baseDirectory"
         @select-file="handleFileSelect"
         @open-file="handleOpenFile"
       />
         <!-- A diff that needs content this partial clone was not given: downloaded only when asked -->
         <div
-          v-if="pullRequest.data.missingFileDiff"
+          v-if="missingFileDiff"
           data-testid="pr-content-missing"
           class="flex items-center gap-2 px-3 py-1.5 text-xs text-amber-300 bg-amber-900/20 border-t border-amber-800/30 mt-auto"
         >
           <AlertCircle :size="12" class="shrink-0" />
-          <span class="flex-1">This repository was cloned without every version of its files, and {{ pullRequest.data.missingFileDiff.path }} needs one it does not have.</span>
+          <span class="flex-1">This repository was cloned without every version of its files, and {{ missingFileDiff.path }} needs one it does not have.</span>
           <button
             data-testid="pr-fetch-missing"
             @click="send({ type: 'pr.FETCH_MISSING_DIFF' })"
@@ -252,11 +253,11 @@
         </div>
         <!-- Non-fatal error banner (dismissible, pinned to bottom) -->
         <div
-          v-if="pullRequest.data.prError && !isNoGitRepoError && !isNoBaseBranchError"
+          v-if="openPr.data.prError && !isNoGitRepoError && !isNoBaseBranchError"
           class="flex items-center gap-2 px-3 py-1.5 text-xs text-red-400 bg-red-900/20 border-t border-red-800/30 mt-auto"
         >
           <AlertCircle :size="12" class="shrink-0" />
-          <span class="flex-1">{{ pullRequest.data.prError }}</span>
+          <span class="flex-1">{{ openPr.data.prError }}</span>
           <button
             @click="send({ type: 'pr.CLEAR_ERROR' })"
             class="p-0.5 rounded text-red-500 hover:text-red-300 hover:bg-red-900/30 transition-colors shrink-0"
@@ -300,10 +301,24 @@ import type { TreeNode } from './types.ts'
 const shell = useShell()
 const toast = ref<InstanceType<typeof ToastNotification>>()
 const { state: code, child } = useState('code')
-const { state: pullRequest, send } = useState(() => child('pr'))
+const { state: pullRequest, send, child: prChild } = useState(() => child('pr'))
+const { state: prAuth, send: sendAuth } = useState(() => prChild('auth'))
+const { state: prList, send: sendList } = useState(() => prChild('list'))
 const { state: git, child: commitChild } = useState(() => child('commit'))
 const { state: remotes, send: sendRemotes } = useState(() => commitChild('remotes'))
 const { state: github } = useState(() => child('github'))
+
+const openPr = computed(() => (pullRequest.value && within(pullRequest.value, 'open') ? pullRequest.value : null))
+const selectedState = computed(() =>
+  pullRequest.value && within(pullRequest.value, 'open.selected') ? pullRequest.value : null,
+)
+const createState = computed(() =>
+  pullRequest.value && within(pullRequest.value, 'open.create') ? pullRequest.value : null,
+)
+const isInPrView = computed(() =>
+  Boolean(createState.value || (pullRequest.value && within(pullRequest.value, 'open.selected.detail'))),
+)
+const authBlocked = computed(() => (prAuth.value && within(prAuth.value, 'blocked') ? prAuth.value.data : null))
 
 const gitBranch = computed(() => (git.value && within(git.value, 'open') ? git.value.data.gitBranch : null))
 const hasUpstream = computed(() => (git.value && within(git.value, 'open') ? git.value.data.hasUpstream : false))
@@ -312,33 +327,63 @@ const availableBranches = computed(() => remotes.value?.data.availableBranches ?
 // The comparison this view is on, read from the slot keyed by it (`refKey`): an answer for any other PR
 // lands in its own key and is never read here, which is what replaced a staleness guard
 const prFiles = computed(() => {
-  const data = pullRequest.value?.data
-  if (!data) return []
-  return data.diffsByRef[refKey(data.prBaseBranch, data.selectedPR?.headRefName)] ?? []
+  const pr = openPr.value
+  if (!pr) return []
+  return pr.data.diffsByRef[refKey(pr.data.prBaseBranch, selectedPR.value?.headRefName)] ?? []
+})
+const missingFileDiff = computed(() => {
+  const pr = pullRequest.value
+  if (!pr) return null
+  if (within(pr, 'open.selected')) return pr.data.missingFileDiff
+  if (within(pr, 'open.branchCheck')) return pr.data.missingFileDiff
+  return null
 })
 // Which page of the list is being read: its first, which starts it again, or the one after those read
 const prListReading = computed(() =>
-  pullRequest.value?.pending.list ? 'first' : pullRequest.value?.pending.listMore ? 'more' : null)
-const selectedPR = computed(() => pullRequest.value?.data.selectedPR ?? null)
-const isSubmittingComment = computed(() => (pullRequest.value?.data.inflightMutations ?? 0) > 0)
+  prList.value?.at === 'loading' ? 'first' : prList.value?.at === 'loadingMore' ? 'more' : null)
+const selectedPR = computed(() => selectedState.value?.data.selectedPR ?? null)
+const isSubmittingComment = computed(() => {
+  const p = pullRequest.value?.pending
+  if (!p) return false
+  return (
+    p.createComment + p.editComment + p.deleteComment +
+    p.replyToThread + p.resolveThread + p.unresolveThread +
+    p.editReviewComment + p.deleteReviewComment > 0
+  )
+})
 // Signing in or out anywhere changes what this repository's pull requests answer, so ask again
 watch(() => github.value?.data.account, (now, before) => {
   if (before === undefined) return
-  send({ type: 'pr.CHECK_GITHUB_ACCESS' })
+  sendAuth({ type: 'CHECK' })
   send({ type: 'pr.REFRESH_STATUS' })
 })
 const isLoadingDetails = computed(() => Boolean(pullRequest.value?.pending.details))
+const isPrLoading = computed(() => {
+  const pr = openPr.value
+  if (!pr) return false
+  if (pr.pending.details) return true
+  const activeDiffKey = refKey(pr.data.prBaseBranch, selectedPR.value?.headRefName)
+  if (pr.pending.diff[activeDiffKey]) return true
+  const hasDiff = Boolean(pr.data.diffsByRef[activeDiffKey])
+  if (
+    !hasDiff &&
+    (within(pr, 'open.branchCheck.checking') || within(pr, 'open.branchCheck.resolvingBase') || pr.pending.branchPR)
+  ) {
+    return true
+  }
+  return false
+})
 const isPushing = computed(() => Boolean(remotes.value?.pending.push))
 
 // Computed
 const isNoGitRepoError = computed(() =>
-  pullRequest.value?.data.prError?.includes('not a git repository') ||
-  pullRequest.value?.data.prError?.includes('Not a git repository')
+  openPr.value?.data.prError?.includes('not a git repository') ||
+  openPr.value?.data.prError?.includes('Not a git repository')
 )
 
 const isNoBaseBranchError = computed(() =>
-  pullRequest.value?.data.prError?.includes('Could not determine PR base branch') ||
-  pullRequest.value?.data.prError?.includes('Could not determine base branch')
+  openPr.value?.data.prError?.includes('Could not determine PR base branch') ||
+  openPr.value?.data.prError?.includes('Could not determine base branch')
 )
 
 const displayBranch = computed(() =>
@@ -364,26 +409,31 @@ const CHECKOUT_SAID: Record<PRBranchCheckout, (branch: string) => string> = {
   'fast-forwarded': branch => `${branch} is checked out, moved forward to the pull request's head`,
   'kept': branch => `${branch} is checked out as it was: it has commits the pull request does not, so it was not moved`,
 }
-watch(() => pullRequest.value?.data.lastCheckout, (done) => {
+watch(() => selectedState.value?.data.lastCheckout, (done) => {
   if (done) toast.value?.success(`Checked out #${done.number}`, CHECKOUT_SAID[done.checkout](done.branch))
 })
 
 const isBaseBranch = computed(() => {
   const branch = gitBranch.value
   if (!branch) return false
-  if (pullRequest.value?.data.prBaseBranch && branch === pullRequest.value.data.prBaseBranch) return true
+  if (openPr.value?.data.prBaseBranch && branch === openPr.value.data.prBaseBranch) return true
   return ['main', 'master', 'develop'].includes(branch)
 })
 
 const topRowStatus = computed(() => {
-  const data = pullRequest.value?.data
-  if (!data) return 'hidden' as const
-  if (data.isCheckingBranchPR) return 'checking' as const
-  if (data.githubAccess !== 'ok') return 'hidden' as const
+  const pr = openPr.value
+  if (!pr) return 'hidden' as const
+  if (
+    within(pr, 'open.branchCheck.checking') ||
+    (pr.pending.branchPR && pr.data.diffStale && selectedState.value?.data.selectionMode !== 'manual')
+  ) {
+    return 'checking' as const
+  }
+  if (prAuth.value?.at !== 'ok') return 'hidden' as const
   if (isBaseBranch.value) return 'base-branch' as const
   if (!hasUpstream.value) return 'publish' as const
   if (selectedPR.value) return 'has-pr' as const
-  if (data.branchPRCheckFailed) return 'check-failed' as const
+  if (within(pr, 'open.branchCheck.failed')) return 'check-failed' as const
   return 'no-pr' as const
 })
 

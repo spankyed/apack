@@ -2,8 +2,9 @@
 // before, an error ends only the ask or write it answers, and nothing of one folder or pull request is left on
 // the next.
 import { afterEach, describe, expect, it } from 'vitest';
+import { within } from '@apackdev/state';
 import type { GhPullRequest, GhPRComment, GhReviewThread } from '#generated/types.ts';
-import { pullRequestState } from '#features/code/fe/features/pull-request/state.ts';
+import { pullRequestState, type PRAuthEvent, type PRList } from '#features/code/fe/features/pull-request/state.ts';
 import { startMachine } from '../../_support/asks.ts';
 
 const PR_REPORTS = ['PR_OPEN_DIFF_TAB', 'PR_OPEN_FILE', 'PR_SELECT_PANEL'] as const;
@@ -21,7 +22,35 @@ const started = (isPanelShown = true) => {
   return h;
 };
 type Harness = ReturnType<typeof started>;
-const dataOf = (h: Harness) => h.read().data;
+
+const openData = (h: Harness) => {
+  const snap = h.read();
+  if (!within(snap, 'open')) throw new Error(`expected open state, got ${snap.at}`);
+  return snap.data;
+};
+const selectedData = (h: Harness) => {
+  const snap = h.read();
+  if (!within(snap, 'open.selected')) throw new Error(`expected open.selected state, got ${snap.at}`);
+  return snap.data;
+};
+const selectedPR = (h: Harness) => {
+  const snap = h.read();
+  return within(snap, 'open.selected') ? snap.data.selectedPR : null;
+};
+const pendingMutations = (h: Harness) => {
+  const p = h.read().pending;
+  return (
+    p.createComment +
+    p.editComment +
+    p.deleteComment +
+    p.replyToThread +
+    p.resolveThread +
+    p.unresolveThread +
+    p.editReviewComment +
+    p.deleteReviewComment
+  );
+};
+const listData = (h: Harness) => (h.child('list') as { data: PRList }).data;
 
 const pr = (number: number, extra: Partial<GhPullRequest> = {}) =>
   ({ number, baseRefName: 'main', headRefName: `feature-${number}`, state: 'OPEN', isDraft: false, updatedAt: 't', ...extra }) as unknown as GhPullRequest;
@@ -36,7 +65,7 @@ const answer = (h: Harness, type: string, value: unknown, nth?: number) => askOf
 const refuse = (h: Harness, type: string, message: string, nth?: number) => askOf(h, type, nth).refuse(message);
 
 const failing = async (h: Harness, message: string) => {
-  h.send({ type: 'pr.CHECK_GITHUB_ACCESS' });
+  h.sys.send(h.childHandle('auth') as never, { type: 'CHECK' } satisfies PRAuthEvent);
   await refuse(h, 'pr.CHECK_GITHUB_ACCESS', message);
 };
 
@@ -61,10 +90,10 @@ describe('a read asked again', () => {
 
     expect(h.asksOf('pr.SELECT_PR')[0]!.stopped, 'the first pick is no longer waited on').toBe(true);
     await answer(h, 'pr.SELECT_PR', details(pr(3)), 0);
-    expect(dataOf(h).selectedPR).toBeNull();
+    expect(selectedPR(h)).toBeNull();
 
     await answer(h, 'pr.SELECT_PR', details(pr(9)), 1);
-    expect(dataOf(h).selectedPR?.number).toBe(9);
+    expect(selectedPR(h)?.number).toBe(9);
   });
 
   it('takes the review threads of the latest ask, not an earlier one answered late', async () => {
@@ -76,7 +105,7 @@ describe('a read asked again', () => {
     await answer(h, 'pr.GET_REVIEW_THREADS', { threads: [thread('new')] }, 1);
     await answer(h, 'pr.GET_REVIEW_THREADS', { threads: [thread('old')] }, 0);
 
-    expect(dataOf(h).reviewThreads.map((t) => t.id)).toEqual(['new']);
+    expect(selectedData(h).reviewThreads.map((t) => t.id)).toEqual(['new']);
   });
 
   it('takes the base of the latest ask, not an earlier one answered late', async () => {
@@ -87,7 +116,7 @@ describe('a read asked again', () => {
     await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'develop' }, 1);
     await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' }, 0);
 
-    expect(dataOf(h).prBaseBranch).toBe('develop');
+    expect(openData(h).prBaseBranch).toBe('develop');
   });
 });
 
@@ -99,8 +128,8 @@ describe('an error ends the ask or write it answers, and no other', () => {
 
     await refuse(h, 'pr.GET_REVIEW_THREADS', 'threads failed');
 
-    expect(dataOf(h).isMerging).toBe(true);
-    expect(dataOf(h).prError).toBe('threads failed');
+    expect(h.read().pending.merge).toBe(true);
+    expect(openData(h).prError).toBe('threads failed');
   });
 
   it('ends the merge it answers and leaves the details being read', async () => {
@@ -111,7 +140,7 @@ describe('an error ends the ask or write it answers, and no other', () => {
 
     await refuse(h, 'pr.MERGE_PR', 'not mergeable');
 
-    expect(dataOf(h).isMerging).toBe(false);
+    expect(h.read().pending.merge).toBe(false);
     expect(h.read().pending.details).toBe(true);
   });
 });
@@ -125,12 +154,12 @@ describe('a comment write', () => {
 
     await answer(h, 'pr.EDIT_COMMENT', { commentId: 2 });
     await answer(h, 'pr.GET_COMMENTS', { number: 1, comments: [comment(1), comment(2, 'edited')] });
-    expect(dataOf(h).prComments.map((c) => c.body), 'the unanswered comment is still shown')
+    expect(selectedData(h).prComments.map((c) => c.body), 'the unanswered comment is still shown')
       .toEqual(['comment 1', 'edited', 'new one']);
 
     await refuse(h, 'pr.CREATE_COMMENT', 'refused');
-    expect(dataOf(h).prComments.map((c) => c.body)).toEqual(['comment 1', 'edited']);
-    expect(dataOf(h).inflightMutations).toBe(0);
+    expect(selectedData(h).prComments.map((c) => c.body)).toEqual(['comment 1', 'edited']);
+    expect(pendingMutations(h)).toBe(0);
   });
 
   it('keeps an earlier change shown when a later one fails', async () => {
@@ -141,7 +170,7 @@ describe('a comment write', () => {
 
     await refuse(h, 'pr.EDIT_COMMENT', 'refused');
 
-    expect(dataOf(h).prComments.map((c) => c.body)).toEqual(['comment 2']);
+    expect(selectedData(h).prComments.map((c) => c.body)).toEqual(['comment 2']);
   });
 
   it('says how it was answered, so the form that sent it keeps what was typed until it is taken', async () => {
@@ -150,11 +179,11 @@ describe('a comment write', () => {
     h.send({ type: 'pr.EDIT_COMMENT', commentId: 2, body: 'edited' });
 
     await refuse(h, 'pr.EDIT_COMMENT', 'refused');
-    expect(dataOf(h).lastWriteAnswer).toEqual({ write: 'edit-comment', target: 2, ok: false });
+    expect(selectedData(h).lastWriteAnswer).toEqual({ write: 'edit-comment', target: 2, ok: false });
 
     h.send({ type: 'pr.EDIT_COMMENT', commentId: 2, body: 'edited' });
     await answer(h, 'pr.EDIT_COMMENT', { commentId: 2 });
-    expect(dataOf(h).lastWriteAnswer).toEqual({ write: 'edit-comment', target: 2, ok: true });
+    expect(selectedData(h).lastWriteAnswer).toEqual({ write: 'edit-comment', target: 2, ok: true });
   });
 });
 
@@ -170,8 +199,8 @@ describe('changing pull request', () => {
     h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
     await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(9) });
 
-    expect(dataOf(h).prComments).toEqual([]);
-    expect(dataOf(h).reviewThreads).toEqual([]);
+    expect(selectedData(h).prComments).toEqual([]);
+    expect(selectedData(h).reviewThreads).toEqual([]);
   });
 
   it("reads the discussion on View when the one held is another pull request's", async () => {
@@ -199,6 +228,170 @@ describe('changing pull request', () => {
   });
 });
 
+describe('creating a pull request', () => {
+  it('loads autofill on entering create, cancels an in-flight autofill on leaving, and resets create fields on CODE_STARTED', async () => {
+    const h = started();
+    h.send({ type: 'pr.NEW_PR' });
+    expect(h.read().at).toBe('open.create');
+    const firstAutofill = h.latestAsk('pr.GET_PR_AUTOFILL');
+    expect(firstAutofill.stopped).toBe(false);
+
+    // Leaving create cancels an in-flight autofill ask
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(firstAutofill.stopped).toBe(true);
+
+    // Re-entering create starts a fresh autofill and applies it without clobbering typed title
+    h.send({ type: 'pr.NEW_PR' });
+    h.send({ type: 'pr.UPDATE_CREATE_FIELD', field: 'title', value: 'half typed' });
+    await answer(h, 'pr.GET_PR_AUTOFILL', { title: 'auto title', body: 'auto body' });
+    const snap = h.read();
+    expect(within(snap, 'open.create') && snap.data).toMatchObject({
+      createTitle: 'half typed',
+      createBody: 'auto body',
+    });
+
+    h.send({ type: 'CODE_STARTED' });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    h.send({ type: 'pr.NEW_PR' });
+    const freshSnap = h.read();
+    expect(within(freshSnap, 'open.create') && freshSnap.data).toMatchObject({
+      createTitle: '',
+      createBody: '',
+    });
+  });
+
+  it('refreshes stale branch state or enters an externally created PR when returning to files from create', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main' });
+
+    // Case A: git refreshes while in create -> diffStale is true, Back to files re-checks branch
+    h.send({ type: 'pr.NEW_PR' });
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(h.read().at).toBe('open.create');
+    h.reset();
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    expect(asked(h, 'pr.CHECK_BRANCH_PR')).toHaveLength(1);
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main' });
+
+    // Case B: a PR is created externally and discovered via REFRESH_STATUS while in create -> Back to files enters it
+    h.send({ type: 'pr.NEW_PR' });
+    h.send({ type: 'pr.REFRESH_STATUS' });
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(42) });
+    expect(h.read().at).toBe('open.create');
+    h.send({ type: 'pr.SET_VIEW_MODE', mode: 'files' });
+    expect(selectedPR(h)?.number).toBe(42);
+    expect(selectedData(h).selectionMode).toBe('branch');
+  });
+});
+
+describe('failed manual selection and substate recovery', () => {
+  it('never deadlocks in branchCheck.checking after a failed manual PR pick', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    await answer(h, 'pr.GET_SMART_BASE_BRANCH', { branch: 'main' });
+
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 99 });
+    await refuse(h, 'pr.SELECT_PR', 'not found');
+    expect(openData(h).prError).toBe('not found');
+
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(h.read().at).toBe('open.branchCheck.resolvingBase');
+  });
+
+  it('keeps branch tracking mode if a manual pick fails while viewing the current branch PR', async () => {
+    const h = started();
+    await onBranchPR(h, pr(5));
+    expect(selectedData(h).selectionMode).toBe('branch');
+
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 99 });
+    await refuse(h, 'pr.SELECT_PR', 'not found');
+    expect(selectedPR(h)?.number).toBe(5);
+    expect(selectedData(h).selectionMode).toBe('branch');
+
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    expect(h.read().pending.branchPR).toBe(true);
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(10) });
+    expect(selectedPR(h)?.number).toBe(10);
+  });
+
+  it('cancels in-flight smartBase on REFRESH_STATUS and ignores duplicate MERGE while pending', async () => {
+    const h = started();
+    await onBranchPR(h, null);
+    const smartBaseAsk = h.latestAsk('pr.GET_SMART_BASE_BRANCH');
+    expect(h.read().at).toBe('open.branchCheck.resolvingBase');
+
+    h.send({ type: 'pr.REFRESH_STATUS' });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    expect(smartBaseAsk.stopped).toBe(true);
+
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(5) });
+    h.send({ type: 'pr.MERGE' });
+    await refuse(h, 'pr.GET_BRANCH_DIFF', 'diff failed');
+    expect(openData(h).prError).toBe('diff failed');
+    // Duplicate MERGE while already pending must be ignored without clearing prError
+    h.send({ type: 'pr.MERGE' });
+    expect(asked(h, 'pr.MERGE_PR')).toHaveLength(1);
+    expect(openData(h).prError).toBe('diff failed');
+  });
+
+  it('cancels an in-flight branchPR check when deleting a merged PR branch', async () => {
+    const h = started();
+    await pick(h, pr(7, { state: 'OPEN', headInRemote: true, openFromSameHead: [] }));
+    h.send({ type: 'pr.MERGE' });
+    await answer(h, 'pr.MERGE_PR', { number: 7 });
+    const postMergeCheck = h.latestAsk('pr.CHECK_BRANCH_PR');
+    expect(postMergeCheck.stopped).toBe(false);
+
+    h.send({ type: 'pr.DELETE_BRANCH' });
+    await answer(h, 'pr.DELETE_BRANCH', { number: 7 });
+    expect(postMergeCheck.stopped, 'stale post-merge branch check is cancelled').toBe(true);
+    expect(h.read().at).toBe('open.branchCheck.empty');
+
+    await postMergeCheck.answer({ pr: pr(7, { state: 'MERGED', headInRemote: true }) });
+    expect(selectedPR(h)).toBeNull();
+  });
+
+  it('preserves an in-flight manual PR pick when a branchPR check settles first in selected state', async () => {
+    const h = started();
+    await onBranchPR(h, pr(5));
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 7 });
+    const pickAsk = h.latestAsk('pr.SELECT_PR');
+
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(pickAsk.stopped, 'in-flight manual pick stays alive').toBe(false);
+
+    await pickAsk.answer(details(pr(7)));
+    expect(selectedPR(h)?.number).toBe(7);
+    expect(selectedData(h).selectionMode).toBe('manual');
+  });
+
+  it('updates prBaseBranch unconditionally when entering a PR whose diff is already cached', async () => {
+    const h = started();
+    await onBranchPR(h, pr(1, { baseRefName: 'main', headRefName: 'feature-1' }));
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main', headBranch: 'feature-1' });
+
+    await pick(h, pr(2, { baseRefName: 'develop', headRefName: 'feature-2', state: 'MERGED', headInRemote: true, openFromSameHead: [] }));
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'develop', headBranch: 'feature-2' });
+    expect(openData(h).prBaseBranch).toBe('develop');
+
+    h.send({ type: 'pr.DELETE_BRANCH' });
+    await answer(h, 'pr.DELETE_BRANCH', { number: 2 });
+    await onBranchPR(h, pr(1, { baseRefName: 'main', headRefName: 'feature-1' }));
+
+    expect(selectedPR(h)?.number).toBe(1);
+    expect(openData(h).prBaseBranch).toBe('main');
+  });
+});
+
 describe('merging or closing a pull request picked from the list', () => {
   it.each([
     ['pr.MERGE', 'pr.MERGE_PR', 'MERGED'],
@@ -212,7 +405,7 @@ describe('merging or closing a pull request picked from the list', () => {
     await answer(h, ask, { number: 7 });
     await answer(h, 'pr.CHECK_BRANCH_PR', { pr: pr(5) });
 
-    expect(dataOf(h).selectedPR).toMatchObject({ number: 7, state: status });
+    expect(selectedPR(h)).toMatchObject({ number: 7, state: status });
   });
 });
 
@@ -221,28 +414,20 @@ describe('another folder', () => {
     const h = started();
     await pick(h, pr(7), [comment(1)]);
     h.send({ type: 'pr.SET_VIEW_MODE', mode: 'pr' });
-    h.send({ type: 'pr.UPDATE_CREATE_FIELD', field: 'title', value: 'half typed' });
     h.send({ type: 'pr.CREATE_COMMENT', number: 7, body: 'pending' });
     await failing(h, 'boom');
 
     h.send({ type: 'CODE_STARTED' });
 
-    expect(dataOf(h)).toMatchObject({
-      selectedPR: null,
-      isManualPRSelection: false,
-      viewMode: 'files',
-      prError: null,
-      createTitle: '',
-      prComments: [],
-      reviewThreads: [],
-      prList: expect.objectContaining({ prs: [], read: false }),
-      inflightMutations: 0,
-      writes: {},
-    });
+    expect(h.read().at).toBe('open.branchCheck.checking');
+    expect(selectedPR(h)).toBeNull();
+    expect(openData(h).prError).toBeNull();
+    expect(listData(h)).toMatchObject({ prs: [], read: false });
+    expect(pendingMutations(h)).toBe(0);
     expect(h.read().pending.details, 'and its details are no longer waited on').toBe(false);
 
     await onBranchPR(h, pr(11));
-    expect(dataOf(h).selectedPR?.number).toBe(11);
+    expect(selectedPR(h)?.number).toBe(11);
   });
 
   it('takes no answer to an ask made for the last one', async () => {
@@ -252,7 +437,7 @@ describe('another folder', () => {
 
     await answer(h, 'pr.SELECT_PR', details(pr(7)), 0);
 
-    expect(dataOf(h).selectedPR).toBeNull();
+    expect(selectedPR(h)).toBeNull();
   });
 });
 
@@ -261,14 +446,14 @@ describe('an error message', () => {
     const h = started(false);
     await failing(h, 'No directory selected.');
     h.send({ type: 'CODE_STARTED' });
-    expect(dataOf(h).prError).toBeNull();
+    expect(openData(h).prError).toBeNull();
   });
 
   it('is cleared on refresh', async () => {
     const h = started();
     await failing(h, 'failed');
     h.send({ type: 'pr.REFRESH_STATUS' });
-    expect(dataOf(h).prError).toBeNull();
+    expect(openData(h).prError).toBeNull();
   });
 });
 
@@ -279,13 +464,13 @@ describe('the repository moving', () => {
     h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
 
     expect(asked(h, 'pr.CHECK_BRANCH_PR')).toEqual([]);
-    expect(dataOf(h).isCheckingBranchPR).toBe(false);
+    expect(within(h.read(), 'open.branchCheck.checking')).toBe(false);
 
     // Selecting the panel is what sends this
     h.send({ type: 'SYNC_PANEL_SHOWN', isPanelShown: true });
     h.send({ type: 'pr.REFRESH_STATUS' });
     expect(asked(h, 'pr.CHECK_BRANCH_PR')).toHaveLength(1);
-    expect(dataOf(h).isCheckingBranchPR, 'what was checked is stale').toBe(true);
+    expect(within(h.read(), 'open.branchCheck.checking'), 'what was checked is stale').toBe(true);
   });
 
   it('asks GitHub again while the panel is shown', async () => {
@@ -318,7 +503,7 @@ describe('"Checkout & Pull Base"', () => {
 
     await refuse(h, 'commit.CHECKOUT_BRANCH', 'Your local changes would be overwritten by checkout');
 
-    expect(dataOf(h).prError).toBe('Your local changes would be overwritten by checkout');
+    expect(openData(h).prError).toBe('Your local changes would be overwritten by checkout');
     expect(h.reportsOf('PR_SELECT_PANEL'), 'the commit panel is not shown for a checkout that did not happen').toEqual([]);
   });
 });
