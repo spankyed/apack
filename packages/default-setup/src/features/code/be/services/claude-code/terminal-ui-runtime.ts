@@ -63,6 +63,7 @@ import { claudeTerminalTaskRuntime } from './terminal-task-runtime.ts'
 import { claudeTerminalClientRuntime } from './terminal-client-runtime.ts'
 import { claudeTerminalInlineModelRuntime } from './terminal-inline-model-runtime.ts'
 import { claudeTerminalActionKeyRuntime } from './terminal-action-key-runtime.ts'
+import { claudeTerminalVimRuntime } from './terminal-vim-runtime.ts'
 /** Authored adapter to reviewed embedded native exports; no recovered vendor files are executed. */
 import { CLAUDE_QUESTION_IMAGE_BYTES, CLAUDE_QUESTION_IMAGE_COUNT, CLAUDE_QUESTION_IMAGE_TYPES } from '../../../common/native-question.ts'
 
@@ -91,6 +92,8 @@ export function bindNativeHelperObservationReader(reader){
 
 const clients=new Set(),seen=new Set();let native,initializing,activeSession=config.sessionId,sequenceSession=config.sessionId,sequenceEpoch=config.transportEpoch,sessionTransition,inFlight=0,highestSequence=0;
 const nativeRasterMirrors=createNativeRasterMirrors({current:scope=>{if(!native||!clients.has(scope.client_id)||!clientViewCurrent(native,scope.client_id)||scope.instance_revision!==undefined&&!instanceLifetimes.active(scope,scope.instance_revision))return false;const source=isToolRasterPlacement(scope.component)?nativeToolRasterSource(native,scope):currentTerminalPlacementAction(native,scope);return source?.fingerprint===scope.source_revision;},invalidate:scope=>publish({type:'system',subtype:'ui_invalidate',event:'ui.render',client_snapshot:true,client_id:scope.client_id,instances:[{surface:'desktop',component:scope.component,instance_id:scope.instance_id}]})});
+${claudeTerminalVimRuntime}
+const nativeVim=createNativeVimBridge((n,id)=>clients.has(id)&&clientViewCurrent(n,id));
 const actionKeys=createNativeActionKeyBridge({
  nativeActions:(n,client,p)=>[...nativeInlineModelActions(n,client,p),...nativeComposerTaskActions(n,client,p)],
  knownClients:()=>clients,
@@ -1396,6 +1399,7 @@ async function control(request,abort){
  const toolBackgroundResult=runToolBackgroundAction(n,request,abort);if(toolBackgroundResult!==undefined)return toolBackgroundResult;
  if(['ui_press','ui_input','ui_select'].includes(request.subtype)){currentCommandOutputAction(n,request);currentToolResultAction(n,request);currentToolUseAction(n,request);currentToolProgressAction(n,request);currentToolGroupAction(n,request);currentComposerAction(n,request);currentTerminalPlacementAction(n,request);}
  if(request.subtype==='apack_ui_ide_dismiss')return dismissNativeIdeContext(n,request);
+ if(request.subtype==='apack_ui_vim')return nativeVim.operate(n,request,abort.signal);
  if(request.subtype==='apack_ui_action_key'){
   if(!clients.has(request.client_id)||!clientViewCurrent(n,request.client_id))return {handled:false,action_keys:actionKeys.snapshot(n,request.client_id)};
   await n.gate._Jo('desktop');
@@ -1911,6 +1915,7 @@ async function control(request,abort){
  if(value.subtype==='ui_detach'){
   nativeIdeContextLeases.delete(clientId);
   actionKeys.detach(n,clientId);
+  nativeVim.release(clientId);
   await retireNativeAgentCommands(n,clientId);
   instanceLifetimes.detach(clientId);
   n.nativeClients.detach(clientId);nativeRasterMirrors.detach(clientId);
@@ -2138,7 +2143,7 @@ const server=http.createServer(async(request,response)=>{
   if(seen.has(body.sequence)||body.sequence<=highestSequence-4096||inFlight>=64)return reply(409,{...identity,error:'Native UI request is repeated, stale or exceeds its concurrent limit'});
   highestSequence=Math.max(highestSequence,body.sequence);seen.add(body.sequence);for(const sequence of seen)if(sequence<=highestSequence-4096)seen.delete(sequence);inFlight++;
   try{
-   while(activeSession!==body.sessionId){if(JSON.parse(readFileSync(configUrl,'utf8')).sessionId!==body.sessionId)throw Error('Native session changed during client retirement');await (sessionTransition??=(async()=>{await retireNativeAgentCommands(native);if(native){nativeRasterMirrors.detach();native.nativeClients.detach();for(const key of sites.keys())dropSite(native,key);for(const id of clients){clearEdit(id);clearCompletion(id);await native.session.d2t(id,'detach');}restoreHosts(native);}instanceLifetimes.clear();actionKeys.clear(native);clients.clear();nativeIdeContextLeases.clear();clientViews.clear();commandOutputFrames.clear();toolResultFrames.clear();toolUseFrames.clear();toolProgressFrames.clear();toolGroupFrames.clear();toolGroupSnapshot=undefined;toolGroupRevisions.clear();composerFrames.clear();composerSeen.clear();composerClocks.clear();terminalPlacementFrames.clear();terminalTimestampSeen.clear();terminalPlacementSeen.clear();questionFrames.clear();questionFrameHistory.clear();frozenQuestionFrames.clear();preparedPrompt=undefined;desktopQueuedPrompts.clear();resetNotices(body.sessionId);activeSession=body.sessionId;})().finally(()=>{sessionTransition=undefined;}));}
+   while(activeSession!==body.sessionId){if(JSON.parse(readFileSync(configUrl,'utf8')).sessionId!==body.sessionId)throw Error('Native session changed during client retirement');await (sessionTransition??=(async()=>{await retireNativeAgentCommands(native);if(native){nativeRasterMirrors.detach();native.nativeClients.detach();for(const key of sites.keys())dropSite(native,key);for(const id of clients){clearEdit(id);clearCompletion(id);await native.session.d2t(id,'detach');}restoreHosts(native);}instanceLifetimes.clear();actionKeys.clear(native);nativeVim.clear();clients.clear();nativeIdeContextLeases.clear();clientViews.clear();commandOutputFrames.clear();toolResultFrames.clear();toolUseFrames.clear();toolProgressFrames.clear();toolGroupFrames.clear();toolGroupSnapshot=undefined;toolGroupRevisions.clear();composerFrames.clear();composerSeen.clear();composerClocks.clear();terminalPlacementFrames.clear();terminalTimestampSeen.clear();terminalPlacementSeen.clear();questionFrames.clear();questionFrameHistory.clear();frozenQuestionFrames.clear();preparedPrompt=undefined;desktopQueuedPrompts.clear();resetNotices(body.sessionId);activeSession=body.sessionId;})().finally(()=>{sessionTransition=undefined;}));}
    const beforeControl=JSON.parse(readFileSync(configUrl,'utf8'));if(beforeControl.sessionId!==body.sessionId||beforeControl.transportEpoch!==body.transportEpoch)throw Error('Native owner changed before UI request');
    const result=await control(body.request,abort);
    const after=JSON.parse(readFileSync(configUrl,'utf8'));if(after.sessionId!==body.sessionId||after.transportEpoch!==body.transportEpoch)throw Error('Native owner changed during UI request');

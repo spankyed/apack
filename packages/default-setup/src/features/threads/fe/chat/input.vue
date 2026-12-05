@@ -139,6 +139,8 @@
           <NativeComposerPlacements class="ml-auto min-w-0" :frames="nativeUi.composer" location="mode" @height="nativeModeHeight = $event" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" />
         </div>
 
+        <p v-if="composerVimMode" class="px-5 pt-1 text-[11px] text-neutral-400" role="status">Vim · {{ composerVimMode }}</p>
+
         <!-- Keep the background explanation and actions visible while the draft scrolls. -->
         <div class="sticky bottom-0 z-10 shrink-0 bg-[#202022]">
           <p v-if="unconfirmedSend" class="px-4 pt-2 text-xs leading-relaxed text-amber-200" role="status">{{ unconfirmedSend }}</p>
@@ -476,6 +478,7 @@ function handleComposerNativeHotkey(event: KeyboardEvent) {
   // An IME key can reach the capture listener before the editor updates its composition state.
   if (event.isComposing || event.keyCode === 229 || editor?.view.composing) return
   if (props.disabled || !editor?.isEmpty || hasAttachments.value || !(event.target instanceof Node) || !editor.view.dom.contains(event.target)) return
+  if (promptEditor?.handleVimKey(event)) return
   if (props.nativeBackground && props.nativePrompt && event.key === 'ArrowLeft' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !submitting.value) {
     event.preventDefault(); event.stopPropagation(); void pressNativeAgentsGesture(); return
   }
@@ -590,16 +593,21 @@ watch([() => tiptapRef.value?.editor, () => props.currentThread?.id, () => props
 }, { flush: 'post' })
 const historyIndex = ref(-1)
 let promptEditor: ReturnType<typeof bindClaudePromptEditor> | undefined
+const composerVimMode = ref<string>()
 const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value || historyIndex.value !== -1)
 watch(nativeCompletionBlocked, blocked => { if (blocked) promptEditor?.dismissCompletions() }, { flush: 'sync' })
 watch(() => props.nativeDecisionPending, pending => { if (pending) promptEditor?.dismissSuggestion() })
-watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId], ([editor, mountId, attachmentId]) => {
+watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId, () => props.currentThread?.id, () => Boolean(props.nativeSubmit)], ([editor, mountId, attachmentId, threadId, hasNativeSubmit]) => {
   promptEditor?.dispose(); promptEditor = undefined; nativePromptProblem.value = undefined
   if (editor && mountId && attachmentId) promptEditor = bindClaudePromptEditor(editor, edit => emit('native-prompt-edit', edit, attachmentId), message => { nativePromptProblem.value = message }, props.nativePrompt?.revision, { initialRevision: props.nativePrompt?.completionRevision, available: () => !nativeCompletionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: request => emit('native-prompt-autocomplete', request, attachmentId), update: (rows, offerId) => {
     nativeCompletions.value = offerId ? rows.map(row => ({ ...row, offerId })) : []
     const owner = promptEditor
     setEditorCompletionOffer(editor, offerId && rows.length ? { id: offerId, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, offerId) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)
-  } }, { viewport: editorAreaRef.value, canSuggest: () => !props.disabled && !props.nativeDecisionPending && !props.isBusy && !submitting.value && !hasAttachments.value && !hostPopupActive.value && !nativeCompletions.value.length && document.hasFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') })
+  } }, { viewport: editorAreaRef.value, canSuggest: () => !props.disabled && !props.nativeDecisionPending && !props.isBusy && !submitting.value && !hasAttachments.value && !hostPopupActive.value && !nativeCompletions.value.length && document.hasFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') }, threadId && hasNativeSubmit ? {
+    target: { threadId, mountId, attachmentId },
+    available: () => !props.disabled && !props.nativeDecisionPending && !submitting.value && !hostPopupActive.value,
+    change: state => { composerVimMode.value = state?.mode },
+  } : undefined)
 }, { flush: 'post' })
 const composerComposing = ref(false)
 watch(() => tiptapRef.value?.editor, (editor, _previous, onCleanup) => {

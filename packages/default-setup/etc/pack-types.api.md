@@ -19,6 +19,7 @@ import { FlowEdge } from '@apackdev/sdk/repositories';
 import { HostServices, ProgramStatusRecord } from '@apackdev/sdk/services';
 import { ExecutionContext, FieldMapping, RunNode, RunNodeId, RunStatus, RunTree, StepInput, StepRuntimeError } from '@apackdev/sdk/steps';
 import { BinaryOperator } from '@apackdev/sdk/utils';
+import { z } from 'zod';
 
 /**
  * A window's writes to its actions, each answered once: that it landed, or why it was refused. What a write changed
@@ -4558,6 +4559,19 @@ type ClaudeUiViewRequest = ({
     mountId: string;
     actionId: string;
     href?: string;
+};
+
+type ClaudeUiVimInput = z.infer<typeof vimInput>;
+
+type ClaudeUiVimResult = z.infer<typeof vimResult>;
+
+type ClaudeUiVimState = z.infer<typeof vimState>;
+
+type ClaudeVimRequest = {
+    threadId: string;
+    mountId: string;
+    attachmentId: string;
+    input?: ClaudeUiVimInput;
 };
 
 type ClaudeWorkflowApproval = {
@@ -10062,6 +10076,15 @@ type ThreadsAsks = {
         args: ClaudePrintMcpRequest;
         answer: ClaudePrintMcpReply;
     };
+    CLAUDE_VIM: {
+        args: ClaudeVimRequest;
+        answer: {
+            state: ClaudeUiVimState;
+            edit?: Extract<ClaudeUiVimResult, {
+                enabled: true;
+            }>;
+        };
+    };
     CLAUDE_MEMORY: {
         args: ClaudeMemoryRequest;
         answer: {
@@ -11996,6 +12019,8 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
             }[] | null;
         };
     }>;
+    vimState(id: string): Promise<ClaudeUiVimState>;
+    vimInput(id: string, input: ClaudeUiVimInput): Promise<ClaudeUiVimResult>;
     /** Native owns prompt.edit hooks and latest-edit coalescing; app adoption raises no edit hook. */
     promptEdit(options: ClaudeUiPromptEdit): Promise<ClaudeUiPromptFrame>;
     /** Plugin rows follow the host's own completion rows; autocomplete never gates an edit or Send. */
@@ -12904,6 +12929,58 @@ declare function viewByFile(filePath: string, opts?: {
     limit?: number;
     offset?: number;
 }): Promise<any[]>;
+
+declare const vimInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
+    text: z.ZodString;
+    cursor: z.ZodNumber;
+    columns: z.ZodNumber;
+    operation: z.ZodLiteral<"key">;
+    key: z.ZodObject<{
+        name: z.ZodString;
+        sequence: z.ZodString;
+        ctrl: z.ZodBoolean;
+        shift: z.ZodBoolean;
+        alt: z.ZodBoolean;
+        super: z.ZodBoolean;
+    }, z.core.$strict>;
+}, z.core.$strict>, z.ZodObject<{
+    text: z.ZodString;
+    cursor: z.ZodNumber;
+    columns: z.ZodNumber;
+    operation: z.ZodLiteral<"insert">;
+    inserted: z.ZodString;
+}, z.core.$strict>], "operation">;
+
+declare const vimResult: z.ZodDiscriminatedUnion<[z.ZodObject<{
+    enabled: z.ZodLiteral<false>;
+}, z.core.$strict>, z.ZodObject<{
+    enabled: z.ZodLiteral<true>;
+    mode: z.ZodEnum<{
+        INSERT: "INSERT";
+        NORMAL: "NORMAL";
+        VISUAL: "VISUAL";
+        "VISUAL LINE": "VISUAL LINE";
+    }>;
+    pending: z.ZodBoolean;
+    consumed: z.ZodBoolean;
+    undo: z.ZodBoolean;
+    text: z.ZodString;
+    cursor: z.ZodNumber;
+    anchor: z.ZodOptional<z.ZodNumber>;
+}, z.core.$strict>], "enabled">;
+
+declare const vimState: z.ZodDiscriminatedUnion<[z.ZodObject<{
+    enabled: z.ZodLiteral<false>;
+}, z.core.$strict>, z.ZodObject<{
+    enabled: z.ZodLiteral<true>;
+    mode: z.ZodEnum<{
+        INSERT: "INSERT";
+        NORMAL: "NORMAL";
+        VISUAL: "VISUAL";
+        "VISUAL LINE": "VISUAL LINE";
+    }>;
+    pending: z.ZodBoolean;
+}, z.core.$strict>], "enabled">;
 
 /**
  * What opening a thread writes, for a window that opened it itself: marked visited (unless this restores the window's

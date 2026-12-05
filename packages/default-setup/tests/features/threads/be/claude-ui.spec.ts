@@ -2,7 +2,7 @@ import * as uiOwners from '#features/code/be/services/claude-code/ui-owner.ts'
 import type { ClaudePromptHost } from '#features/code/be/services/claude-code/ui-prompt-host.ts'
 import { PassThrough } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { handleClaudeUiView, clearClaudeUiViews, releaseClaudeUiViews, submitClaudeParentCommand, suspendClaudeUiThreadViews } from '#features/threads/be/claude-ui.ts'
+import { handleClaudeUiView, clearClaudeUiViews, operateClaudeVim, releaseClaudeUiViews, submitClaudeParentCommand, suspendClaudeUiThreadViews } from '#features/threads/be/claude-ui.ts'
 import { openConversation, killAllHandles, closeIdleConversation, getConversation } from '#features/code/be/services/claude-code/handle-store.ts'
 import { runThreadTeardown } from '#features/threads/be/thread-teardown.ts'
 import type { QueryHandle } from '#features/code/be/services/claude-code/query.ts'
@@ -13,6 +13,8 @@ async function native(threadId = 'thread') {
   const ui = { dismissIde:vi.fn(async()=>({handled:true})), scroll: vi.fn(async () => ({ moved: true, offset: 0 })), panes: vi.fn(async () => ({ panes: [], shown_id: null, focused_id: null, focus_requested_id: null })), showPane: vi.fn(async () => ({ shown_id: null })), focusPane: vi.fn(async () => ({ focused_id: null })), closePane: vi.fn(async () => ({ closed: true })), servePrompt: vi.fn((_id: string, _host: ClaudePromptHost) => () => {}), focus: vi.fn(async () => ({ moved: true, element: null as { plugin: string; key: string } | null })), promptAutocomplete: vi.fn(async () => ({ suggestions: [{ text: 'native', label: 'Native row' }], start: 0 })), promptEdit: vi.fn(async () => ({ text: 'native draft', cursor: 12 })), input: vi.fn(async () => ({ handled: true })), select: vi.fn(async () => ({ handled: true })), attach: vi.fn(async () => ({ surfaces: ['desktop'] })), detach: vi.fn(async () => ({ detached: true, surfaces: [] })),
     render: vi.fn(async () => ({ tree: { type: 'Button', props: { label: 'Run', key: 'run' }, press: { plugin: 'fixture', handle: 1 } }, props: {}, hooked: true, rewritten: true })),
     key: vi.fn(async () => ({ handled: true, action_keys: { revision: 'a'.repeat(64), bindings: [], continuations: [], pending: null } })),
+    vimState: vi.fn(async (_clientId: string): Promise<{ enabled: true; mode: 'INSERT'; pending: false }> => ({ enabled: true, mode: 'INSERT', pending: false })),
+    vimInput: vi.fn(async () => ({ enabled: false as const })),
     prepareParentCommand: vi.fn(async (): Promise<{ kind: 'not_command' }> => ({ kind: 'not_command' })),
     press: vi.fn(async () => ({ handled: true })) }
   const handle = { ui, events, kill: () => events.end(), close: async () => { events.end() } } as unknown as QueryHandle
@@ -280,6 +282,33 @@ function lease(delivery: ReturnType<typeof reply>) {
   expect(event.resumeKey).toEqual(expect.any(String))
   return { resumeKey: event.resumeKey, attachmentId: event.attachmentId }
 }
+it('rejects a Vim reply after the requesting attachment is replaced', async () => {
+  const { ui } = await native(), delivery = reply()
+  handleClaudeUiView(mount, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const request = { type: 'CLAUDE_VIM' as const, mountId, threadId: mount.threadId, attachmentId: lease(delivery).attachmentId! }
+  const signal = new AbortController().signal
+  await expect(operateClaudeVim(request, 'foreign-window', signal)).rejects.toThrow('not attached')
+  expect(ui.vimState).not.toHaveBeenCalled()
+
+  const pending = Promise.withResolvers<{ enabled: true; mode: 'INSERT'; pending: false }>()
+  ui.vimState.mockReturnValueOnce(pending.promise)
+  const stale = expect(operateClaudeVim(request, 'window', signal)).rejects.toThrow('composer changed')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ui.vimState).toHaveBeenCalledTimes(1)
+
+  const resume = await suspendClaudeUiThreadViews(mount.threadId)
+  resume()
+  await vi.advanceTimersByTimeAsync(100)
+  const attachmentId = lease(delivery).attachmentId!
+  expect(attachmentId).not.toBe(request.attachmentId)
+  pending.resolve({ enabled: true, mode: 'INSERT', pending: false })
+  await stale
+  await expect(operateClaudeVim({ ...request, attachmentId }, 'window', signal)).resolves.toEqual({
+    state: { enabled: true, mode: 'INSERT', pending: false },
+  })
+})
+
 it('refuses a stale main composer Send across reattachment of the same native owner', async () => {
   const { ui } = await native(), delivery = reply()
   handleClaudeUiView(mount, 'window', delivery)

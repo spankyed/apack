@@ -7,11 +7,12 @@ import { createClaudePromptSuggestion } from './native-prompt-suggestion.ts'
 import { createClaudePromptDecorations, drawClaudePromptDecorations } from './native-prompt-decorations.ts'
 import type { ClaudePromptHostRequest } from '#generated/types.ts'
 import { TextSelection } from '@tiptap/pm/state'
+import { bindClaudePromptVim, type ClaudePromptVimOptions } from './native-prompt-vim.ts'
 import type { ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow } from '#generated/types.ts'
 import { captureClaudePromptDocument, findClaudePromptPosition, retainClaudePromptSelectionAnchor, rewriteClaudePromptDocument, type ClaudePromptDocument, type ClaudePromptRewrite } from './native-prompt-document.ts'
 
 /** A mounted view owns its revisions and listeners; it never owns the editor's lifetime. */
-export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; available?(): boolean; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }) {
+export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePromptEdit) => void, onProblem: (message: string | undefined) => void, initialRevision = 0, completion?: { initialRevision?: number; available?(): boolean; ownsMenuFocus?(element: Element): boolean; request(event: ClaudePromptCompletionRequest): void; update(rows: ClaudePromptCompletionRow[], offerId?: string): void }, host?: { canSuggest(): boolean; viewport?: HTMLElement | null }, vimOptions?: ClaudePromptVimOptions) {
   const serialize = (doc: import('@tiptap/pm/model').Node): string =>
     (editor.storage as unknown as { markdown: { serializer: { serialize(doc: import('@tiptap/pm/model').Node): string } } }).markdown.serializer.serialize(doc)
   const parse = (text: string) => parseClaudePromptMarkdown(editor, text)
@@ -281,6 +282,50 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
   editor.on('transaction', transaction)
   dom.addEventListener('compositionend', compositionEnd)
   dom.addEventListener('compositionstart', compositionStart)
+  const vim = vimOptions ? bindClaudePromptVim({
+    ...vimOptions,
+    available: () => !disposed && !editor.isDestroyed && editor.isFocused && dom.ownerDocument.hasFocus() && vimOptions.available(),
+  }, () => {
+    synchronizeSelection()
+    const { doc, selection } = editor.state
+    const snapshot = captureClaudePromptDocument(doc, selection.head, serialize, editor.state.storedMarks ?? undefined)
+    if (!snapshot || snapshot.text.length > CLAUDE_UI_TEXT_MAX_LENGTH || editor.view.composing) return
+    const columns = Math.min(500, Math.max(1, Math.floor(dom.clientWidth / 8)))
+    return {
+      prompt: { text: snapshot.text, cursor: snapshot.cursor, columns },
+      apply(edit, fallback) {
+        if (disposed || editor.isDestroyed || editor.view.composing || editor.state.doc !== doc || !editor.state.selection.eq(selection)) return false
+        if (fallback) {
+          editor.view.dispatch(editor.state.tr.insertText(fallback).setMeta('claude-prompt-by', 'person'))
+          vim?.insert(fallback)
+          return true
+        }
+        if (edit.undo) return editor.commands.undo()
+        if (!edit.consumed) return false
+        const next = rewriteClaudePromptDocument(snapshot, edit, serialize, parse) ?? rewriteClaudePromptSource(snapshot, edit, serialize, parse)
+        const anchor = edit.anchor === undefined ? next?.position : next && findClaudePromptPosition(next.doc, edit.anchor, serialize)
+        if (!next || anchor === undefined) {
+          onProblem('Claude Vim edit cannot be represented without changing the draft structure')
+          return false
+        }
+        const tr = rewriteTransaction(next)
+        tr.setSelection(TextSelection.create(tr.doc, anchor, next.position))
+          .setStoredMarks(next.storedMarks ?? null).setMeta('claude-prompt-by', 'person')
+        editor.view.dispatch(tr.scrollIntoView())
+        return true
+      },
+    }
+  }, onProblem) : undefined
+  const vimKey = (event: KeyboardEvent) => { vim?.key(event) }
+  const vimFocus = () => { vim?.refresh() }
+  const vimInput = (event: InputEvent) => {
+    if (event.inputType === 'insertText' && !event.isComposing && event.data) vim?.insert(event.data)
+  }
+  if (vim) {
+    dom.addEventListener('keydown', vimKey, true)
+    dom.addEventListener('focus', vimFocus)
+    dom.addEventListener('input', vimInput)
+  }
   dom.addEventListener('keydown', acceptSuggestion, true)
   const onCompletionFocusOut = (event: FocusEvent) => {
     if ((completionPending || completionOffer) && ownsCompletionFocus(event.target) && !ownsCompletionFocus(event.relatedTarget)) retireCompletions()
@@ -327,8 +372,12 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
       return true
     },
     dismissSuggestion() { dismissSuggestion() },
+    handleVimKey(event: KeyboardEvent) { return vim?.key(event) ?? false },
     /** Settle this edit only; newer edits retire this send intent instead of joining it. */
-    settle(): Promise<boolean> { return pending?.done ?? Promise.resolve(settled && !disposed && !editor.isDestroyed && !editor.view.composing) },
+    settle(): Promise<boolean> {
+      const current = () => pending?.done ?? Promise.resolve(settled && !disposed && !editor.isDestroyed && !editor.view.composing)
+      return vim?.settle()?.then(current) ?? current()
+    },
     receive(reply: ClaudePromptReply) {
       if (disposed || !pending || reply.revision !== pending.revision || editor.isDestroyed) return
       if (editor.view.composing) { finishPending(false); return }
@@ -400,6 +449,10 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
       return applyCompletion(offer.snapshot, offer.result.start, row)
     },
     dispose() {
+      vim?.dispose()
+      dom.removeEventListener('keydown', vimKey, true)
+      dom.removeEventListener('focus', vimFocus)
+      dom.removeEventListener('input', vimInput)
       stopCaretReveal()
       disposed = true; selectionKey = undefined; fillPaint = undefined; finishPending(false); retireCompletions()
       if (clearPerson) clearTimeout(clearPerson)

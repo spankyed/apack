@@ -13,7 +13,7 @@ import { getClaudeUiOwner } from '#features/code/be/services/claude-code/ui-owne
 import { mountClaudeUi } from '#features/code/be/services/claude-code/ui-mount.ts'
 import type { ClaudeUiMountState } from '#features/code/be/services/claude-code/ui-presentation.ts'
 import type { ClaudeUiOwner } from '#features/code/be/services/claude-code/ui-mount.ts'
-import type { ClaudeMemoryRequest, ClaudeUiViewRequest, OutgoingThreadsEvents } from './types.ts'
+import type { ClaudeMemoryRequest, ClaudeUiViewRequest, ClaudeVimRequest, OutgoingThreadsEvents } from './types.ts'
 import type { Reply } from '@apackdev/sdk/events'
 import { registerThreadTeardown } from './thread-teardown.ts'
 
@@ -191,6 +191,28 @@ export async function submitClaudeParentCommand(client: string, threadId: string
   bind(view)
   if (!view.mount || !attachmentId || view.attachmentId !== attachmentId) throw new Error('Claude composer changed before command execution')
   return view.mount.submitParentCommand(revision, text, hasReferences)
+}
+
+/** Keep modal key state with the exact editor that requested it. */
+export async function operateClaudeVim(request: ClaudeVimRequest, client: string | undefined, signal: AbortSignal) {
+  const { threadId, mountId, attachmentId, input } = request
+  if (!client || !validId(mountId) || !validId(attachmentId)) throw new Error('Claude Vim composer is not attached')
+  const view = views.get(keyOf(client, mountId))
+  if (!view || view.threadId !== threadId || view.expires <= Date.now() || view.backgroundView) throw new Error('Claude Vim composer is not attached')
+  bind(view)
+  const mount = view.mount
+  if (!mount) throw new Error('Claude Vim composer is not attached')
+  const current = () => {
+    signal.throwIfAborted()
+    if (!viewCurrent(view) || view.client !== client || view.expires <= Date.now()
+      || view.mount !== mount || view.attachmentId !== attachmentId || view.owner !== getClaudeUiOwner(threadId, view.nativeView)) {
+      throw new Error('Claude Vim composer changed')
+    }
+  }
+  current()
+  const result = await mount.vim(input)
+  current()
+  return result
 }
 
 /** Keep a settings request bound to the initiating window's live main attachment. */

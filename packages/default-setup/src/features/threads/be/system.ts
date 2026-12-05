@@ -11,7 +11,7 @@ import { createClaudeTeammateRecovery, readClaudeTeammateCheckpoint } from '#fea
 import { buildChildEnv } from '#features/code/be/services/claude-code/runner.ts';
 import { createClaudeTerminalViews, type TeammateReconnectAuthority } from './claude-terminal-views.ts';
 import { registerThreadTeardown } from './thread-teardown.ts';
-import { submitClaudeParentCommand, handleClaudeUiView, suspendClaudeUiThreadViews, operateClaudeMemory, disconnectClaudeThemePickers } from './claude-ui.ts';
+import { submitClaudeParentCommand, handleClaudeUiView, suspendClaudeUiThreadViews, operateClaudeMemory, operateClaudeVim, disconnectClaudeThemePickers } from './claude-ui.ts';
 import { featureSettings } from '#generated/settings.ts';
 
 import { broadcast, sendToWindow, tell } from '#generated/events.ts';
@@ -261,6 +261,7 @@ export const answers = threadsSpec.answers({
     args, client, client ? result => sendToWindow(client, 'threads', result) : undefined, signal),
   CLAUDE_PRINT_MCP: ({ args, client, signal }) => operateClaudePrintMcp(args, client, signal),
   CLAUDE_MEMORY: ({ args, client, signal }) => operateClaudeMemory(args, client, signal),
+  CLAUDE_VIM: ({ args, client, signal }) => operateClaudeVim(args, client, signal),
   READ_CLAUDE_SESSION_TITLE: async ({ args: { threadId, sessionId }, signal }) => {
     const thread = () => repository.threadQueries.byId(threadId as EARS.EntityId)?.context?.claudeCode;
     const state = thread();
@@ -881,6 +882,7 @@ export const threadsSystem = setup({
           SET_CLAUDE_PERMISSION_MODE: answers.on.SET_CLAUDE_PERMISSION_MODE,
           EDIT_CLAUDE_QUEUED_PROMPT: answers.on.EDIT_CLAUDE_QUEUED_PROMPT,
           CLAUDE_MEMORY: answers.on.CLAUDE_MEMORY,
+          CLAUDE_VIM: answers.on.CLAUDE_VIM,
           READ_CLAUDE_SESSION_TITLE: answers.on.READ_CLAUDE_SESSION_TITLE,
           CLAUDE_PRINT_MCP: answers.on.CLAUDE_PRINT_MCP,
           FORWARD_BRAIN_EVENT: {

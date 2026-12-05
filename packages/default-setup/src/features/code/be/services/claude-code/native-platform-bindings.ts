@@ -14,7 +14,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
   "binarySha256": "2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10",
   "platform": "linux",
   "modules": {
-    "chunk-ged0ft2g.js": { "module": "chunk-p88y3pzf.js", "exports": { "Ht": "Dt" } },
+    "chunk-ged0ft2g.js": { "module": "chunk-p88y3pzf.js", "exports": { "Ht": "Dt", "Jt": "Jt" } },
     "chunk-gmjteq1y.js": { "module": "chunk-d5m84ctz.js", "exports": { "Bvn": "xkn" } },
     "chunk-mjk0wq49.js": { "module": "chunk-00znfmrx.js", "exports": { "co": "co" } },
     "chunk-sp5b4hyj.js": { "module": "chunk-w85ffhh5.js", "exports": { "cD": "iN" } },
@@ -306,7 +306,9 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
         "x$": "kU",
         "yjr": "J1r",
         "ZCe": "qTe",
-        "Ze": "Ze"
+        "Ze": "Ze",
+        "W6o": "_qo",
+        "G6o": "bqo"
       }
     },
     "chunk-hqtnbrjd.js": {
@@ -503,9 +505,11 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
       "module": "chunk-rwa37pyy.js",
       "exports": {
         "n": "n",
-        "s": "s"
+        "s": "s",
+        "fce": "ice"
       }
     },
+    "chunk-cenq37bz.js": { "module": "chunk-y6p4pe1p.js", "exports": { "Lqr": "p4r" } },
     "chunk-tkvjaryv.js": {
       "module": "chunk-8r8e96ag.js",
       "exports": {

@@ -19,6 +19,7 @@
           <button v-if="audience === 'background'" type="button" :disabled="submitting" class="rounded py-1 text-xs text-neutral-400 hover:text-neutral-200 focus-visible:outline focus-visible:outline-blue-400" @click="emit('leave')">Back to parent notes</button>
           <span v-else-if="agentDraftTooLong" role="status" class="min-w-0 text-xs text-amber-200">{{ CLAUDE_UI_TEXT_LIMIT_MESSAGE }}</span>
           <span v-else-if="attachmentRefused" role="status" class="min-w-0 text-xs text-amber-200">{{ attachmentRefused === 'image' ? 'Send images from the main conversation.' : 'Send files from the main conversation.' }}</span>
+          <span v-else-if="composerVimMode" class="text-[11px] text-neutral-400" role="status">Vim · {{ composerVimMode }}</span>
           <span v-else class="truncate text-[11px] text-neutral-500">{{ disabled ? (audience === 'background' ? 'Background input unavailable' : 'Agent input unavailable') : 'Enter to send · Shift+Enter for a new line' }}</span>
         </div>
         <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || !draft.trim()">{{ submitting ? 'Sending…' : audience === 'background' ? 'Send message' : 'Send to Agent' }}</button>
@@ -49,7 +50,7 @@ import { setEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
 import { nativePromptEditors } from '#extensions/tiptap/native-prompt-scope.ts'
 import type { ClaudePromptHostRequest, ClaudePromptHostResponse, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow, ClaudeUiFieldEvent, ClaudeUiMountState, ClaudeUiFocusReply, ClaudeUiFocusEvent, ClaudeUiScrollEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ audience?: 'background'; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
+const props = defineProps<{ threadId?: string; audience?: 'background'; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
 const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit, attachmentId: string]; complete: [value: ClaudePromptCompletionRequest, attachmentId: string]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
@@ -87,6 +88,7 @@ const submissionBlocked = computed(() => props.disabled || props.operationPendin
 const agentDraftTooLong = computed(() => !props.audience && (props.draft.length > CLAUDE_UI_TEXT_MAX_LENGTH || nativeProblem.value === CLAUDE_UI_TEXT_LIMIT_MESSAGE))
 const promptThemeStyle = computed(() => claudePromptThemeStyle(props.ui?.promptPalette))
 let bridge: ReturnType<typeof bindClaudePromptEditor> | undefined, alive = true, adoptedEditor: Editor | undefined
+const composerVimMode = ref<string>()
 let committedState: Editor['state'] | undefined
 watch(submissionBlocked, blocked => { if (blocked) bridge?.dismissCompletions() }, { flush: 'sync' })
 watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmentId], ([editor, mountId, attachmentId], _old, cleanup) => {
@@ -177,7 +179,11 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
       const owner = bridge
       setEditorCompletionOffer(editor, id && rows.length ? { id, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, id) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)
     },
-  }, { canSuggest: () => !submissionBlocked.value && document.hasFocus() })
+  }, { canSuggest: () => !submissionBlocked.value && document.hasFocus() }, props.threadId ? {
+    target: { threadId: props.threadId, mountId, attachmentId },
+    available: () => !submissionBlocked.value,
+    change: state => { composerVimMode.value = state?.mode },
+  } : undefined)
 }, { flush: 'post' })
 watch(() => props.prompt, value => { if (value) bridge?.receive(value) })
 watch(() => props.completions, value => { if (value) bridge?.receiveCompletions(value) })
@@ -233,6 +239,7 @@ function updateDraft(text: string) {
 function leaveEditor(event: KeyboardEvent) {
   const editor = editorRef.value?.editor
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || editor?.view.composing || !editor?.view.dom.contains(event.target as Node)) return
+  if (!offers.value.length && bridge?.handleVimKey(event)) return
   event.preventDefault(); event.stopPropagation()
   if (offers.value.length) bridge?.dismissCompletions()
   else if (!submitting.value) emit('leave')

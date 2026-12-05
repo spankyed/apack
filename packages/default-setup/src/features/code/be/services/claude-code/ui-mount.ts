@@ -26,7 +26,7 @@ export interface ClaudeUiOwner {
   readonly billing?: import('../../../common/native-billing.ts').ClaudeBillingObservation
   subscribe(listener: (event: unknown) => void): () => void
   subscribePrediction?(listener: (event: import('./conversation.ts').ClaudePrintPrediction) => void): () => void
-  handle: { ui: Pick<ClaudeUiControls, 'prepareParentCommand' | 'startParentCommand' | 'readParentCommand' | 'submitAgent' | 'agentsGesture' | 'backgroundReview' | 'settings' | 'agentPanel' | 'answerAgentCommand' | 'clientEvent' | 'servePrompt' | 'focus' | 'attach' | 'detach' | 'releaseInstance' | 'managedSettingsDiagnostics' | 'diagnostics' | 'toolGroups' | 'composerPlacements' | 'terminalPlacements' | 'render' | 'dismissIde' | 'key' | 'press' | 'input' | 'select' | 'promptEdit' | 'promptAutocomplete' | 'panes' | 'showPane' | 'focusPane' | 'closePane' | 'scroll'> & Partial<Pick<ClaudeUiControls, 'transcriptTimestamps'>> }
+  handle: { ui: Pick<ClaudeUiControls, 'prepareParentCommand' | 'startParentCommand' | 'readParentCommand' | 'submitAgent' | 'agentsGesture' | 'backgroundReview' | 'settings' | 'agentPanel' | 'answerAgentCommand' | 'clientEvent' | 'servePrompt' | 'focus' | 'attach' | 'detach' | 'releaseInstance' | 'managedSettingsDiagnostics' | 'diagnostics' | 'toolGroups' | 'composerPlacements' | 'terminalPlacements' | 'render' | 'dismissIde' | 'key' | 'press' | 'input' | 'select' | 'promptEdit' | 'promptAutocomplete' | 'panes' | 'showPane' | 'focusPane' | 'closePane' | 'scroll'> & Partial<Pick<ClaudeUiControls, 'transcriptTimestamps' | 'vimState' | 'vimInput'>> }
 }
 
 function mergeAgentMessages(previous: ClaudeNativeTaskDetails['messages'], latest: ClaudeNativeTaskDetails['messages']) {
@@ -559,6 +559,16 @@ export function mountClaudeUi(options: {
       } catch (error) {
         if (current() && revision === completionRevision && editRevision === promptRevision) return { revision, status: 'error', message: error instanceof Error ? error.message : 'Native autocomplete failed' }
       }
+    },
+    async vim(input?: import('./ui-controls.ts').ClaudeUiVimInput) {
+      await ready
+      if (!current() || !attached) throw new Error('Claude Vim composer is not attached')
+      const { ui } = owner.handle
+      if (!ui.vimState || !ui.vimInput) return { state: { enabled: false as const } }
+      if (!input) return { state: await ui.vimState(client.client_id) }
+      const edit = await ui.vimInput(client.client_id, input)
+      if (!edit.enabled) return { state: edit }
+      return { state: { enabled: true as const, mode: edit.mode, pending: edit.pending }, edit }
     },
     async editPrompt(event: ClaudePromptEdit): Promise<ClaudePromptReply | undefined> {
       if (!current() || !Number.isSafeInteger(event.revision) || event.revision <= promptRevision) return

@@ -1,0 +1,104 @@
+import { ask } from '#generated/events.ts'
+import type { ClaudeUiVimInput, ClaudeUiVimResult, ClaudeUiVimState } from '#features/code/be/services/claude-code/ui-controls.ts'
+
+type VimState = Extract<ClaudeUiVimState, { enabled: true }>
+type VimEdit = Extract<ClaudeUiVimResult, { enabled: true }>
+type Prompt = { text: string; cursor: number; columns: number }
+
+const namedKeys: Record<string, string> = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+  Escape: 'escape', Enter: 'return', Backspace: 'backspace', Delete: 'delete',
+  Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Tab: 'tab',
+}
+
+export type ClaudePromptVimOptions = {
+  target: { threadId: string; mountId: string; attachmentId: string }
+  available(): boolean
+  change(state?: VimState): void
+}
+
+export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () => {
+  prompt: Prompt
+  apply(edit: VimEdit, fallback?: string): boolean
+} | undefined, problem: (message: string | undefined) => void) {
+  const lifetime = new AbortController()
+  let state: VimState | undefined
+  let queue = Promise.resolve(), pending = 0
+  let retired = 0
+
+  function show(next: ClaudeUiVimState) {
+    state = next.enabled ? next : undefined
+    options.change(state)
+  }
+
+  async function request(input?: ClaudeUiVimInput) {
+    const outcome = await ask('threads', { type: 'CLAUDE_VIM', ...options.target, input }, { signal: lifetime.signal })
+    if (!outcome.ok) throw new Error(outcome.failure.message)
+    return outcome.value
+  }
+
+  function enqueue(work: () => Promise<void>, editing = false) {
+    const revision = retired
+    if (editing) pending++
+    queue = queue.then(async () => {
+      if (lifetime.signal.aborted || revision !== retired) return
+      try { await work() }
+      catch (error) {
+        if (!lifetime.signal.aborted && revision === retired && editing) {
+          show({ enabled: false })
+          problem(error instanceof Error ? error.message : 'Claude Vim editor is unavailable')
+        }
+      }
+    }).finally(() => { if (editing) pending-- })
+  }
+
+  function refresh() {
+    enqueue(async () => {
+      const revision = retired
+      const result = await request()
+      if (!lifetime.signal.aborted && revision === retired) show(result.state)
+    })
+  }
+
+  refresh()
+  return {
+    refresh,
+    key(event: KeyboardEvent): boolean {
+      if (!options.available() || !state || event.defaultPrevented || event.isComposing || event.keyCode === 229
+        || event.ctrlKey || event.metaKey || event.altKey) return false
+      const name = namedKeys[event.key] ?? event.key
+      if (!name || name.length > 32 || !(Object.hasOwn(namedKeys, event.key) || [...event.key].length === 1)) return false
+      const composing = state.mode === 'INSERT' && pending === 0
+      if (composing && name !== 'escape') return false
+      if (name === 'escape' && state.mode === 'NORMAL' && !state.pending && pending === 0) return false
+      // Preserve editor traversal and submission outside a Visual selection.
+      if (name === 'tab' || name === 'return' && state.mode !== 'VISUAL' && state.mode !== 'VISUAL LINE') return false
+      const printable = [...event.key].length === 1
+      const key = { name, sequence: name === 'escape' ? '\x1b' : printable ? event.key : '',
+        ctrl: false, shift: event.shiftKey, alt: false, super: false }
+      const revision = retired
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      enqueue(async () => {
+        const editor = read()
+        if (!editor) return
+        const reply = await request({ ...editor.prompt, operation: 'key', key })
+        if (lifetime.signal.aborted || revision !== retired) return
+        show(reply.state)
+        if (!reply.edit) return
+        const fallback = !reply.edit.consumed && printable ? key.sequence : undefined
+        editor.apply(reply.edit, fallback)
+      }, true)
+      return true
+    },
+    insert(inserted: string) {
+      if (state?.mode !== 'INSERT' || !inserted || inserted.length > 8192) return
+      enqueue(async () => {
+        const editor = read()
+        if (editor) await request({ ...editor.prompt, operation: 'insert', inserted })
+      }, true)
+    },
+    settle() { return pending ? queue : undefined },
+    dispose() { lifetime.abort(); retired++; options.change(undefined) },
+  }
+}

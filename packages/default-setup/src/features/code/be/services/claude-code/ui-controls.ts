@@ -57,6 +57,34 @@ export type ClaudeUiActionKeyState = {
   continuations: ClaudeUiActionStroke[][]
   pending: ClaudeUiActionStroke[] | null
 }
+const vimMode = z.enum(['INSERT', 'NORMAL', 'VISUAL', 'VISUAL LINE'])
+const vimState = z.discriminatedUnion('enabled', [
+  z.object({ enabled: z.literal(false) }).strict(),
+  z.object({ enabled: z.literal(true), mode: vimMode, pending: z.boolean() }).strict(),
+])
+const vimPrompt = z.object({
+  text: z.string().max(CLAUDE_UI_TEXT_MAX_LENGTH), cursor: z.number().int().nonnegative(),
+  columns: z.number().int().min(1).max(500),
+})
+const vimKey = z.object({
+  name: z.string().min(1).max(32), sequence: z.string().max(32), ctrl: z.boolean(), shift: z.boolean(),
+  alt: z.boolean(), super: z.boolean(),
+}).strict()
+const vimInput = z.discriminatedUnion('operation', [
+  vimPrompt.extend({ operation: z.literal('key'), key: vimKey }).strict(),
+  vimPrompt.extend({ operation: z.literal('insert'), inserted: z.string().max(8192) }).strict(),
+]).refine(value => value.cursor <= value.text.length)
+const vimResult = z.discriminatedUnion('enabled', [
+  z.object({ enabled: z.literal(false) }).strict(),
+  z.object({
+    enabled: z.literal(true), mode: vimMode, pending: z.boolean(), consumed: z.boolean(), undo: z.boolean(),
+    text: z.string().max(CLAUDE_UI_TEXT_MAX_LENGTH), cursor: z.number().int().nonnegative(), anchor: z.number().int().nonnegative().optional(),
+  }).strict(),
+]).refine(value => !value.enabled || value.cursor <= value.text.length && (value.anchor === undefined || value.anchor <= value.text.length))
+export type ClaudeUiVimState = z.infer<typeof vimState>
+export type ClaudeUiVimInput = z.infer<typeof vimInput>
+export type ClaudeUiVimResult = z.infer<typeof vimResult>
+
 export type ClaudeUiActionKeyRequest = {
   revision: string
   event: {
@@ -668,6 +696,16 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
       const valid = actionKeyRequest.extend({ client_id: clientId }).parse(options)
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) throw new ClaudeProtocolError('native action keys are unavailable')
       return z.object({ handled: z.boolean(), action_keys: actionKeys }).strict().parse(await request({ subtype: 'apack_ui_action_key', ...valid }))
+    },
+    async vimState(id: string): Promise<ClaudeUiVimState> {
+      const valid = clientId.parse(id)
+      if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) return { enabled: false }
+      return vimState.parse(await request({ subtype: 'apack_ui_vim', client_id: valid, operation: 'state' }))
+    },
+    async vimInput(id: string, input: ClaudeUiVimInput): Promise<ClaudeUiVimResult> {
+      const valid = clientId.parse(id)
+      if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) return { enabled: false }
+      return vimResult.parse(await request({ subtype: 'apack_ui_vim', client_id: valid, ...vimInput.parse(input) }))
     },
     /** Native owns prompt.edit hooks and latest-edit coalescing; app adoption raises no edit hook. */
     async promptEdit(options: ClaudeUiPromptEdit): Promise<ClaudeUiPromptFrame> {

@@ -711,6 +711,13 @@ export type UserCommand = { command: string; text: string; mode?: string; phase?
 /** Where a message or a command went: the thread, and whether sending it started that thread */
 export type MessageSent = { threadId: EARS.EntityId; started: boolean };
 
+export type ClaudeVimRequest = {
+  threadId: string
+  mountId: string
+  attachmentId: string
+  input?: import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimInput
+}
+
 export type ClaudeMemoryRequest = {
   threadId: string;
   mountId: string;
@@ -730,6 +737,7 @@ export type ThreadsAsks = {
     args: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpRequest;
     answer: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpReply;
   };
+  CLAUDE_VIM: { args: ClaudeVimRequest; answer: { state: import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimState; edit?: Extract<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimResult, { enabled: true }> } };
   CLAUDE_MEMORY: { args: ClaudeMemoryRequest; answer: { dialog?: import('#features/code/be/services/claude-code/host-controls.ts').ClaudeMemoryDialog; saved?: boolean; path?: string } };
   READ_CLAUDE_SESSION_TITLE: { args: { threadId: string; sessionId: string }; answer: { title?: string } };
   SET_CLAUDE_PERMISSION_MODE: { args: { threadId: string; mode: PermissionMode } };
