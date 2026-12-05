@@ -1,12 +1,13 @@
 import { deferred } from '../../../../_support/deferred.ts'
 import { SurfaceScope } from '@apackdev/sdk/fe'
-import { CommandSuggestion } from '@apackdev/ui/components/tiptap/extensions/command-suggestion'
+import { CommandSuggestion, commandSuggestionKey } from '@apackdev/ui/components/tiptap/extensions/command-suggestion'
 import { computed, createApp, h, reactive, ref, nextTick, type App } from 'vue'
 import { startFeTestRuntime, stopFeTestRuntime } from '@apackdev/sdk/testing'
 import type { ClaudePromptReply, ClaudePromptCompletionReply, ClaudeUiMountState } from '#generated/types.ts'
 import type { Editor } from '@tiptap/core'
 import type { ClaudeNativePromptQueue } from '#features/code/common/native-terminal.ts'
 import type { useAttachments } from '#features/threads/fe/chat/composables/useAttachments.ts'
+import { referenceSuggestionKey } from '#extensions/tiptap/reference-suggestion.ts'
 import ChatInput from '#features/threads/fe/chat/input.vue'
 import { ClaudeSendUnconfirmedError } from '#features/threads/fe/chat/native-submit.ts'
 
@@ -24,11 +25,15 @@ vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', async () => {
   const { Editor } = await import('@tiptap/core')
   const { default: StarterKit } = await import('@tiptap/starter-kit')
   const { Markdown } = await import('tiptap-markdown')
-  return { default: defineComponent({ emits: ['update:modelValue'], setup(_props, { expose, emit }) {
-    const mountedEditor = new Editor({ extensions: [StarterKit, Markdown, CommandSuggestion], onUpdate: ({ editor }) => emit('update:modelValue', (editor.storage as any).markdown.getMarkdown()) })
+  const { ReferenceSuggestion } = await import('#extensions/tiptap/reference-suggestion.ts')
+  return { default: defineComponent({ emits: ['update:modelValue', 'history-prev', 'submit'], setup(_props, { expose, emit }) {
+    const mountedEditor = new Editor({ extensions: [StarterKit, Markdown, CommandSuggestion, ReferenceSuggestion], onUpdate: ({ editor }) => emit('update:modelValue', (editor.storage as any).markdown.getMarkdown()) })
     editor = mountedEditor
     expose({ editor: mountedEditor }); onUnmounted(() => mountedEditor.destroy())
-    return () => h('div', { 'data-testid': 'editor-fixture' })
+    return () => h('div', { 'data-testid': 'editor-fixture', onKeydown: (event: KeyboardEvent) => {
+      if (event.key === 'ArrowUp') emit('history-prev')
+      if (event.key === 'Enter') emit('submit')
+    } })
   } }) }
 })
 vi.mock('#features/threads/fe/chat/status-indicator.vue', () => ({
@@ -649,6 +654,47 @@ it('routes an explicitly selected app command through the app while a native own
   expect(nativeSubmit).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled();
   expect(editor.state.doc.textContent).toBe('');
 });
+
+it('recalls an app command with its arguments and sends it without opening completion menus', async () => {
+  const f = mount(async () => undefined)
+  const nativeSubmit = vi.fn(async () => ({ queued: false }))
+  f.state.nativeSubmit = nativeSubmit
+  await nextTick()
+  const text = '/cc-model haiku #'
+  const editorKey = (key: string) => f.root.querySelector('[data-testid="editor-fixture"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  editor.commands.setContent(text)
+  editorKey('Enter')
+  await vi.waitFor(() => expect(f.command).toHaveBeenCalledExactlyOnceWith('cc-model', 'haiku #', {}))
+  expect(editor.isEmpty).toBe(true)
+
+  editorKey('ArrowUp')
+  expect(editor.state.doc.textContent).toBe(text)
+  editor.commands.setTextSelection(text.length + 1)
+  expect(referenceSuggestionKey.getState(editor.state)?.active).toBe(false)
+  expect(commandSuggestionKey.getState(editor.state)?.selectedCommand?.name).toBe('cc-model')
+  editorKey('Enter')
+  await vi.waitFor(() => expect(f.command).toHaveBeenCalledTimes(2))
+  expect(f.command).toHaveBeenLastCalledWith('cc-model', 'haiku #', {})
+  expect(nativeSubmit).not.toHaveBeenCalled()
+})
+
+it('suppresses the recalled command picker until text changes', async () => {
+  const f = mount(async () => undefined)
+  const nativeSubmit = vi.fn(async () => ({ queued: false }))
+  f.state.nativeSubmit = nativeSubmit
+  await nextTick()
+  editor.commands.setContent('/native')
+  f.submit()
+  await vi.waitFor(() => expect(editor.isEmpty).toBe(true))
+
+  f.root.querySelector('[data-testid="editor-fixture"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  editor.commands.setTextSelection(3)
+  expect(editor.state.doc.textContent).toBe('/native')
+  expect(commandSuggestionKey.getState(editor.state)?.active).toBe(false)
+  editor.commands.insertContent('x')
+  expect(commandSuggestionKey.getState(editor.state)?.active).toBe(true)
+})
 
 it('announces the current Claude queue after a waiting prompt is removed during work', async () => {
   const f = mount(async () => undefined)

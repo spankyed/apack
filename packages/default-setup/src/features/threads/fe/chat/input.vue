@@ -587,8 +587,9 @@ watch([() => tiptapRef.value?.editor, () => props.currentThread?.id, () => props
     cleanup(bindClaudeWindowDraft(editor, composerDraftOwner.value, { persistent: !!threadId && !!sessionId }))
   }
 }, { flush: 'post' })
+const historyIndex = ref(-1)
 let promptEditor: ReturnType<typeof bindClaudePromptEditor> | undefined
-const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value)
+const nativeCompletionBlocked = computed(() => props.disabled || props.nativeDecisionPending || submitting.value || historyIndex.value !== -1)
 watch(nativeCompletionBlocked, blocked => { if (blocked) promptEditor?.dismissCompletions() }, { flush: 'sync' })
 watch(() => props.nativeDecisionPending, pending => { if (pending) promptEditor?.dismissSuggestion() })
 watch([() => tiptapRef.value?.editor, () => props.nativePrompt?.mountId, () => props.nativePrompt?.attachmentId], ([editor, mountId]) => {
@@ -728,7 +729,6 @@ function saveHistory(history: string[]) {
 }
 
 const sentHistory = ref<string[]>(loadHistory())
-const historyIndex = ref(-1)
 const lastClearedContent = ref<string | null>(null)
 
 const commandHighlight = computed(() => {
@@ -814,8 +814,16 @@ function onHistoryPrev() {
     historyIndex.value--
   }
 
+  restoreHistoryEntry(editor)
+}
+
+function restoreHistoryEntry(editor: Editor) {
   navigatingHistory.value = true
-  editor.chain().setMeta('claude-prompt-by', 'app').setContent(sentHistory.value[historyIndex.value]).run()
+  editor.chain()
+    .setMeta('claude-prompt-by', 'app')
+    .setMeta(commandSuggestionKey, { historyRecall: true })
+    .setMeta(referenceSuggestionKey, { historyRecall: true })
+    .setContent(sentHistory.value[historyIndex.value]).run()
   navigatingHistory.value = false
 }
 
@@ -835,9 +843,7 @@ function onHistoryNext() {
 
   if (historyIndex.value < sentHistory.value.length - 1) {
     historyIndex.value++
-    navigatingHistory.value = true
-    editor.chain().setMeta('claude-prompt-by', 'app').setContent(sentHistory.value[historyIndex.value]).run()
-    navigatingHistory.value = false
+    restoreHistoryEntry(editor)
   } else {
     historyIndex.value = -1
     navigatingHistory.value = true

@@ -23,8 +23,8 @@ const defaultState: ReferenceSuggestionState = {
   categoryQuery: '',
 }
 
-function plugin(editor: Editor): Plugin<ReferenceSuggestionState> {
-  return new Plugin<ReferenceSuggestionState>({
+function plugin(editor: Editor): Plugin<ReferenceSuggestionState & { historyRecall?: true }> {
+  return new Plugin<ReferenceSuggestionState & { historyRecall?: true }>({
     key: referenceSuggestionKey,
 
     state: {
@@ -35,6 +35,11 @@ function plugin(editor: Editor): Plugin<ReferenceSuggestionState> {
       apply(tr, prev) {
         if (nativePromptEditors.has(editor)) return { ...defaultState }
         const meta = tr.getMeta(referenceSuggestionKey)
+        if (meta?.historyRecall) return { ...defaultState, historyRecall: true }
+        if (prev.historyRecall) {
+          if (!tr.docChanged) return prev
+          prev = defaultState
+        }
         if (meta) {
           if (meta.deactivate) return { ...defaultState }
           return { ...prev, ...meta }
