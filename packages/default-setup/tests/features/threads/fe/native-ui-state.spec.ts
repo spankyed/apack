@@ -112,13 +112,26 @@ it('clears retired attachment results and ignores late edits and completions aft
 it('rejects foreign and superseded focus and clears a pending redirect when the person moves again', () => {
   const actor = createActor(nativeState).start(), identity = { mountId: 'view', threadId: 'thread' }
   actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, ...identity })
-  const focus = { type: 'CLAUDE_UI_FOCUS' as const, ...identity, revision: 1, isHeld: true, focusId: 'one', by: 'person' as const }
+  const attachmentId = 'current-attachment'
+  const frame = { type: 'CLAUDE_UI_STATE' as const, ...identity, resumeKey, attachmentId, state: { status: 'rendering' as const } }
+  actor.send(frame)
+  const focus = { type: 'CLAUDE_UI_FOCUS' as const, ...identity, attachmentId, revision: 1, isHeld: true, focusId: 'one', by: 'person' as const }
   actor.send(focus); actor.send({ ...focus, revision: 2, focusId: 'two' })
-  const reply = { type: 'CLAUDE_UI_FOCUS_STATE' as const, ...identity, result: { revision: 1, moved: true, focusId: 'old' } }
+  const reply = { type: 'CLAUDE_UI_FOCUS_STATE' as const, ...identity, attachmentId, result: { revision: 1, moved: true, focusId: 'old' } }
   actor.send(reply); expect(actor.getSnapshot().context.nativeUiViews.view?.focus).toBeUndefined()
   actor.send({ ...reply, threadId: 'foreign', result: { ...reply.result, revision: 2 } }); expect(actor.getSnapshot().context.nativeUiViews.view?.focus).toBeUndefined()
   actor.send({ ...reply, result: { revision: 2, moved: true, focusId: 'redirect' } }); expect(actor.getSnapshot().context.nativeUiViews.view?.focus?.focusId).toBe('redirect')
-  actor.send({ ...focus, revision: 3, isHeld: false }); expect(actor.getSnapshot().context.nativeUiViews.view?.focus).toBeUndefined()
+  const current = 'replacement-attachment'
+  actor.send({ ...frame, attachmentId: current })
+  expect(actor.getSnapshot().context.nativeUiViews.view?.focus).toBeUndefined()
+  sent.mockClear()
+  actor.send({ ...focus, revision: 3, isHeld: false })
+  actor.send({ ...reply, result: { ...reply.result, revision: 2 } })
+  expect(sent).not.toHaveBeenCalled()
+  expect(actor.getSnapshot().context.nativeUiViews.view?.focus).toBeUndefined()
+  actor.send({ ...focus, revision: 3, attachmentId: current })
+  actor.send({ ...reply, attachmentId: current, result: { ...reply.result, revision: 3 } })
+  expect(actor.getSnapshot().context.nativeUiViews.view?.focus?.focusId).toBe('old')
   actor.send({ type: 'CLAUDE_UI_UNMOUNT', ...identity }); actor.send(reply); expect(actor.getSnapshot().context.nativeUiViews).toEqual({})
   actor.stop()
 })

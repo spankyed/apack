@@ -113,8 +113,9 @@ function bind(view: ClaudeUiView): void {
   retire(view)
   view.mount = undefined
   view.owner = owner
-  view.attachmentId = owner ? randomUUID() : undefined
-  if (!owner) { publish(view, { status: 'disconnected' }); return }
+  if (!owner) { view.attachmentId = undefined; publish(view, { status: 'disconnected' }); return }
+  const attachmentId = randomUUID()
+  view.attachmentId = attachmentId
   let promptQueue: Promise<unknown> = Promise.resolve()
   function ask(request: ClaudePromptHostOperation, signal: AbortSignal, expiresAt: number, expectedRevision?: number): Promise<ClaudePromptHostResponse | undefined> {
     const result = promptQueue.then(() => dispatch(request, signal, expiresAt, expectedRevision))
@@ -177,7 +178,7 @@ function bind(view: ClaudeUiView): void {
     messages: groups => !view.nativeView && !view.backgroundView && view.messageIds.size && owner.sessionId ? selectClaudeTranscriptRows(repository.chatQueries.threadData(view.threadId as EntityId)?.messages ?? [], owner.sessionId, view.messageIds, view.userExpansion, view.blockExpansion, groups) : [],
     isCurrent: () => viewCurrent(view) && getClaudeUiOwner(view.threadId, view.nativeView, view.backgroundView) === owner,
     requestFocus: (focusId, revision, paneId) => {
-      if (viewCurrent(view) && view.owner === owner) view.reply({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: view.threadId, mountId: view.mountId, result: { revision, moved: true, focusId, ...(paneId ? { paneId } : {}) } })
+      if (viewCurrent(view) && view.attachmentId === attachmentId && view.owner === owner) view.reply({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: view.threadId, mountId: view.mountId, attachmentId, result: { revision, moved: true, focusId, ...(paneId ? { paneId } : {}) } })
     },
     publish: state => { if (viewCurrent(view) && view.owner === owner) publish(view, state) },
   })
@@ -357,12 +358,13 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     return
   }
   if (event.type === 'CLAUDE_UI_FOCUS') {
-    if (!view) return
+    if (!view || !validId(event.attachmentId)) return
     bind(view)
     const target = view, mount = target.mount
-    if (!mount) return
-    void mount.focus(event).then(result => {
-      if (result && viewCurrent(target) && target.mount === mount && getClaudeUiOwner(target.threadId, target.nativeView, target.backgroundView) === target.owner) target.reply({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: target.threadId, mountId: target.mountId, result })
+    const { type: _, threadId: __, mountId: ___, attachmentId, ...focus } = event
+    if (!mount || target.attachmentId !== attachmentId) return
+    void mount.focus(focus).then(result => {
+      if (result && viewCurrent(target) && target.mount === mount && getClaudeUiOwner(target.threadId, target.nativeView, target.backgroundView) === target.owner) target.reply({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: target.threadId, mountId: target.mountId, attachmentId, result })
     }).catch(() => { /* focus failure must not replace or disable the live drawing */ })
     return
   }

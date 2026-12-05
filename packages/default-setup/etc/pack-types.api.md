@@ -4469,6 +4469,7 @@ type ClaudeUiViewRequest = ({
     type: 'CLAUDE_UI_FOCUS';
     threadId: string;
     mountId: string;
+    attachmentId: string;
 } & ClaudeUiFocusEvent) | ({
     type: 'CLAUDE_PROMPT_AUTOCOMPLETE';
     threadId: string;
@@ -8171,6 +8172,7 @@ type OutgoingThreadsEvents = {
     type: 'CLAUDE_UI_FOCUS_STATE';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     result: ClaudeUiFocusReply;
 } | {
     type: 'CLAUDE_UI_STATE';

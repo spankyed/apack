@@ -191,10 +191,10 @@ it('returns focus only to the requesting delivery and drops replies after unmoun
   handleClaudeUiView(mount, 'window', delivery); await vi.advanceTimersByTimeAsync(100)
   const drawn = delivery.mock.calls.at(-1)?.[0]
   if (drawn?.type !== 'CLAUDE_UI_STATE' || drawn.state.status !== 'live' || drawn.state.tree.kind !== 'button') throw Error('expected button')
-  const event = { ...mount, type: 'CLAUDE_UI_FOCUS' as const, revision: 1, isHeld: true, by: 'person' as const, focusId: drawn.state.tree.focusId! }
+  const event = { ...mount, type: 'CLAUDE_UI_FOCUS' as const, attachmentId: lease(delivery).attachmentId!, revision: 1, isHeld: true, by: 'person' as const, focusId: drawn.state.tree.focusId! }
   handleClaudeUiView(event, 'foreign', foreign); expect(ui.focus).not.toHaveBeenCalled()
   handleClaudeUiView(event, 'window', delivery); await vi.advanceTimersByTimeAsync(0)
-  expect(delivery.mock.calls.at(-1)?.[0]).toEqual({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: 'thread', mountId, result: { revision: 1, moved: true, focusId: null } })
+  expect(delivery.mock.calls.at(-1)?.[0]).toEqual({ type: 'CLAUDE_UI_FOCUS_STATE', threadId: 'thread', mountId, attachmentId: event.attachmentId, result: { revision: 1, moved: true, focusId: null } })
   let resolve!: (value: { moved: boolean; element: null }) => void
   ui.focus.mockImplementationOnce(() => new Promise(yes => { resolve = yes }))
   handleClaudeUiView({ ...event, revision: 2 }, 'window', delivery); await vi.advanceTimersByTimeAsync(0)
@@ -366,6 +366,32 @@ it('retires a replaced actor without a reply route only with its scoped lease cr
   expect(ui.detach).toHaveBeenCalledOnce(); expect(ui.press).toHaveBeenCalledOnce()
 })
 
+
+it('does not apply a retired container focus gesture to a replacement native client', async () => {
+  const first = await native(), delivery = reply()
+  handleClaudeUiView(mount, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const attachmentId = lease(delivery).attachmentId!
+  await closeIdleConversation('thread')
+  const next = await native()
+  handleClaudeUiView(mount, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const focus = { ...mount, type: 'CLAUDE_UI_FOCUS' as const, attachmentId, revision: 1,
+    isHeld: true, by: 'person' as const, focusId: null }
+
+  handleClaudeUiView(focus, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(next.ui.focus).not.toHaveBeenCalled()
+  expect(first.ui.focus).not.toHaveBeenCalled()
+  const currentId = lease(delivery).attachmentId!
+  expect(currentId).not.toBe(attachmentId)
+
+  handleClaudeUiView({ ...focus, attachmentId: currentId, revision: 2 }, 'window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(next.ui.focus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ element: null, is_held: true }))
+  expect(delivery).toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_UI_FOCUS_STATE',
+    attachmentId: currentId, result: expect.objectContaining({ focusId: null, revision: 2 }) }))
+})
 
 it('updates reverse-host eligibility on window focus without replacing the native drawing or attachment', async () => {
   const { ui } = await native(); const delivery = reply()

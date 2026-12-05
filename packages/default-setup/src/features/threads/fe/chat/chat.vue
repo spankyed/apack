@@ -628,7 +628,8 @@ function operateNativePane(event: import('#generated/types.ts').ClaudeUiPaneEven
 }
 function focusNativeUi(event: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusEvent) {
   const mount = nativeUiMount.value
-  if (mount) send({ type: 'CLAUDE_UI_FOCUS', ...mount, ...event })
+  const attachmentId = mount && nativeUiViews.value[mount.mountId]?.attachmentId
+  if (mount && attachmentId) send({ type: 'CLAUDE_UI_FOCUS', ...mount, attachmentId, ...event })
 }
 const nativePrompt = computed(() => {
   if (nativeSessionBackgrounded.value) return

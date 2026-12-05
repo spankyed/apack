@@ -412,7 +412,10 @@ provide(claudeTranscriptLayout, event => { if (uiMount.value) sendToThreads({ ty
 function field(value: ClaudeUiFieldEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FIELD', ...identity(), ...value }) }
 function scroll(value: ClaudeUiScrollEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_SCROLL', ...identity(), ...value }) }
 function notice(value: ClaudeUiNoticeEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_NOTICE', ...identity(), ...value }) }
-function focus(value: ClaudeUiFocusEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FOCUS', ...identity(), ...value }) }
+function focus(value: ClaudeUiFocusEvent) {
+  const attachmentId = snapshot.value?.attachmentId
+  if (uiMount.value && attachmentId) sendToThreads({ type: 'CLAUDE_UI_FOCUS', ...identity(), attachmentId, ...value })
+}
 function edit(value: ClaudePromptEdit, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), attachmentId, ...value }) }
 function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value }) }
 function host(value: ClaudePromptHostResponse) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value }) }

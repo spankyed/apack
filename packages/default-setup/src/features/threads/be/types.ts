@@ -651,7 +651,7 @@ export type ClaudeUiViewRequest =
   | { type: 'CLAUDE_UI_AGENT_HISTORY'; threadId: string; mountId: string; before: string }
   | { type: 'CLAUDE_UI_AGENT_INPUT'; threadId: string; mountId: string; attachmentId: string; revision: number; text: string }
   | ({ type: 'CLAUDE_PROMPT_HOST_RESPONSE'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudePromptHostResponse)
-  | ({ type: 'CLAUDE_UI_FOCUS'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusEvent)
+  | ({ type: 'CLAUDE_UI_FOCUS'; threadId: string; mountId: string; attachmentId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusEvent)
   | ({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE'; threadId: string; mountId: string; attachmentId: string } & ClaudePromptCompletionRequest)
   | ({ type: 'CLAUDE_PROMPT_EDIT'; threadId: string; mountId: string; attachmentId: string } & ClaudePromptEdit)
   | ({ type: 'CLAUDE_UI_NOTICE'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiNoticeEvent)
@@ -763,7 +763,7 @@ export type OutgoingThreadsEvents =
   | { type: 'CLAUDE_PROMPT_COMPLETIONS'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptCompletionReply }
   | { type: 'CLAUDE_PROMPT_STATE'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptReply }
   | { type: 'CLAUDE_PROMPT_HOST_REQUEST'; threadId: string; mountId: string; request: import('#generated/types.ts').ClaudePromptHostRequest }
-  | { type: 'CLAUDE_UI_FOCUS_STATE'; threadId: string; mountId: string; result: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusReply }
+  | { type: 'CLAUDE_UI_FOCUS_STATE'; threadId: string; mountId: string; attachmentId: string; result: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusReply }
   | { type: 'CLAUDE_UI_STATE'; threadId: string; mountId: string; resumeKey: string; attachmentId?: string; state: ClaudeUiMountState }
   | { type: 'CLAUDE_UI_LEASE_EXPIRED'; threadId: string; mountId: string; resumeKey: string }
   /** Open this thread in the chat, in every window: one a flow opened, a first message or command started, or a fork */

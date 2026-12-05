@@ -90,7 +90,10 @@ function press(actionId: string, href?: string) { if (mountId.value) sendToThrea
 function field(value: ClaudeUiFieldEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_FIELD', ...identity(), ...value}) }
 function scroll(value: ClaudeUiScrollEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_SCROLL', ...identity(), ...value}) }
 function notice(value: ClaudeUiNoticeEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_NOTICE', ...identity(), ...value}) }
-function focus(value: ClaudeUiFocusEvent) { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_FOCUS', ...identity(), ...value}) }
+function focus(value: ClaudeUiFocusEvent) {
+  const attachmentId = attachment.value?.attachmentId
+  if (mountId.value && attachmentId) sendToThreads({ type: 'CLAUDE_UI_FOCUS', ...identity(), attachmentId, ...value })
+}
 function edit(value: ClaudePromptEdit, attachmentId: string) { if (mountId.value) sendToThreads({type: 'CLAUDE_PROMPT_EDIT', ...identity(), attachmentId, ...value}) }
 function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (mountId.value) sendToThreads({type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value}) }
 function host(value: ClaudePromptHostResponse) { if (mountId.value) sendToThreads({type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value}) }
