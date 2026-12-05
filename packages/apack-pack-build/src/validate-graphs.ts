@@ -95,6 +95,18 @@ interface DiscoveredFiles {
   readonly host: ts.CompilerHost;
 }
 
+function isLocalSourcePath(target: string, realPackRoot: string): boolean {
+  const rootPrefix = realPackRoot + path.sep;
+  const generatedPrefix = path.join(realPackRoot, 'src', '__generated__') + path.sep;
+  const nodeModulesSegment = `${path.sep}node_modules${path.sep}`;
+  return (
+    target.startsWith(rootPrefix)
+    && !target.startsWith(generatedPrefix)
+    && !target.includes(nodeModulesSegment)
+    && isTsSourceFile(target)
+  );
+}
+
 function resolveLocalModule(
   specifier: string,
   containingFile: string,
@@ -105,18 +117,7 @@ function resolveLocalModule(
   const resolved = ts.resolveModuleName(specifier, containingFile, options, host).resolvedModule;
   if (!resolved) return undefined;
   const target = canonicalPath(resolved.resolvedFileName);
-  const rootPrefix = realPackRoot + path.sep;
-  const generatedPrefix = path.join(realPackRoot, 'src', '__generated__') + path.sep;
-  const nodeModulesSegment = `${path.sep}node_modules${path.sep}`;
-  if (
-    !target.startsWith(rootPrefix)
-    || target.startsWith(generatedPrefix)
-    || target.includes(nodeModulesSegment)
-    || !isTsSourceFile(target)
-  ) {
-    return undefined;
-  }
-  return target;
+  return isLocalSourcePath(target, realPackRoot) ? target : undefined;
 }
 
 /**
@@ -158,30 +159,42 @@ function discoverReachableStateFiles(
         usesGeneratedState = true;
         continue;
       }
-      const local = resolveLocalModule(imported.fileName, file, realPackRoot, options, host);
-      if (local && !visited.has(local)) queue.push(local);
+      if (isLocalSourcePath(target, realPackRoot) && !visited.has(target)) queue.push(target);
     }
   }
 
   return { files: [...visited], usesGeneratedState, options, host };
 }
 
-interface LineSpan {
-  readonly start: number;
-  readonly end: number;
+interface SourceSpan {
+  readonly startLine: number;
+  readonly startCol: number;
+  readonly endLine: number;
+  readonly endCol: number;
 }
 
 interface ResolvedExportTarget {
   readonly file: string;
   readonly exportName: string;
-  readonly span?: LineSpan;
+  readonly span?: SourceSpan;
 }
 
-function lineSpanOf(sf: ts.SourceFile, node: ts.Node): LineSpan {
+function sourceSpanOf(sf: ts.SourceFile, node: ts.Node): SourceSpan {
+  const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+  const end = sf.getLineAndCharacterOfPosition(node.getEnd());
   return {
-    start: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
-    end: sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1,
+    startLine: start.line + 1,
+    startCol: start.character + 1,
+    endLine: end.line + 1,
+    endCol: end.character + 1,
   };
+}
+
+function isInSpan(line: number, column: number, span: SourceSpan): boolean {
+  if (line < span.startLine || line > span.endLine) return false;
+  if (line === span.startLine && column < span.startCol) return false;
+  if (line === span.endLine && column > span.endCol) return false;
+  return true;
 }
 
 function unwrapExpr(expr: ts.Expression): ts.Expression {
@@ -222,17 +235,19 @@ function resolveExportTarget(
   if (!text) return { file, exportName };
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
-  const localDecls = new Map<string, { span: LineSpan; init?: ts.Expression }>();
+  const localDecls = new Map<string, { span: SourceSpan; init?: ts.Expression }>();
   const importedBindings = new Map<string, { specifier: string; importedName: string }>();
 
   for (const stmt of sf.statements) {
     if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.importClause) {
+      if (stmt.importClause.isTypeOnly) continue;
       const specifier = stmt.moduleSpecifier.text;
       if (stmt.importClause.name) {
         importedBindings.set(stmt.importClause.name.text, { specifier, importedName: 'default' });
       }
       if (stmt.importClause.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
         for (const spec of stmt.importClause.namedBindings.elements) {
+          if (spec.isTypeOnly) continue;
           importedBindings.set(spec.name.text, {
             specifier,
             importedName: (spec.propertyName ?? spec.name).text,
@@ -242,11 +257,11 @@ function resolveExportTarget(
     } else if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name)) {
-          localDecls.set(decl.name.text, { span: lineSpanOf(sf, decl), init: decl.initializer });
+          localDecls.set(decl.name.text, { span: sourceSpanOf(sf, decl), init: decl.initializer });
         }
       }
     } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-      localDecls.set(stmt.name.text, { span: lineSpanOf(sf, stmt) });
+      localDecls.set(stmt.name.text, { span: sourceSpanOf(sf, stmt) });
     }
   }
 
@@ -280,7 +295,7 @@ function resolveExportTarget(
       const resolved = resolveLocalName(inner.text);
       if (resolved.span || resolved.file !== file) return resolved;
     }
-    return { file, exportName, span: lineSpanOf(sf, inner) };
+    return { file, exportName, span: sourceSpanOf(sf, inner) };
   };
 
   const starReexports: string[] = [];
@@ -295,14 +310,15 @@ function resolveExportTarget(
     ) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && decl.name.text === exportName) {
-          return decl.initializer ? resolveExpr(decl.initializer) : { file, exportName, span: lineSpanOf(sf, decl) };
+          return decl.initializer ? resolveExpr(decl.initializer) : { file, exportName, span: sourceSpanOf(sf, decl) };
         }
       }
     }
     if (ts.isExportDeclaration(stmt)) {
+      if (stmt.isTypeOnly) continue;
       if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
         for (const spec of stmt.exportClause.elements) {
-          if (spec.name.text !== exportName) continue;
+          if (spec.isTypeOnly || spec.name.text !== exportName) continue;
           const sourceName = (spec.propertyName ?? spec.name).text;
           if (stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
             const targetFile = resolveLocalModule(stmt.moduleSpecifier.text, file, realPackRoot, options, host);
@@ -336,9 +352,9 @@ function selectGraphForTarget(target: ResolvedExportTarget, graphs: readonly Sta
   if (graphs.length === 1) return graphs[0];
 
   if (target.span) {
-    const { start, end } = target.span;
+    const span = target.span;
     const inSpan = graphs.find(
-      graph => graph.location !== undefined && graph.location.line >= start && graph.location.line <= end,
+      graph => graph.location !== undefined && isInSpan(graph.location.line, graph.location.column, span),
     );
     if (inSpan) return inSpan;
   }
@@ -354,7 +370,7 @@ function selectGraphForTarget(target: ResolvedExportTarget, graphs: readonly Sta
 /**
  * Assigns canonical titles matching `composeGraphs`'s `bindStates` numbering (`Title`, `Title (2)`, ...),
  * wires each declared feature entry ref to its resolved root graph, and maps each resolved root graph
- * back to its declaring manifest path.
+ * and uniquely owned source file back to its declaring manifest path.
  */
 function buildWiring(
   entries: readonly GraphEntry[],
@@ -362,7 +378,11 @@ function buildWiring(
   realPackRoot: string,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
-): { wiring: Record<string, string>; manifestPathByGraph: Map<StateGraph, readonly string[]> } {
+): {
+  wiring: Record<string, string>;
+  manifestPathByGraph: Map<StateGraph, readonly string[]>;
+  uniqueFilePath: (file: string) => readonly string[];
+} {
   const used = new Set<string>();
   const canonicalTitle = new Map<StateGraph, string>();
   for (const graphs of byFile.values()) {
@@ -378,20 +398,43 @@ function buildWiring(
     }
   }
 
+  const entriesByFile = new Map<string, Set<GraphEntry>>();
+  const recordOwner = (file: string, entry: GraphEntry): void => {
+    let set = entriesByFile.get(file);
+    if (!set) {
+      set = new Set();
+      entriesByFile.set(file, set);
+    }
+    set.add(entry);
+  };
+
   const wiring: Record<string, string> = {};
   const manifestPathByGraph = new Map<StateGraph, readonly string[]>();
   for (const entry of entries) {
+    recordOwner(entry.file, entry);
     const target = resolveExportTarget(entry.file, entry.exportName, realPackRoot, options, host);
-    const graphs = byFile.get(target.file) ?? byFile.get(entry.file);
+    recordOwner(target.file, entry);
+    const targetGraphs = byFile.get(target.file);
+    const useTarget = Boolean(targetGraphs && targetGraphs.length > 0);
+    const graphs = useTarget ? targetGraphs : byFile.get(entry.file);
     if (!graphs || graphs.length === 0) continue;
-    const chosen = selectGraphForTarget(target, graphs);
+    const matchTarget = useTarget ? target : { file: entry.file, exportName: entry.exportName };
+    const chosen = selectGraphForTarget(matchTarget, graphs);
     if (chosen) {
       const title = canonicalTitle.get(chosen);
       if (title) wiring[entry.ref] = title;
       if (!manifestPathByGraph.has(chosen)) manifestPathByGraph.set(chosen, entry.manifestPath);
     }
   }
-  return { wiring, manifestPathByGraph };
+
+  const uniqueFilePath = (file: string): readonly string[] => {
+    const owners = entriesByFile.get(canonicalPath(file));
+    if (!owners || owners.size !== 1) return [];
+    const [only] = owners;
+    return only.manifestPath;
+  };
+
+  return { wiring, manifestPathByGraph, uniqueFilePath };
 }
 
 function diagnosticFromFinding(
@@ -458,18 +501,7 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
       onSkipped: (finding) => { skippedFindings.push(finding); },
     });
 
-    const entriesByFile = new Map<string, GraphEntry[]>();
-    for (const entry of entries) {
-      const list = entriesByFile.get(entry.file);
-      if (list) list.push(entry);
-      else entriesByFile.set(entry.file, [entry]);
-    }
-    const uniqueFilePath = (file: string): readonly string[] => {
-      const list = entriesByFile.get(canonicalPath(file));
-      return list && list.length === 1 ? list[0].manifestPath : [];
-    };
-
-    const { wiring, manifestPathByGraph } = buildWiring(entries, byFile, realPackRoot, options, host);
+    const { wiring, manifestPathByGraph, uniqueFilePath } = buildWiring(entries, byFile, realPackRoot, options, host);
     const diagnostics: PackDiagnostic[] = [];
 
     for (const finding of skippedFindings) {

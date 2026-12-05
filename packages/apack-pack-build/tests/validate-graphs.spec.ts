@@ -361,7 +361,57 @@ describe('validatePackGraphs', () => {
       path: ['features', 'second', 'surface', 'state'],
       message: expect.stringContaining('deadB'),
     }));
-    expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('ask cycle'))).toBe(true);
+    expect(result.diagnostics.some(
+      d => d.code === 'state-graph.defect'
+        && d.message.includes('ask cycle')
+        && (
+          JSON.stringify(d.path) === JSON.stringify(['features', 'alpha', 'system', 'entry'])
+          || JSON.stringify(d.path) === JSON.stringify(['features', 'beta', 'system', 'entry'])
+        ),
+    )).toBe(true);
+  });
+
+  it('ignores type-only imports and exports when resolving same-named value exports and disambiguates same-line declarations', () => {
+    const root = makePack({
+      'src/features/notes/fe/types.ts': `
+        export type notesSurface = { readonly tag: 'notes' };
+        export type alphaSurface = { readonly tag: 'alpha' };
+      `,
+      'src/features/notes/fe/state.ts': `
+        import { state } from '@apackdev/state';
+        import type { notesSurface as NotesSurfaceType } from './types.ts';
+        export type { notesSurface } from './types.ts';
+        export { type alphaSurface } from './types.ts';
+        export type * from './types.ts';
+        type ShapeA = { data: { marker?: NotesSurfaceType }; states: { ok: {}; deadTypeCollision: {} } };
+        type ShapeB = { states: { ok: {}; deadSecond: {} } };
+        export const notesSurface = state<ShapeA, never>()({ initial: 'ok', data: {}, states: { ok: {}, deadTypeCollision: {} } }), alphaSurface = state<ShapeB, never>()({ initial: 'ok', states: { ok: {}, deadSecond: {} } });
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        notes: {
+          description: 'Notes',
+          surface: { label: 'Notes', state: 'src/features/notes/fe/state.ts#notesSurface', canvas: 'src/features/notes/fe/a.vue' },
+        },
+        alpha: {
+          description: 'Alpha',
+          surface: { label: 'Alpha', state: 'src/features/notes/fe/state.ts#alphaSurface', canvas: 'src/features/notes/fe/b.vue' },
+        },
+      },
+    });
+    expect(result.status).toBe('invalid');
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'notes', 'surface', 'state'],
+      message: expect.stringContaining('deadTypeCollision'),
+    }));
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'alpha', 'surface', 'state'],
+      message: expect.stringContaining('deadSecond'),
+    }));
   });
 
   it('surfaces structural advisories as warnings and discovers re-exported and #features/* child state defects', () => {
