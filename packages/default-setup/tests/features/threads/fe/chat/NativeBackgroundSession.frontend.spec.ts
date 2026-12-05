@@ -47,6 +47,35 @@ it('retains a refused draft across window-session loss and clears only its ackno
   }finally{app.unmount();root.remove()}
 })
 
+it.each(['paste', 'drop'] as const)('explains an unsupported file %s in the plain background reply', async type => {
+  const continuation = { ...link, continuedInSessionId: type === 'paste' ? '05ff1d31-597d-4537-8737-4407191add6f' : '05ff1d31-597d-4537-8737-4407191add70' }
+  const state: ClaudeBackgroundSessionState = { ...continuation, operation: 'refresh', status: 'done', revision: 1,
+    session: { id: '05ff1d31', sessionId: continuation.continuedInSessionId, cwd: '/owned', pid: 119, state: 'working' } }
+  const operate = vi.fn(), root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp(NativeBackgroundSession, { continuation, state, onOperate: operate, canReply: true })
+  app.mount(root)
+  try {
+    root.querySelector<HTMLButtonElement>('[aria-label="Reply"]')!.click()
+    await nextTick()
+    const input = root.querySelector('textarea')!
+    input.value = 'Keep this draft'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.setSelectionRange(2, 7)
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: {
+      items: [], files: [new File(['disposable'], 'review.pdf', { type: 'application/pdf' })], getData: () => 'file:///disposable/review.pdf',
+    } })
+    input.dispatchEvent(event)
+    await nextTick()
+    expect(event.defaultPrevented).toBe(true)
+    expect(root.textContent).toContain('Background messages send text only.')
+    expect(input.value).toBe('Keep this draft')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 7])
+    expect(operate).not.toHaveBeenCalled()
+  } finally { app.unmount(); root.remove() }
+})
+
 it('shows child usage only for the listed live job and hides it when that worker is stopped', async () => {
   const state=reactive<ClaudeBackgroundSessionState>({...link,operation:'refresh',status:'done',revision:1,session:{id:'05ff1d31',sessionId:link.continuedInSessionId,cwd:'/owned',pid:119,state:'working'}})
   const info=reactive({jobId:'05ff1d31',sessionId:link.continuedInSessionId,pid:119,observedAt:10000,startedAt:1,model:'sonnet',turns:2,context:{tokens:40,window:200000,percent:0},totalCostUsd:0.001})

@@ -31,9 +31,9 @@
         <label :for="replyInputId">Message background session</label>
         <span v-if="!draft && state?.operation === 'reply' && state.status === 'done'" role="status">Message queued</span>
       </div>
-      <textarea :id="replyInputId" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @input="dismissReplyImageNotice" />
+      <textarea :id="replyInputId" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @input="dismissReplyAttachmentNotice" />
       <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : 'Send message' }}</button></div>
-      <p v-if="replyImageRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
+      <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
   </section>
 </template>
@@ -43,7 +43,7 @@ import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-ne
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
 import { ref as featureRef } from '#generated/ref.ts'
-import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, hasTransferredImage } from './native-text-composer-images.ts'
+import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
@@ -54,24 +54,26 @@ const props = defineProps<{ continuation: ClaudeNativeContinuation; state?: Clau
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
-const replyImageRefused = ref(false)
+const replyAttachmentRefused = ref(false)
 const slots = useSlots()
 const hasRequest = computed(() => !!(props.state?.question || props.state?.approval))
 const requestLabel = computed(() => props.state?.question ? 'Answer question' : props.state?.approval ? 'Review request' : 'Reply')
-watch(replyOpen, open => { if (!open) replyImageRefused.value = false })
+watch(replyOpen, open => { if (!open) replyAttachmentRefused.value = false })
 function handleReplyPaste(event: ClipboardEvent) {
   const transfer = event.clipboardData
-  replyImageRefused.value = !!transfer && hasTransferredImage(transfer)
-  if (replyImageRefused.value && !transfer?.getData('text/plain')) event.preventDefault()
+  if (!transfer) return
+  const attachment = transferredAttachment(transfer)
+  replyAttachmentRefused.value = !!attachment
+  if (attachment && (attachment === 'file' || !transfer.getData('text/plain'))) event.preventDefault()
 }
 function handleReplyDrop(event: DragEvent) {
   const transfer = event.dataTransfer
-  replyImageRefused.value = !!transfer && hasTransferredImage(transfer)
-  if (replyImageRefused.value) event.preventDefault()
+  replyAttachmentRefused.value = !!transfer && !!transferredAttachment(transfer)
+  if (replyAttachmentRefused.value) event.preventDefault()
 }
-function dismissReplyImageNotice(event: Event) {
+function dismissReplyAttachmentNotice(event: Event) {
   // The textarea inserts the plain-text part of a mixed paste itself.
-  if (!(event instanceof InputEvent) || event.inputType !== 'insertFromPaste') replyImageRefused.value = false
+  if (!(event instanceof InputEvent) || event.inputType !== 'insertFromPaste') replyAttachmentRefused.value = false
 }
 const requestOpened = ref(false)
 watch(() => [replyOpen.value, props.state?.desktop?.ownerId], ([open, owner], previous) => { if (owner !== previous?.[1]) requestOpened.value = false; if (open) requestOpened.value = true })
@@ -98,7 +100,7 @@ function saveSnapshot(target: ClaudeNativeContinuation, snapshot: ClaudeAgentDra
 onBeforeUnmount(() => { retireSubmission(); emit('composing', false) })
 const draftKey = () => claudeWindowStorageKey('background-reply', JSON.stringify([props.continuation.sessionId, props.continuation.continuedInSessionId]))
 watch([() => props.continuation.sessionId, () => props.continuation.continuedInSessionId], () => {
-  retireSubmission(); draftSnapshot.value = undefined; replyImageRefused.value = false; let text = ''
+  retireSubmission(); draftSnapshot.value = undefined; replyAttachmentRefused.value = false; let text = ''
   try { const key = draftKey(); if (key) text = surfaceStorage(featureRef('threads')).get(key) ?? '' } catch { /* Storage cannot prevent composing. */ }
   draft.value = text.length <= 32768 ? text : ''; replyOpen.value = !!draft.value
 }, {immediate:true,flush:'sync'})

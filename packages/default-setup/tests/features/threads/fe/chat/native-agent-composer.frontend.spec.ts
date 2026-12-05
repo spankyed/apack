@@ -75,7 +75,12 @@ it('keeps a withdrawn selected-Agent completion closed after an operation settle
   } finally { focused.mockRestore() }
 })
 
-it.each(['paste', 'drop'] as const)('explains an image %s without altering the selected Agent draft', async type => {
+it.each([
+  ['paste', 'image/png', 'Send images from the main conversation.'],
+  ['drop', 'image/png', 'Send images from the main conversation.'],
+  ['paste', 'application/pdf', 'Send files from the main conversation.'],
+  ['drop', '', 'Send files from the main conversation.'],
+] as const)('explains an attachment %s (%s) without altering the selected Agent draft', async (type, mime, notice) => {
   const send = vi.fn(async () => {})
   const f = await mount(send, true)
   editor.commands.setTextSelection({ from: 2, to: 7 })
@@ -85,12 +90,12 @@ it.each(['paste', 'drop'] as const)('explains an image %s without altering the s
   if (type === 'drop') vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null)
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: {
-    items: [{ kind: 'file', type: 'image/png' }], files: [], getData: () => '',
+    items: [{ kind: 'file', type: mime }], files: [], getData: () => mime === 'application/pdf' ? 'file:///disposable/review.pdf' : '',
   } })
   editor.view.dom.dispatchEvent(event)
   await nextTick()
   expect(event.defaultPrevented).toBe(true)
-  expect(f.root.querySelector('[role="status"]')?.textContent).toBe('Send images from the main conversation.')
+  expect(f.root.querySelector('[role="status"]')?.textContent).toBe(notice)
   expect(editor.state.doc.textContent).toBe('Unsent Agent draft')
   expect(editor.state.selection.toJSON()).toEqual(before)
   expect(f.edit).toHaveBeenCalledTimes(edits)
@@ -98,10 +103,13 @@ it.each(['paste', 'drop'] as const)('explains an image %s without altering the s
 
   editor.commands.insertContent('New')
   await nextTick()
-  expect(f.root.textContent).not.toContain('Send images from the main conversation.')
+  expect(f.root.textContent).not.toContain(notice)
 })
 
-it.each(['paste', 'drop'] as const)('reports an image %s in an attached background composer', async type => {
+it.each([
+  ['paste', 'image/png'], ['drop', 'image/png'],
+  ['paste', 'application/pdf'], ['drop', 'application/pdf'],
+] as const)('reports a %s attachment (%s) in an attached background composer', async (type, mime) => {
   const send = vi.fn(async () => {})
   const f = await mount(send, true, undefined, undefined, 'background')
   editor.commands.setTextSelection({ from: 2, to: 7 })
@@ -111,7 +119,7 @@ it.each(['paste', 'drop'] as const)('reports an image %s in an attached backgrou
   if (type === 'drop') vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null)
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: {
-    items: [{ kind: 'file', type: 'image/png' }], files: [], getData: () => '',
+    items: [{ kind: 'file', type: mime }], files: [], getData: () => mime === 'application/pdf' ? 'file:///disposable/review.pdf' : '',
   } })
 
   editor.view.dom.dispatchEvent(event)

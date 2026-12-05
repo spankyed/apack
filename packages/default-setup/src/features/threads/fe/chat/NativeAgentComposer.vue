@@ -1,5 +1,5 @@
 <template>
-  <form ref="composerRef" :style="[promptThemeStyle, { minHeight: minimumHeight + 'px' }]" :class="{ 'native-agent-composer--tools': toolsExpanded, 'native-agent-composer--background': audience === 'background' }" class="native-agent-composer mx-4 mb-4 flex min-h-28 min-w-0 shrink flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#202022]" :aria-label="audience === 'background' ? 'Background session message' : 'Agent message'" @submit.prevent="submit" @keydown.capture="leaveEditor" @paste.capture="handleImageTransfer" @paste="reportMixedImagePaste" @drop.capture="handleImageTransfer">
+  <form ref="composerRef" :style="[promptThemeStyle, { minHeight: minimumHeight + 'px' }]" :class="{ 'native-agent-composer--tools': toolsExpanded, 'native-agent-composer--background': audience === 'background' }" class="native-agent-composer mx-4 mb-4 flex min-h-28 min-w-0 shrink flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#202022]" :aria-label="audience === 'background' ? 'Background session message' : 'Agent message'" @submit.prevent="submit" @keydown.capture="leaveEditor" @paste.capture="handleAttachmentTransfer" @paste="reportMixedImagePaste" @drop.capture="handleAttachmentTransfer">
     <div class="flex min-h-0 flex-1 flex-col overflow-clip" :class="{ 'native-agent-body--background-tools': audience === 'background' && toolsExpanded }">
     <StatusLine ref="statusLineRef" :compact-open-header="audience !== 'background'" :class="{ 'shrink-0': audience === 'background' }" @tools-expanded="toolsExpanded = $event" :native-status="statusText" :native-ui="ui" :attachment-scope="mountId && attachmentId ? mountId + ':' + attachmentId : undefined" :native-focus="focus" @press="(id, href) => emit('press', id, href)" @field="emit('field', $event)" @scroll="emit('scroll', $event)" @focus-report="emit('focus-report', $event)" @return-focus="editorRef?.editor?.commands.focus()" />
     <div class="native-agent-draft-scroll min-h-10 flex-1 overflow-y-auto overscroll-contain" data-native-agent-draft-viewport>
@@ -9,13 +9,13 @@
     <NativePromptCompletions ref="nativeCompletionMenu" :anchor-el="composerRef" :editor="editorRef?.editor" :rows="offers" :disabled="submissionBlocked" :can-focus="id => bridge?.canFocusCompletion(id) ?? false" @select="(index, id) => bridge?.selectCompletion(index, id)" @dismiss="bridge?.dismissCompletions()" />
     </div>
     <div ref="actionsRef" class="native-agent-actions shrink-0 px-4 pb-3 pt-2">
-      <p v-if="audience === 'background' && imageTransferRefused" role="status" class="mb-2 text-xs text-amber-200">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
+      <p v-if="audience === 'background' && attachmentRefused" role="status" class="mb-2 text-xs text-amber-200">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
       <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 items-center gap-2">
           <button v-if="openSettings" type="button" aria-label="Claude settings" title="Claude settings" :disabled="submissionBlocked" class="shrink-0 rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-neutral-200 disabled:opacity-40" @click="openNativeSettings"><Settings2 :size="16" /></button>
           <button v-if="audience === 'background'" type="button" :disabled="submitting" class="rounded py-1 text-xs text-neutral-400 hover:text-neutral-200 focus-visible:outline focus-visible:outline-blue-400" @click="emit('leave')">Back to parent notes</button>
           <span v-else-if="agentDraftTooLong" role="status" class="min-w-0 text-xs text-amber-200">{{ CLAUDE_UI_TEXT_LIMIT_MESSAGE }}</span>
-          <span v-else-if="imageTransferRefused" role="status" class="min-w-0 text-xs text-amber-200">Send images from the main conversation.</span>
+          <span v-else-if="attachmentRefused" role="status" class="min-w-0 text-xs text-amber-200">{{ attachmentRefused === 'image' ? 'Send images from the main conversation.' : 'Send files from the main conversation.' }}</span>
           <span v-else class="truncate text-[11px] text-neutral-500">{{ disabled ? (audience === 'background' ? 'Background input unavailable' : 'Agent input unavailable') : 'Enter to send · Shift+Enter for a new line' }}</span>
         </div>
         <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || !draft.trim()">{{ submitting ? 'Sending…' : audience === 'background' ? 'Send message' : 'Send to Agent' }}</button>
@@ -24,7 +24,7 @@
   </form>
 </template>
 <script setup lang="ts">
-import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, hasTransferredImage } from './native-text-composer-images.ts'
+import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import { trackNativeSubmittedDraft, waitForSubmittedDraftComposition } from './native-submitted-draft.ts'
@@ -69,7 +69,7 @@ watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLi
 }, { flush: 'post' })
 
 const editorRef = ref<InstanceType<typeof TiptapEditor>>(), problem = ref<string>(), nativeProblem = ref<string>(), submitting = ref(false)
-const imageTransferRefused = ref(false)
+const attachmentRefused = ref<ReturnType<typeof transferredAttachment>>()
 const agentPasteKey = new PluginKey('claudeAgentPaste')
 let mixedImagePaste: ClipboardEvent | undefined
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
@@ -82,7 +82,7 @@ let committedState: Editor['state'] | undefined
 watch(submissionBlocked, blocked => { if (blocked) bridge?.dismissCompletions() }, { flush: 'sync' })
 watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmentId], ([editor, mountId], _old, cleanup) => {
   bridge?.dispose(); bridge = undefined; offers.value = []; nativeProblem.value = undefined
-  imageTransferRefused.value = false
+  attachmentRefused.value = undefined
   if (!editor) return
   if (!props.audience) {
     editor.registerPlugin(new Plugin({ key: agentPasteKey, props: {
@@ -189,29 +189,30 @@ watch(() => props.hostRequest, request => {
   }
   else emit('host', { requestId: request.requestId, kind: 'suggest', shown: available && (bridge?.showSuggestion(request.text, request.revision) ?? false) })
 })
-function handleImageTransfer(event: ClipboardEvent | DragEvent) {
+function handleAttachmentTransfer(event: ClipboardEvent | DragEvent) {
   const editor = editorRef.value?.editor
   if (!editor?.view.dom.contains(event.target as Node)) return
   const clipboard = 'clipboardData' in event
   const transfer = clipboard ? event.clipboardData : event.dataTransfer
-  if (!transfer || !hasTransferredImage(transfer)) return
-  if (clipboard && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
+  const attachment = transfer && transferredAttachment(transfer)
+  if (!attachment) return
+  if (clipboard && attachment === 'image' && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
     mixedImagePaste = event
     setTimeout(() => { if (mixedImagePaste === event) mixedImagePaste = undefined }, 0)
     return
   }
   event.preventDefault()
-  imageTransferRefused.value = true
+  attachmentRefused.value = attachment
 }
 function reportMixedImagePaste(event: ClipboardEvent) {
   if (mixedImagePaste !== event) return
   mixedImagePaste = undefined
-  if (alive) imageTransferRefused.value = true
+  if (alive) attachmentRefused.value = 'image'
 }
 function updateDraft(text: string) {
   const editor = editorRef.value?.editor
   if (editor?.view.composing) return
-  imageTransferRefused.value = false
+  attachmentRefused.value = undefined
   emit('draft', editor ? normalizeClaudeAgentDraftText(editor.state.doc, text) : text)
 }
 function leaveEditor(event: KeyboardEvent) {
