@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { matchesClaudeBackgroundAgent, readClaudeBackgroundAgent } from './background-agent.ts'
 import { createClaudeChildApprovalSource } from './ui-approval-source.ts'
 import { ClaudeNativeQuestionRenderSchema } from './terminal-dialogs.ts'
 import { getConversation, getNativeTerminal, getNativeBackgroundDesktopOwner } from './handle-store.ts'
@@ -11,6 +12,7 @@ import type { ClaudeBackgroundDesktopOwner } from './background-status-observer.
 import type { ClaudeBackgroundUiTarget } from '../../../common/native-background.ts'
 
 const backgroundOwners = new WeakMap<ClaudeBackgroundDesktopOwner, ClaudeUiOwner>()
+const backgroundAgentOwners = new WeakMap<ClaudeBackgroundDesktopOwner, { key: string; owner: ClaudeUiOwner }>()
 
 /** Share discovery, but let a later explicit operation recover from a failed read. */
 function nativeUiMetadata(transport: { request(value: { subtype: string }): Promise<unknown> }) {
@@ -44,9 +46,26 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
     const desktop = getNativeBackgroundDesktopOwner(threadId, {sessionId: background.parentSessionId, continuedInSessionId: background.jobSessionId})
     if (!desktop) return
     if (!matchesClaudeBackgroundUiTarget(desktop, background)) return
+    const initialized = nativeUiMetadata(desktop.transport)
+    const agent = background.agent
+    if (agent) {
+      if (!matchesClaudeBackgroundAgent(desktop, agent)) return
+      const key = JSON.stringify([agent.taskId, agent.revision])
+      const cached = backgroundAgentOwners.get(desktop)
+      if (cached?.key === key) return cached.owner
+      const owner: ClaudeUiOwner = {
+        done: desktop.done, sessionId: background.sessionId,
+        nativeView: { session_id: background.sessionId, revision: agent.revision, agent_id: agent.taskId },
+        readAgent: () => readClaudeBackgroundAgent(desktop, agent),
+        readAgentHistory: before => readClaudeBackgroundAgent(desktop, agent, before),
+        subscribe: listener => desktop.transport.subscribe(listener),
+        handle: {ui: createClaudeUiControls(initialized, desktop.transport, desktop.transport.promptHosts)},
+      }
+      backgroundAgentOwners.set(desktop, {key, owner})
+      return owner
+    }
     const cached = backgroundOwners.get(desktop)
     if (cached) return cached
-    const initialized = nativeUiMetadata(desktop.transport)
     const owner: ClaudeUiOwner = {
       done: desktop.done, sessionId: desktop.identity.activeSessionId, subscribe: listener => desktop.transport.subscribe(listener),
       approval: createClaudeChildApprovalSource(desktop),

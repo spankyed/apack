@@ -161,6 +161,52 @@ function nativeAgentTextToolResult(row,messagesByUuid){
   ?{persistedOutputPath:file,persistedOutputSize:size}:undefined;
  return {text,toolUseId:result.tool_use_id,assistantUuid:assistant.uuid,tool,isErrored,...(persistedOutput?{persistedOutput}:{})};
 }
+// The worker transport authenticates the process. This binds the operation to
+// the original selected view within that process, including during saved reads.
+async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,hasDesktopClients){
+ const current=()=>{
+  abort.signal.throwIfAborted();
+  const config=readConfig();
+  if(typeof config.jobSessionId!=='string'||request.session_id!==config.sessionId||request.session_id!==String(n.questionOptions.q()))throw Error('Native background worker changed');
+ };
+ current();
+ const facts=()=>nativeViewFacts(n,binding,abort);
+ const source=facts();
+ if(request.operation==='view')return {selection:source};
+ if(request.operation==='list'){
+  const registry=binding.toolContext(abort).taskRegistry;
+  const agents=Object.values(registry.all()).flatMap(task=>{
+   const id=task.type==='local_agent'?n.runtime.flt(task)?.id:undefined;
+   return typeof id==='string'&&id&&id.length<=256?[{taskId:id,name:String(task.description??task.agentType??id).slice(0,256),status:String(task.status??'').slice(0,64)}]:[];
+  }).slice(0,256);
+  return {selection:source,agents};
+ }
+ if(!['foreground','background','inspect'].includes(request.operation))throw Error('Invalid native background Agent operation');
+ const requireSource=()=>{
+  current();
+  const {view,sequence}=facts();
+  if(sequence!==request.view_revision||
+    (request.operation==='foreground'?view.kind!=='main':view.kind!=='agent'||view.taskId!==request.task_id))
+   throw Error('The native background Agent view changed');
+ };
+ requireSource();
+ if(request.operation==='foreground'){
+  const context=binding.toolContext(abort);
+  if(hasDesktopClients()||context.dialogStore.getState().open.length)throw Error('Finish the background prompt or dialog before opening an Agent');
+  const matches=Object.values(context.taskRegistry.all()).filter(task=>task.type==='local_agent'&&n.runtime.flt(task)?.id===request.task_id);
+  if(matches.length!==1)throw Error('Local Agent is no longer owned by this background worker');
+ }
+ const result=await nativeTaskControl(n,binding,{
+  operation:request.operation,task_id:request.task_id,
+  ...(request.operation==='background'?{from_agent:{taskId:request.task_id,revision:request.view_revision}}:{}),
+  ...(request.operation==='inspect'&&request.before!==undefined?{history:{before:request.before,viewRevision:request.view_revision}}:{}),
+ },abort,request.operation==='inspect'?requireSource:current);
+ if(request.operation==='inspect')requireSource();
+ const selected=facts();
+ if(request.operation==='foreground'&&(selected.view.kind!=='agent'||selected.view.taskId!==request.task_id)||
+    request.operation==='background'&&selected.view.kind!=='main')throw Error('The native background Agent view changed');
+ return {...result,selection:selected};
+}
 async function nativeTaskControl(n,binding,request,abort,current){
  current();
  if(typeof request.task_id!=='string'||!request.task_id||request.task_id.length>256||!['inspect','stop','send','input','foreground','background','skip_worker','retry_worker','pause_workflow','resume_workflow'].includes(request.operation))throw Error('Invalid native task operation');

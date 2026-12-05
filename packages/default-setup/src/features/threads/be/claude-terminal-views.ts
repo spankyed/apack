@@ -3,7 +3,7 @@ import { ClaudeTeammateEnded } from '#features/code/be/services/claude-code/team
 import type {ClaudeBackgroundAttachment} from '#features/code/be/services/claude-code/background-attachment.ts'
 import type {ClaudeBackgroundAttachmentSnapshot} from '#features/code/common/native-background.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
-import type { ClaudeBackgroundSession, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundSession, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget, ClaudeBackgroundAgentView, ClaudeBackgroundAgentListItem } from '#features/code/common/native-background.ts'
 import { isClaudeNativeNoticeDecision } from '#features/code/common/native-notice.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -47,6 +47,8 @@ export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & 
   | ({ type: 'CLAUDE_TERMINAL_BACKGROUND'; sessionId: string; continuedInSessionId: string; revision: number } & (ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest))
   | { type: 'CLAUDE_TEAMMATE_TERMINAL_OPEN'; ownerId: string; sessionId: string; taskId: string; revision: number; recoveryId?: string }
   | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget }
+  | ({ type: 'CLAUDE_BACKGROUND_AGENT'; worker: ClaudeBackgroundUiTarget } &
+      ({ operation: 'list' } | { operation: 'open'; taskId: string } | { operation: 'return'; source: ClaudeBackgroundAgentView }))
   | { type: 'CLAUDE_BACKGROUND_INPUT'; attachmentId: string; text: string }
   | { type: 'CLAUDE_BACKGROUND_RESIZE'; attachmentId: string; columns: number; rows: number; cell?: {width:number;height:number} }
   | { type: 'CLAUDE_BACKGROUND_CLOSE'; requestId: string }
@@ -95,6 +97,13 @@ export interface ClaudeBackgroundSessionState {
   session?: ClaudeBackgroundSession
   problem?: string
 }
+export interface ClaudeBackgroundAgentState {
+  worker: ClaudeBackgroundUiTarget
+  selection?: ClaudeBackgroundAgentView
+  roster?: ClaudeBackgroundAgentListItem[]
+  status: 'pending' | 'done' | 'error'
+  problem?: string
+}
 export interface ClaudeBackgroundAttachmentView {
   requestId: string
   revision: number
@@ -124,6 +133,7 @@ export type ClaudeTerminalViewSnapshot = {
   canReplyBackground?: boolean
   attachment?: ClaudeBackgroundAttachmentView
   background?: ClaudeBackgroundSessionState
+  backgroundAgent?: ClaudeBackgroundAgentState
   mcpOperation?: { sequence: number; status: 'pending' | 'done' | 'error'; problem?: string }
   queueOperation?: { sequence: number; sessionId: string; viewRevision: number; queueRevision: string; status: 'pending' | 'done' | 'error'; problem?: string }
   queueDraft?: { sessionId: string; id: string; text: string; images?: ClaudeNativeImage[]; automatic: boolean }
@@ -178,6 +188,7 @@ interface View {
   problem?: string
   queued?: boolean
   background?: ClaudeBackgroundSessionState
+  backgroundAgent?: ClaudeBackgroundAgentState
   desktopPreparation?: object
   desktopRetry?: boolean
   backgroundRegistration?: string
@@ -200,6 +211,8 @@ export function createClaudeTerminalViews(dependencies: {
   continuation?(threadId: string): ClaudeNativeContinuation | undefined
   background?(continuation: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest, threadId: string): Promise<ClaudeBackgroundSession | undefined>
   desktop?(continuation: ClaudeNativeContinuation, jobId: string, pid: number, threadId: string): Promise<ClaudeBackgroundUiTarget | undefined>
+  listBackgroundAgents?(threadId: string, worker: ClaudeBackgroundUiTarget): Promise<ClaudeBackgroundAgentListItem[]>
+  selectBackgroundAgent?(threadId: string, worker: ClaudeBackgroundUiTarget, taskId: string, source?: ClaudeBackgroundAgentView): Promise<ClaudeBackgroundAgentView | undefined>
   backgroundApproval?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; revision: string} | undefined
   backgroundQuestion?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; revision: string} | undefined
   backgroundTurn?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; cancelled: boolean} | undefined
@@ -459,6 +472,7 @@ export function createClaudeTerminalViews(dependencies: {
     }
     if (view.background?.desktop && !dependencies.desktopCurrent?.(view.threadId, view.background.desktop)) {
       view.background.desktop = undefined
+      view.backgroundAgent = undefined
       refreshRetiredWorker(key, view)
     }
     if (view.background) {
@@ -492,7 +506,7 @@ export function createClaudeTerminalViews(dependencies: {
     }
     try {
       view.send({ type: 'CLAUDE_TERMINAL_STATE', backgroundInfo: dependencies.backgroundInfo?.(view.threadId), canReplyBackground: dependencies.get(view.threadId) ? dependencies.get(view.threadId)?.canReplyBackground === true : !!dependencies.replyBackground && !!dependencies.continuation?.(view.threadId), threadId: view.threadId, mountId: view.mountId,
-        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: view.background, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
+        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: view.background, backgroundAgent: view.backgroundAgent, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
       if (output.length) view.sequence = output.at(-1)!.sequence
     } catch { drop(key) }
   }
@@ -758,9 +772,60 @@ export function createClaudeTerminalViews(dependencies: {
         }
         return
       }
+      if (event.type === 'CLAUDE_BACKGROUND_AGENT') {
+        const desktop = target.background?.desktop
+        if (!desktop || !dependencies.selectBackgroundAgent || target.backgroundAgent?.status === 'pending'
+          || !event.worker || event.worker.agent !== undefined
+          || !dependencies.desktopCurrent?.(event.threadId, event.worker) || desktop.ownerId !== event.worker.ownerId
+          || [...views.values()].some(view => view.threadId === target.threadId && view.expires > Date.now()
+            && view.attachment && !view.attachment.teammate && attachmentCurrent(view))) return
+        const previous = target.backgroundAgent?.selection
+        const roster = target.backgroundAgent?.roster
+        if (event.operation === 'list') {
+          if (previous || !dependencies.listBackgroundAgents) return
+          const pending: ClaudeBackgroundAgentState = {worker: desktop, roster, status: 'pending'}
+          target.backgroundAgent = pending
+          publish(key, target)
+          const current = () => views.get(key) === target && target.backgroundAgent === pending
+            && target.background?.desktop?.ownerId === desktop.ownerId && dependencies.desktopCurrent?.(event.threadId, desktop)
+          void dependencies.listBackgroundAgents(event.threadId, desktop).then(agents => {
+            if (!current()) return
+            target.backgroundAgent = {...pending, roster: agents, status: 'done'}
+            publish(key, target)
+          }, error => {
+            if (!current()) return
+            target.backgroundAgent = {...pending, status: 'error',
+              problem: error instanceof Error ? error.message : 'Background Agents could not load'}
+            publish(key, target)
+          })
+          return
+        }
+        if (event.operation !== 'open' && event.operation !== 'return') return
+        const source = event.operation === 'return' ? event.source : undefined
+        if (event.operation === 'return' && (!source || source.taskId !== previous?.taskId || source.revision !== previous?.revision)) return
+        if (event.operation === 'open' && previous) return
+        const taskId = event.operation === 'open' ? event.taskId : event.source.taskId
+        if (typeof taskId !== 'string' || !taskId || taskId.length > 256) return
+        const operation: ClaudeBackgroundAgentState = {worker: desktop, roster, selection: previous, status: 'pending'}
+        target.backgroundAgent = operation
+        publish(key, target)
+        const current = () => views.get(key) === target && target.backgroundAgent === operation
+          && target.background?.desktop?.ownerId === desktop.ownerId && dependencies.desktopCurrent?.(event.threadId, desktop)
+        void dependencies.selectBackgroundAgent(event.threadId, desktop, taskId, source).then(selection => {
+          if (!current()) return
+          target.backgroundAgent = {...operation, selection, status: 'done'}
+          publish(key, target)
+        }, error => {
+          if (!current()) return
+          target.backgroundAgent = {...operation, status: 'error',
+            problem: error instanceof Error ? error.message : 'The background Agent view could not change'}
+          publish(key, target)
+        })
+        return
+      }
       if (event.type === 'CLAUDE_BACKGROUND_OPEN') {
         const continuation = dependencies.continuation?.(event.threadId)
-        if (!continuation || !dependencies.openAttachment || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
+        if (!continuation || !dependencies.openAttachment || target.backgroundAgent?.status === 'pending' || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
           || !Number.isSafeInteger(event.revision) || event.revision <= (target.attachmentRevision ?? 0) || target.attachment?.status === 'opening'
           || target.background?.session?.id !== event.jobId || target.background.sessionId !== continuation.sessionId || target.background.continuedInSessionId !== continuation.continuedInSessionId) return
         const question = event.expectedQuestion

@@ -3,11 +3,11 @@
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
-      <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-red-300 hover:bg-red-400/10 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || !canStopAgent" @click="stopAgent">{{ stopping ? 'Stopping…' : 'Stop Agent' }}</button>
-      <button type="button" class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || !selectedOwner" @click="returnToParent">{{ returning ? 'Returning…' : 'Back to conversation' }}</button>
+      <button v-if="!backgroundWorker" type="button" class="rounded-lg px-3 py-1.5 text-xs text-red-300 hover:bg-red-400/10 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || !canStopAgent" @click="stopAgent">{{ stopping ? 'Stopping…' : 'Stop Agent' }}</button>
+      <button type="button" class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" :disabled="pending || returning || stopping || commandActive || (!selectedOwner && !backgroundWorker) || backgroundReturning" @click="returnToParent">{{ returning || backgroundReturning ? 'Returning…' : 'Back to conversation' }}</button>
       </div>
     </header>
-    <nav v-if="ancestors.length" v-show="!panelActive && !panelDecisionPending" aria-label="Agent ancestry"
+    <nav v-if="!backgroundWorker && ancestors.length" v-show="!panelActive && !panelDecisionPending" aria-label="Agent ancestry"
       class="mx-4 mb-1 flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-neutral-400">
       <template v-for="ancestor in ancestors" :key="ancestor.taskId">
         <button type="button" class="rounded px-1 py-1 hover:bg-white/5 hover:text-neutral-200 focus-visible:outline focus-visible:outline-blue-400 disabled:opacity-50"
@@ -28,7 +28,7 @@
     <div ref="transcriptViewport" style="overflow-anchor: none" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3 pl-4 pr-1" role="region" tabindex="0" aria-label="Agent transcript">
       <div ref="transcriptContent">
       <p v-if="!state?.agent && state?.status !== 'error'" class="text-sm text-neutral-500">Loading Agent conversation…</p>
-      <div v-if="selectedOwner && state?.agent?.olderBefore" class="mb-4">
+      <div v-if="(selectedOwner || backgroundWorker) && state?.agent?.olderBefore" class="mb-4">
         <button type="button" class="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-200 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:opacity-50"
           :aria-disabled="state.agentHistory?.status === 'pending'" :aria-busy="state.agentHistory?.status === 'pending'"
           @click="loadEarlierMessages">{{ state.agentHistory?.status === 'pending' ? 'Loading earlier messages…' : 'Load earlier messages' }}</button>
@@ -94,7 +94,7 @@
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
-    <NativeAgentComposer :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || !selectedOwner || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="openSettings"
+    <NativeAgentComposer v-if="!backgroundWorker" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || !selectedOwner || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="openSettings"
       @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="returnToParent" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <slot name="decision" :restore-focus="restoreComposerFocus" />
   </section>
@@ -127,10 +127,11 @@ import NativeToolGroup from './NativeToolGroup.vue'
 import NativeManagedSettingsNotice from './NativeManagedSettingsNotice.vue'
 import type { ThreadsState } from '../state.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
+import type { ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
 import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition }>()
-const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
+const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget; backgroundReturning?: boolean }>()
+const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
 const transcriptScroll = useClaudeAgentScroll({ viewport: transcriptViewport, content: transcriptContent, active: () => props.active, initial: props.scrollPosition, save: position => emit('scrollPosition', scrollTarget, position) })
@@ -187,7 +188,7 @@ const transcript = computed(() => (state.value?.agent?.messages ?? []).filter(me
   return { message, teammate: { sender: header[2] ? sender + ' (unverified)' : sender, text } }
 }))
 const frames = computed(() => new Map(state.value?.transcriptMessages?.filter(frame => frame.component !== 'ToolGroup').map(frame => [frame.component === 'ToolResult' || frame.component === 'ToolUse' ? frame.messageId : frame.uuid, frame])))
-const timestamps = computed(() => new Map(selectedOwner.value ? state.value?.transcriptTimestamps?.map(timestamp => [timestamp.uuid, timestamp]) : []))
+const timestamps = computed(() => new Map((selectedOwner.value || props.backgroundWorker) ? state.value?.transcriptTimestamps?.map(timestamp => [timestamp.uuid, timestamp]) : []))
 const terminal = computed(() => context.value.nativeTerminalViews[terminalMount])
 const selectedOwner = computed(() => {
   const owner = terminal.value?.state, selected = owner?.view
@@ -195,12 +196,12 @@ const selectedOwner = computed(() => {
 })
 const displayName = computed(() => {
   const details = state.value?.agent
-  if (!selectedOwner.value || details?.taskId !== props.target.taskId) return props.name
+  if ((!selectedOwner.value && !props.backgroundWorker) || details?.taskId !== props.target.taskId) return props.name
   return details.teammateName ?? (props.name === props.target.taskId ? details.name : props.name)
 })
 const ancestors = computed(() => selectedOwner.value && state.value?.agent?.taskId === props.target.taskId
   ? state.value.agent.ancestors ?? [] : [])
-provideClaudeHoverGroups(() => props.active && selectedOwner.value && snapshot.value && ['live', 'rendering'].includes(snapshot.value.state.status) && snapshot.value.attachmentId
+provideClaudeHoverGroups(() => props.active && (selectedOwner.value || props.backgroundWorker) && snapshot.value && ['live', 'rendering'].includes(snapshot.value.state.status) && snapshot.value.attachmentId
   ? JSON.stringify([props.threadId, uiMount.value, snapshot.value.attachmentId, props.target.ownerId, props.target.sessionId, props.target.taskId, props.target.revision]) : undefined)
 const canFocusInput = computed(() => {
   const details = state.value?.agent
@@ -238,7 +239,7 @@ const dismissedOutput = ref<string>()
 const outputActive = computed(() => state.value?.agentInput?.status === 'command_output' && !!state.value.agentInput.output && state.value.agentInput.output.messageId !== dismissedOutput.value)
 function loadEarlierMessages() {
   const before = state.value?.agent?.olderBefore
-  if (!props.active || !selectedOwner.value || !uiMount.value || !before || state.value?.agentHistory?.status === 'pending') return
+  if (!props.active || (!selectedOwner.value && !props.backgroundWorker) || !uiMount.value || !before || state.value?.agentHistory?.status === 'pending') return
   const viewport = transcriptViewport.value
   viewport?.focus({ preventScroll: true })
   transcriptScroll.keepReading()
@@ -276,7 +277,12 @@ watch(() => snapshot.value?.attachmentId, attachmentId => {
   if (submission && submission.attachmentId !== attachmentId) retireSubmission()
 })
 const terminalIdentity = () => ({ threadId: props.threadId, mountId: terminalMount })
-function renew() { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_MOUNT', promptFocused: document.hasFocus(), ...identity(), nativeView: props.target }); sendToThreads({ type: 'CLAUDE_TERMINAL_MOUNT', ...terminalIdentity() }) }
+function renew() {
+  const worker = props.backgroundWorker
+  if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_MOUNT', promptFocused: !worker && document.hasFocus(), ...identity(),
+    ...(worker ? {backgroundView: {...worker, agent: {taskId: props.target.taskId, revision: props.target.revision}}} : {nativeView: props.target}) })
+  if (!worker) sendToThreads({type: 'CLAUDE_TERMINAL_MOUNT', ...terminalIdentity()})
+}
 function detach() {
   if (heartbeat) clearInterval(heartbeat); heartbeat = undefined
   if (uiMount.value) {
@@ -338,6 +344,10 @@ function navigateToAncestor(taskId: string) {
     revision: returnRevision, operation: 'foreground', fromAgent: { taskId: props.target.taskId, revision: viewRevision } })
 }
 function returnToParent() {
+  if (props.backgroundWorker) {
+    if (props.active && !props.backgroundReturning) emit('return-background')
+    return
+  }
   const owner = selectedOwner.value
   if (!owner || pending.value || returning.value || stopping.value || commandActive.value) return
   returning.value = true; emit('returning', true); emit('pending', true); problem.value = undefined
@@ -423,7 +433,7 @@ function edit(value: ClaudePromptEdit, attachmentId: string) { if (uiMount.value
 function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value }) }
 function host(value: ClaudePromptHostResponse) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value }) }
 onMounted(() => { window.addEventListener('blur', nativeActionKey.cancel); window.addEventListener('focus', renew); window.addEventListener('blur', renew) })
-onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cancel); window.removeEventListener('focus', renew); window.removeEventListener('blur', renew); detach(); unmountView('CLAUDE_TERMINAL_UNMOUNT', terminalIdentity()); emit('pending', false); emit('returning', false) })
+onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cancel); window.removeEventListener('focus', renew); window.removeEventListener('blur', renew); detach(); if (!props.backgroundWorker) unmountView('CLAUDE_TERMINAL_UNMOUNT', terminalIdentity()); emit('pending', false); emit('returning', false) })
 </script>
 
 <style scoped>

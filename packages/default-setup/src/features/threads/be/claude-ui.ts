@@ -90,7 +90,7 @@ const keyOf = (client: string, mountId: string) => JSON.stringify([client, mount
 const viewCurrent = (view: ClaudeUiView) => views.get(keyOf(view.client, view.mountId)) === view
 const sameNativeView = (first: ClaudeUiView['nativeView'], second: ClaudeUiView['nativeView']) => first?.ownerId === second?.ownerId && first?.sessionId === second?.sessionId && first?.revision === second?.revision && first?.taskId === second?.taskId
 
-const sameBackgroundView = (first: ClaudeUiView['backgroundView'], second: ClaudeUiView['backgroundView']) => first?.ownerId === second?.ownerId && first?.parentSessionId === second?.parentSessionId && first?.sessionId === second?.sessionId && first?.jobSessionId === second?.jobSessionId && first?.jobId === second?.jobId && first?.pid === second?.pid && first?.processStart === second?.processStart
+const sameBackgroundView = (first: ClaudeUiView['backgroundView'], second: ClaudeUiView['backgroundView']) => first?.ownerId === second?.ownerId && first?.parentSessionId === second?.parentSessionId && first?.sessionId === second?.sessionId && first?.jobSessionId === second?.jobSessionId && first?.jobId === second?.jobId && first?.pid === second?.pid && first?.processStart === second?.processStart && first?.agent?.taskId === second?.agent?.taskId && first?.agent?.revision === second?.agent?.revision
 
 function publish(view: ClaudeUiView, state: ClaudeUiMountState): void {
   view.state = state
@@ -155,7 +155,7 @@ function bind(view: ClaudeUiView): void {
     async copy(text, signal, expiresAt) { const answer = await ask({ kind: 'copy', text }, signal, expiresAt); return answer?.kind === 'copy' && answer.copied },
     async suggest(text, signal, expiresAt) { const answer = await ask({ kind: 'suggest', text }, signal, expiresAt); return answer?.kind === 'suggest' && answer.shown },
   }
-  view.mount = mountClaudeUi({ owner, promptHost, nativeView: owner.nativeView,
+  view.mount = mountClaudeUi({ owner, promptHost: view.backgroundView?.agent ? undefined : promptHost, nativeView: owner.nativeView,
     offerPrediction: !view.nativeView && !view.backgroundView && owner.subscribePrediction ? (text, revision, lifetime) => {
       const timeout = 1000
       const signal = AbortSignal.any([lifetime, AbortSignal.timeout(timeout)])
@@ -287,6 +287,8 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     const target = event.backgroundView
     if (event.nativeView || !target || typeof target !== 'object' || ![target.ownerId, target.parentSessionId, target.sessionId, target.jobSessionId, target.jobId, target.processStart].every(id => typeof id === 'string' && id.length > 0 && id.length <= 256)
       || !Number.isSafeInteger(target.pid) || target.pid <= 1) return
+    if (target.agent !== undefined && (!target.agent || !validId(target.agent.taskId)
+      || !Number.isSafeInteger(target.agent.revision) || target.agent.revision < 1)) return
   }
   if (event.type === 'CLAUDE_UI_MOUNT' && event.nativeView !== undefined) {
     const target = event.nativeView
@@ -317,6 +319,8 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   if (view && view.expires <= Date.now()) { drop(key, view); view = undefined }
   if (view?.backgroundView && event.type !== 'CLAUDE_UI_MOUNT' && event.type !== 'CLAUDE_UI_UNMOUNT'
     && ownsBackgroundTerminal?.(client, view.threadId)) return
+  if (view?.backgroundView?.agent && !['CLAUDE_UI_MOUNT', 'CLAUDE_UI_UNMOUNT', 'CLAUDE_UI_AGENT_HISTORY',
+    'CLAUDE_UI_PRESS', 'CLAUDE_UI_FIELD', 'CLAUDE_UI_SCROLL', 'CLAUDE_UI_TRANSCRIPT_LAYOUT'].includes(event.type)) return
   if (event.type === 'CLAUDE_PROMPT_HOST_RESPONSE') {
     if (!view) return
     bind(view)

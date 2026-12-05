@@ -1,0 +1,78 @@
+import { z } from 'zod'
+import type { ClaudeBackgroundAgentListItem, ClaudeBackgroundAgentView } from '../../../common/native-background.ts'
+import type { ClaudeBackgroundDesktopOwner } from './background-status-observer.ts'
+import { parseClaudeNativeTaskResult } from './terminal-tasks.ts'
+
+const readSelection = z.object({
+  selection: z.object({
+    sessionId: z.string(),
+    sequence: z.number().int().positive(),
+    view: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('main') }),
+      z.object({ kind: z.literal('agent'), taskId: z.string().min(1).max(256).optional() }),
+    ]),
+  }),
+})
+
+const selections = new WeakMap<ClaudeBackgroundDesktopOwner, ClaudeBackgroundAgentView>()
+const operating = new WeakSet<ClaudeBackgroundDesktopOwner>()
+
+export function matchesClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, target: ClaudeBackgroundAgentView) {
+  const selected = selections.get(owner)
+  return selected?.taskId === target.taskId && selected.revision === target.revision
+}
+
+async function requestAgent(owner: ClaudeBackgroundDesktopOwner, operation: 'view' | 'list' | 'foreground' | 'background' | 'inspect', target?: ClaudeBackgroundAgentView, before?: string) {
+  const sessionId = owner.identity.activeSessionId
+  const result = await owner.transport.request({
+    subtype: 'apack_background_agent_control', operation, session_id: sessionId,
+    ...(target && {task_id: target.taskId, view_revision: target.revision}),
+    ...(before !== undefined && {before}),
+  })
+  const {selection} = readSelection.parse(result)
+  if (selection.sessionId !== sessionId) throw Error('Background Agent worker changed')
+  return {result, ...selection}
+}
+
+const agentList = z.object({
+  agents: z.array(z.object({taskId: z.string().min(1).max(256), name: z.string().max(256), status: z.string().max(64)})).max(256),
+})
+
+export async function listClaudeBackgroundAgents(owner: ClaudeBackgroundDesktopOwner): Promise<ClaudeBackgroundAgentListItem[]> {
+  const response = await requestAgent(owner, 'list')
+  return agentList.parse(response.result).agents
+}
+
+export async function selectClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, taskId: string, source?: ClaudeBackgroundAgentView) {
+  if (operating.has(owner)) throw Error('Another background Agent action is in progress')
+  operating.add(owner)
+  try {
+    if (source) {
+      if (taskId !== source.taskId || !matchesClaudeBackgroundAgent(owner, source)) throw Error('Background Agent selection changed')
+      const facts = await requestAgent(owner, 'background', source)
+      if (facts.view.kind !== 'main') throw Error('Background conversation was not restored')
+      selections.delete(owner)
+      return
+    }
+    const current = await requestAgent(owner, 'view')
+    const facts = current.view.kind === 'main'
+      ? await requestAgent(owner, 'foreground', {taskId, revision: current.sequence})
+      : current
+    if (facts.view.kind !== 'agent' || facts.view.taskId !== taskId) throw Error('A different Agent is selected in the background session')
+    const selected = {taskId, revision: facts.sequence}
+    selections.set(owner, selected)
+    return selected
+  } finally {
+    operating.delete(owner)
+  }
+}
+
+export async function readClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, target: ClaudeBackgroundAgentView, before?: string) {
+  if (!matchesClaudeBackgroundAgent(owner, target)) throw Error('Background Agent selection changed')
+  const facts = await requestAgent(owner, 'inspect', target, before)
+  if (!matchesClaudeBackgroundAgent(owner, target) || facts.view.kind !== 'agent'
+    || facts.view.taskId !== target.taskId || facts.sequence !== target.revision) throw Error('Background Agent selection changed')
+  const {details} = parseClaudeNativeTaskResult(facts.result, owner.identity.activeSessionId)
+  if (details?.taskId !== target.taskId) throw Error('Background Agent transcript changed')
+  return details
+}

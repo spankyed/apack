@@ -1705,3 +1705,37 @@ it('reopens Workflow Resume only after a fresh denial of the same native run', a
     expect(f.owner.operateTask).toHaveBeenCalledTimes(2)
   } finally { f.views.clear() }
 })
+
+it('routes list, selection and return only through the currently mounted background worker', async () => {
+  const link = {sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now'}
+  const job = {id: '11111111', sessionId: 'child', cwd: '/owned', state: 'working' as const, pid: 119}
+  const worker = {ownerId: 'worker', parentSessionId: 'parent', sessionId: 'active', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start'}
+  const selection = {taskId: 'agent-one', revision: 3}
+  const roster = [{taskId: selection.taskId, name: 'Worker', status: 'completed'}]
+  const listed = vi.fn(async () => roster)
+  const operate = vi.fn().mockResolvedValueOnce(selection).mockResolvedValueOnce(undefined)
+  const send = vi.fn()
+  const views = createClaudeTerminalViews({
+    get: () => undefined, open: vi.fn(), continuation: () => link, background: async () => job,
+    desktop: async () => worker, desktopCurrent: (_thread, target) => target.processStart === worker.processStart,
+    listBackgroundAgents: listed, selectBackgroundAgent: operate,
+  })
+  const current = () => send.mock.calls.at(-1)?.[0]
+  const request = {...mount, type: 'CLAUDE_BACKGROUND_AGENT' as const, worker}
+  try {
+    views.handle(mount, 'window', send)
+    views.handle({...mount, type: 'CLAUDE_TERMINAL_BACKGROUND', ...link, revision: 1, operation: 'refresh'}, 'window', send)
+    await vi.waitFor(() => expect(current()?.background?.desktop).toEqual(worker))
+    views.handle({...request, operation: 'list', worker: {...worker, processStart: 'old'}}, 'window', send)
+    expect(listed).not.toHaveBeenCalled()
+    views.handle({...request, operation: 'list'}, 'window', send)
+    await vi.waitFor(() => expect(current()?.backgroundAgent).toMatchObject({roster, status: 'done'}))
+    views.handle({...request, operation: 'open', taskId: selection.taskId}, 'window', send)
+    await vi.waitFor(() => expect(current()?.backgroundAgent).toMatchObject({selection, status: 'done'}))
+    views.handle({...request, operation: 'return', source: {...selection, revision: 2}}, 'window', send)
+    expect(operate).toHaveBeenCalledTimes(1)
+    views.handle({...request, operation: 'return', source: selection}, 'window', send)
+    await vi.waitFor(() => expect(current()?.backgroundAgent).toMatchObject({roster, status: 'done', selection: undefined}))
+    expect(operate).toHaveBeenLastCalledWith(mount.threadId, worker, selection.taskId, selection)
+  } finally { views.clear() }
+})

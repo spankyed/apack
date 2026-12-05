@@ -11,7 +11,8 @@ function fixture() {
   const liveGate = vi.fn((_queue: unknown, read: () => unknown) => read)
   const nativeState: { viewingAgentTaskId?: string } = {}
   const show = vi.fn(async (value: { agentId?: string }) => { nativeState.viewingAgentTaskId = value.agentId === undefined ? undefined : tasks.find(task => task.agentId === value.agentId)?.id; return 'shown' })
-  const context = { messageQueue, getMessages, taskRegistry: registry, session: {}, storageV5: {}, getAppState: vi.fn(() => nativeState), setAppState: vi.fn() }
+  let openDialogs: unknown[] = []
+  const context = { messageQueue, getMessages, taskRegistry: registry, session: {}, storageV5: {}, getAppState: vi.fn(() => nativeState), setAppState: vi.fn(), dialogStore: { getState: () => ({open: openDialogs}) } }
   const pause=vi.fn(()=>true)
   const stop = vi.fn(async () => {}), saved = vi.fn(async (): Promise<Record<string, unknown>[]> => [{ uuid: 'saved', type: 'user', message: { content: 'Task instruction' } }, { uuid: 'hidden', type: 'user', isMeta: true, message: { content: 'Hidden context' } }])
   const pin = vi.fn(), append = vi.fn(), queue = vi.fn(), raceQueue = vi.fn(() => true)
@@ -26,16 +27,24 @@ function fixture() {
   const retireCommands = vi.fn(async () => {})
   const nativeViewFacts = () => {
     const selected = registry.get(nativeState.viewingAgentTaskId ?? '')
-    return { sequence: selectionRevision, view: nativeState.viewingAgentTaskId === undefined ? { kind: 'main' } : { kind: 'agent', registryId: nativeState.viewingAgentTaskId, taskId: selected?.agentId } }
+    return { sessionId: 'worker-session', sequence: selectionRevision, view: nativeState.viewingAgentTaskId === undefined ? { kind: 'main' } : { kind: 'agent', registryId: nativeState.viewingAgentTaskId, taskId: selected?.agentId } }
   }
   const transcriptState = {
     AE: vi.fn(() => true),
     Ldt: (task?: typeof tasks[number]) => task?.type === 'local_agent' && !task.forkWorker && task.evictAfter !== 0,
     xp: (task?: typeof tasks[number]) => task?.type === 'in_process_teammate',
   }
-  const run = vm.runInNewContext(claudeTerminalTaskRuntime + ';nativeTaskControl', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
-  const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }, history?: { before: string; viewRevision: number }) => run({ transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }, { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}), history }, new AbortController(), current)
-  return { pause, show, transcriptState, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
+  const { run, background } = vm.runInNewContext(claudeTerminalTaskRuntime + ';({run: nativeTaskControl, background: nativeBackgroundAgentControl})', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as {
+    run: (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
+    background: (n: unknown, binding: unknown, request: unknown, abort: AbortController, config: () => unknown, hasClients: () => boolean) => Promise<any>
+  }
+  const native = { questionOptions: {q: () => 'worker-session'}, transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }
+  const binding = { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }
+  const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }, history?: { before: string; viewRevision: number }) => run(native, binding, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}), history }, new AbortController(), current)
+  const worker = (operation: string, options: { revision?: number; before?: string; session?: string; job?: string | null; hasClients?: boolean } = {}) =>
+    background(native, binding, {operation, task_id: 'agent-a', session_id: 'worker-session', view_revision: options.revision ?? 3, before: options.before},
+      new AbortController(), () => ({sessionId: options.session ?? 'worker-session', jobSessionId: options.job === null ? undefined : 'background-job'}), () => !!options.hasClients)
+  return { worker, setOpenDialogs(dialogs: unknown[]) { openDialogs = dialogs }, pause, show, transcriptState, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
 }
 it('stops the exact native registry task through the original user-stop callback', async () => {
   const f = fixture(); expect(await f.request('stop')).toEqual({ stopped: true })
@@ -770,4 +779,36 @@ it('preserves remote confirmation, pending and foreground refusal, native errors
  f.task.isBackgrounded=true;f.stop.mockRejectedValueOnce(Error('Original Stop refused'));await expect(f.request()).rejects.toThrow('Original Stop refused')
  let current=true;f.stop.mockImplementationOnce(async()=>{current=false})
  await expect(f.request('stop',f.task.id,()=>{if(!current)throw Error('Owner replaced')})).rejects.toThrow('Owner replaced')
+})
+
+it('binds background Agent selection, reads and return to the selected worker revision', async () => {
+  const {worker, changeSelectionRevision, setOpenDialogs, show} = fixture()
+  await expect(worker('view', {job: null})).rejects.toThrow('Native background worker changed')
+  await expect(worker('list')).resolves.toMatchObject({agents: [{taskId: 'agent-a', name: 'Worker', status: 'running'}]})
+  await expect(worker('view', {session: 'replacement'})).rejects.toThrow('Native background worker changed')
+  await expect(worker('inspect')).rejects.toThrow('The native background Agent view changed')
+  await expect(worker('foreground', {hasClients: true})).rejects.toThrow('Finish the background prompt')
+  setOpenDialogs([{}])
+  await expect(worker('foreground')).rejects.toThrow('Finish the background prompt')
+  expect(show).not.toHaveBeenCalled()
+  setOpenDialogs([])
+  await expect(worker('foreground')).resolves.toMatchObject({selection: {sequence: 3, view: {taskId: 'agent-a'}}})
+  changeSelectionRevision(4)
+  await expect(worker('inspect')).rejects.toThrow('The native background Agent view changed')
+  await expect(worker('inspect', {revision: 4})).resolves.toMatchObject({details: {taskId: 'agent-a', messages: [{uuid: 'saved'}, {uuid: 'live'}]}})
+  await expect(worker('inspect', {revision: 4, before: 'live'})).resolves.toMatchObject({details: {messages: [{uuid: 'saved'}]}})
+  await expect(worker('background')).rejects.toThrow('The native background Agent view changed')
+  await expect(worker('background', {revision: 4})).resolves.toMatchObject({selection: {sequence: 4, view: {kind: 'main'}}})
+  await expect(worker('inspect', {revision: 4})).rejects.toThrow('The native background Agent view changed')
+})
+
+it('drops a background Agent transcript if its selection changes during a saved read', async () => {
+  const {worker, changeSelectionRevision, saved} = fixture()
+  await worker('foreground')
+  saved.mockImplementationOnce(async () => {
+    changeSelectionRevision(4)
+    return [{uuid: 'late', type: 'user', message: {content: 'Former selection'}}]
+  })
+  await expect(worker('inspect')).rejects.toThrow('The native background Agent view changed')
+  expect(saved).toHaveBeenCalledOnce()
 })

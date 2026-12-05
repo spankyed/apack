@@ -6,27 +6,40 @@
         <p role="status">{{ panel.label }}</p>
       </div>
       <div class="background-session__controls">
-        <button v-if="canReply && !attached && panel.session?.pid && ['working','blocked'].includes(panel.session.state)" type="button" :aria-label="requestLabel" :title="requestLabel" :aria-expanded="replyOpen" :disabled="panel.pending" @click="replyOpen = !replyOpen"><MessageSquare aria-hidden="true" /><span class="background-session__control-label">{{ requestLabel }}</span></button>
+        <button v-if="canReply && !attached && !viewingAgent && panel.session?.pid && ['working','blocked'].includes(panel.session.state)" type="button" :aria-label="requestLabel" :title="requestLabel" :aria-expanded="replyOpen" :disabled="panel.pending" @click="replyOpen = !replyOpen"><MessageSquare aria-hidden="true" /><span class="background-session__control-label">{{ requestLabel }}</span></button>
         <button v-if="panel.desktop && panel.turn && !panel.turn.cancelled" type="button" aria-label="Interrupt response" title="Interrupt response" :disabled="panel.pending" @click="operate(panel.target, {operation: 'interrupt', target: panel.desktop, turnId: panel.turn.id})"><Pause aria-hidden="true" /><span class="background-session__control-label">Interrupt response</span></button>
-        <button v-if="panel.session" type="button" aria-label="Open session" title="Open session" :disabled="panel.pending || attached" @click="openSession(panel.target, panel.session.id)"><Terminal aria-hidden="true" /><span class="background-session__control-label">Open session</span></button>
+        <button v-if="panel.session" type="button" aria-label="Open session" title="Open session" :disabled="panel.pending || attached || agentState?.status === 'pending'" @click="openSession(panel.target, panel.session.id)"><Terminal aria-hidden="true" /><span class="background-session__control-label">Open session</span></button>
         <button type="button" aria-label="Refresh status" data-background-status-focus title="Refresh status" :disabled="panel.pending" @click="operate(panel.target, { operation: 'refresh' })"><RefreshCw aria-hidden="true" /><span class="background-session__control-label">{{ panel.pending && panel.operation === 'refresh' ? 'Checking…' : 'Refresh status' }}</span></button>
         <button v-if="panel.session?.pid && ['working', 'blocked'].includes(panel.session.state)" type="button" class="background-session__stop" aria-label="Stop background session" title="Stop background session" :disabled="panel.pending" @click="operate(panel.target, { operation: 'stop', id: panel.session.id, pid: panel.session.pid })"><Square aria-hidden="true" /><span class="background-session__control-label">Stop background session</span></button>
+        <button v-if="panel.desktop && !attached && !viewingAgent && !replyOpen" type="button"
+          :disabled="panel.pending || agentState?.status === 'pending'" aria-label="Agents" :aria-expanded="agentState?.roster !== undefined"
+          @click="emit('list-agents')"><Users aria-hidden="true" /><span class="background-session__control-label">Agents</span></button>
         <slot name="parent-interface" />
       </div>
     </header>
     <p v-if="panel.info && !(replyOpen && hasRequest)" aria-label="Background session usage" class="background-session__detail">{{ panel.info.model }} · {{ panel.info.turns }} {{ panel.info.turns === 1 ? 'turn' : 'turns' }}<template v-if="panel.info.context"> · {{ panel.info.context.percent }}% context</template><template v-if="panel.info.totalCostUsd !== undefined"> · Session total ${{ panel.info.totalCostUsd.toFixed(6) }}</template></p>
     <div v-for="caption in panel.captions" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText terminal-links :text="caption.text" /></div>
-    <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. Open Answer question to continue.</p>
-    <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. Open Review request to continue.</p>
+    <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. {{ viewingAgent ? 'Open the session to answer it.' : 'Open Answer question to continue.' }}</p>
+    <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. {{ viewingAgent ? 'Open the session to review it.' : 'Open Review request to continue.' }}</p>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>
     <p v-if="panel.session?.failureDetail" class="background-session__detail">{{ panel.session.failureDetail }}</p>
+    <p v-if="agentState?.problem" role="alert" class="background-session__problem">{{ agentState.problem }}</p>
+    <p v-if="agentState?.roster?.length === 0 && !attached && !replyOpen" role="status" class="background-session__detail">No Agents in this background session.</p>
+    <ul v-if="panel.desktop && agentState?.roster?.length && !attached && !viewingAgent && !replyOpen" aria-label="Background Agents" class="background-session__agents">
+      <li v-for="agent in agentState.roster" :key="agent.taskId">
+        <button type="button" :data-background-agent="agent.taskId" :disabled="panel.pending || agentState?.status === 'pending' || hasRequest" @click="openAgent(agent.taskId)">{{ agent.name }}</button>
+      </li>
+    </ul>
+    <div v-if="viewingAgent && !attached" class="background-session__agent">
+      <slot name="agent" />
+    </div>
     <p v-if="panel.problem" role="alert" class="background-session__problem">{{ panel.problem }}</p>
-    <div v-if="canReply && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
+    <div v-if="canReply && !viewingAgent && agentState?.status !== 'pending' && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"
       :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending"
       :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
     </div>
-    <form v-else-if="plainReplyAvailable && panel.session" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
+    <form v-else-if="plainReplyAvailable && panel.session && !viewingAgent" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
       <div class="background-session__reply-heading">
         <label :for="replyInputId">Message background session</label>
         <span v-if="replyVimMode" role="status">Vim · {{ replyVimMode }}</span>
@@ -41,7 +54,7 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
-import { MessageSquare, Terminal, RefreshCw, Square, Pause } from 'lucide-vue-next'
+import { MessageSquare, Terminal, RefreshCw, Square, Pause, Users } from 'lucide-vue-next'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import { surfaceStorage } from '@apackdev/sdk/fe'
 import { ask } from '#generated/events.ts'
@@ -54,13 +67,29 @@ import type { ClaudeNativeContinuation } from '#features/code/be/services/claude
 import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
-import type { ClaudeBackgroundSessionState } from '#features/threads/be/claude-terminal-views.ts'
-const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; attached?: boolean; canReply?: boolean }>()
-const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean] }>()
+import type { ClaudeBackgroundSessionState, ClaudeBackgroundAgentState } from '#features/threads/be/claude-terminal-views.ts'
+const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; agentState?: ClaudeBackgroundAgentState; attached?: boolean; canReply?: boolean }>()
+const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean]; 'open-agent': [taskId: string]; 'list-agents': [] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
 const replyAttachmentRefused = ref(false)
 const slots = useSlots()
+const viewingAgent = computed(() => !!props.agentState?.selection)
+let openedAgent: string | undefined
+function openAgent(taskId: string) {
+  openedAgent = taskId
+  emit('open-agent', taskId)
+}
+watch(viewingAgent, async (active, wasActive) => {
+  if (!wasActive || active || !openedAgent) return
+  await nextTick()
+  if (document.activeElement === document.body) {
+    const button = panelElements.value?.flatMap(panel => [...panel.querySelectorAll<HTMLButtonElement>('[data-background-agent]')])
+      .find(button => button.dataset.backgroundAgent === openedAgent)
+    button?.focus()
+  }
+  openedAgent = undefined
+})
 const hasRequest = computed(() => !!(props.state?.question || props.state?.approval))
 const requestLabel = computed(() => props.state?.question ? 'Answer question' : props.state?.approval ? 'Review request' : 'Reply')
 watch(replyOpen, open => { if (!open) replyAttachmentRefused.value = false })
@@ -259,6 +288,10 @@ watch(panels, async ([next], [previous]) => {
 </script>
 <style scoped>
 .background-session { container-type: inline-size; container-name: claude-background; display: grid; flex-shrink: 0; gap: 5px; min-width: 0; margin-bottom: 0; padding: 8px 12px; border: 1px solid #ffffff14; border-radius: 10px; background: #ffffff03; }
+.background-session__agents { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
+.background-session__agents button { border: 1px solid var(--border); border-radius: .4rem; padding: .25rem .5rem; font-size: .75rem; }
+.background-session__agents button:disabled { opacity: .5; }
+.background-session__agent { display: flex; min-height: 14rem; height: min(48vh, 32rem); }
 .background-session--composing { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .background-session--composing > :not(.background-session__composer) { flex-shrink: 0; }
 .background-session__composer {display:flex;flex:1;min-height:0;min-width:0}

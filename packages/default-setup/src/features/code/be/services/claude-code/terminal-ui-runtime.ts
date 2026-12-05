@@ -1691,6 +1691,11 @@ async function control(request,abort){
   if(!paneId||!executable||nativeViewFacts(n,binding,abort).sessionId!==request.session_id)throw Error('The private teammate terminal is unavailable');
   return {paneId,executable};
  }
+ if(request.subtype==='apack_background_agent_control'){
+  const binding=originalContext??n.runtime.ey();
+  if(binding?.surface!=='terminal'||typeof binding.toolContext!=='function')throw Error('Native background Agent controls are not ready');
+  return nativeBackgroundAgentControl(n,binding,request,abort,()=>JSON.parse(readFileSync(configUrl,'utf8')),()=>clients.size!==0);
+ }
  if(request.subtype==='apack_task_control'){
   const expected=request.session_id;
   const current=()=>{abort.signal.throwIfAborted();if(expected!==String(n.questionOptions.q())||expected!==JSON.parse(readFileSync(configUrl,'utf8')).sessionId)throw Error('Native task session changed');};

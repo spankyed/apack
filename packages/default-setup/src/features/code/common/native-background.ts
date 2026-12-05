@@ -76,6 +76,19 @@ export interface ClaudeBackgroundUiTarget {
   jobId: string
   pid: number
   processStart: string
+  /** A selected local Agent inside this worker, bound to Claude's native view revision. */
+  agent?: ClaudeBackgroundAgentView
+}
+
+export interface ClaudeBackgroundAgentListItem {
+  taskId: string
+  name: string
+  status: string
+}
+
+export interface ClaudeBackgroundAgentView {
+  taskId: string
+  revision: number
 }
 
 /** A pending native question in a particular background worker. */
