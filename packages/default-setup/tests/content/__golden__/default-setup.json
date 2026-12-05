@@ -1658,7 +1658,7 @@
         "shortCode": "ACT-64"
       },
       "Collection:internal": {
-        "contentHash": "45b4ae03b76a00f3",
+        "contentHash": "344bd81b34bbd548",
         "displayOrder": 1000,
         "entityType": "Collection",
         "name": "internal"
@@ -1724,7 +1724,7 @@
               },
               {
                 "key": "cc-memory",
-                "value": "List native instructions and memory status, or use `auto on|off` to change the user Auto-memory preference"
+                "value": "List native instructions and memory status. Use `auto on|off` for Auto-memory or `dream on|off` for Auto-dream when available."
               },
               {
                 "key": "cc-recap",
@@ -1793,7 +1793,7 @@
             ]
           }
         ],
-        "contentHash": "fc828a391b51945a",
+        "contentHash": "5f46ec9d5da23671",
         "displayOrder": 2000,
         "documentType": "commands",
         "entityType": "Document",
