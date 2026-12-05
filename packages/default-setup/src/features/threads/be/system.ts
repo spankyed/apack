@@ -261,7 +261,7 @@ export const answers = threadsSpec.answers({
     args, client, client ? result => sendToWindow(client, 'threads', result) : undefined, signal),
   CLAUDE_PRINT_MCP: ({ args, client, signal }) => operateClaudePrintMcp(args, client, signal),
   CLAUDE_MEMORY: ({ args, client, signal }) => operateClaudeMemory(args, client, signal),
-  CLAUDE_VIM: ({ args, client, signal }) => operateClaudeVim(args, client, signal),
+  CLAUDE_VIM: ({ args, client, signal }) => operateClaudeVim(args, client, signal, terminalViews.ownsBackgroundTerminal),
   READ_CLAUDE_SESSION_TITLE: async ({ args: { threadId, sessionId }, signal }) => {
     const thread = () => repository.threadQueries.byId(threadId as EARS.EntityId)?.context?.claudeCode;
     const state = thread();

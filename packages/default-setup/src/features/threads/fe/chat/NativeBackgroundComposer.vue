@@ -4,7 +4,7 @@
     <NativeQuestionDrawing v-else-if="state?.question" :key="state.question.messageId" :frame="state.question" :disabled="disabled || !!state.question.pending" :error="state.question.problem" cancel-label="Back to parent notes" can-reject can-clarify @reject="rejectQuestion"
       @press="press" @field="field" @started="started" @respond="answer" @pause="leaveQuestion"
       :can-open-native-editor="active !== false" @open-native-editor="openQuestion" />
-    <NativeAgentComposer v-show="!state?.question && !state?.approval" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
+    <NativeAgentComposer v-show="!state?.question && !state?.approval" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
       :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :send="send"
       @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />

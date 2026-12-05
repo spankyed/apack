@@ -562,6 +562,38 @@ it('does not retarget a child desktop lease during heartbeats or connection resu
  }finally{read.mockRestore()}
 })
 
+it('routes background Vim to the addressed worker and retires replies when its window opens the terminal', async () => {
+  const parent = await native('thread')
+  const worker = await native('worker-thread')
+  const target = { ownerId: 'child-owner', parentSessionId: 'parent', sessionId: 'child',
+    jobSessionId: 'child', jobId: '11111111', pid: 119, processStart: 'start' }
+  const read = vi.spyOn(uiOwners, 'getClaudeUiOwner').mockImplementation((_thread, _agent, background) =>
+    background ? worker.owner : parent.owner)
+  const delivery = reply(), peer = reply()
+  let terminalWindow: string | undefined
+  const terminalOwns = (client: string) => client === terminalWindow
+  try {
+    handleClaudeUiView({ ...mount, backgroundView: target }, 'window', delivery, terminalOwns)
+    handleClaudeUiView({ ...mount, backgroundView: target }, 'peer', peer, terminalOwns)
+    await vi.advanceTimersByTimeAsync(100)
+    const request = { type: 'CLAUDE_VIM' as const, mountId, threadId: mount.threadId, attachmentId: lease(delivery).attachmentId! }
+    const signal = new AbortController().signal
+    const held = Promise.withResolvers<{ enabled: true; mode: 'INSERT'; pending: false }>()
+    worker.ui.vimState.mockReturnValueOnce(held.promise)
+    const refused = expect(operateClaudeVim(request, 'window', signal, terminalOwns)).rejects.toThrow('composer changed')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(worker.ui.vimState).toHaveBeenCalledOnce()
+    expect(parent.ui.vimState).not.toHaveBeenCalled()
+    terminalWindow = 'window'
+    held.resolve({enabled: true, mode: 'INSERT', pending: false})
+    await refused
+    await expect(operateClaudeVim(request, 'window', signal, terminalOwns)).rejects.toThrow('owned by the native terminal')
+    await expect(operateClaudeVim({ ...request, attachmentId: lease(peer).attachmentId! }, 'peer', signal, terminalOwns))
+      .resolves.toEqual({ state: { enabled: true, mode: 'INSERT', pending: false } })
+    expect(worker.ui.vimState).toHaveBeenCalledTimes(2)
+  } finally { read.mockRestore() }
+})
+
 it('blocks child decision events only in the window that owns the background terminal', async () => {
   const { owner: base } = await native()
   const token = randomUUID(), reject = vi.fn(async () => {})

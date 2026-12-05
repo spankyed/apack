@@ -194,18 +194,24 @@ export async function submitClaudeParentCommand(client: string, threadId: string
 }
 
 /** Keep modal key state with the exact editor that requested it. */
-export async function operateClaudeVim(request: ClaudeVimRequest, client: string | undefined, signal: AbortSignal) {
+export async function operateClaudeVim(
+  request: ClaudeVimRequest, client: string | undefined, signal: AbortSignal,
+  ownsBackgroundTerminal?: (client: string, threadId: string) => boolean,
+) {
   const { threadId, mountId, attachmentId, input } = request
   if (!client || !validId(mountId) || !validId(attachmentId)) throw new Error('Claude Vim composer is not attached')
   const view = views.get(keyOf(client, mountId))
-  if (!view || view.threadId !== threadId || view.expires <= Date.now() || view.backgroundView) throw new Error('Claude Vim composer is not attached')
+  if (!view || view.threadId !== threadId || view.expires <= Date.now()) throw new Error('Claude Vim composer is not attached')
+  const canEditHere = () => !view.backgroundView || ownsBackgroundTerminal?.(client, threadId) === false
+  if (!canEditHere()) throw new Error('Background Vim input is owned by the native terminal')
   bind(view)
   const mount = view.mount
   if (!mount) throw new Error('Claude Vim composer is not attached')
   const current = () => {
     signal.throwIfAborted()
     if (!viewCurrent(view) || view.client !== client || view.expires <= Date.now()
-      || view.mount !== mount || view.attachmentId !== attachmentId || view.owner !== getClaudeUiOwner(threadId, view.nativeView)) {
+      || view.mount !== mount || view.attachmentId !== attachmentId || !canEditHere()
+      || view.owner !== getClaudeUiOwner(threadId, view.nativeView, view.backgroundView)) {
       throw new Error('Claude Vim composer changed')
     }
   }
