@@ -1,6 +1,7 @@
 import { readClaudeUiActionKeys, type ClaudeUiActionKeyState, type ClaudeUiActionKeyRequest } from './ui-controls.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '../../../common/native-prompt-limits.ts'
 import { readClaudePromptPalette } from '../../../common/native-prompt-theme.ts'
+import type { ClaudeNativeTaskDetails } from '../../../common/native-terminal.ts'
 import { createClaudeApprovalHost } from './ui-approval-host.ts'
 import { createClaudeQuestionHost } from './ui-question-host.ts'
 import { selectClaudeAgentTranscriptRows } from './ui-agent-transcript.ts'
@@ -15,8 +16,8 @@ import type { ClaudeUiControls } from './ui-controls.ts'
 import type { ClaudeUiNode, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocusReply, ClaudeUiMountState, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply } from './ui-presentation.ts'
 
 export interface ClaudeUiOwner {
-  readAgent?(): Promise<import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails>
-  readAgentHistory?(before: string): Promise<import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails>
+  readAgent?(): Promise<ClaudeNativeTaskDetails>
+  readAgentHistory?(before: string): Promise<ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
   readonly question?: { reject?(request: Omit<import('./terminal-dialogs.ts').ClaudeNativeQuestionDialogResponse, 'answer'>): Promise<void>; ownerId: string; render: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['renderQuestionDialog']; hold: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['holdQuestionDialog']; row?(): import('./ui-presentation.ts').ClaudeUiQuestionRow | undefined; subscribe?(listener: () => void): () => void; answer?: import('./terminal-owner.ts').ClaudeNativeTerminalOwner['answerQuestionDialog'] }
@@ -26,6 +27,13 @@ export interface ClaudeUiOwner {
   subscribe(listener: (event: unknown) => void): () => void
   subscribePrediction?(listener: (event: import('./conversation.ts').ClaudePrintPrediction) => void): () => void
   handle: { ui: Pick<ClaudeUiControls, 'prepareParentCommand' | 'startParentCommand' | 'readParentCommand' | 'submitAgent' | 'agentsGesture' | 'backgroundReview' | 'settings' | 'agentPanel' | 'answerAgentCommand' | 'clientEvent' | 'servePrompt' | 'focus' | 'attach' | 'detach' | 'releaseInstance' | 'managedSettingsDiagnostics' | 'diagnostics' | 'toolGroups' | 'composerPlacements' | 'terminalPlacements' | 'render' | 'dismissIde' | 'key' | 'press' | 'input' | 'select' | 'promptEdit' | 'promptAutocomplete' | 'panes' | 'showPane' | 'focusPane' | 'closePane' | 'scroll'> & Partial<Pick<ClaudeUiControls, 'transcriptTimestamps'>> }
+}
+
+function mergeAgentMessages(previous: ClaudeNativeTaskDetails['messages'], latest: ClaudeNativeTaskDetails['messages']) {
+  const latestIds = new Set(latest.map(message => message.uuid))
+  const overlap = previous.findIndex(message => latestIds.has(message.uuid))
+  // Retain the loaded prefix. Claude's latest page owns the ordering and contents from the overlap onward.
+  return [...previous.slice(0, overlap === -1 ? previous.length : overlap), ...latest]
 }
 
 /** One independent native attachment per mounted view; never starts or owns a conversation. */
@@ -72,15 +80,14 @@ export function mountClaudeUi(options: {
   let keyQueue: Promise<unknown> = Promise.resolve()
   let clientQueue: Promise<unknown> = Promise.resolve()
   let lastState: ClaudeUiMountState = { status: 'connecting' }
-  let agent: import('../../../common/native-terminal.ts').ClaudeNativeTaskDetails | undefined
+  let agent: ClaudeNativeTaskDetails | undefined
   let earlierAgentHistory: Pick<NonNullable<typeof agent>, 'olderBefore' | 'textTruncated'> | undefined
   let agentHistory: ClaudeUiMountState['agentHistory']
   function refreshAgentHistory(next: NonNullable<typeof agent>) {
     if (!earlierAgentHistory || !agent) return next
-    const messages = new Map(agent.messages.map(message => [message.uuid, message]))
-    for (const message of next.messages) messages.set(message.uuid, message)
+    const messages = mergeAgentMessages(agent.messages, next.messages)
     if (next.textTruncated) earlierAgentHistory.textTruncated = true
-    return { ...next, ...earlierAgentHistory, messages: [...messages.values()],
+    return { ...next, ...earlierAgentHistory, messages,
       truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
   }
   let gestureProblem: string | undefined
@@ -333,11 +340,10 @@ export function mountClaudeUi(options: {
       try {
         const page = await read(before)
         if (!current() || !agent) return
-        const pageMessages = new Map(page.messages.map(message => [message.uuid, message]))
-        for (const message of baseline.messages) pageMessages.set(message.uuid, message)
-        for (const message of agent.messages) pageMessages.set(message.uuid, message)
+        const latest = mergeAgentMessages(baseline.messages, agent.messages)
+        const messages = mergeAgentMessages(page.messages, latest)
         earlierAgentHistory = { olderBefore: page.olderBefore, textTruncated: page.textTruncated || agent.textTruncated }
-        agent = { ...agent, ...earlierAgentHistory, messages: [...pageMessages.values()],
+        agent = { ...agent, ...earlierAgentHistory, messages,
           truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
         agentHistory = undefined
         messages.refresh()

@@ -59,7 +59,7 @@ describe('native UI mounted lifecycle', () => {
       messages: ids.map(uuid => ({ uuid, text: uuid, role: 'assistant' })), truncated: !!olderBefore, olderBefore,
     })
     const firstPage = deferred<Details>(), stalePage = deferred<Details>()
-    const readAgent = vi.fn(async () => details(['baseline', 'current'], 'baseline'))
+    const readAgent = vi.fn(async () => details(['baseline', 'current', 'withdrawn', 'fresh'], 'baseline'))
     const readAgentHistory = vi.fn()
       .mockReturnValueOnce(firstPage.promise)
       .mockReturnValueOnce(stalePage.promise)
@@ -73,14 +73,16 @@ describe('native UI mounted lifecycle', () => {
     await view.loadEarlierAgentMessages('baseline')
     expect(readAgentHistory).toHaveBeenCalledExactlyOnceWith('baseline')
 
-    readAgent.mockResolvedValue(details(['current', 'fresh'], 'current'))
+    readAgent.mockResolvedValue(details(['current', 'saved-late', 'fresh'], 'current'))
     await vi.advanceTimersByTimeAsync(1000)
     firstPage.resolve(details(['archived'], 'archived'))
     await earlier
     const messages = () => f.states.at(-1)?.agent?.messages.map(message => message.uuid)
-    expect(messages()).toEqual(['archived', 'baseline', 'current', 'fresh'])
+    expect(messages()).toEqual(['archived', 'baseline', 'current', 'saved-late', 'fresh'])
+
+    readAgent.mockResolvedValue(details(['current', 'saved-late', 'saved-again', 'fresh'], 'current'))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(messages()).toEqual(['archived', 'baseline', 'current', 'fresh'])
+    expect(messages()).toEqual(['archived', 'baseline', 'current', 'saved-late', 'saved-again', 'fresh'])
     expect(f.states.at(-1)?.agent?.olderBefore).toBe('archived')
 
     const retired = view.loadEarlierAgentMessages('archived')
