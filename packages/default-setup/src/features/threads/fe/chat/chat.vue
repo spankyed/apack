@@ -36,7 +36,7 @@
       <div class="flex flex-col flex-1 min-w-0 overflow-hidden" :class="{ 'native-chat-column--padded': !showInlineTabs }" style="background-color: rgb(28 28 28)">
         <!-- Inline Tab Bar -->
         <InlineTabBar :visible="showInlineTabs && !isOnboarding" @close="showInlineTabs = false" />
-        <ClaudeNativeSession ref="nativeSession" v-if="currentThread?.context?.claudeCode && currentThread.id" :key="currentThread.id" :thread-id="currentThread.id" :continuation="currentThread.context.claudeCode.nativeContinuation?.sessionId === currentThread.context.claudeCode.sessionId ? currentThread.context.claudeCode.nativeContinuation : undefined" :busy="isBusy" :can-present-idle-composer-notice="canPresentIdleComposerNotice" :input-pending="!!pendingNativeSend || agentPending || !!agentSelection"
+        <ClaudeNativeSession ref="nativeSession" v-if="currentThread?.context?.claudeCode && currentThread.id" :key="currentThread.id" :thread-id="currentThread.id" :continuation="currentThread.context.claudeCode.nativeContinuation?.sessionId === currentThread.context.claudeCode.sessionId ? currentThread.context.claudeCode.nativeContinuation : undefined" :busy="isBusy" :can-present-idle-composer-notice="canPresentIdleComposerNotice" :focused-agent="focusedAgent?.target" :input-pending="!!pendingNativeSend || agentPending || !!agentSelection"
           :mcp-input-pending="mcpFormPending || nativeComposerView?.mcpOperation?.status === 'pending'" @active="nativeTerminalActive = $event" @background-composing="nativeBackgroundComposing = $event">
           <template #conversation-navigation>
             <button v-if="compactNavigationInHeader && nativeConversationNavigation && !isNearBottom"

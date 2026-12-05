@@ -105,7 +105,7 @@
       <span v-if="continuation && view?.opening" role="status">{{ view.cancelling ? 'Cancelling native startup…' : 'Opening native interface…' }}</span>
       <span v-if="pendingDialogCount" role="status" class="text-xs text-neutral-300">{{ pendingDialogCount }} Claude requests need review</span>
       <button v-if="pendingDialogCount" type="button" class="native-button native-button--launch" :disabled="view?.opening || inputBlocksLaunch" @click="openPendingDialogs">Review in native interface</button>
-      <button v-else-if="!continuation" type="button" class="native-button native-button--launch" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" @click="open()">
+      <button v-else-if="!continuation" type="button" class="native-button native-button--launch" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" @click="openFocusedInterface">
         <span aria-hidden="true" class="native-command">›_</span>
         {{ view?.opening ? view.cancelling ? 'Cancelling native startup…' : 'Opening native interface…' : 'Use native interface' }}
       </button>
@@ -172,7 +172,7 @@ import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent, PopoverClos
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useState, useSurface, useShell } from '@apackdev/sdk/fe'
 import type { ThreadsState } from '../state.ts'
-import { matchesClaudeAgentView, type ClaudeNativeTerminalOpenTarget } from '#features/code/common/native-terminal.ts'
+import { matchesClaudeAgentView, type ClaudeNativeAgentUiTarget, type ClaudeNativeTerminalOpenTarget } from '#features/code/common/native-terminal.ts'
 import { mountNativeTerminal } from '#extensions/terminal/pool.ts'
 import { useClaudeViewUnmount } from './native-ui-retirement.ts'
 import NativeBackgroundAttachment from './NativeBackgroundAttachment.vue'
@@ -182,7 +182,7 @@ import NativeSandboxNetworkReview from './NativeSandboxNetworkReview.vue'
 import NativePublishPluginReview from './NativePublishPluginReview.vue'
 import { parseClaudeDocument } from '#extensions/blocks/display/native-status-text.ts'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
-const props = defineProps<{ threadId: string; continuation?: ClaudeNativeContinuation; busy: boolean; inputPending?: boolean; mcpInputPending?: boolean; canPresentIdleComposerNotice?: () => boolean }>()
+const props = defineProps<{ threadId: string; continuation?: ClaudeNativeContinuation; busy: boolean; inputPending?: boolean; mcpInputPending?: boolean; focusedAgent?: ClaudeNativeAgentUiTarget; canPresentIdleComposerNotice?: () => boolean }>()
 const emit = defineEmits<{ active: [value: boolean]; 'background-composing': [value: boolean] }>()
 const backgroundComposing = ref(false)
 watch(backgroundComposing, value => emit('background-composing', value), {immediate:true})
@@ -447,6 +447,15 @@ function open(expectedOwner?: ClaudeNativeTerminalOpenTarget) {
   agentHandoff.value = expectedOwner?.agent ? expectedOwner : undefined
   expanded.value = true; returnProblem.value = undefined; returning.value = undefined; requested.value = true; dismissed.value = false
   if (expectedOwner || !props.inputPending) send({ type: 'CLAUDE_TERMINAL_OPEN', ...identity(), ...(expectedOwner ? { expectedOwner } : {}) })
+}
+function openFocusedInterface() {
+  const target = props.focusedAgent, state = view.value?.state
+  if (target && state?.status === 'live' && state.ownerId === target.ownerId
+    && state.sessionId === target.sessionId && matchesClaudeAgentView(state.view, target)) {
+    open({ ownerId: target.ownerId, sessionId: target.sessionId, agent: { taskId: target.taskId, revision: target.revision } })
+    return
+  }
+  open()
 }
 function openPendingDialogs() {
   const state = view.value?.state, selected = state?.view

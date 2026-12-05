@@ -1,3 +1,4 @@
+import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
 import type { ClaudeNativeNotice } from '#features/code/common/native-notice.ts'
 import { createApp, h, ref, nextTick, type App } from 'vue'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
@@ -15,7 +16,7 @@ beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); links
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); vi.unstubAllGlobals() })
 async function fixture(continuation?:import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeContinuation, canPresentIdleComposerNotice?: () => boolean, activate = true) {
   const active = vi.fn(), root = document.createElement('div'); document.body.append(root)
-  const flags = ref({ busy: false, inputPending: false, mcpInputPending: false })
+  const flags = ref({ busy: false, inputPending: false, mcpInputPending: false, focusedAgent: undefined as ClaudeNativeAgentUiTarget | undefined })
   app = createApp({ render: () => h(ClaudeNativeSession, { threadId: 'thread', continuation, canPresentIdleComposerNotice, ...flags.value, onActive: active }) }); app.mount(root)
   const mount = actor.send.mock.calls.find(([event]) => event.type === 'CLAUDE_TERMINAL_MOUNT')![0]
   const snapshot: ClaudeTerminalViewSnapshot = { opening: false, output: [], state: { ownerId: 'owner', sessionId: 'session', cwd: '/fixture', status: 'live', busy: false, tasks: [{ id: 'agent-a', name: 'Worker', status: 'running' }], view: { kind: 'agent', revision: 2, registryId: 'registry-a', taskId: 'agent-a' } } }
@@ -39,6 +40,25 @@ it('keeps the native terminal visible until the exact main-view receipt is ackno
   f.publish({ ...f.snapshot, state: main, task: { ownerId: 'owner', sessionId: 'session', taskId: 'agent-a', revision: 1, operation: 'background', status: 'done', view: { taskId: null } } }); await nextTick()
   expect(f.active).toHaveBeenLastCalledWith(false)
 })
+it('returns from a manually opened native interface to the Agent selected by this window', async () => {
+  const f = await fixture(undefined, undefined, false)
+  f.flags.value.focusedAgent = { ownerId: 'owner', sessionId: 'session', taskId: 'agent-a', revision: 2 }
+  await nextTick()
+  const open = [...f.root.querySelectorAll('button')].find(button => button.textContent?.includes('Use native interface'))!
+  open.click()
+  await nextTick()
+  expect(actor.send.mock.calls.map(([event]) => event)).toContainEqual(expect.objectContaining({
+    type: 'CLAUDE_TERMINAL_OPEN',
+    expectedOwner: { ownerId: 'owner', sessionId: 'session', agent: { taskId: 'agent-a', revision: 2 } },
+  }))
+  const back = [...f.root.querySelectorAll('button')].find(button => button.textContent?.includes('Back to Agent'))!
+  expect(back).toBeTruthy()
+  back.click()
+  await nextTick()
+  expect(f.active).toHaveBeenLastCalledWith(false)
+  expect(actor.send.mock.calls.filter(([event]) => event.type === 'CLAUDE_TERMINAL_TASK')).toHaveLength(0)
+})
+
 it('retains the native terminal and reports a rejected return instead of exposing the parent composer', async () => {
   const f = await fixture(); f.back.click(); await nextTick()
   f.publish({ ...f.snapshot, task: { ownerId: 'owner', sessionId: 'session', taskId: 'agent-a', revision: 1, operation: 'background', status: 'error', problem: 'A different native Agent is selected' } }); await nextTick()
