@@ -135,7 +135,7 @@
           <GitBranchPlus :size="14" />
         </button>
         <button
-          @click="(openCommit?.data.commitsAhead ?? 0) > 0 ? send({ type: 'commit.PUSH_BRANCH' }) : send({ type: 'commit.PULL_BRANCH' })"
+          @click="(openCommit?.data.commitsAhead ?? 0) > 0 ? sendRemotes({ type: 'PUSH_BRANCH' }) : sendRemotes({ type: 'PULL_BRANCH' })"
           :disabled="isPulling || isPushing || !openCommit?.data.hasUpstream"
           class="relative p-1 rounded transition-colors text-neutral-400 hover:text-neutral-200 hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed"
           :title="syncTitle"
@@ -208,7 +208,7 @@
               <button
                 data-testid="merge-branch"
                 @mousedown.stop.prevent="startOperation('merge', branch)"
-                @mouseenter="send({ type: 'commit.PREVIEW_MERGE', target: branch })"
+                @mouseenter="sendRemotes({ type: 'PREVIEW_MERGE', target: branch })"
                 :disabled="isStartingOperation || !!openCommit?.data.operation"
                 :title="mergeTitle(branch)"
                 class="p-0.5 hover:bg-neutral-700 rounded disabled:opacity-40"
@@ -307,24 +307,24 @@
         v-if="recovery.data.undoConfirmation"
         data-testid="write-undo-anyway"
         class="px-2 py-0.5 rounded text-neutral-200 bg-neutral-800 hover:bg-neutral-700"
-        @click="send({ type: 'commit.UNDO_LAST', evenIfPublished: true })"
+        @click="sendRecovery({ type: 'UNDO_LAST', evenIfPublished: true })"
       >Undo here anyway</button>
       <button
         v-else
         data-testid="write-undo-button"
         class="px-2 py-0.5 rounded text-neutral-200 bg-neutral-800 hover:bg-neutral-700"
-        @click="send({ type: 'commit.UNDO_LAST' })"
+        @click="sendRecovery({ type: 'UNDO_LAST' })"
       >Undo</button>
-      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="send({ type: 'commit.DISMISS_UNDO' })"><X :size="12" /></button>
+      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="sendRecovery({ type: 'DISMISS_UNDO' })"><X :size="12" /></button>
     </div>
 
     <!-- An amend or a rewrite of commits a remote branch already holds: done here only once the user says so -->
     <div
-      v-if="composer?.data.rewriteConfirmation"
+      v-if="openCommit?.data.rewriteConfirmation"
       data-testid="rewrite-confirmation"
       class="flex items-center gap-2 px-3 py-2 text-xs border-b border-neutral-800 text-amber-300"
     >
-      <span class="flex-1">{{ composer.data.rewriteConfirmation.message }}</span>
+      <span class="flex-1">{{ openCommit.data.rewriteConfirmation.message }}</span>
       <button
         data-testid="rewrite-anyway"
         class="px-2 py-0.5 rounded text-neutral-200 bg-neutral-800 hover:bg-neutral-700"
@@ -345,8 +345,8 @@
           {{ recovery.data.lastDiscard.notKept.length === 1 ? 'One file was' : `${recovery.data.lastDiscard.notKept.length} files were` }} too large to keep.
         </template>
       </span>
-      <button class="px-2 py-0.5 rounded text-neutral-200 bg-neutral-800 hover:bg-neutral-700" @click="send({ type: 'commit.UNDO_DISCARD' })">Undo</button>
-      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="send({ type: 'commit.DISMISS_DISCARD' })"><X :size="12" /></button>
+      <button class="px-2 py-0.5 rounded text-neutral-200 bg-neutral-800 hover:bg-neutral-700" @click="sendRecovery({ type: 'UNDO_DISCARD' })">Undo</button>
+      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="sendRecovery({ type: 'DISMISS_DISCARD' })"><X :size="12" /></button>
     </div>
 
     <!-- Undoing a discard left alone what had changed or been made again since -->
@@ -358,7 +358,7 @@
       <span class="flex-1">
         Put back, except {{ recovery!.data.discardLeft.length === 1 ? recovery!.data.discardLeft[0] : `${recovery!.data.discardLeft.length} files` }}, which {{ recovery!.data.discardLeft.length === 1 ? 'has' : 'have' }} changed since and {{ recovery!.data.discardLeft.length === 1 ? 'was' : 'were' }} left as {{ recovery!.data.discardLeft.length === 1 ? 'it is' : 'they are' }}.
       </span>
-      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="send({ type: 'commit.DISMISS_DISCARD' })"><X :size="12" /></button>
+      <button class="p-0.5 rounded hover:bg-neutral-700" title="Dismiss" @click="sendRecovery({ type: 'DISMISS_DISCARD' })"><X :size="12" /></button>
     </div>
 
     <!-- The repository has more changed files than are listed -->
@@ -435,7 +435,7 @@
       <button
         v-if="missingBranch"
         data-testid="create-missing-branch"
-        @click="send({ type: 'commit.CREATE_BRANCH', branchName: missingBranch })"
+        @click="sendRemotes({ type: 'CREATE_BRANCH', branchName: missingBranch })"
         class="mt-2 px-2 py-1 text-xs rounded border border-red-800 text-red-300 hover:bg-red-900/40 transition-colors"
       >Create branch {{ missingBranch }}</button>
     </div>
@@ -521,7 +521,7 @@
             <button
               class="flex-shrink-0 p-0.5 text-neutral-500 hover:text-red-400 transition-colors"
               :title="`Take ${trailer.key} out of the message`"
-              @click="send({ type: 'commit.REMOVE_TRAILER', trailer })"
+              @click="sendComposer({ type: 'REMOVE_TRAILER', message: commit?.data.commitMessage ?? '', trailer })"
             >
               <X :size="11" />
             </button>
@@ -545,7 +545,7 @@
           v-if="shouldShowActionButton && isPushing"
           data-testid="stop-push"
           class="w-full px-3 py-1 mt-1 text-xs rounded text-neutral-300 bg-neutral-800 hover:bg-neutral-700"
-          @click="send({ type: 'commit.STOP_PUSH' })"
+          @click="sendRemotes({ type: 'STOP_PUSH' })"
         >
           Stop pushing
         </button>
@@ -808,7 +808,7 @@
             :key="stash.ref"
             data-testid="stash-row"
             class="group px-2 py-1.5 rounded hover:bg-neutral-800/50 transition-colors cursor-pointer"
-            @click="send({ type: 'commit.TOGGLE_STASH_FILES', index: stash.index })"
+            @click="sendStashes({ type: 'TOGGLE_STASH_FILES', index: stash.index })"
           >
             <div class="flex items-center gap-2 min-w-0">
               <div class="flex-1 min-w-0">
@@ -816,7 +816,7 @@
                 <div class="text-[11px] text-neutral-500 truncate">{{ stash.ref }} · {{ formatStashBranch(stash.message) }} · {{ formatStashDate(stash.date) }}</div>
               </div>
               <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
-                <button @click.stop="send({ type: 'commit.TOGGLE_STASH_FILES', index: stash.index })" class="p-0.5 hover:bg-neutral-700 rounded" title="Show its files" data-testid="stash-files-toggle">
+                <button @click.stop="sendStashes({ type: 'TOGGLE_STASH_FILES', index: stash.index })" class="p-0.5 hover:bg-neutral-700 rounded" title="Show its files" data-testid="stash-files-toggle">
                   <FileText class="w-3 h-3 text-neutral-400" />
                 </button>
                 <button @click.stop="copyStashMessage(stash)" class="p-0.5 hover:bg-neutral-700 rounded" title="Copy message">
@@ -983,6 +983,7 @@
 import { whatCanBeDone, type Availability, type UnavailableReason } from '@apackdev/git/availability'
 
 import { computed, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { within } from '@apackdev/state'
 import { useShell } from '@apackdev/sdk/fe'
 import { useState } from '#generated/state-fe.ts'
 import type { GitStatusFile } from '#features/code/fe/features/commit/state.ts'
@@ -1009,13 +1010,13 @@ const shell = useShell()
 // The code surface's machine, the commit child, and commit's six folder-scoped children.
 const { state: code, child } = useState('code')
 const { state: commit, send, child: commitChild } = useState(() => child('commit'))
-const openCommit = computed(() => (commit.value?.at === 'open' ? commit.value : undefined))
-const { state: composer } = useState(() => commitChild('composer'))
-const { state: recovery } = useState(() => commitChild('recovery'))
+const openCommit = computed(() => (commit.value && within(commit.value, 'open') ? commit.value : undefined))
+const { state: composer, send: sendComposer } = useState(() => commitChild('composer'))
+const { state: recovery, send: sendRecovery } = useState(() => commitChild('recovery'))
 const { state: history } = useState(() => commitChild('history'))
-const { state: remotes } = useState(() => commitChild('remotes'))
-const { state: stashes } = useState(() => commitChild('stashes'))
-const { state: worktrees } = useState(() => commitChild('worktrees'))
+const { state: remotes, send: sendRemotes } = useState(() => commitChild('remotes'))
+const { state: stashes, send: sendStashes } = useState(() => commitChild('stashes'))
+const { state: worktrees, send: sendWorktrees } = useState(() => commitChild('worktrees'))
 
 // Settings from code state
 const codeSettings = computed(() => code.value.data.settings)
@@ -1085,13 +1086,12 @@ const mergeTitle = (branch: string): string => {
 }
 const startOperation = (kind: 'merge' | 'rebase', target: string) => {
   showBranchDropdown.value = false
-  send({ type: 'commit.START_OPERATION', kind, target })
+  sendRemotes({ type: 'START_OPERATION', kind, target })
 }
 const isPushing = computed(() => Boolean(remotes.value?.pending.push))
 const isPulling = computed(() => Boolean(remotes.value?.pending.pull))
 const isStashing = computed(() => Boolean(stashes.value?.pending.stash))
-const isWorktreeLoading = computed(() =>
-  Boolean(worktrees.value?.pending.worktreeAdd || worktrees.value?.pending.worktreeRemove || worktrees.value?.pending.worktreeSwitch))
+const isWorktreeLoading = computed(() => Boolean(worktrees.value && worktrees.value.at !== 'idle'))
 const baseDirectory = computed(() => code.value.data.baseDirectory)
 
 // Local state
@@ -1175,7 +1175,7 @@ const watchSyncOp = (
 }
 
 const setUpSignIn = (host: string) => {
-  send({ type: 'commit.SET_UP_SIGN_IN', host })
+  sendRemotes({ type: 'SET_UP_SIGN_IN', host, during: openCommit.value?.data.gitFailure?.during })
 }
 
 const dismissError = () => {
@@ -1327,7 +1327,7 @@ const unstageFile = (file: GitStatusFile) => {
 }
 
 const generateMessage = () => {
-  send({ type: 'commit.GENERATE_MESSAGE' })
+  sendComposer({ type: 'GENERATE_MESSAGE' })
 }
 
 const updateCommitMessage = (event: Event) => {
@@ -1339,7 +1339,7 @@ const updateCommitMessage = (event: Event) => {
 
 const commitChanges = () => {
   if (canCommit.value) {
-    send({ type: 'commit.COMMIT' })
+    sendComposer({ type: 'COMMIT', message: commit.value?.data.commitMessage ?? '' })
   }
 }
 
@@ -1355,16 +1355,16 @@ const commitByKey = (event: KeyboardEvent) => {
 
 const handleActionButton = () => {
   if (isActionButtonPull.value) {
-    send({ type: 'commit.PULL_BRANCH' })
+    sendRemotes({ type: 'PULL_BRANCH' })
   } else {
-    send({ type: 'commit.PUSH_BRANCH' })
+    sendRemotes({ type: 'PUSH_BRANCH' })
   }
 }
 
 /** Amends the last commit with what is staged, and with the message box's words when there are any */
 const amend = () => {
   const message = commit.value?.data.commitMessage?.trim()
-  send({ type: 'commit.AMEND', ...(message && { message }) })
+  sendComposer({ type: 'AMEND', ...(message && { message }) })
 }
 
 /** The paths of these files that git can be asked about by name: one whose name is not text is refused, and left out */
@@ -1379,12 +1379,12 @@ const unstageAll = () => {
 }
 
 const openDiscardAllDialog = () => {
-  send({ type: 'commit.PREVIEW_DISCARD', paths: byName(unstagedFiles.value) })
+  sendRecovery({ type: 'PREVIEW_DISCARD', paths: byName(unstagedFiles.value) })
   showDiscardAllDialog.value = true
 }
 
 const confirmDiscardAll = () => {
-  send({ type: 'commit.REVERT_FILES', paths: byName(unstagedFiles.value) })
+  sendRecovery({ type: 'REVERT_FILES', paths: byName(unstagedFiles.value) })
   showDiscardAllDialog.value = false
 }
 
@@ -1439,7 +1439,7 @@ const operationHint = computed(() => {
   return `${count} ${count === 1 ? 'file is' : 'files are'} in conflict. Settle ${count === 1 ? 'it' : 'them'}, then continue.`
 })
 const moveOperation = (move: OperationMove) => {
-  send({ type: 'commit.MOVE_OPERATION', move })
+  sendRemotes({ type: 'MOVE_OPERATION', move })
 }
 const confirmAbortOperation = () => {
   showAbortOperationDialog.value = false
@@ -1452,16 +1452,16 @@ const confirmDiscardAllMerge = () => {
 }
 
 const openRevertDialog = (file: GitStatusFile) => {
-  send({ type: 'commit.TOGGLE_REVERT_DIALOG', file })
+  sendRecovery({ type: 'TOGGLE_REVERT_DIALOG', file })
 }
 
 const confirmRevert = () => {
   const file = recovery.value?.data.revertDialogFile
-  if (file) send({ type: 'commit.REVERT_FILE', path: file.path })
+  if (file) sendRecovery({ type: 'REVERT_FILE', path: file.path })
 }
 
 const cancelRevert = () => {
-  send({ type: 'commit.TOGGLE_REVERT_DIALOG' })
+  sendRecovery({ type: 'TOGGLE_REVERT_DIALOG' })
 }
 
 const openFile = (file: GitStatusFile) => {
@@ -1471,22 +1471,22 @@ const openFile = (file: GitStatusFile) => {
 
 const updateBranchInput = (event: Event) => {
   const target = event.target as HTMLInputElement
-  send({ type: 'commit.UPDATE_BRANCH_INPUT', input: target.value })
+  sendRemotes({ type: 'UPDATE_BRANCH_INPUT', input: target.value })
   highlightedBranchIndex.value = -1
 }
 
 const checkoutBranch = () => {
   if (remotes.value?.data.branchInput.trim() && !isCheckingOutBranch.value) {
-    send({ type: 'commit.CHECKOUT_BRANCH' })
+    sendRemotes({ type: 'CHECKOUT_BRANCH' })
     showBranchDropdown.value = false
   }
 }
 
 const selectBranch = (branch: string) => {
-  send({ type: 'commit.UPDATE_BRANCH_INPUT', input: branch })
-  send({ type: 'commit.CHECKOUT_BRANCH' })
+  sendRemotes({ type: 'UPDATE_BRANCH_INPUT', input: branch })
+  sendRemotes({ type: 'CHECKOUT_BRANCH' })
   showBranchDropdown.value = false
-  send({ type: 'commit.UPDATE_BRANCH_INPUT', input: '' })
+  sendRemotes({ type: 'UPDATE_BRANCH_INPUT', input: '' })
 }
 
 const startCreateBranch = () => {
@@ -1498,11 +1498,11 @@ const confirmCreateBranch = () => {
   const name = newBranchName.value.trim()
   if (!name) return
   if (renamingBranch.value) {
-    if (name !== renamingBranch.value) send({ type: 'commit.RENAME_BRANCH', name: renamingBranch.value, to: name })
+    if (name !== renamingBranch.value) sendRemotes({ type: 'RENAME_BRANCH', name: renamingBranch.value, to: name })
     cancelCreateBranch()
     return
   }
-  send({ type: 'commit.CREATE_BRANCH', branchName: name })
+  sendRemotes({ type: 'CREATE_BRANCH', branchName: name })
   isCreatingBranch.value = false
   newBranchName.value = ''
 }
@@ -1531,7 +1531,13 @@ const updateSubmodule = (file: GitStatusFile) => {
 
 /** Stashes one file's changes, leaving the rest as they are */
 const stashFile = (file: GitStatusFile) => {
-  send({ type: 'commit.STASH_PUSH', message: `${file.path}`, paths: [file.path] })
+  const message = `${file.path}`
+  sendStashes({
+    type: 'STASH_PUSH',
+    message,
+    paths: [file.path],
+    takesMessage: message === commit.value?.data.commitMessage,
+  })
 }
 
 // Stash handlers
@@ -1544,16 +1550,18 @@ const hideStashMenu = () => {
 
 const stashAll = () => {
   showStashMenu.value = false
-  send({ type: 'commit.STASH_PUSH', message: commit.value?.data.commitMessage || undefined, stagedOnly: false })
+  const message = commit.value?.data.commitMessage || undefined
+  sendStashes({ type: 'STASH_PUSH', message, stagedOnly: false, takesMessage: Boolean(message) })
 }
 
 const stashStaged = () => {
   showStashMenu.value = false
-  send({ type: 'commit.STASH_PUSH', message: commit.value?.data.commitMessage || undefined, stagedOnly: true })
+  const message = commit.value?.data.commitMessage || undefined
+  sendStashes({ type: 'STASH_PUSH', message, stagedOnly: true, takesMessage: Boolean(message) })
 }
 
 const applyStash = (index: number) => {
-  send({ type: 'commit.STASH_APPLY', index })
+  sendStashes({ type: 'STASH_APPLY', index })
 }
 
 /** The tag push or delete waiting on the user's yes */
@@ -1561,12 +1569,12 @@ const tagConfirmation = ref<{ name: string; action: 'push' | 'delete' } | null>(
 const confirmTag = () => {
   const asked = tagConfirmation.value
   tagConfirmation.value = null
-  if (asked) send({ type: asked.action === 'push' ? 'commit.PUSH_TAG' : 'commit.DELETE_TAG', name: asked.name })
+  if (asked) sendRemotes({ type: asked.action === 'push' ? 'PUSH_TAG' : 'DELETE_TAG', name: asked.name })
 }
 watch(() => remotes.value?.data.tagPushed, (pushed) => { if (pushed) toast.value?.success('Tag pushed', `${pushed.name} is on the remote`) })
 
 const popStash = (index: number) => {
-  send({ type: 'commit.STASH_POP', index })
+  sendStashes({ type: 'STASH_POP', index })
 }
 
 const copyStashMessage = (stash: any) => {
@@ -1591,7 +1599,7 @@ const openDropStashDialog = (index: number) => {
 
 const confirmDropStash = () => {
   if (pendingDropIndex.value !== null) {
-    send({ type: 'commit.STASH_DROP', index: pendingDropIndex.value })
+    sendStashes({ type: 'STASH_DROP', index: pendingDropIndex.value })
   }
   showDropStashDialog.value = false
   pendingDropIndex.value = null
@@ -1607,7 +1615,7 @@ const openClearStashesDialog = () => {
 }
 
 const confirmClearStashes = () => {
-  send({ type: 'commit.STASH_CLEAR' })
+  sendStashes({ type: 'STASH_CLEAR' })
   showClearStashesDialog.value = false
 }
 
@@ -1617,15 +1625,15 @@ const cancelClearStashes = () => {
 
 // Worktree handlers
 const switchWorktree = (path: string) => {
-  send({ type: 'commit.WORKTREE_SWITCH', path })
+  sendWorktrees({ type: 'WORKTREE_SWITCH', path })
 }
 
 const addWorktree = () => {
   const branch = newWorktreeBranch.value.trim()
   const wtPath = newWorktreePath.value.trim()
   if (!branch || !wtPath) return
-  send({
-    type: 'commit.WORKTREE_ADD',
+  sendWorktrees({
+    type: 'WORKTREE_ADD',
     path: wtPath,
     branch,
     createBranch: createNewWorktreeBranch.value
@@ -1648,7 +1656,7 @@ const openRemoveWorktreeDialog = (path: string) => {
 
 const confirmRemoveWorktree = () => {
   if (pendingRemoveWorktreePath.value) {
-    send({ type: 'commit.WORKTREE_REMOVE', path: pendingRemoveWorktreePath.value })
+    sendWorktrees({ type: 'WORKTREE_REMOVE', path: pendingRemoveWorktreePath.value })
   }
   showRemoveWorktreeDialog.value = false
   pendingRemoveWorktreePath.value = null
@@ -1762,9 +1770,9 @@ const formatStashDate = (dateStr: string) => {
 // Git watcher will handle subsequent updates
 refreshStatus()
 // Also get available branches and stash list
-send({ type: 'commit.GET_ALL_BRANCHES' })
-send({ type: 'commit.STASH_LIST' })
-send({ type: 'commit.WORKTREE_LIST' })
+sendRemotes({ type: 'GET_ALL_BRANCHES' })
+sendStashes({ type: 'STASH_LIST' })
+sendWorktrees({ type: 'WORKTREE_LIST' })
 </script>
 
 <style scoped>

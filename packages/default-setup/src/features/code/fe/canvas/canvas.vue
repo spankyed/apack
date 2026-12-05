@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import { within } from '@apackdev/state'
 import Dialog from '@apackdev/ui/design/dialog'
 import ToastNotification from '@apackdev/ui/design/ToastNotification'
 
@@ -151,7 +152,7 @@ watchPostEffect(() => {
 })
 
 const { state: git, send: sendCommit } = useState(() => child('commit'))
-const isApplyingHunk = computed(() => git.value?.at === 'open' && git.value.pending.hunk)
+const isApplyingHunk = computed(() => Boolean(git.value && within(git.value, 'open') && git.value.pending.hunk))
 // The pieces staged from the diff on screen: the commit panel keeps them per diff tab
 const appliedHunks = computed(() => git.value?.data.appliedHunks[code.value.data.activeFilePath ?? ''] ?? [])
 const applyHunk = (path: string, staged: boolean, hunk: string) => sendCommit({ type: 'commit.APPLY_HUNK', path, staged, hunk })

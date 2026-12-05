@@ -14,17 +14,7 @@ import { featureSettings } from '#generated/settings.ts';
  * Priority on startup:
  *   defaultBaseDirectory > baseDirectory > first workspace project > null
  */
-import type {
-  Contract,
-  CommitAsks,
-  SearchAsks,
-  ActionsAsks,
-  PromptsAsks,
-  PullRequestAsks,
-  GitHubAsks,
-  ExplorerAsks,
-  TerminalAsks,
-} from './contract.ts';
+import type { Contract } from './contract.ts';
 import type { AppSettings } from '@apackdev/sdk/types';
 import { services } from '#generated/services.ts';
 import { state, type PackNet } from '#generated/state.ts';
@@ -34,7 +24,7 @@ import type {
   NormalizeAsks,
 } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
-import { given, state as standaloneState, type AskScope, type Asks, type Outcome, type Read } from '@apackdev/state';
+import { given, state as standaloneState, type AskScope, type Outcome, type Read } from '@apackdev/state';
 import { clearCliPathCache, isCliName, testCli, type CliName } from './utils/resolve-cli.ts';
 import { createLogger, setDebugEnabled } from '@apackdev/sdk/logger';
 import {
@@ -166,6 +156,10 @@ type CodeEvent =
   | PullRequestReport;
 
 type CodeNormalizedAsks = NormalizeAsks<ContractAsks<Contract>>;
+type DirectCodeAskName = 'GET_CODE_START' | 'commit.LIST_REPOSITORIES' | 'commit.WORKTREE_SWITCH';
+type DelegatedCodeAsks = Omit<CodeNormalizedAsks, DirectCodeAskName>;
+type DelegatedAskName = keyof DelegatedCodeAsks & string;
+type AskChildSlot = Exclude<keyof CodeStarts, 'repositoryOwner' | 'gitWatcher'>;
 
 const ASK_ENDS = new Set<string>(['failed', 'abandoned', 'unavailable', 'disconnected']);
 
@@ -180,22 +174,128 @@ function unwrapChildOutcome<T>(
 }
 
 /**
- * Builds typed forwarding ask handlers that delegate a child's asks to `scope.child(slot)`, preserving progress
- * streaming, cancellation (`signal`), and refusal kinds/payloads.
+ * Exhaustive routing table for every `code` ask delegated to a started child system (`slot` = prefix before `.`).
+ * `true` marks asks that forward progress updates; `false` marks plain request/response asks.
  */
-function delegateAsks<Slot extends keyof CodeStarts, SubAsks extends Asks>(
-  slot: Slot,
-  names: ReadonlyArray<keyof SubAsks & string>,
-  withProgress?: ReadonlySet<string>,
-): {
-  [K in keyof SubAsks]: (
-    args: SubAsks[K]['args'],
-    scope: AskScope<CodeShape, '', CodeEvent, PackNet, SubAsks[K]>,
-  ) => Promise<Read<SubAsks[K]['answer']>>;
+const CHILD_ASK_PROGRESS = {
+  'explorer.LIST_FILES': false,
+  'explorer.READ_FILE': false,
+  'explorer.WRITE_FILE': false,
+  'explorer.DELETE_FILE': false,
+  'explorer.RENAME_FILE': false,
+  'explorer.CREATE_DIRECTORY': false,
+  'explorer.QUICK_OPEN_SEARCH': false,
+  'explorer.MOVE_FILES': false,
+  'explorer.COPY_FILES': false,
+  'search.SEARCH_FILES': true,
+  'commit.GET_GIT_STATUS': false,
+  'commit.GET_GIT_DIFF': false,
+  'commit.STAGE_FILES': false,
+  'commit.UNSTAGE_FILES': false,
+  'commit.COMMIT': false,
+  'commit.REVERT_FILE': false,
+  'commit.REVERT_FILES': false,
+  'commit.PREVIEW_DISCARD': false,
+  'commit.RESTORE_DISCARDED': false,
+  'commit.TRUST_REPOSITORY': false,
+  'commit.TRUST_OWNERSHIP': false,
+  'commit.GET_ALL_BRANCHES': false,
+  'commit.CHECKOUT_BRANCH': true,
+  'commit.CREATE_BRANCH': false,
+  'commit.PUBLISH_BRANCH': true,
+  'commit.PULL_BRANCH': true,
+  'commit.GENERATE_MESSAGE': false,
+  'commit.STASH_PUSH': false,
+  'commit.CREATE_TAG': false,
+  'commit.DELETE_TAG': false,
+  'commit.PUSH_TAG': false,
+  'commit.RENAME_BRANCH': false,
+  'commit.SPEED_UP_STATUS': false,
+  'commit.STASH_LIST': false,
+  'commit.STASH_APPLY': false,
+  'commit.STASH_POP': false,
+  'commit.STASH_DROP': false,
+  'commit.STASH_CLEAR': false,
+  'commit.GET_STASH_CHANGES': false,
+  'commit.GET_BLAME': false,
+  'commit.UPDATE_SUBMODULE': true,
+  'commit.UNDO_LAST': false,
+  'commit.WORKTREE_LIST': false,
+  'commit.WORKTREE_ADD': false,
+  'commit.WORKTREE_REMOVE': false,
+  'commit.RESOLVE_CONFLICT': false,
+  'commit.MARK_RESOLVED': false,
+  'commit.RESOLVE_ALL_CONFLICTS': false,
+  'commit.MOVE_OPERATION': false,
+  'commit.START_OPERATION': false,
+  'commit.AMEND': false,
+  'commit.GET_COMMIT_MESSAGE': false,
+  'commit.READ_TRAILERS': false,
+  'commit.REMOVE_TRAILER': false,
+  'commit.REWRITE_COMMIT': false,
+  'commit.PREVIEW_MERGE': false,
+  'commit.LIST_UNTRACKED': false,
+  'commit.APPLY_HUNK': false,
+  'commit.SET_UP_SIGN_IN': false,
+  'commit.LOG_LIST': false,
+  'commit.REVERT_COMMIT': false,
+  'commit.RESET_TO_COMMIT': false,
+  'pr.GET_BRANCH_DIFF': false,
+  'pr.GET_BRANCH_FILE_DIFF': false,
+  'pr.LIST_PRS': false,
+  'pr.CHECKOUT_PR': false,
+  'pr.SELECT_PR': false,
+  'pr.CREATE_PR': false,
+  'pr.MERGE_PR': false,
+  'pr.CLOSE_PR': false,
+  'pr.TOGGLE_DRAFT': false,
+  'pr.CHECK_BRANCH_PR': false,
+  'pr.CHECK_GITHUB_ACCESS': false,
+  'pr.GET_PR_AUTOFILL': false,
+  'pr.GET_SMART_BASE_BRANCH': false,
+  'pr.DELETE_BRANCH': false,
+  'pr.UPDATE_PR': false,
+  'pr.CREATE_COMMENT': false,
+  'pr.EDIT_COMMENT': false,
+  'pr.DELETE_COMMENT': false,
+  'pr.GET_COMMENTS': false,
+  'pr.GET_REVIEW_THREADS': false,
+  'pr.REPLY_TO_THREAD': false,
+  'pr.RESOLVE_THREAD': false,
+  'pr.UNRESOLVE_THREAD': false,
+  'pr.EDIT_REVIEW_COMMENT': false,
+  'pr.DELETE_REVIEW_COMMENT': false,
+  'terminal.CREATE_TERMINAL': false,
+  'terminal.CLOSE_TERMINAL': false,
+  'terminal.RESTART_TERMINAL': false,
+  'terminal.RESIZE_TERMINAL': false,
+  'terminal.RENAME_TERMINAL': false,
+  'terminal.REFRESH_LIST': false,
+  'terminal.OPEN_TERMINAL_TAB': false,
+  'terminal.KEEP_TERMINAL': false,
+  'terminal.REWIND': false,
+  'terminal.REWIND_SEEK': false,
+  'codeActions.OPEN_ACTION': false,
+  'codeActions.SAVE_ACTION': false,
+  'codePrompts.OPEN_PROMPT': false,
+  'codePrompts.SAVE_PROMPT': false,
+  'github.GET_ACCOUNT': false,
+  'github.SIGN_IN': true,
+} as const satisfies Record<DelegatedAskName, boolean>;
+
+/**
+ * Builds typed forwarding ask handlers from `CHILD_ASK_PROGRESS`, preserving progress streaming, cancellation
+ * (`signal`), and refusal kinds/payloads.
+ */
+function delegateChildAsks(): {
+  [K in DelegatedAskName]: (
+    args: DelegatedCodeAsks[K]['args'],
+    scope: AskScope<CodeShape, '', CodeEvent, PackNet, DelegatedCodeAsks[K]>,
+  ) => Promise<Read<DelegatedCodeAsks[K]['answer']>>;
 } {
   const handlers: Record<string, unknown> = {};
-  for (const name of names) {
-    const streams = withProgress?.has(name) ?? false;
+  for (const [name, streams] of Object.entries(CHILD_ASK_PROGRESS)) {
+    const slot = name.slice(0, name.indexOf('.')) as AskChildSlot;
     handlers[name] = async (args: unknown, scope: any) => {
       const outcome = streams
         ? await scope.ask(scope.child(slot), name, args, (updates: readonly unknown[]) => {
@@ -206,145 +306,12 @@ function delegateAsks<Slot extends keyof CodeStarts, SubAsks extends Asks>(
     };
   }
   return handlers as {
-    [K in keyof SubAsks]: (
-      args: SubAsks[K]['args'],
-      scope: AskScope<CodeShape, '', CodeEvent, PackNet, SubAsks[K]>,
-    ) => Promise<Read<SubAsks[K]['answer']>>;
+    [K in DelegatedAskName]: (
+      args: DelegatedCodeAsks[K]['args'],
+      scope: AskScope<CodeShape, '', CodeEvent, PackNet, DelegatedCodeAsks[K]>,
+    ) => Promise<Read<DelegatedCodeAsks[K]['answer']>>;
   };
 }
-
-const EXPLORER_ASKS: ReadonlyArray<keyof NormalizeAsks<ExplorerAsks> & string> = [
-  'explorer.LIST_FILES',
-  'explorer.READ_FILE',
-  'explorer.WRITE_FILE',
-  'explorer.DELETE_FILE',
-  'explorer.RENAME_FILE',
-  'explorer.CREATE_DIRECTORY',
-  'explorer.QUICK_OPEN_SEARCH',
-  'explorer.MOVE_FILES',
-  'explorer.COPY_FILES',
-];
-
-const SEARCH_ASKS: ReadonlyArray<keyof NormalizeAsks<SearchAsks> & string> = ['search.SEARCH_FILES'];
-const SEARCH_PROGRESS = new Set<string>(['search.SEARCH_FILES']);
-
-const COMMIT_ASKS: ReadonlyArray<keyof NormalizeAsks<CommitAsks> & string> = [
-  'commit.GET_GIT_STATUS',
-  'commit.GET_GIT_DIFF',
-  'commit.STAGE_FILES',
-  'commit.UNSTAGE_FILES',
-  'commit.COMMIT',
-  'commit.REVERT_FILE',
-  'commit.REVERT_FILES',
-  'commit.PREVIEW_DISCARD',
-  'commit.RESTORE_DISCARDED',
-  'commit.TRUST_REPOSITORY',
-  'commit.TRUST_OWNERSHIP',
-  'commit.GET_ALL_BRANCHES',
-  'commit.CHECKOUT_BRANCH',
-  'commit.CREATE_BRANCH',
-  'commit.PUBLISH_BRANCH',
-  'commit.PULL_BRANCH',
-  'commit.GENERATE_MESSAGE',
-  'commit.STASH_PUSH',
-  'commit.CREATE_TAG',
-  'commit.DELETE_TAG',
-  'commit.PUSH_TAG',
-  'commit.RENAME_BRANCH',
-  'commit.SPEED_UP_STATUS',
-  'commit.STASH_LIST',
-  'commit.STASH_APPLY',
-  'commit.STASH_POP',
-  'commit.STASH_DROP',
-  'commit.STASH_CLEAR',
-  'commit.GET_STASH_CHANGES',
-  'commit.GET_BLAME',
-  'commit.UPDATE_SUBMODULE',
-  'commit.UNDO_LAST',
-  'commit.WORKTREE_LIST',
-  'commit.WORKTREE_ADD',
-  'commit.WORKTREE_REMOVE',
-  'commit.RESOLVE_CONFLICT',
-  'commit.MARK_RESOLVED',
-  'commit.RESOLVE_ALL_CONFLICTS',
-  'commit.MOVE_OPERATION',
-  'commit.START_OPERATION',
-  'commit.AMEND',
-  'commit.GET_COMMIT_MESSAGE',
-  'commit.READ_TRAILERS',
-  'commit.REMOVE_TRAILER',
-  'commit.REWRITE_COMMIT',
-  'commit.PREVIEW_MERGE',
-  'commit.LIST_UNTRACKED',
-  'commit.APPLY_HUNK',
-  'commit.SET_UP_SIGN_IN',
-  'commit.LOG_LIST',
-  'commit.REVERT_COMMIT',
-  'commit.RESET_TO_COMMIT',
-];
-const COMMIT_PROGRESS = new Set<string>([
-  'commit.CHECKOUT_BRANCH',
-  'commit.PUBLISH_BRANCH',
-  'commit.PULL_BRANCH',
-  'commit.UPDATE_SUBMODULE',
-]);
-
-const PR_ASKS: ReadonlyArray<keyof NormalizeAsks<PullRequestAsks> & string> = [
-  'pr.GET_BRANCH_DIFF',
-  'pr.GET_BRANCH_FILE_DIFF',
-  'pr.LIST_PRS',
-  'pr.CHECKOUT_PR',
-  'pr.SELECT_PR',
-  'pr.CREATE_PR',
-  'pr.MERGE_PR',
-  'pr.CLOSE_PR',
-  'pr.TOGGLE_DRAFT',
-  'pr.CHECK_BRANCH_PR',
-  'pr.CHECK_GITHUB_ACCESS',
-  'pr.GET_PR_AUTOFILL',
-  'pr.GET_SMART_BASE_BRANCH',
-  'pr.DELETE_BRANCH',
-  'pr.UPDATE_PR',
-  'pr.CREATE_COMMENT',
-  'pr.EDIT_COMMENT',
-  'pr.DELETE_COMMENT',
-  'pr.GET_COMMENTS',
-  'pr.GET_REVIEW_THREADS',
-  'pr.REPLY_TO_THREAD',
-  'pr.RESOLVE_THREAD',
-  'pr.UNRESOLVE_THREAD',
-  'pr.EDIT_REVIEW_COMMENT',
-  'pr.DELETE_REVIEW_COMMENT',
-];
-
-const TERMINAL_ASKS: ReadonlyArray<keyof NormalizeAsks<TerminalAsks> & string> = [
-  'terminal.CREATE_TERMINAL',
-  'terminal.CLOSE_TERMINAL',
-  'terminal.RESTART_TERMINAL',
-  'terminal.RESIZE_TERMINAL',
-  'terminal.RENAME_TERMINAL',
-  'terminal.REFRESH_LIST',
-  'terminal.OPEN_TERMINAL_TAB',
-  'terminal.KEEP_TERMINAL',
-  'terminal.REWIND',
-  'terminal.REWIND_SEEK',
-];
-
-const ACTIONS_ASKS: ReadonlyArray<keyof NormalizeAsks<ActionsAsks> & string> = [
-  'codeActions.OPEN_ACTION',
-  'codeActions.SAVE_ACTION',
-];
-
-const PROMPTS_ASKS: ReadonlyArray<keyof NormalizeAsks<PromptsAsks> & string> = [
-  'codePrompts.OPEN_PROMPT',
-  'codePrompts.SAVE_PROMPT',
-];
-
-const GITHUB_ASKS: ReadonlyArray<keyof NormalizeAsks<GitHubAsks> & string> = [
-  'github.GET_ACCOUNT',
-  'github.SIGN_IN',
-];
-const GITHUB_PROGRESS = new Set<string>(['github.SIGN_IN']);
 
 export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
   data: {
@@ -634,14 +601,7 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
           raise({ type: 'SET_BASE_DIRECTORY', path, fromUserNavigation: true, fromPicker: true });
           return { path };
         },
-        ...delegateAsks<'explorer', NormalizeAsks<ExplorerAsks>>('explorer', EXPLORER_ASKS),
-        ...delegateAsks<'search', NormalizeAsks<SearchAsks>>('search', SEARCH_ASKS, SEARCH_PROGRESS),
-        ...delegateAsks<'commit', NormalizeAsks<CommitAsks>>('commit', COMMIT_ASKS, COMMIT_PROGRESS),
-        ...delegateAsks<'pr', NormalizeAsks<PullRequestAsks>>('pr', PR_ASKS),
-        ...delegateAsks<'terminal', NormalizeAsks<TerminalAsks>>('terminal', TERMINAL_ASKS),
-        ...delegateAsks<'codeActions', NormalizeAsks<ActionsAsks>>('codeActions', ACTIONS_ASKS),
-        ...delegateAsks<'codePrompts', NormalizeAsks<PromptsAsks>>('codePrompts', PROMPTS_ASKS),
-        ...delegateAsks<'github', NormalizeAsks<GitHubAsks>>('github', GITHUB_ASKS, GITHUB_PROGRESS),
+        ...delegateChildAsks(),
       },
     },
   },

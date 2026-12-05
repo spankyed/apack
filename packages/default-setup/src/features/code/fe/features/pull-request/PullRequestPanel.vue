@@ -183,7 +183,7 @@
             :isUpdating="pullRequest.data.isUpdatingPR"
             :answered="pullRequest.data.lastWriteAnswer"
             @save="handleSavePR"
-            @start-editing="sendCommit({ type: 'commit.GET_ALL_BRANCHES' })"
+            @start-editing="sendRemotes({ type: 'GET_ALL_BRANCHES' })"
           >
             <PRComments
               :comments="pullRequest.data.prComments"
@@ -271,6 +271,7 @@
 </template>
 
 <script setup lang="ts">
+import { within } from '@apackdev/state'
 
 import { computed, ref, watch } from 'vue'
 import type { PRBranchCheckout } from '#generated/types.ts'
@@ -300,12 +301,12 @@ const shell = useShell()
 const toast = ref<InstanceType<typeof ToastNotification>>()
 const { state: code, child } = useState('code')
 const { state: pullRequest, send } = useState(() => child('pr'))
-const { state: git, send: sendCommit, child: commitChild } = useState(() => child('commit'))
-const { state: remotes } = useState(() => commitChild('remotes'))
+const { state: git, child: commitChild } = useState(() => child('commit'))
+const { state: remotes, send: sendRemotes } = useState(() => commitChild('remotes'))
 const { state: github } = useState(() => child('github'))
 
-const gitBranch = computed(() => (git.value?.at === 'open' ? git.value.data.gitBranch : null))
-const hasUpstream = computed(() => (git.value?.at === 'open' ? git.value.data.hasUpstream : false))
+const gitBranch = computed(() => (git.value && within(git.value, 'open') ? git.value.data.gitBranch : null))
+const hasUpstream = computed(() => (git.value && within(git.value, 'open') ? git.value.data.hasUpstream : false))
 const availableBranches = computed(() => remotes.value?.data.availableBranches ?? [])
 
 // The comparison this view is on, read from the slot keyed by it (`refKey`): an answer for any other PR
@@ -415,7 +416,7 @@ const handleSelectPRFromDropdown = (number: number) => {
 const handleCreatePR = () => {
   send({ type: 'pr.NEW_PR' })
   // Ensure branches are loaded for the base branch select
-  sendCommit({ type: 'commit.GET_ALL_BRANCHES' })
+  sendRemotes({ type: 'GET_ALL_BRANCHES' })
 }
 
 const handleRefreshPR = () => {
@@ -446,7 +447,7 @@ const handleSubmitDraft = () => {
 }
 
 const handlePublishBranch = () => {
-  sendCommit({ type: 'commit.PUSH_BRANCH' })
+  sendRemotes({ type: 'PUSH_BRANCH' })
 }
 
 const handleMerge = (method: 'merge' | 'squash' | 'rebase') => {

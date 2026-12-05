@@ -1,4 +1,4 @@
-import { Cancelled, given, state as standaloneState, type Read } from '@apackdev/state';
+import { Cancelled, given, isRefusal, state as standaloneState, type Read } from '@apackdev/state';
 import type { CommitAsks, GitFailure } from '../contract.ts';
 import { featureSettings } from '#generated/settings.ts';
 import { state } from '#generated/state.ts';
@@ -166,27 +166,19 @@ async function remoteFailureOf(error: unknown, during: 'push' | 'pull', reposito
 type GitRefusal = (kind: 'git', message: string, data?: GitFailure) => Error;
 type PublishedRefusal = GitRefusal & ((kind: 'published', message: string) => Error);
 
-/** Marks errors already built via `scope.refuse(...)` so `git(...)` re-throws them unchanged */
-const alreadyRefused = new WeakSet<Error>();
-
-function refuseWith<E extends Error>(error: E): E {
-  alreadyRefused.add(error);
-  return error;
-}
-
 /**
  * A rewrite or an undo a remote branch already holds commits of is the user's to go on with: refused as `published`,
  * which the window asks about
  */
 const published = (error: unknown, refuse: PublishedRefusal): Error | undefined =>
-  (error as { code?: string }).code === 'published' ? refuseWith(refuse('published', (error as Error).message)) : undefined;
+  (error as { code?: string }).code === 'published' ? refuse('published', (error as Error).message) : undefined;
 
 /** Runs a commit ask's work, refusing it with a `git` failure when it throws */
 async function git<T>(refuse: GitRefusal, work: () => Promise<T> | T): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof Cancelled || (error instanceof Error && alreadyRefused.has(error))) throw error;
+    if (error instanceof Cancelled || isRefusal(error)) throw error;
     const { message, ...data } = failureOf(error);
     throw refuse('git', message, data);
   }

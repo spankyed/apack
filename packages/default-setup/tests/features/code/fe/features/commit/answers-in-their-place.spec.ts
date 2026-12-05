@@ -18,9 +18,9 @@ afterEach(() => {
 it('leaves nothing busy and no write outstanding when the surface starts over another folder', async () => {
   const h = open({ directory: null });
   h.send({ type: 'CODE_STARTED', directory: '/work/one' });
-  h.send({ type: 'commit.PUSH_BRANCH' });
-  h.send({ type: 'commit.STASH_PUSH' });
-  h.send({ type: 'commit.WORKTREE_SWITCH', path: '/work/one-wt' });
+  h.sendRemotes({ type: 'PUSH_BRANCH' });
+  h.sendStashes({ type: 'STASH_PUSH' });
+  h.sendWorktrees({ type: 'WORKTREE_SWITCH', path: '/work/one-wt' });
   h.send({ type: 'commit.APPLY_HUNK', path: 'a.txt', staged: false, hunk: 'a piece' });
   h.send({ type: 'commit.STAGE_FILES', paths: ['a.txt'] });
 
@@ -31,7 +31,7 @@ it('leaves nothing busy and no write outstanding when the surface starts over an
   }
   expect(h.remotes().pending.push).toBe(false);
   expect(h.stashes().pending.stash).toBe(false);
-  expect(h.worktrees().pending.worktreeSwitch).toBe(false);
+  expect(h.worktrees().at).toBe('idle');
   expect(h.open().pending.hunk).toBe(false);
   expect(h.latestAsk('commit.STAGE_FILES').stopped, 'the write made of the folder before is waited on by nobody').toBe(true);
   // The new folder's status is shown: no write of the folder before is waited on
@@ -68,7 +68,7 @@ it("holds a piece staged from one diff in that diff's tab, through another file'
 });
 
 async function stashesListed(h: CommitHarness, messages: string[]) {
-  h.send({ type: 'commit.STASH_LIST' });
+  h.sendStashes({ type: 'STASH_LIST' });
   await h.latestAsk('commit.STASH_LIST').answer({
     stashes: messages.map((message, index) => ({ index, ref: `stash@{${index}}`, message, date: `2026-11-1${index}` })),
   });
@@ -78,9 +78,9 @@ const files = (path: string) => [{ path, status: 'modified' }] as never;
 it("lets go of a stash's files once the list moves, and of an ask made of the list before", async () => {
   const h = open();
   await stashesListed(h, ['first', 'second']);
-  h.send({ type: 'commit.TOGGLE_STASH_FILES', index: 0 });
+  h.sendStashes({ type: 'TOGGLE_STASH_FILES', index: 0 });
   await h.latestAsk('commit.GET_STASH_CHANGES').answer({ index: 0, files: files('first.txt') });
-  h.send({ type: 'commit.TOGGLE_STASH_FILES', index: 1 });
+  h.sendStashes({ type: 'TOGGLE_STASH_FILES', index: 1 });
   const askedBefore = h.latestAsk('commit.GET_STASH_CHANGES');
 
   // The first stash is dropped: the second is at index 0 now
@@ -93,7 +93,7 @@ it("lets go of a stash's files once the list moves, and of an ask made of the li
 it("keeps a stash's files open when the list is read again unchanged", async () => {
   const h = open();
   await stashesListed(h, ['first']);
-  h.send({ type: 'commit.TOGGLE_STASH_FILES', index: 0 });
+  h.sendStashes({ type: 'TOGGLE_STASH_FILES', index: 0 });
   await h.latestAsk('commit.GET_STASH_CHANGES').answer({ index: 0, files: files('first.txt') });
 
   await stashesListed(h, ['first']);
@@ -104,7 +104,7 @@ it("keeps a stash's files open when the list is read again unchanged", async () 
 it("asks for a file's history again as that file's when the history moves, and shows the answer", async () => {
   const h = open();
   h.send({ type: 'commit.SHOWN' });
-  h.send({ type: 'commit.SHOW_FILE_HISTORY', path: 'a.txt' });
+  h.sendHistory({ type: 'SHOW_FILE_HISTORY', path: 'a.txt' });
 
   h.send({ type: 'commit.REPOSITORY_CHANGED', changed: { status: false, diffs: false, history: true, stashes: false, refs: false, worktrees: false } });
 

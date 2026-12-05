@@ -164,6 +164,7 @@ import {
   History,
   UserPen
 } from 'lucide-vue-next'
+import { within } from '@apackdev/state'
 import { useState } from '#generated/state-fe.ts'
 import type { OpenFile, TerminalTab, TabGroup as TabGroupType } from '#features/code/fe/state.ts'
 import type { ActionTab } from '#features/code/fe/features/actions/state.ts'
@@ -172,7 +173,8 @@ import type { PromptTab } from '#features/code/fe/features/prompts/state.ts'
 type TabType = OpenFile | TerminalTab | ActionTab | PromptTab
 
 const { state: code, send: sendCode, child } = useState('code')
-const { state: git, send } = useState(() => child('commit'))
+const { state: git, send, child: commitChild } = useState(() => child('commit'))
+const { send: sendHistory } = useState(() => commitChild('history'))
 
 /** The tab's path from the top of the folder, as git names it */
 const relativePath = () => {
@@ -182,11 +184,11 @@ const relativePath = () => {
 
 /** The file's history in the Source Control panel's log, from the top of the folder, and the panel shown */
 function showFileHistory() {
-  send({ type: 'commit.SHOW_FILE_HISTORY', path: relativePath() })
+  sendHistory({ type: 'SHOW_FILE_HISTORY', path: relativePath() })
   sendCode({ type: 'SELECT_PANEL', panel: 'commit' })
 }
 
-const blamed = computed(() => git.value?.at === 'open' && git.value.data.blame?.path === relativePath())
+const blamed = computed(() => Boolean(git.value && within(git.value, 'open') && git.value.data.blame?.path === relativePath()))
 
 /** Shows who last changed each line of the file in the editor, or stops showing it */
 function toggleBlame() {
