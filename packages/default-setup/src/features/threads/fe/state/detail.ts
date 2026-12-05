@@ -10,7 +10,6 @@ import type {
   ThreadViewData,
 } from '#generated/types.ts';
 import { finishedRun } from '../message-text.ts';
-import type { ThreadListItem } from '../contract.ts';
 import {
   applyMessageUpdate,
   defaultViewThread,
@@ -54,7 +53,6 @@ export type DetailReport =
       threadId: string;
       key: keyof ThreadEditFields;
       value: ThreadEditFields[keyof ThreadEditFields];
-      patch: Partial<ThreadListItem>;
     };
 
 export type DetailEvent =
@@ -123,7 +121,7 @@ function applyServerDetail(
   const nextIds = messageIds as string[];
   const pruned = pruneMessageStore(data.messageContents, data.messageStreams, data.messageBlockStreams, nextIds);
   const nextView: ThreadViewData = {
-    ...(data.view as ThreadViewData),
+    ...defaultViewThread,
     ...fields,
     id: detail.id,
     messages: messagesOf(pruned.messageContents, pruned.messageStreams, pruned.messageBlockStreams, nextIds),
@@ -228,7 +226,6 @@ export const threadsDetailState = state<DetailShape, DetailEvent>()({
         },
         UPDATE_THREAD_FIELD: ({ key, value }, { data, report }) => {
           const writeKey = freshKey();
-          const { messages: _messages, linkedThreads: _linkedThreads, ...rest } = data.view;
           const nextView = { ...(data.view as ThreadViewData), [key]: value };
           report({
             type: 'DETAIL_FIELD_WRITE',
@@ -236,7 +233,6 @@ export const threadsDetailState = state<DetailShape, DetailEvent>()({
             threadId: data.view.id,
             key,
             value,
-            patch: { ...rest, [key]: value } as Partial<ThreadListItem>,
           });
           return {
             data: {

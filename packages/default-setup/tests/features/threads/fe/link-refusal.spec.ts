@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { system, within, type EventsOf, type Outcome } from '@apackdev/state';
 import { defectGuard, waitFor } from '@apackdev/state/testing';
 import threadsState from '#features/threads/fe/state.ts';
+import type { threadsDetailState } from '#features/threads/fe/state/detail.ts';
 
 function startThreads() {
   const asks: Array<{ to: string; name: string; args: unknown; done: (outcome: Outcome<unknown>) => void }> = [];
@@ -37,6 +38,7 @@ function startThreads() {
       return snap && within(snap, 'open') ? snap.data.linkRefusal : null;
     },
     send: (event: EventsOf<typeof threadsState>) => sys.send(handle, event),
+    sendDetail: (event: EventsOf<typeof threadsDetailState>) => sys.send(detail, event),
     cleanup: () => {
       guard.assertNone();
       sys.stop();
@@ -66,7 +68,7 @@ function viewing(threadId: string) {
 
 /** Saves the open thread's links, answering with how to end the save: refused with the reason given, or landed with none */
 function saveLinks(ctx: ReturnType<typeof viewing>) {
-  ctx.send({ type: 'UPDATE_THREAD_FIELD', key: 'linkedThreads', value: links as never, state: 'view' });
+  ctx.sendDetail({ type: 'UPDATE_THREAD_FIELD', key: 'linkedThreads', value: links as never });
   const save = ctx.asks.at(-1)!;
   return (refusal?: string) => end(ctx, save, refusal);
 }
@@ -98,7 +100,7 @@ it('shows another thread no refusal of a save made before the window moved to it
 it('takes no refusal of a write other than a links save', async () => {
   const ctx = viewing('Thread-a');
   try {
-    ctx.send({ type: 'UPDATE_THREAD_FIELD', key: 'topic', value: 'Renamed' as never, state: 'view' });
+    ctx.sendDetail({ type: 'UPDATE_THREAD_FIELD', key: 'topic', value: 'Renamed' as never });
     await end(ctx, ctx.asks.at(-1)!, 'Thread Thread-a not found');
     expect(ctx.linkRefusal()).toBeNull();
   } finally {

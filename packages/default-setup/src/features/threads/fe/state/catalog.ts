@@ -29,7 +29,7 @@ export interface ThreadsCatalogData {
   availableTags: ThreadTagOption[];
   showArchived: boolean;
   lists: ListsSnapshot;
-  /** Latest server snapshots cached while writes are in flight (replaces `viewRefresh`). */
+  /** Latest server snapshots cached while writes are in flight. */
   serverLists: ListsSnapshot;
   heldLists: boolean;
   writeRefused: boolean;
@@ -66,7 +66,7 @@ export type ThreadsCatalogEvent =
   | { type: 'START' }
   | { type: 'SETTINGS_UPDATED'; settings: ThreadsSettings }
   | { type: 'CREATE_THREAD_SUBMIT'; args: ThreadsAsks['CREATE_THREAD']['args'] }
-  | { type: 'VIEW_FIELD_WRITE'; writeKey: string; threadId: string; key: keyof ThreadEditFields; value: ThreadEditFields[keyof ThreadEditFields]; patch?: Partial<ThreadListItem> }
+  | { type: 'VIEW_FIELD_WRITE'; writeKey: string; threadId: string; key: keyof ThreadEditFields; value: ThreadEditFields[keyof ThreadEditFields] }
   | { type: 'FLASH_CHAT_STATE'; threadId: string; stateId: string; durationMs?: number }
   | { type: 'CHAT_STATE_OBSERVED'; threadId: string; chatState: ChatState }
   | { type: 'UPDATE_THREAD_STATUS'; id: string; status: ThreadEntity['status'] }
@@ -411,20 +411,13 @@ export const threadsCatalogState = state<ThreadsCatalogShape, ThreadsCatalogEven
       call('created', write, args);
       return { data: { writes: beginWrite(data, write, report) } };
     },
-    VIEW_FIELD_WRITE: ({ writeKey, threadId, key, value, patch }, { data, call, report }) => {
+    VIEW_FIELD_WRITE: ({ writeKey, threadId, key, value }, { data, call, report }) => {
       call('fieldWrite', writeKey, { threadId, key, value });
       report({ type: 'CATALOG_THREAD_FIELD_OPTIMISTIC', threadId, key, value });
       return {
         data: {
           writes: beginWrite(data, writeKey, report),
-          ...(patch
-            ? {
-                threadMap: {
-                  ...data.threadMap,
-                  [threadId]: { ...data.threadMap[threadId], ...patch } as ThreadListItem,
-                },
-              }
-            : patchThread(data, threadId, { [key]: value } as Partial<ThreadListItem>)),
+          ...patchThread(data, threadId, { [key]: value } as Partial<ThreadListItem>),
         },
       };
     },

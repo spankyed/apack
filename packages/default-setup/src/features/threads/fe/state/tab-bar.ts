@@ -7,7 +7,7 @@ import { saveTabsToStorage } from './shared.ts';
 
 export interface ThreadsTabBarData {
   tabs: Tab[];
-  /** Open thread IDs driving `follows.tabs` directly (no `viewRefresh:` composite key). */
+  /** Open thread IDs driving `follows.tabs`. */
   tabIds: string[];
   activeTabId: string;
   tabGroups: ThreadTabGroup[];
@@ -24,7 +24,7 @@ export type ThreadsTabBarReport =
 
 export type ThreadsTabBarEvent =
   | { type: 'RESTORE_TABS'; tabs: Tab[]; activeTabId: string; tabGroups: ThreadTabGroup[] }
-  | { type: 'ENSURE_TAB'; threadId: string; label?: string; pinned?: boolean }
+  | { type: 'ENSURE_TAB'; threadId: string }
   | { type: 'DROP_TAB'; threadId: string; quiet?: boolean }
   | { type: 'SET_WRITES_LOCKED'; locked: boolean; refused?: boolean }
   | { type: 'OPTIMISTIC_FIELD'; threadId: string; key: string; value: unknown }
@@ -186,11 +186,11 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
         tabGroups,
       },
     }),
-    ENSURE_TAB: ({ threadId, label, pinned }, { data }) => {
+    ENSURE_TAB: ({ threadId }, { data }) => {
       const exists = data.tabs.some(t => t.id === threadId);
       const tabs = exists
         ? data.tabs
-        : [...data.tabs, { id: threadId, label: label || 'Thread', artifacts: [], ...(pinned && { pinned: true }) }];
+        : [...data.tabs, { id: threadId, label: 'Thread', artifacts: [] }];
       return {
         data: syncTabs(tabs, threadId, data.tabsRead, data.serverTabs),
       };
@@ -220,31 +220,50 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
       if (idsToApply.length === 0) {
         return { data: { writesLocked: false, heldTabIds: [] } };
       }
-      let tabs = [...data.tabs] as Tab[];
+      const droppedIds = new Set<string>();
+      for (const threadId of idsToApply) {
+        if (threadId in data.serverTabs && data.serverTabs[threadId] === null && data.tabs.some(t => t.id === threadId)) {
+          droppedIds.add(threadId);
+        }
+      }
+      let tabs = droppedIds.size > 0
+        ? (data.tabs.filter(t => !droppedIds.has(t.id)) as Tab[])
+        : ([...data.tabs] as Tab[]);
       let tabsRead = [...data.tabsRead];
       let activeTabId = data.activeTabId;
       let tabGroups = [...data.tabGroups] as ThreadTabGroup[];
-      let changed = false;
-      for (const threadId of idsToApply) {
-        if (!(threadId in data.serverTabs)) continue;
-        const snapshot = data.serverTabs[threadId];
-        if (snapshot === null) {
-          const idx = tabs.findIndex(t => t.id === threadId);
-          if (idx !== -1) {
-            const wasActive = activeTabId === threadId;
-            tabs = tabs.filter(t => t.id !== threadId);
-            if (wasActive) {
-              const nextTab = data.tabs[idx + 1] ?? data.tabs[idx - 1];
-              activeTabId = nextTab && nextTab.id !== threadId && tabs.some(t => t.id === nextTab.id)
-                ? nextTab.id
-                : (tabs[0]?.id ?? '');
+      let changed = droppedIds.size > 0;
+
+      if (droppedIds.size > 0) {
+        const activeDropped = droppedIds.has(data.activeTabId);
+        if (activeDropped) {
+          const origIdx = data.tabs.findIndex(t => t.id === data.activeTabId);
+          let nextActive = '';
+          for (let i = origIdx + 1; i < data.tabs.length; i++) {
+            if (!droppedIds.has(data.tabs[i].id)) {
+              nextActive = data.tabs[i].id;
+              break;
             }
-            tabGroups = cleanupAndPersistGroups(tabs, tabGroups);
-            report({ type: 'TAB_DROPPED', threadId, wasActive, nextActiveTabId: activeTabId });
-            changed = true;
           }
-          continue;
+          if (!nextActive) {
+            for (let i = origIdx - 1; i >= 0; i--) {
+              if (!droppedIds.has(data.tabs[i].id)) {
+                nextActive = data.tabs[i].id;
+                break;
+              }
+            }
+          }
+          activeTabId = nextActive;
         }
+        tabGroups = cleanupAndPersistGroups(tabs, tabGroups);
+        if (activeDropped) {
+          report({ type: 'TAB_DROPPED', threadId: data.activeTabId, wasActive: true, nextActiveTabId: activeTabId });
+        }
+      }
+
+      for (const threadId of idsToApply) {
+        if (droppedIds.has(threadId) || !(threadId in data.serverTabs)) continue;
+        const snapshot = data.serverTabs[threadId];
         if (snapshot && tabs.some(t => t.id === threadId)) {
           const applied = applyServerTab(tabs, tabsRead, threadId, snapshot);
           tabs = applied.tabs;
@@ -261,12 +280,10 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
       };
     },
     OPTIMISTIC_FIELD: ({ threadId, key, value }, { data }) => {
+      if (key !== 'topic' && key !== 'pinned') return;
       if (!data.tabs.some(t => t.id === threadId)) return;
-      const tabs = data.tabs.map(t =>
-        t.id === threadId
-          ? { ...(t as Tab), [key]: value, ...(key === 'topic' ? { label: value as string } : {}) }
-          : (t as Tab),
-      );
+      const patch = key === 'topic' ? { label: value as string } : { pinned: Boolean(value) };
+      const tabs = data.tabs.map(t => (t.id === threadId ? { ...(t as Tab), ...patch } : (t as Tab)));
       return { data: { tabs } };
     },
     SELECT_TAB: (event, { data }) => {

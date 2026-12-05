@@ -50,7 +50,7 @@ export interface PerformanceWindow {
     };
     readSurface(ref: string): {
       readonly at?: string;
-      readonly data: { currentThread?: { id: string }; chatMessageIds: string[]; chatLimit: number; messageContents: Record<string, { text?: string; sender?: string; responseTimestamp?: number }>; messageSearch: { query: string; searching: boolean; results: Array<{ messageId: string; threadId: string; timestamp: number }> }; panelTerminalId?: string | null; panelTerminalExpanded?: boolean };
+      readonly data: { panelTerminalId?: string | null; panelTerminalExpanded?: boolean };
     };
     sendToSurface(ref: string, event: Record<string, unknown>): void;
   };

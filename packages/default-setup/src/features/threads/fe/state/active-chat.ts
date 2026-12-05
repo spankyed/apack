@@ -67,7 +67,7 @@ export type ActiveChatReport =
 
 export type ActiveChatEvent =
   | { type: 'SETTINGS_UPDATED'; settings: ThreadsSettings; initial?: boolean }
-  | { type: 'OPEN_CHAT'; threadId: string; restore?: boolean; askBackend: boolean; initialHeader?: Partial<AgentThreadData> }
+  | { type: 'OPEN_CHAT'; threadId: string; restore?: boolean; askBackend: boolean }
   | { type: 'CLOSE_IF_MATCHING'; threadId: string }
   | { type: 'SET_WRITES_LOCKED'; locked: boolean; refused?: boolean }
   | { type: 'OPTIMISTIC_FIELD'; threadId: string; key: string; value: unknown }
@@ -154,7 +154,7 @@ function applyChatPage(
   const nextChatIds = messageIds as string[];
   const pruned = pruneMessageStore(data.messageContents, data.messageStreams, data.messageBlockStreams, nextChatIds);
   const nextCurrentThread: AgentThreadData = {
-    ...(data.currentThread as AgentThreadData),
+    ...defaultChatThread,
     ...header,
     messages: messagesOf(pruned.messageContents, pruned.messageStreams, pruned.messageBlockStreams, nextChatIds),
   };
@@ -190,7 +190,7 @@ function applyChatPage(
   };
 
   // Seek focused message: re-entering `open.page` replaces `follows.chat` at the next page size without
-  // disturbing `open`'s `follows.messages` or needing a microtask child actor.
+  // disturbing `open`'s `follows.messages`.
   const wanted = data.focusMessage;
   if (wanted && wanted.threadId === threadId && !nextChatIds.includes(wanted.messageId)) {
     if (hasMore) {
@@ -504,7 +504,7 @@ export const threadsActiveChatState = state<ActiveChatShape, ActiveChatEvent>()(
       };
     },
     SET_WRITES_LOCKED: ({ locked }) => ({ data: { writesLocked: locked } }),
-    OPEN_CHAT: ({ threadId, restore, askBackend, initialHeader }, { data, snapshot, call }) => {
+    OPEN_CHAT: ({ threadId, restore, askBackend }, { data, snapshot, call }) => {
       if (askBackend) {
         call('opened', { threadId, ...(restore && { restore }) });
       }
@@ -513,7 +513,6 @@ export const threadsActiveChatState = state<ActiveChatShape, ActiveChatEvent>()(
       }
       const nextThread: AgentThreadData = {
         ...defaultChatThread,
-        ...initialHeader,
         id: threadId as EARS.EntityId,
         messages: [],
       };

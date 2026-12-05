@@ -41,6 +41,7 @@ function startThreads() {
   const activeChat = sys.child(handle, 'activeChat');
   const catalog = sys.child(handle, 'catalog');
   const tabBar = sys.child(handle, 'tabBar');
+  const detail = sys.child(handle, 'detail');
   const asked = (view: string) => watched.filter(w => w.view === view).map(w => w.args);
   const following = (view: string) => watched.filter(w => w.view === view && w.open).map(w => w.args);
   const latest = (view: string) => watched.filter(w => w.view === view).at(-1)!;
@@ -53,6 +54,7 @@ function startThreads() {
     activeChat,
     catalog,
     tabBar,
+    detail,
     asks,
     watched,
     asked,
@@ -63,6 +65,7 @@ function startThreads() {
     readChat: () => sys.read(activeChat)!,
     readCatalog: () => sys.read(catalog)!,
     readTabBar: () => sys.read(tabBar)!,
+    readDetail: () => sys.read(detail)!,
     send: (event: EventsOf<typeof threadsState>) => sys.send(handle, event),
     sendChat: (event: EventsOf<typeof threadsActiveChatState>) => sys.send(activeChat, event),
     sendCatalog: (event: EventsOf<typeof threadsCatalogState>) => sys.send(catalog, event),
@@ -217,6 +220,78 @@ it('reconciles held server views on write refusal without re-subscribing views',
     expect(ctx.asked('list')).toHaveLength(listSubsBefore);
     expect(ctx.asked('chat')).toHaveLength(chatSubsBefore);
     expect(ctx.asked('tab')).toHaveLength(tabSubsBefore);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('drops multiple tabs that become null while writes are locked without resurrecting them', async () => {
+  const ctx = startThreads();
+  try {
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-a' });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-b' });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-a' });
+    const tabSub = (id: string) => ctx.watched.filter(w => w.view === 'tab' && (w.args as { threadId: string }).threadId === id).at(-1)!;
+
+    // Lock writes via an in-flight rename on another thread
+    ctx.sendCatalog({ type: 'RENAME_THREAD', threadId: 'Thread-c', topic: 'Locked' });
+
+    // Both open tabs become null while writes are locked
+    tabSub('Thread-a').push({ ok: true, value: null });
+    tabSub('Thread-b').push({ ok: true, value: null });
+    expect(ctx.readTabBar().data.tabs.map(t => t.id)).toEqual(['Thread-a', 'Thread-b']);
+
+    // Unlock on write settlement: both deleted tabs drop, neither is resurrected, and activeChat empties
+    ctx.asks.find(a => a.name === 'UPDATE_THREAD_FIELD')!.done({ ok: true, value: undefined });
+    await waitFor(ctx.sys, ctx.catalog, v => Object.keys(v.pending.fieldWrite).length === 0);
+
+    expect(ctx.readTabBar().data.tabs).toEqual([]);
+    expect(ctx.readTabBar().data.activeTabId).toBe('');
+    expect(ctx.readChat().at).toBe('empty');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('rolls back refused optional-field writes (pinned absent from server snapshot) across detail, chat, and tab bar', async () => {
+  const ctx = startThreads();
+  try {
+    ctx.send({ type: 'SURFACE_STARTED', ownsAppLayout: true });
+    ctx.latest('list').push({ ok: true, value: [{ id: 'Thread-t1', topic: 'Unpinned', status: 'open' }] });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-t1' });
+    ctx.latest('chat').push({ ok: true, value: { id: 'Thread-t1', topic: 'Unpinned', messageIds: [], hasMore: false } });
+    ctx.latest('tab').push({ ok: true, value: { id: 'Thread-t1', topic: 'Unpinned', artifacts: [], pinned: false } });
+    ctx.send({ type: 'SELECT_THREAD', id: 'Thread-t1' });
+    ctx.latest('detail').push({ ok: true, value: { id: 'Thread-t1', topic: 'Unpinned', status: 'open', messageIds: [] } });
+
+    // Optimistic pin sets pinned: true everywhere
+    ctx.sendCatalog({ type: 'PIN_THREAD', threadId: 'Thread-t1' });
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.pinned).toBe(true);
+    expect(ctx.readTabBar().data.tabs[0]?.pinned).toBe(true);
+    expect(ctx.readChat().data.currentThread.pinned).toBe(true);
+    const pinnedDetail = ctx.readDetail();
+    expect(within(pinnedDetail, 'open') && pinnedDetail.data.view.pinned).toBe(true);
+    const pinnedRoot = ctx.read();
+    expect(within(pinnedRoot, 'view') && pinnedRoot.data.viewHeader.pinned).toBe(true);
+
+    // Server refuses PIN_THREAD; cached detail/chat omit `pinned`, and every view must roll back to unpinned
+    ctx.asks.find(a => a.name === 'UPDATE_THREAD_FIELD')!.done({
+      ok: false,
+      failure: { kind: 'failed', message: 'Pin denied' },
+    });
+    await waitFor(ctx.sys, ctx.catalog, v => Object.keys(v.pending.fieldWrite).length === 0);
+
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.pinned).toBeFalsy();
+    expect(ctx.readTabBar().data.tabs[0]?.pinned).toBe(false);
+    expect(ctx.readChat().data.currentThread.pinned).toBeFalsy();
+    const rolledBackDetail = ctx.readDetail();
+    expect(within(rolledBackDetail, 'open') && rolledBackDetail.data.view.pinned).toBeFalsy();
+    const rolledBackRoot = ctx.read();
+    expect(within(rolledBackRoot, 'view') && rolledBackRoot.data.viewHeader.pinned).toBe(false);
+
+    // Non-tab detail field edits must not attach extra properties onto Tab objects
+    ctx.sys.send(ctx.detail, { type: 'UPDATE_THREAD_FIELD', key: 'instructions', value: 'Secret notes' as never });
+    expect('instructions' in (ctx.readTabBar().data.tabs[0] ?? {})).toBe(false);
   } finally {
     ctx.cleanup();
   }

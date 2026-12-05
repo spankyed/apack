@@ -227,7 +227,7 @@ const updateField = (key: keyof ThreadEditFields, value: ThreadEditFields[keyof 
   if (isViewMode.value) {
     sendDetail({ type: 'UPDATE_THREAD_FIELD', key, value });
   } else {
-    send({ type: 'UPDATE_THREAD_FIELD', key, value, state: 'create' });
+    send({ type: 'UPDATE_THREAD_FIELD', key, value });
   }
 };
 

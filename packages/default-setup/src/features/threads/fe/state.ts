@@ -47,7 +47,7 @@ import { threadsDetailState, type DetailHeader, type DetailReport } from './stat
 export { threadsFromStore } from './state/shared.ts';
 export type { ThreadListItem };
 
-// Pointer position — kept by this surface's setup and cleared when the surface stops.
+// Pointer position tracked while this surface runs.
 let mouseX = 0;
 let mouseY = 0;
 
@@ -79,7 +79,7 @@ type ThreadsRouteEvent =
   | { type: 'NAVIGATE_FORWARD' }
   | { type: 'CREATE_THREAD' }
   | { type: 'CANCEL_CREATE' }
-  | { type: 'UPDATE_THREAD_FIELD'; key: keyof ThreadEditFields; value: ThreadEditFields[keyof ThreadEditFields]; state: 'create' | 'view' }
+  | { type: 'UPDATE_THREAD_FIELD'; key: keyof ThreadEditFields; value: ThreadEditFields[keyof ThreadEditFields] }
   | { type: 'OPEN_THREAD_CHAT'; threadId: string; restore?: boolean }
   | { type: 'THREAD_ACTION'; action: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete'; threadId: string };
 
@@ -258,7 +258,11 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const follow = (event: MouseEvent) => { mouseX = event.clientX; mouseY = event.clientY; };
     window.addEventListener('mousemove', follow, { passive: true });
-    return () => window.removeEventListener('mousemove', follow);
+    return () => {
+      window.removeEventListener('mousemove', follow);
+      mouseX = 0;
+      mouseY = 0;
+    };
   },
   starts: () => ({
     catalog: threadsCatalogState,
@@ -457,7 +461,6 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     CATALOG_LINK_SETTLED: ({ key, ok, error }, { tell, child }) => {
       tell(child('detail'), { type: 'LINK_SETTLED', key, ok, error });
     },
-    DETAIL_GONE: () => ({ at: 'list' as const }),
     CHAT_SHOW_THREAD: ({ threadId }, { raise }) => {
       raise({ type: 'SHOW_THREAD', threadId: threadId as EARS.EntityId });
     },
@@ -529,22 +532,19 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
         viewHeader: viewHeaderStart(''),
       },
       on: {
+        DETAIL_GONE: () => ({ at: 'list' as const }),
         DETAIL_HEADER_UPDATED: ({ header }) => ({ data: { viewHeader: header } }),
-        DETAIL_FIELD_WRITE: ({ writeKey, threadId, key, value, patch }, { data, tell, child }) => {
+        DETAIL_FIELD_WRITE: ({ writeKey, threadId, key, value }, { data, tell, child }) => {
           tell(child('catalog'), {
             type: 'VIEW_FIELD_WRITE',
             writeKey,
             threadId,
             key,
             value,
-            patch: { ...patch } as Partial<ThreadListItem>,
           });
           if (key === 'topic' && typeof value === 'string') {
             return { data: { viewHeader: { ...data.viewHeader, topic: value } } };
           }
-        },
-        UPDATE_THREAD_FIELD: ({ key, value }, { tell, child }) => {
-          tell(child('detail'), { type: 'UPDATE_THREAD_FIELD', key, value });
         },
         THREAD_ACTION: ({ action, threadId }, { tell, child }) => {
           switch (action) {
