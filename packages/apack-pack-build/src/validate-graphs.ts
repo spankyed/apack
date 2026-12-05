@@ -20,7 +20,7 @@ interface GraphEntry {
   readonly manifestPath: readonly string[];
 }
 
-const TS_SOURCE_EXT = /\.(?:ts|mts|cts)$/;
+const TS_SOURCE_EXT = /\.(?:ts|tsx|mts|cts)$/;
 const TS_DECL_EXT = /\.d\.(?:ts|mts|cts)$/;
 const GENERATED_STATE_SPECIFIER = /^#generated\/state(?:\.[cm]?[jt]s)?$/;
 
@@ -347,34 +347,35 @@ function resolveExportTarget(
   return { file, exportName };
 }
 
-function selectGraphForTarget(target: ResolvedExportTarget, graphs: readonly StateGraph[]): StateGraph | undefined {
-  if (graphs.length === 0) return undefined;
-  if (graphs.length === 1) return graphs[0];
+function pickRootGraph(candidates: readonly StateGraph[], preferFirst: boolean): StateGraph | undefined {
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0];
+  const started = new Set(candidates.flatMap(graph => graph.startedChildren ?? []));
+  const roots = candidates.filter(graph => !started.has(graph.title));
+  const pool = roots.length > 0 ? roots : candidates;
+  return preferFirst ? pool[0] : pool.at(-1);
+}
 
-  if (target.span) {
-    const span = target.span;
-    const inSpan = graphs.find(
-      graph => graph.location !== undefined && isInSpan(graph.location.line, graph.location.column, span),
-    );
-    if (inSpan) return inSpan;
-  }
-  if (target.exportName !== 'default') {
-    const byTitle = graphs.find(graph => graph.title === target.exportName);
-    if (byTitle) return byTitle;
-  }
-  const started = new Set(graphs.flatMap(graph => graph.startedChildren ?? []));
-  const roots = graphs.filter(graph => !started.has(graph.title));
-  return (roots.length > 0 ? roots : graphs).at(-1);
+function hasSkippedInSpan(
+  file: string,
+  span: SourceSpan,
+  skippedByFile: ReadonlyMap<string, readonly GraphFinding[]>,
+): boolean {
+  const list = skippedByFile.get(file);
+  if (!list) return false;
+  return list.some(finding => isInSpan(finding.line, finding.column, span));
 }
 
 /**
  * Assigns canonical titles matching `composeGraphs`'s `bindStates` numbering (`Title`, `Title (2)`, ...),
- * wires each declared feature entry ref to its resolved root graph, and maps each resolved root graph
- * and uniquely owned source file back to its declaring manifest path.
+ * wires each declared feature entry ref to its resolved root graph in two passes (exact span matches
+ * first, then safe fallback only against unclaimed graphs without stealing from other exports or
+ * suppressed declarations), and maps graphs/findings back to their declaring manifest path.
  */
 function buildWiring(
   entries: readonly GraphEntry[],
   byFile: ReadonlyMap<string, readonly StateGraph[]>,
+  skippedFindings: readonly GraphFinding[],
   realPackRoot: string,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
@@ -382,6 +383,7 @@ function buildWiring(
   wiring: Record<string, string>;
   manifestPathByGraph: Map<StateGraph, readonly string[]>;
   uniqueFilePath: (file: string) => readonly string[];
+  pathForFinding: (finding: GraphFinding) => readonly string[];
 } {
   const used = new Set<string>();
   const canonicalTitle = new Map<StateGraph, string>();
@@ -398,33 +400,74 @@ function buildWiring(
     }
   }
 
+  const skippedByFile = new Map<string, GraphFinding[]>();
+  for (const finding of skippedFindings) {
+    const file = canonicalPath(finding.file);
+    const list = skippedByFile.get(file);
+    if (list) list.push(finding);
+    else skippedByFile.set(file, [finding]);
+  }
+
   const entriesByFile = new Map<string, Set<GraphEntry>>();
-  const recordOwner = (file: string, entry: GraphEntry): void => {
-    let set = entriesByFile.get(file);
+  const targetsByFile = new Map<string, Set<GraphEntry>>();
+  const addToMapSet = (map: Map<string, Set<GraphEntry>>, file: string, entry: GraphEntry): void => {
+    let set = map.get(file);
     if (!set) {
       set = new Set();
-      entriesByFile.set(file, set);
+      map.set(file, set);
     }
     set.add(entry);
   };
 
+  const resolved = entries.map((entry) => {
+    const target = resolveExportTarget(entry.file, entry.exportName, realPackRoot, options, host);
+    addToMapSet(entriesByFile, entry.file, entry);
+    addToMapSet(entriesByFile, target.file, entry);
+    addToMapSet(targetsByFile, target.file, entry);
+    return { entry, target };
+  });
+
   const wiring: Record<string, string> = {};
   const manifestPathByGraph = new Map<StateGraph, readonly string[]>();
-  for (const entry of entries) {
-    recordOwner(entry.file, entry);
-    const target = resolveExportTarget(entry.file, entry.exportName, realPackRoot, options, host);
-    recordOwner(target.file, entry);
-    const targetGraphs = byFile.get(target.file);
-    const useTarget = Boolean(targetGraphs && targetGraphs.length > 0);
-    const graphs = useTarget ? targetGraphs : byFile.get(entry.file);
+  const claimed = new Set<StateGraph>();
+  const matched = new Set<GraphEntry>();
+
+  const bind = (entry: GraphEntry, chosen: StateGraph): void => {
+    claimed.add(chosen);
+    matched.add(entry);
+    const title = canonicalTitle.get(chosen);
+    if (title) wiring[entry.ref] = title;
+    if (!manifestPathByGraph.has(chosen)) manifestPathByGraph.set(chosen, entry.manifestPath);
+  };
+
+  for (const { entry, target } of resolved) {
+    if (!target.span) continue;
+    const graphs = byFile.get(target.file);
     if (!graphs || graphs.length === 0) continue;
-    const matchTarget = useTarget ? target : { file: entry.file, exportName: entry.exportName };
-    const chosen = selectGraphForTarget(matchTarget, graphs);
-    if (chosen) {
-      const title = canonicalTitle.get(chosen);
-      if (title) wiring[entry.ref] = title;
-      if (!manifestPathByGraph.has(chosen)) manifestPathByGraph.set(chosen, entry.manifestPath);
+    const span = target.span;
+    const inSpan = graphs.filter(
+      graph => !claimed.has(graph) && graph.location !== undefined && isInSpan(graph.location.line, graph.location.column, span),
+    );
+    const chosen = pickRootGraph(inSpan, true);
+    if (chosen) bind(entry, chosen);
+  }
+
+  for (const { entry, target } of resolved) {
+    if (matched.has(entry)) continue;
+    if (target.span && hasSkippedInSpan(target.file, target.span, skippedByFile)) continue;
+    const graphs = byFile.get(target.file);
+    if (!graphs || graphs.length === 0) continue;
+    const unclaimed = graphs.filter(graph => !claimed.has(graph));
+    if (unclaimed.length === 0) continue;
+
+    let chosen: StateGraph | undefined;
+    if (target.exportName !== 'default') {
+      chosen = unclaimed.find(graph => graph.title === target.exportName);
     }
+    if (!chosen && (targetsByFile.get(target.file)?.size ?? 0) === 1) {
+      chosen = pickRootGraph(unclaimed, false);
+    }
+    if (chosen) bind(entry, chosen);
   }
 
   const uniqueFilePath = (file: string): readonly string[] => {
@@ -434,7 +477,16 @@ function buildWiring(
     return only.manifestPath;
   };
 
-  return { wiring, manifestPathByGraph, uniqueFilePath };
+  const pathForFinding = (finding: GraphFinding): readonly string[] => {
+    const file = canonicalPath(finding.file);
+    const spanMatches = resolved.filter(
+      ({ target }) => target.file === file && target.span !== undefined && isInSpan(finding.line, finding.column, target.span),
+    );
+    if (spanMatches.length === 1) return spanMatches[0].entry.manifestPath;
+    return uniqueFilePath(file);
+  };
+
+  return { wiring, manifestPathByGraph, uniqueFilePath, pathForFinding };
 }
 
 function diagnosticFromFinding(
@@ -501,11 +553,18 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
       onSkipped: (finding) => { skippedFindings.push(finding); },
     });
 
-    const { wiring, manifestPathByGraph, uniqueFilePath } = buildWiring(entries, byFile, realPackRoot, options, host);
+    const { wiring, manifestPathByGraph, uniqueFilePath, pathForFinding } = buildWiring(
+      entries,
+      byFile,
+      skippedFindings,
+      realPackRoot,
+      options,
+      host,
+    );
     const diagnostics: PackDiagnostic[] = [];
 
     for (const finding of skippedFindings) {
-      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, uniqueFilePath(finding.file), finding));
+      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, pathForFinding(finding), finding));
     }
 
     for (const [file, graphs] of byFile) {
@@ -519,7 +578,7 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
 
     const composed = composeGraphs(byFile, { wiring });
     for (const finding of composed.findings) {
-      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, uniqueFilePath(finding.file), finding));
+      diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, pathForFinding(finding), finding));
     }
 
     return packValidation(diagnostics);

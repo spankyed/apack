@@ -539,6 +539,175 @@ describe('validatePackGraphs', () => {
     }));
   });
 
+  it('does not let a suppressed export steal another feature graph in a shared 2-export or 3-export file', () => {
+    const root = makePack({
+      'src/features/first/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { first: { type: 'NOTIFIED' } }; views: {} };
+        const netState = forNet<Net>();
+        export default netState<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('first', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/second/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { second: { type: 'NOTIFIED' } }; views: {} };
+        const netState = forNet<Net>();
+        export default netState<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('second', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/shared/two.ts': `
+        import { state } from '@apackdev/state';
+        type ShapeA = { data: { n: number } };
+        type ShapeB = { states: { idle: {}; orphanB: {} } };
+        // @ts-expect-error deliberate suppression
+        export const firstSurface = state<ShapeA, never>()({ data: { n: 0 } });
+        export const secondSurface = state<ShapeB, { type: 'NOTIFIED' }>()({
+          initial: 'idle',
+          states: { idle: {}, orphanB: { on: { NOTIFIED: () => {} } } },
+        });
+      `,
+      'src/features/shared/three.ts': `
+        import { state } from '@apackdev/state';
+        type Shape1 = { data: { n: number } };
+        type Shape2 = { states: { idle: {}; orphan2: {} } };
+        type Shape3 = { states: { idle: {}; orphan3: {} } };
+        // @ts-expect-error deliberate suppression
+        export const s1 = state<Shape1, never>()({ data: { n: 0 } });
+        export const s2 = state<Shape2, never>()({ initial: 'idle', states: { idle: {}, orphan2: {} } });
+        export const s3 = state<Shape3, never>()({ initial: 'idle', states: { idle: {}, orphan3: {} } });
+      `,
+    });
+    const twoResult = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        first: {
+          description: 'First',
+          system: { entry: 'src/features/first/be/system.ts' },
+          surface: { label: 'First', state: 'src/features/shared/two.ts#firstSurface', canvas: 'src/features/shared/a.vue' },
+        },
+        second: {
+          description: 'Second',
+          system: { entry: 'src/features/second/be/system.ts' },
+          surface: { label: 'Second', state: 'src/features/shared/two.ts#secondSurface', canvas: 'src/features/shared/b.vue' },
+        },
+      },
+    });
+    expect(twoResult.status).toBe('invalid');
+    expect(twoResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.uncertain',
+      severity: 'warning',
+      path: ['features', 'first', 'surface', 'state'],
+    }));
+    expect(twoResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'second', 'surface', 'state'],
+      message: expect.stringContaining('orphanB'),
+    }));
+    expect(twoResult.diagnostics.filter(d => d.message.includes("only handles event 'NOTIFIED'"))).toEqual([
+      expect.objectContaining({
+        code: 'state-graph.defect',
+        path: ['features', 'second', 'system', 'entry'],
+      }),
+    ]);
+
+    const threeResult = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        one: { description: 'One', surface: { label: 'One', state: 'src/features/shared/three.ts#s1', canvas: 'a.vue' } },
+        two: { description: 'Two', surface: { label: 'Two', state: 'src/features/shared/three.ts#s2', canvas: 'b.vue' } },
+        three: { description: 'Three', surface: { label: 'Three', state: 'src/features/shared/three.ts#s3', canvas: 'c.vue' } },
+      },
+    });
+    expect(threeResult.status).toBe('invalid');
+    expect(threeResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.uncertain',
+      path: ['features', 'one', 'surface', 'state'],
+    }));
+    expect(threeResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'two', 'surface', 'state'],
+      message: expect.stringContaining('orphan2'),
+    }));
+    expect(threeResult.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.defect',
+      path: ['features', 'three', 'surface', 'state'],
+      message: expect.stringContaining('orphan3'),
+    }));
+  });
+
+  it('does not bind a suppressed root or suppressed cross-file re-export to an unrelated local helper state', () => {
+    const root = makePack({
+      'src/features/notes/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { notes: { type: 'NOTIFIED' } }; views: {} };
+        const netState = forNet<Net>();
+        export default netState<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('notes', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/notes/fe/state.ts': `
+        import { state } from '@apackdev/state';
+        type ChildShape = { states: { idle: {}; neverEntered: {} } };
+        const child = state<ChildShape, { type: 'NOTIFIED' }>()({
+          initial: 'idle',
+          states: { idle: {}, neverEntered: { on: { NOTIFIED: () => {} } } },
+        });
+        type RootShape = { starts: { child: typeof child } };
+        // @ts-expect-error deliberate suppression
+        export default state<RootShape, never>()({ starts: () => ({ child }) });
+      `,
+      'src/features/reexp/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        type Net = { systems: {}; surfaces: { reexp: { type: 'NOTIFIED' } }; views: {} };
+        const netState = forNet<Net>();
+        export default netState<{}, { type: 'GO' }>()({
+          on: { GO: (_ev, { broadcast }) => { broadcast('reexp', { type: 'NOTIFIED' }); } },
+        });
+      `,
+      'src/features/reexp/fe/impl.ts': `
+        import { state } from '@apackdev/state';
+        type ImplShape = { data: { n: number } };
+        // @ts-expect-error deliberate suppression
+        export const implSurface = state<ImplShape, never>()({ data: { n: 0 } });
+      `,
+      'src/features/reexp/fe/state.ts': `
+        import { state } from '@apackdev/state';
+        type HelperShape = { states: { idle: {}; neverEntered: {} } };
+        export const helperChild = state<HelperShape, { type: 'NOTIFIED' }>()({
+          initial: 'idle',
+          states: { idle: {}, neverEntered: { on: { NOTIFIED: () => {} } } },
+        });
+        export { implSurface as default } from './impl.ts';
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        notes: {
+          description: 'Notes',
+          system: { entry: 'src/features/notes/be/system.ts' },
+          surface: { label: 'Notes', state: 'src/features/notes/fe/state.ts', canvas: 'a.vue' },
+        },
+        reexp: {
+          description: 'Reexp',
+          system: { entry: 'src/features/reexp/be/system.ts' },
+          surface: { label: 'Reexp', state: 'src/features/reexp/fe/state.ts', canvas: 'b.vue' },
+        },
+      },
+    });
+    expect(result.diagnostics.some(d => d.message.includes("only handles event 'NOTIFIED'"))).toBe(false);
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.uncertain',
+      path: ['features', 'notes', 'surface', 'state'],
+    }));
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'state-graph.uncertain',
+      path: ['features', 'reexp', 'surface', 'state'],
+    }));
+  });
+
   it('marks state-graph skipped (incomplete) when #generated/state.ts is imported but absent on disk, and analyses it once present', () => {
     const root = makePack(
       {
