@@ -16,9 +16,9 @@ async function held() {
   const h = startCommit({ directory: null });
   running.push(h);
   h.send({ type: 'CODE_STARTED', directory: '/work/one' });
-  h.send({ type: 'commit.REVERT_FILES', paths: ['a.txt', 'b.txt'] });
+  h.sendRecovery({ type: 'REVERT_FILES', paths: ['a.txt', 'b.txt'] });
   await h.latestAsk('commit.REVERT_FILES').answer({ paths: ['a.txt', 'b.txt'], kept: { id: 'abc123', notKept: [] } });
-  h.send({ type: 'commit.UNDO_DISCARD' });
+  h.sendRecovery({ type: 'UNDO_DISCARD' });
   await h.latestAsk('commit.RESTORE_DISCARDED').answer({ id: 'abc123', restored: ['a.txt'], left: ['b.txt'] });
   await h.latestAsk('commit.GET_GIT_STATUS').refuse('Not trusted.', { kind: 'git', code: 'untrusted', trust });
   return h;

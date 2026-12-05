@@ -182,6 +182,7 @@
 </template>
 
 <script setup lang="ts">
+import { within } from '@apackdev/state'
 import { computed, ref } from 'vue'
 import { FileCode, FileWarning, Video as VideoIcon } from 'lucide-vue-next'
 import MonacoEditor from './MonacoEditor.vue'
@@ -309,7 +310,7 @@ const getDiffContent = (file: OpenFile | TerminalTab | ActionTab | PromptTab | u
 const { child } = useState('code')
 const { state: git } = useState(() => child('commit'))
 const blameLabels = computed(() => {
-  const asked = git.value?.at === 'open' ? git.value.data.blame : null
+  const asked = git.value && within(git.value, 'open') ? git.value.data.blame : null
   const base = props.baseDirectory
   if (!asked || !props.activeFilePath || !base || props.activeFilePath !== `${base}/${asked.path}`) return undefined
   return asked.lines.map(({ line, author, date, summary, commit }) => ({

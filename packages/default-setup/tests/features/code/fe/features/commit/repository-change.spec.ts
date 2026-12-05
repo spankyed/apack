@@ -75,18 +75,22 @@ it('asks nothing while the window does not show the code surface, and asks for a
 
   h.send({ type: 'commit.REPOSITORY_CHANGED', changed: { ...NOTHING, status: true, diffs: true, files: ['a.ts'] } });
   h.send({ type: 'commit.REPOSITORY_CHANGED', changed: { ...NOTHING, history: true, diffs: true, files: ['b.ts'] } });
+  expect(h.read().at).toBe('open.hidden');
   expect(asked(h), 'not shown').toEqual([]);
 
   h.send({ type: 'commit.SHOWN' });
+  expect(h.read().at).toBe('open.shown');
   expect(new Set(asked(h).filter((type) => type !== 'commit.GET_GIT_DIFF'))).toEqual(new Set(['commit.GET_GIT_STATUS', 'commit.LOG_LIST']));
   expect(diffsAsked(h)).toEqual(['a.ts:unstaged', 'a.ts:staged', 'b.ts:unstaged']);
 
   h.reset();
   h.send({ type: 'commit.HIDDEN' });
+  expect(h.read().at).toBe('open.hidden');
   h.send({ type: 'commit.REPOSITORY_CHANGED', changed: { ...NOTHING, status: true } });
   expect(asked(h), 'hidden again').toEqual([]);
   h.send({ type: 'commit.SHOWN' });
   h.send({ type: 'commit.SHOWN' });
+  expect(h.read().at).toBe('open.shown');
   expect(asked(h), 'what was missed is asked about once').toEqual(['commit.GET_GIT_STATUS']);
 });
 
@@ -101,9 +105,15 @@ it('resets commitMessage and isGeneratingMessage on repo switch and close', () =
 
   // Switch to repo B: both message and generating flag must reset
   h.send({ type: 'CODE_STARTED', directory: '/repo-b' });
-  expect(h.read().at).toBe('open');
+  expect(h.read().at).toBe('open.hidden');
   expect(h.read().data.commitMessage).toBe('');
   expect(h.read().data.isGeneratingMessage).toBe(false);
+
+  // Staying shown across repo switch enters open.shown directly
+  h.send({ type: 'commit.SHOWN' });
+  expect(h.read().at).toBe('open.shown');
+  h.send({ type: 'CODE_STARTED', directory: '/repo-c' });
+  expect(h.read().at).toBe('open.shown');
 
   // Set again, then close (no directory): both must reset
   h.send({ type: 'commit.UPDATE_MESSAGE', message: 'fix: repo b draft' });

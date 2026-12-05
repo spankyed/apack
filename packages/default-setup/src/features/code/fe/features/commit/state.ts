@@ -95,13 +95,13 @@ export type CommitChildReport =
   | { type: 'CHILD_UNDOABLE'; undoable: { id: string; summary: string } | null }
   | { type: 'CLEAR_COMMIT_MESSAGE'; clearSelection?: boolean }
   | { type: 'SET_COMMIT_MESSAGE'; message: string; expectedMessage?: string }
+  | { type: 'GENERATE_MESSAGE_STARTED' }
   | { type: 'GENERATE_MESSAGE_FAILED' }
   | { type: 'REQUEST_STATUS_REFRESH' }
   | { type: 'REQUEST_LOG_REFRESH' }
   | { type: 'CHILD_PROGRESS'; progress: { during: ProgressDuring } & GitProgress }
   | { type: 'CHILD_CLEAR_PROGRESS'; during: ProgressDuring }
-  | { type: 'CHILD_PUBLISHED_REWRITE'; message: string; request: RewriteRequest }
-  | { type: 'CONFIRMED_HISTORY_REWRITE'; request: Extract<RewriteRequest, { type: 'commit.REWRITE_COMMIT' }> };
+  | { type: 'CHILD_PUBLISHED_REWRITE'; message: string; request: RewriteRequest };
 
 const failureShown = ({
   message,
@@ -172,8 +172,6 @@ type ComposerShape = {
     trailersParagraph: string | null;
     trailersRequestMessage: string;
     trailers: CommitTrailer[];
-    rewriteConfirmation: { message: string; request: RewriteRequest } | null;
-    pendingRewrite: RewriteRequest | null;
   };
   reports: CommitChildReport;
   calls: {
@@ -188,9 +186,6 @@ export type ComposerEvent =
   | { type: 'MESSAGE_CHANGED'; message: string }
   | { type: 'COMMIT'; message: string }
   | { type: 'AMEND'; message?: string; evenIfPublished?: boolean }
-  | { type: 'SET_REWRITE_CONFIRMATION'; message: string; request: RewriteRequest }
-  | { type: 'CONFIRM_REWRITE' }
-  | { type: 'DISMISS_REWRITE' }
   | { type: 'REMOVE_TRAILER'; message: string; trailer: CommitTrailer }
   | { type: 'GENERATE_MESSAGE' };
 
@@ -200,8 +195,6 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
     trailersParagraph: null,
     trailersRequestMessage: '',
     trailers: [],
-    rewriteConfirmation: null,
-    pendingRewrite: null,
   },
   loads: (load) => ({
     trailers: load('code', 'commit.READ_TRAILERS', {
@@ -234,16 +227,15 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
       },
     }),
     amend: single('code', 'commit.AMEND', {
-      done: (outcome, { data, report }) => {
+      done: (outcome, { input, report }) => {
         if (!outcome.ok) {
           if (outcome.failure.kind === 'published') {
-            return {
-              data: {
-                rewriteConfirmation: data.pendingRewrite
-                  ? { message: outcome.failure.message, request: data.pendingRewrite as RewriteRequest }
-                  : null,
-              },
-            };
+            report({
+              type: 'CHILD_PUBLISHED_REWRITE',
+              message: outcome.failure.message,
+              request: { type: 'commit.AMEND', message: input.message, evenIfPublished: input.evenIfPublished },
+            });
+            return;
           }
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
@@ -255,8 +247,6 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
         report({ type: 'REQUEST_LOG_REFRESH' });
         return {
           data: {
-            rewriteConfirmation: null,
-            pendingRewrite: null,
             trailersMessage: '',
             trailersParagraph: null,
             trailersRequestMessage: '',
@@ -314,30 +304,14 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
     },
     AMEND: ({ message, evenIfPublished }, { snapshot, call, report }) => {
       if (snapshot.pending.commit || snapshot.pending.amend) return;
-      const req: RewriteRequest = { type: 'commit.AMEND', message, evenIfPublished };
       report({ type: 'CHILD_CLEAR_ERROR' });
       call('amend', { message, evenIfPublished });
-      return { data: { pendingRewrite: req, rewriteConfirmation: null } };
     },
-    SET_REWRITE_CONFIRMATION: ({ message, request }) => ({
-      data: { rewriteConfirmation: { message, request }, pendingRewrite: request },
-    }),
-    CONFIRM_REWRITE: (_event, { data, snapshot, call, report }) => {
-      const req = data.rewriteConfirmation?.request;
-      if (!req) return { data: { rewriteConfirmation: null } };
-      if (req.type === 'commit.AMEND') {
-        if (snapshot.pending.commit || snapshot.pending.amend) return;
-        call('amend', { message: req.message, evenIfPublished: true });
-        return { data: { rewriteConfirmation: null, pendingRewrite: { ...req, evenIfPublished: true } } };
-      }
-      report({ type: 'CONFIRMED_HISTORY_REWRITE', request: req as Extract<RewriteRequest, { type: 'commit.REWRITE_COMMIT' }> });
-      return { data: { rewriteConfirmation: null } };
-    },
-    DISMISS_REWRITE: () => ({ data: { rewriteConfirmation: null, pendingRewrite: null } }),
     REMOVE_TRAILER: ({ message, trailer }, { call }) => {
       call('removeTrailer', { message, trailer });
     },
-    GENERATE_MESSAGE: (_event, { call }) => {
+    GENERATE_MESSAGE: (_event, { call, report }) => {
+      report({ type: 'GENERATE_MESSAGE_STARTED' });
       call('generateMessage');
     },
   },
@@ -501,7 +475,6 @@ export const recoveryState = state<RecoveryShape, RecoveryEvent>()({
 
 type HistoryShape = {
   data: {
-    logRev: number;
     logPath: string | null;
     logLoadCursor: string | null;
     commitLog: CommitLogEntry[];
@@ -511,6 +484,9 @@ type HistoryShape = {
     resettingTo: string | null;
   };
   reports: CommitChildReport;
+  loads: {
+    log: 'single';
+  };
   calls: {
     rewrite: { readonly many: { hash: string; action: RewriteAction; message?: string; evenIfPublished?: boolean } };
     revertCommit: { readonly many: string };
@@ -531,7 +507,6 @@ export type HistoryEvent =
 
 export const historyState = state<HistoryShape, HistoryEvent>()({
   data: {
-    logRev: 1,
     logPath: null,
     logLoadCursor: null,
     commitLog: [],
@@ -542,7 +517,7 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
   },
   loads: (load) => ({
     log: load('code', 'commit.LOG_LIST', {
-      from: ['logRev', 'logPath', 'logLoadCursor'],
+      from: ['logPath', 'logLoadCursor'],
       args: ({ logPath, logLoadCursor }) => ({
         ...(logPath ? { path: logPath } : {}),
         ...(logLoadCursor ? { cursor: logLoadCursor } : {}),
@@ -574,7 +549,7 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
   }),
   calls: ({ single, many }) => ({
     rewrite: many('code', 'commit.REWRITE_COMMIT', {
-      done: (outcome, { input, data, report }) => {
+      done: (outcome, { input, data, report, reload }) => {
         if (!outcome.ok) {
           if (outcome.failure.kind === 'published') {
             report({
@@ -596,21 +571,24 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
         if (outcome.value.undoable !== undefined) {
           report({ type: 'CHILD_UNDOABLE', undoable: outcome.value.undoable });
         }
-        return { data: { rewording: null, rewordHash: null, logRev: data.logRev + 1, logLoadCursor: null } };
+        if (data.logLoadCursor === null) reload('log');
+        return { data: { rewording: null, rewordHash: null, logLoadCursor: null } };
       },
     }),
     revertCommit: many('code', 'commit.REVERT_COMMIT', {
       args: (hash) => ({ hash }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { data, report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         report({ type: 'REQUEST_STATUS_REFRESH' });
-        return { data: { logRev: data.logRev + 1, logLoadCursor: null } };
+        if (data.logLoadCursor === null) reload('log');
+        return { data: { logLoadCursor: null } };
       },
     }),
     reset: single('code', 'commit.RESET_TO_COMMIT', {
+      whenPending: 'restart',
       args: (hash) => ({ hash }),
       done: (outcome, { report }) => {
         if (!outcome.ok) {
@@ -623,14 +601,22 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
     }),
   }),
   on: {
-    LOG_LIST: (_event, { data }) => ({ data: { logRev: data.logRev + 1, logLoadCursor: null } }),
+    LOG_LIST: (_event, { data, reload }) => {
+      if (data.logLoadCursor === null) {
+        reload('log');
+        return;
+      }
+      return { data: { logLoadCursor: null } };
+    },
     LOAD_MORE_LOG: (_event, { data }) => (data.logCursor ? { data: { logLoadCursor: data.logCursor } } : undefined),
-    SHOW_FILE_HISTORY: ({ path }, { data }) => ({
-      data: { logPath: path, commitLog: [], logCursor: null, logLoadCursor: null, logRev: data.logRev + 1 },
-    }),
-    CLEAR_FILE_HISTORY: (_event, { data }) => ({
-      data: { logPath: null, commitLog: [], logCursor: null, logLoadCursor: null, logRev: data.logRev + 1 },
-    }),
+    SHOW_FILE_HISTORY: ({ path }, { data, reload }) => {
+      if (data.logPath === path && data.logLoadCursor === null) reload('log');
+      return { data: { logPath: path, commitLog: [], logCursor: null, logLoadCursor: null } };
+    },
+    CLEAR_FILE_HISTORY: (_event, { data, reload }) => {
+      if (data.logPath === null && data.logLoadCursor === null) reload('log');
+      return { data: { logPath: null, commitLog: [], logCursor: null, logLoadCursor: null } };
+    },
     START_REWORD: ({ hash }) => ({ data: { rewordHash: hash, rewording: { hash, message: null } } }),
     CANCEL_REWORD: () => ({ data: { rewordHash: null, rewording: null } }),
     REWRITE_COMMIT: (ev, { call, report }) => {
@@ -640,8 +626,7 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
     REVERT_COMMIT: ({ hash }, { call }) => {
       call('revertCommit', hash);
     },
-    RESET_TO_COMMIT: ({ hash }, { cancel, call }) => {
-      cancel('reset');
+    RESET_TO_COMMIT: ({ hash }, { call }) => {
       call('reset', hash);
       return { data: { resettingTo: hash } };
     },
@@ -652,7 +637,6 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
 
 type RemotesShape = {
   data: {
-    branchesRev: number;
     availableBranches: string[];
     tags: { name: string; commit: string }[];
     branchStanding: Record<string, { upstream?: string; upstreamGone?: boolean; ahead: number; behind: number }>;
@@ -664,6 +648,9 @@ type RemotesShape = {
     tagPushed: { name: string } | null;
   };
   reports: CommitChildReport;
+  loads: {
+    branches: 'single';
+  };
   calls: {
     push: 'single';
     pull: 'single';
@@ -698,7 +685,6 @@ export type RemotesEvent =
 
 export const remotesState = state<RemotesShape, RemotesEvent>()({
   data: {
-    branchesRev: 1,
     availableBranches: [],
     tags: [],
     branchStanding: {},
@@ -711,7 +697,6 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
   },
   loads: (load) => ({
     branches: load('code', 'commit.GET_ALL_BRANCHES', {
-      from: ['branchesRev'],
       done: (outcome, { report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -762,30 +747,35 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       },
     }),
     checkout: single('code', 'commit.CHECKOUT_BRANCH', {
+      whenPending: 'restart',
       progress: (updates, { report }) => {
         const latest = updates.at(-1);
         if (latest) report({ type: 'CHILD_PROGRESS', progress: latest });
       },
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         report({ type: 'CHILD_CLEAR_PROGRESS', during: 'checkout' });
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
-        return { data: { branchInput: '', branchesRev: data.branchesRev + 1 } };
+        reload('branches');
+        return { data: { branchInput: '' } };
       },
     }),
     createBranch: single('code', 'commit.CREATE_BRANCH', {
+      whenPending: 'restart',
       args: (branchName) => ({ branchName }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
-        return { data: { branchInput: '', branchesRev: data.branchesRev + 1 } };
+        reload('branches');
+        return { data: { branchInput: '' } };
       },
     }),
     signIn: single('code', 'commit.SET_UP_SIGN_IN', {
+      whenPending: 'restart',
       args: (input) => ({ host: input.host, ...(input.during ? { during: input.during } : {}) }),
       done: (outcome, { snapshot, call, report }) => {
         if (!outcome.ok) {
@@ -803,12 +793,14 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       },
     }),
     moveOperation: single('code', 'commit.MOVE_OPERATION', {
+      whenPending: 'restart',
       args: (move) => ({ move }),
       done: (outcome, { report }) => {
         if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
       },
     }),
     startOperation: single('code', 'commit.START_OPERATION', {
+      whenPending: 'restart',
       done: (outcome, { report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -821,6 +813,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       },
     }),
     tagPush: single('code', 'commit.PUSH_TAG', {
+      whenPending: 'restart',
       args: (name) => ({ name }),
       done: (outcome, { report }) => {
         if (!outcome.ok) {
@@ -831,24 +824,26 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       },
     }),
     tagDelete: single('code', 'commit.DELETE_TAG', {
+      whenPending: 'restart',
       args: (name) => ({ name }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return { data: { tagBusy: null } };
         }
         report({ type: 'REQUEST_LOG_REFRESH' });
-        return { data: { tagBusy: null, branchesRev: data.branchesRev + 1 } };
+        reload('branches');
+        return { data: { tagBusy: null } };
       },
     }),
     renameBranch: many('code', 'commit.RENAME_BRANCH', {
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         report({ type: 'REQUEST_LOG_REFRESH' });
-        return { data: { branchesRev: data.branchesRev + 1 } };
+        reload('branches');
       },
     }),
     createTag: many('code', 'commit.CREATE_TAG', {
@@ -857,18 +852,20 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         ...(input.commit ? { commit: input.commit } : {}),
         ...(input.message ? { message: input.message } : {}),
       }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         report({ type: 'REQUEST_LOG_REFRESH' });
-        return { data: { branchesRev: data.branchesRev + 1 } };
+        reload('branches');
       },
     }),
   }),
   on: {
-    GET_ALL_BRANCHES: (_event, { data }) => ({ data: { branchesRev: data.branchesRev + 1 } }),
+    GET_ALL_BRANCHES: (_event, { reload }) => {
+      reload('branches');
+    },
     UPDATE_BRANCH_INPUT: ({ input }) => ({ data: { branchInput: input } }),
     PREVIEW_MERGE: ({ target }) => ({ data: { mergePreviewTarget: target } }),
     PUSH_BRANCH: (_event, { snapshot, call }) => {
@@ -890,7 +887,6 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       const target = (branchName ?? data.branchInput).trim();
       if (!target) return;
       cancel('createBranch');
-      cancel('checkout');
       report({ type: 'CHILD_CLEAR_PROGRESS', during: 'checkout' });
       call('checkout', { branchName: target, ...(pull !== undefined ? { pull } : {}) });
     },
@@ -898,34 +894,28 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       const target = branchName.trim();
       if (!target) return;
       cancel('checkout');
-      cancel('createBranch');
       report({ type: 'CHILD_CLEAR_ERROR' });
       report({ type: 'CHILD_CLEAR_PROGRESS', during: 'checkout' });
       call('createBranch', target);
     },
-    SET_UP_SIGN_IN: ({ host, during }, { cancel, call }) => {
-      cancel('signIn');
+    SET_UP_SIGN_IN: ({ host, during }, { call }) => {
       call('signIn', { host, during });
     },
-    MOVE_OPERATION: ({ move }, { cancel, call, report }) => {
+    MOVE_OPERATION: ({ move }, { call, report }) => {
       report({ type: 'CHILD_CLEAR_ERROR' });
-      cancel('moveOperation');
       call('moveOperation', move);
     },
-    START_OPERATION: ({ kind, target }, { cancel, call, report }) => {
+    START_OPERATION: ({ kind, target }, { call, report }) => {
       report({ type: 'CHILD_CLEAR_ERROR' });
-      cancel('startOperation');
       call('startOperation', { kind, target });
     },
     PUSH_TAG: ({ name }, { cancel, call }) => {
       cancel('tagDelete');
-      cancel('tagPush');
       call('tagPush', name);
       return { data: { tagBusy: { name, action: 'push' } } };
     },
     DELETE_TAG: ({ name }, { cancel, call }) => {
       cancel('tagPush');
-      cancel('tagDelete');
       call('tagDelete', name);
       return { data: { tagBusy: { name, action: 'delete' } } };
     },
@@ -942,12 +932,14 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
 
 type StashesShape = {
   data: {
-    stashesRev: number;
     stashList: StashEntry[];
     stashFiles: Record<string, ChangedFile[]>;
     stashTakesMessage: boolean;
   };
   reports: CommitChildReport;
+  loads: {
+    stashes: 'single';
+  };
   calls: {
     stashFiles: 'each';
     stash: { readonly single: { message?: string; stagedOnly?: boolean; paths?: string[] } };
@@ -969,14 +961,12 @@ export type StashesEvent =
 
 export const stashesState = state<StashesShape, StashesEvent>()({
   data: {
-    stashesRev: 1,
     stashList: [],
     stashFiles: {},
     stashTakesMessage: false,
   },
   loads: (load) => ({
     stashes: load('code', 'commit.STASH_LIST', {
-      from: ['stashesRev'],
       done: (outcome, { data, cancel, report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -991,6 +981,7 @@ export const stashesState = state<StashesShape, StashesEvent>()({
   }),
   calls: ({ single, each, many }) => ({
     stashFiles: each('code', 'commit.GET_STASH_CHANGES', {
+      whenPending: 'restart',
       args: (key) => ({ index: Number(key) }),
       done: (outcome, { key, report }) => {
         if (!outcome.ok) {
@@ -1005,6 +996,7 @@ export const stashesState = state<StashesShape, StashesEvent>()({
       },
     }),
     stash: single('code', 'commit.STASH_PUSH', {
+      whenPending: 'restart',
       args: (input) => ({
         message: input.message,
         stagedOnly: input.stagedOnly,
@@ -1022,24 +1014,24 @@ export const stashesState = state<StashesShape, StashesEvent>()({
     }),
     stashApply: many('code', 'commit.STASH_APPLY', {
       args: (index) => ({ index }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         report({ type: 'REQUEST_STATUS_REFRESH' });
-        return { data: { stashesRev: data.stashesRev + 1 } };
+        reload('stashes');
       },
     }),
     stashPop: many('code', 'commit.STASH_POP', {
       args: (index) => ({ index }),
-      done: (outcome, { data, report }) => {
+      done: (outcome, { report, reload }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         report({ type: 'REQUEST_STATUS_REFRESH' });
-        return { data: { stashesRev: data.stashesRev + 1 } };
+        reload('stashes');
       },
     }),
     stashDrop: many('code', 'commit.STASH_DROP', {
@@ -1057,7 +1049,9 @@ export const stashesState = state<StashesShape, StashesEvent>()({
     }),
   }),
   on: {
-    STASH_LIST: (_event, { data }) => ({ data: { stashesRev: data.stashesRev + 1 } }),
+    STASH_LIST: (_event, { reload }) => {
+      reload('stashes');
+    },
     TOGGLE_STASH_FILES: ({ index }, { data, cancel, call }) => {
       const key = String(index);
       if (key in data.stashFiles) {
@@ -1068,11 +1062,9 @@ export const stashesState = state<StashesShape, StashesEvent>()({
           },
         };
       }
-      cancel('stashFiles', key);
       call('stashFiles', key);
     },
-    STASH_PUSH: ({ message, stagedOnly, paths, takesMessage }, { cancel, call }) => {
-      cancel('stash');
+    STASH_PUSH: ({ message, stagedOnly, paths, takesMessage }, { call }) => {
       call('stash', { message, stagedOnly, paths });
       return { data: { stashTakesMessage: takesMessage === true } };
     },
@@ -1091,18 +1083,21 @@ export const stashesState = state<StashesShape, StashesEvent>()({
   },
 });
 
-// ── 6. `worktrees` child (1 load, 3 calls) ────────────────────────────────────────────────────────
+// ── 6. `worktrees` child (1 load, 4 mutually exclusive substates) ─────────────────────────────────
 
 type WorktreesShape = {
   data: {
-    worktreesRev: number;
     worktreeList: WorktreeEntry[];
   };
   reports: CommitChildReport;
-  calls: {
-    worktreeAdd: { readonly single: { path: string; branch?: string; createBranch?: boolean } };
-    worktreeRemove: { readonly single: { path: string; force?: boolean } };
-    worktreeSwitch: { readonly single: string };
+  loads: {
+    worktrees: 'single';
+  };
+  states: {
+    idle: {};
+    adding: { data: { request: { path: string; branch?: string; createBranch?: boolean } } };
+    removing: { data: { request: { path: string; force?: boolean } } };
+    switching: { data: { path: string } };
   };
 };
 
@@ -1114,12 +1109,11 @@ export type WorktreesEvent =
 
 export const worktreesState = state<WorktreesShape, WorktreesEvent>()({
   data: {
-    worktreesRev: 1,
     worktreeList: [],
   },
+  initial: 'idle',
   loads: (load) => ({
     worktrees: load('code', 'commit.WORKTREE_LIST', {
-      from: ['worktreesRev'],
       done: (outcome, { report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -1129,51 +1123,62 @@ export const worktreesState = state<WorktreesShape, WorktreesEvent>()({
       },
     }),
   }),
-  calls: ({ single }) => ({
-    worktreeAdd: single('code', 'commit.WORKTREE_ADD', {
-      done: (outcome, { data, report }) => {
-        if (!outcome.ok) {
-          report({ type: 'CHILD_ERROR', failure: outcome.failure });
-          return;
-        }
-        return { data: { worktreesRev: data.worktreesRev + 1 } };
-      },
-    }),
-    worktreeRemove: single('code', 'commit.WORKTREE_REMOVE', {
-      done: (outcome, { data, report }) => {
-        if (!outcome.ok) {
-          report({ type: 'CHILD_ERROR', failure: outcome.failure });
-          return;
-        }
-        return { data: { worktreesRev: data.worktreesRev + 1 } };
-      },
-    }),
-    worktreeSwitch: single('code', 'commit.WORKTREE_SWITCH', {
-      args: (path) => ({ path }),
-      done: (outcome, { report }) => {
-        if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
-      },
-    }),
-  }),
   on: {
-    WORKTREE_LIST: (_event, { data }) => ({ data: { worktreesRev: data.worktreesRev + 1 } }),
-    WORKTREE_ADD: (ev, { cancel, call }) => {
-      cancel('worktreeAdd');
-      cancel('worktreeRemove');
-      cancel('worktreeSwitch');
-      call('worktreeAdd', { path: ev.path, branch: ev.branch, createBranch: ev.createBranch });
+    WORKTREE_LIST: (_event, { reload }) => {
+      reload('worktrees');
     },
-    WORKTREE_REMOVE: (ev, { cancel, call }) => {
-      cancel('worktreeAdd');
-      cancel('worktreeRemove');
-      cancel('worktreeSwitch');
-      call('worktreeRemove', { path: ev.path, force: ev.force });
+    WORKTREE_ADD: (ev) => ({
+      at: 'adding',
+      data: { request: { path: ev.path, branch: ev.branch, createBranch: ev.createBranch } },
+    }),
+    WORKTREE_REMOVE: (ev) => ({
+      at: 'removing',
+      data: { request: { path: ev.path, force: ev.force } },
+    }),
+    WORKTREE_SWITCH: ({ path }) => ({
+      at: 'switching',
+      data: { path },
+    }),
+  },
+  states: {
+    idle: {},
+    adding: {
+      data: { request: given },
+      run: async ({ data, ask, report, reload }) => {
+        const outcome = await ask('code', 'commit.WORKTREE_ADD', data.request);
+        if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
+        else reload('worktrees');
+        return { at: 'idle' };
+      },
+      failed: (error, { report }) => {
+        report({ type: 'CHILD_ERROR', failure: { message: error instanceof Error ? error.message : String(error) } });
+        return { at: 'idle' };
+      },
     },
-    WORKTREE_SWITCH: ({ path }, { cancel, call }) => {
-      cancel('worktreeAdd');
-      cancel('worktreeRemove');
-      cancel('worktreeSwitch');
-      call('worktreeSwitch', path);
+    removing: {
+      data: { request: given },
+      run: async ({ data, ask, report, reload }) => {
+        const outcome = await ask('code', 'commit.WORKTREE_REMOVE', data.request);
+        if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
+        else reload('worktrees');
+        return { at: 'idle' };
+      },
+      failed: (error, { report }) => {
+        report({ type: 'CHILD_ERROR', failure: { message: error instanceof Error ? error.message : String(error) } });
+        return { at: 'idle' };
+      },
+    },
+    switching: {
+      data: { path: given },
+      run: async ({ data, ask, report }) => {
+        const outcome = await ask('code', 'commit.WORKTREE_SWITCH', { path: data.path });
+        if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
+        return { at: 'idle' };
+      },
+      failed: (error, { report }) => {
+        report({ type: 'CHILD_ERROR', failure: { message: error instanceof Error ? error.message : String(error) } });
+        return { at: 'idle' };
+      },
     },
   },
 });
@@ -1194,9 +1199,7 @@ export type CommitShape = {
     open: {
       data: {
         directory: string;
-        statusRev: number;
         statusLoadingShown: boolean;
-        reposRev: number;
         blamePath: string | null;
         gitStatus: GitStatusFile[];
         gitBranch: string;
@@ -1219,10 +1222,14 @@ export type CommitShape = {
         operation: RepositoryOperation | null;
         isFetchSuspended: boolean;
         fetchSignIn: SignInHelp | null;
-        missedChange: RepositoryChange | null;
         openFolders: Record<string, OpenFolder>;
         updatingSubmodule: string | null;
         progress: ({ during: ProgressDuring } & GitProgress) | null;
+        rewriteConfirmation: { message: string; request: RewriteRequest } | null;
+      };
+      loads: {
+        status: 'single';
+        repositories: 'single';
       };
       calls: {
         diff: { readonly each: { path: string; staged: boolean } };
@@ -1246,6 +1253,14 @@ export type CommitShape = {
         remotes: typeof remotesState;
         stashes: typeof stashesState;
         worktrees: typeof worktreesState;
+      };
+      states: {
+        hidden: {
+          data: {
+            missedChange: RepositoryChange | null;
+          };
+        };
+        shown: {};
       };
     };
   };
@@ -1279,67 +1294,17 @@ export type CommitEvent =
   | { type: 'commit.MARK_RESOLVED'; path: string }
   | { type: 'commit.RESOLVE_ALL_CONFLICTS'; strategy: 'ours' | 'theirs' }
   | { type: 'commit.DISMISS_ERROR' }
+  | { type: 'commit.CONFIRM_REWRITE' }
+  | { type: 'commit.DISMISS_REWRITE' }
   | { type: 'commit.GENERATING_MESSAGE' }
   | { type: 'commit.MESSAGE_GENERATED'; data: { message: string } }
   | { type: 'commit.MESSAGE_NOT_GENERATED'; data: { message: string } }
-  // Forwarded convenience events for the 6 children
-  | { type: 'commit.COMMIT' }
-  | { type: 'commit.AMEND'; message?: string; evenIfPublished?: boolean }
-  | { type: 'commit.REMOVE_TRAILER'; trailer: CommitTrailer }
-  | { type: 'commit.GENERATE_MESSAGE' }
-  | { type: 'commit.CONFIRM_REWRITE' }
-  | { type: 'commit.DISMISS_REWRITE' }
-  | { type: 'commit.TOGGLE_REVERT_DIALOG'; file?: GitStatusFile }
-  | { type: 'commit.PREVIEW_DISCARD'; paths: string[] }
-  | { type: 'commit.REVERT_FILE'; path?: string }
-  | { type: 'commit.REVERT_FILES'; paths: string[] }
-  | { type: 'commit.UNDO_DISCARD' }
-  | { type: 'commit.DISMISS_DISCARD' }
-  | { type: 'commit.UNDO_LAST'; evenIfPublished?: boolean }
-  | { type: 'commit.DISMISS_UNDO' }
-  | { type: 'commit.LOG_LIST' }
-  | { type: 'commit.LOAD_MORE_LOG' }
-  | { type: 'commit.SHOW_FILE_HISTORY'; path: string }
-  | { type: 'commit.CLEAR_FILE_HISTORY' }
-  | { type: 'commit.START_REWORD'; hash: string }
-  | { type: 'commit.CANCEL_REWORD' }
-  | { type: 'commit.REWRITE_COMMIT'; hash: string; action: RewriteAction; message?: string; evenIfPublished?: boolean }
-  | { type: 'commit.REVERT_COMMIT'; hash: string }
-  | { type: 'commit.RESET_TO_COMMIT'; hash: string }
-  | { type: 'commit.GET_ALL_BRANCHES' }
-  | { type: 'commit.UPDATE_BRANCH_INPUT'; input: string }
-  | { type: 'commit.PREVIEW_MERGE'; target: string }
-  | { type: 'commit.PUSH_BRANCH' }
-  | { type: 'commit.STOP_PUSH' }
-  | { type: 'commit.PULL_BRANCH' }
-  | { type: 'commit.CHECKOUT_BRANCH'; branchName?: string; pull?: boolean }
-  | { type: 'commit.CREATE_BRANCH'; branchName: string }
-  | { type: 'commit.SET_UP_SIGN_IN'; host: string }
-  | { type: 'commit.MOVE_OPERATION'; move: OperationMove }
-  | { type: 'commit.START_OPERATION'; kind: StartableOperation; target: string }
-  | { type: 'commit.PUSH_TAG'; name: string }
-  | { type: 'commit.DELETE_TAG'; name: string }
-  | { type: 'commit.RENAME_BRANCH'; name: string; to: string }
-  | { type: 'commit.CREATE_TAG'; name: string; commit?: string; message?: string }
-  | { type: 'commit.STASH_LIST' }
-  | { type: 'commit.TOGGLE_STASH_FILES'; index: number }
-  | { type: 'commit.STASH_PUSH'; message?: string; stagedOnly?: boolean; paths?: string[] }
-  | { type: 'commit.STASH_APPLY'; index: number }
-  | { type: 'commit.STASH_POP'; index: number }
-  | { type: 'commit.STASH_DROP'; index: number }
-  | { type: 'commit.STASH_CLEAR' }
-  | { type: 'commit.WORKTREE_LIST' }
-  | { type: 'commit.WORKTREE_ADD'; path: string; branch?: string; createBranch?: boolean }
-  | { type: 'commit.WORKTREE_REMOVE'; path: string; force?: boolean }
-  | { type: 'commit.WORKTREE_SWITCH'; path: string }
   // Reports from the 6 children
   | (CommitChildReport & { from?: string });
 
 const openInitialData = (directory: string) => ({
   directory,
-  statusRev: 1,
   statusLoadingShown: true,
-  reposRev: 1,
   blamePath: null as string | null,
   gitStatus: [] as GitStatusFile[],
   gitBranch: '',
@@ -1362,10 +1327,10 @@ const openInitialData = (directory: string) => ({
   operation: null as RepositoryOperation | null,
   isFetchSuspended: false,
   fetchSignIn: null as SignInHelp | null,
-  missedChange: null as RepositoryChange | null,
   openFolders: {} as Record<string, OpenFolder>,
   updatingSubmodule: null as string | null,
   progress: null as ({ during: ProgressDuring } & GitProgress) | null,
+  rewriteConfirmation: null as { message: string; request: RewriteRequest } | null,
 });
 
 const applyStatus = (
@@ -1418,7 +1383,10 @@ export const commitState = state<CommitShape, CommitEvent>()({
   on: {
     CODE_STARTED: ({ directory }) =>
       directory
-        ? { at: 'open', data: { ...openInitialData(directory), appliedHunks: {}, commitMessage: '', isGeneratingMessage: false } }
+        ? {
+            at: 'open',
+            data: { ...openInitialData(directory), appliedHunks: {}, commitMessage: '', isGeneratingMessage: false },
+          }
         : { at: 'closed', data: { appliedHunks: {}, commitMessage: '', isGeneratingMessage: false } },
     OPEN_DIFFS_CHANGED: ({ openDiffs }) => ({ data: { openDiffs: [...openDiffs] } }),
     'commit.SHOWN': () => ({ data: { isShown: true } }),
@@ -1439,11 +1407,10 @@ export const commitState = state<CommitShape, CommitEvent>()({
   states: {
     closed: {},
     open: {
+      initial: (data) => (data.isShown ? 'shown' : 'hidden'),
       data: {
         directory: given,
-        statusRev: 1,
         statusLoadingShown: true,
-        reposRev: 1,
         blamePath: null,
         gitStatus: [],
         gitBranch: '',
@@ -1466,10 +1433,10 @@ export const commitState = state<CommitShape, CommitEvent>()({
         operation: null,
         isFetchSuspended: false,
         fetchSignIn: null,
-        missedChange: null,
         openFolders: {},
         updatingSubmodule: null,
         progress: null,
+        rewriteConfirmation: null,
       },
       starts: () => ({
         composer: composerState,
@@ -1481,8 +1448,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
       }),
       loads: (load) => ({
         status: load('code', 'commit.GET_GIT_STATUS', {
-          from: ['statusRev'],
-          done: (outcome, { data, snapshot, cancel, call }) => {
+          done: (outcome, { data, snapshot, call }) => {
             if (!outcome.ok) {
               return {
                 data: {
@@ -1511,7 +1477,6 @@ export const commitState = state<CommitShape, CommitEvent>()({
               : undefined;
             for (const path of openKeys) {
               if (rows.has(path)) {
-                cancel('untracked', path);
                 call('untracked', path);
               }
             }
@@ -1525,7 +1490,6 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
         repositories: load('code', 'commit.LIST_REPOSITORIES', {
-          from: ['reposRev'],
           done: (outcome) => {
             if (!outcome.ok) return { data: failureShown(outcome.failure) };
             return { data: { repositories: outcome.value.repositories } };
@@ -1543,52 +1507,55 @@ export const commitState = state<CommitShape, CommitEvent>()({
       calls: ({ single, each, many }) => ({
         stage: many('code', 'commit.STAGE_FILES', {
           args: (paths) => ({ paths }),
-          done: (outcome, { data, snapshot }) => {
-            const failPatch = outcome.ok ? {} : failureShown(outcome.failure);
-            const settlePatch =
-              snapshot.pending.stage + snapshot.pending.unstage === 0 ? { statusRev: data.statusRev + 1 } : {};
-            if (Object.keys(failPatch).length === 0 && Object.keys(settlePatch).length === 0) return;
-            return { data: { ...failPatch, ...settlePatch } };
+          done: (outcome, { snapshot, reload }) => {
+            if (snapshot.pending.stage + snapshot.pending.unstage === 0) reload('status');
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
           },
         }),
         unstage: many('code', 'commit.UNSTAGE_FILES', {
           args: (paths) => ({ paths }),
-          done: (outcome, { data, snapshot }) => {
-            const failPatch = outcome.ok ? {} : failureShown(outcome.failure);
-            const settlePatch =
-              snapshot.pending.stage + snapshot.pending.unstage === 0 ? { statusRev: data.statusRev + 1 } : {};
-            if (Object.keys(failPatch).length === 0 && Object.keys(settlePatch).length === 0) return;
-            return { data: { ...failPatch, ...settlePatch } };
+          done: (outcome, { snapshot, reload }) => {
+            if (snapshot.pending.stage + snapshot.pending.unstage === 0) reload('status');
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
           },
         }),
         trustRepository: many('code', 'commit.TRUST_REPOSITORY', {
           args: (repository) => ({ repository }),
-          done: (outcome, { data }) =>
-            outcome.ok
-              ? { data: { gitError: null, gitFailure: null, statusRev: data.statusRev + 1 } }
-              : { data: failureShown(outcome.failure) },
+          done: (outcome, { reload }) => {
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
+            reload('status');
+            return { data: { gitError: null, gitFailure: null } };
+          },
         }),
         trustOwnership: many('code', 'commit.TRUST_OWNERSHIP', {
-          done: (outcome, { data }) =>
-            outcome.ok
-              ? { data: { gitError: null, gitFailure: null, statusRev: data.statusRev + 1 } }
-              : { data: failureShown(outcome.failure) },
+          done: (outcome, { reload }) => {
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
+            reload('status');
+            return { data: { gitError: null, gitFailure: null } };
+          },
         }),
         resolveConflict: many('code', 'commit.RESOLVE_CONFLICT', {
-          done: (outcome, { data }) =>
-            outcome.ok ? { data: { statusRev: data.statusRev + 1 } } : { data: failureShown(outcome.failure) },
+          done: (outcome, { reload }) => {
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
+            reload('status');
+          },
         }),
         markResolved: many('code', 'commit.MARK_RESOLVED', {
           args: (path) => ({ path }),
-          done: (outcome, { data }) =>
-            outcome.ok ? { data: { statusRev: data.statusRev + 1 } } : { data: failureShown(outcome.failure) },
+          done: (outcome, { reload }) => {
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
+            reload('status');
+          },
         }),
         resolveAllConflicts: many('code', 'commit.RESOLVE_ALL_CONFLICTS', {
           args: (strategy) => ({ strategy }),
-          done: (outcome, { data }) =>
-            outcome.ok ? { data: { statusRev: data.statusRev + 1 } } : { data: failureShown(outcome.failure) },
+          done: (outcome, { reload }) => {
+            if (!outcome.ok) return { data: failureShown(outcome.failure) };
+            reload('status');
+          },
         }),
         untracked: each('code', 'commit.LIST_UNTRACKED', {
+          whenPending: 'restart',
           args: (path) => ({ path }),
           done: (outcome, { key, data }) => {
             if (!outcome.ok) return { data: failureShown(outcome.failure) };
@@ -1601,6 +1568,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
         hunk: single('code', 'commit.APPLY_HUNK', {
+          whenPending: 'restart',
           done: (outcome) => {
             if (!outcome.ok) return { data: failureShown(outcome.failure) };
             const tab = diffTabPath(outcome.value);
@@ -1613,6 +1581,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
         speedUp: single('code', 'commit.SPEED_UP_STATUS', {
+          whenPending: 'restart',
           done: (outcome) =>
             outcome.ok ? { data: { slowStatus: null } } : { data: failureShown(outcome.failure) },
         }),
@@ -1634,6 +1603,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
         diff: each('code', 'commit.GET_GIT_DIFF', {
+          whenPending: 'restart',
           args: (_tab, input) => input,
           done: (outcome, { data, report }) => {
             if (!outcome.ok) return { data: failureShown(outcome.failure) };
@@ -1644,6 +1614,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
         diffRefresh: each('code', 'commit.GET_GIT_DIFF', {
+          whenPending: 'restart',
           args: (_tab, input) => input,
           done: (outcome, { data, report }) => {
             if (!outcome.ok) return;
@@ -1655,18 +1626,16 @@ export const commitState = state<CommitShape, CommitEvent>()({
         }),
       }),
       on: {
-        'commit.VIEW_DIFF': ({ path, staged }, { data, cancel, call, report }) => {
+        'commit.VIEW_DIFF': ({ path, staged }, { data, call, report }) => {
           const tab = diffTabPath({ path, staged });
           if (data.openDiffs.some((d) => d.tab === tab)) {
             report({ type: 'ACTIVATE_DIFF_TAB', tab });
-            cancel('diffRefresh', tab);
             call('diffRefresh', tab, { path, staged });
             return;
           }
-          cancel('diff', tab);
           call('diff', tab, { path, staged });
         },
-        CODE_STARTED: ({ directory }, { data, tell, child }) => {
+        CODE_STARTED: ({ directory }, { data, tell, child, reload }) => {
           if (!directory) {
             return { at: 'closed', data: { appliedHunks: {}, commitMessage: '', isGeneratingMessage: false } };
           }
@@ -1681,47 +1650,9 @@ export const commitState = state<CommitShape, CommitEvent>()({
           tell(child('worktrees'), { type: 'WORKTREE_LIST' });
           tell(child('remotes'), { type: 'GET_ALL_BRANCHES' });
           tell(child('history'), { type: 'LOG_LIST' });
-          return {
-            data: {
-              statusRev: data.statusRev + 1,
-              statusLoadingShown: true,
-              reposRev: data.reposRev + 1,
-            },
-          };
-        },
-        'commit.SHOWN': (_event, { data, tell, child, cancel, call }) => {
-          const missed = data.missedChange;
-          if (!missed) return { data: { isShown: true } };
-          if (missed.history || missed.refs) tell(child('history'), { type: 'LOG_LIST' });
-          if (missed.stashes) tell(child('stashes'), { type: 'STASH_LIST' });
-          if (missed.worktrees) tell(child('worktrees'), { type: 'WORKTREE_LIST' });
-          if (missed.diffs) {
-            if (!missed.status) {
-              for (const path of Object.keys(data.openFolders)) {
-                if (!missed.files || missed.files.includes(path)) {
-                  cancel('untracked', path);
-                  call('untracked', path);
-                }
-              }
-            }
-            for (const d of data.openDiffs) {
-              if (
-                missed.files &&
-                !missed.files.some((named) => named === d.path || (named.endsWith('/') && d.path.startsWith(named)))
-              ) {
-                continue;
-              }
-              cancel('diffRefresh', d.tab);
-              call('diffRefresh', d.tab, { path: d.path, staged: d.staged });
-            }
-          }
-          return {
-            data: {
-              isShown: true,
-              missedChange: null,
-              ...(missed.status ? { statusRev: data.statusRev + 1 } : {}),
-            },
-          };
+          reload('status');
+          reload('repositories');
+          return { data: { statusLoadingShown: true } };
         },
         'commit.SELECT_FILE': ({ file }) => ({ data: { selectedGitFile: file } }),
         'commit.CLEAR_DIFF': () => ({ data: { selectedGitFile: null } }),
@@ -1736,42 +1667,12 @@ export const commitState = state<CommitShape, CommitEvent>()({
         'commit.MESSAGE_NOT_GENERATED': ({ data: { message } }) => ({
           data: { gitError: message, gitFailure: {}, isGeneratingMessage: false },
         }),
-        'commit.REFRESH_STATUS': (_event, { data }) => ({
-          data: { statusRev: data.statusRev + 1, statusLoadingShown: true },
-        }),
-        'commit.READ_STATUS': (_event, { data }) => ({
-          data: { statusRev: data.statusRev + 1 },
-        }),
-        'commit.REPOSITORY_CHANGED': ({ changed }, { data, tell, child, cancel, call }) => {
-          if (!data.isShown) {
-            return { data: { missedChange: bothChanges(data.missedChange, changed) } };
-          }
-          if (changed.history || changed.refs) tell(child('history'), { type: 'LOG_LIST' });
-          if (changed.stashes) tell(child('stashes'), { type: 'STASH_LIST' });
-          if (changed.worktrees) tell(child('worktrees'), { type: 'WORKTREE_LIST' });
-          if (changed.diffs) {
-            if (!changed.status) {
-              for (const path of Object.keys(data.openFolders)) {
-                if (!changed.files || changed.files.includes(path)) {
-                  cancel('untracked', path);
-                  call('untracked', path);
-                }
-              }
-            }
-            for (const d of data.openDiffs) {
-              if (
-                changed.files &&
-                !changed.files.some((named) => named === d.path || (named.endsWith('/') && d.path.startsWith(named)))
-              ) {
-                continue;
-              }
-              cancel('diffRefresh', d.tab);
-              call('diffRefresh', d.tab, { path: d.path, staged: d.staged });
-            }
-          }
-          if (changed.status) {
-            return { data: { statusRev: data.statusRev + 1 } };
-          }
+        'commit.REFRESH_STATUS': (_event, { reload }) => {
+          reload('status');
+          return { data: { statusLoadingShown: true } };
+        },
+        'commit.READ_STATUS': (_event, { reload }) => {
+          reload('status');
         },
         'commit.STAGE_FILES': ({ paths }, { data, call }) => {
           call('stage', paths);
@@ -1794,7 +1695,6 @@ export const commitState = state<CommitShape, CommitEvent>()({
               },
             };
           }
-          cancel('untracked', path);
           call('untracked', path);
           return {
             data: (d) => {
@@ -1802,13 +1702,11 @@ export const commitState = state<CommitShape, CommitEvent>()({
             },
           };
         },
-        'commit.APPLY_HUNK': (ev, { cancel, call }) => {
-          cancel('hunk');
+        'commit.APPLY_HUNK': (ev, { call }) => {
           call('hunk', { path: ev.path, staged: ev.staged, hunk: ev.hunk });
           return { data: { gitError: null, gitFailure: null } };
         },
-        'commit.SPEED_UP_STATUS': (_event, { cancel, call }) => {
-          cancel('speedUp');
+        'commit.SPEED_UP_STATUS': (_event, { call }) => {
           call('speedUp');
         },
         'commit.UPDATE_SUBMODULE': ({ path }, { snapshot, call }) => {
@@ -1833,172 +1731,27 @@ export const commitState = state<CommitShape, CommitEvent>()({
           call('resolveAllConflicts', strategy);
         },
         'commit.DISMISS_ERROR': () => ({ data: { gitError: null, gitFailure: null, statusFailed: false } }),
-
-        // ── Forwarded events to the 6 children ──────────────────────────────────
-        'commit.COMMIT': (_event, { data, tell, child }) => {
-          tell(child('composer'), { type: 'COMMIT', message: data.commitMessage });
+        'commit.CONFIRM_REWRITE': (_event, { data, tell, child }) => {
+          const req = data.rewriteConfirmation?.request;
+          if (!req) return { data: { rewriteConfirmation: null } };
+          if (req.type === 'commit.AMEND') {
+            tell(child('composer'), { type: 'AMEND', message: req.message, evenIfPublished: true });
+          } else {
+            tell(child('history'), {
+              type: 'REWRITE_COMMIT',
+              hash: req.hash,
+              action: req.action,
+              message: req.message,
+              evenIfPublished: true,
+            });
+          }
+          return { data: { rewriteConfirmation: null } };
         },
-        'commit.AMEND': ({ message, evenIfPublished }, { tell, child }) => {
-          tell(child('composer'), { type: 'AMEND', message, evenIfPublished });
-        },
-        'commit.REMOVE_TRAILER': ({ trailer }, { data, tell, child }) => {
-          tell(child('composer'), { type: 'REMOVE_TRAILER', message: data.commitMessage, trailer });
-        },
-        'commit.GENERATE_MESSAGE': (_event, { tell, child }) => {
-          tell(child('composer'), { type: 'GENERATE_MESSAGE' });
-          return { data: { isGeneratingMessage: true } };
-        },
-        'commit.CONFIRM_REWRITE': (_event, { tell, child }) => {
-          tell(child('composer'), { type: 'CONFIRM_REWRITE' });
-        },
-        'commit.DISMISS_REWRITE': (_event, { tell, child }) => {
-          tell(child('composer'), { type: 'DISMISS_REWRITE' });
-        },
-        'commit.TOGGLE_REVERT_DIALOG': ({ file }, { tell, child }) => {
-          tell(child('recovery'), { type: 'TOGGLE_REVERT_DIALOG', file });
-        },
-        'commit.PREVIEW_DISCARD': ({ paths }, { tell, child }) => {
-          tell(child('recovery'), { type: 'PREVIEW_DISCARD', paths });
-        },
-        'commit.REVERT_FILE': ({ path }, { tell, child }) => {
-          tell(child('recovery'), { type: 'REVERT_FILE', path });
-        },
-        'commit.REVERT_FILES': ({ paths }, { tell, child }) => {
-          tell(child('recovery'), { type: 'REVERT_FILES', paths });
-        },
-        'commit.UNDO_DISCARD': (_event, { tell, child }) => {
-          tell(child('recovery'), { type: 'UNDO_DISCARD' });
-        },
-        'commit.DISMISS_DISCARD': (_event, { tell, child }) => {
-          tell(child('recovery'), { type: 'DISMISS_DISCARD' });
-        },
-        'commit.UNDO_LAST': ({ evenIfPublished }, { tell, child }) => {
-          tell(child('recovery'), { type: 'UNDO_LAST', evenIfPublished });
-        },
-        'commit.DISMISS_UNDO': (_event, { tell, child }) => {
-          tell(child('recovery'), { type: 'DISMISS_UNDO' });
-        },
-        'commit.LOG_LIST': (_event, { tell, child }) => {
-          tell(child('history'), { type: 'LOG_LIST' });
-        },
-        'commit.LOAD_MORE_LOG': (_event, { tell, child }) => {
-          tell(child('history'), { type: 'LOAD_MORE_LOG' });
-        },
-        'commit.SHOW_FILE_HISTORY': ({ path }, { tell, child }) => {
-          tell(child('history'), { type: 'SHOW_FILE_HISTORY', path });
-        },
-        'commit.CLEAR_FILE_HISTORY': (_event, { tell, child }) => {
-          tell(child('history'), { type: 'CLEAR_FILE_HISTORY' });
-        },
-        'commit.START_REWORD': ({ hash }, { tell, child }) => {
-          tell(child('history'), { type: 'START_REWORD', hash });
-        },
-        'commit.CANCEL_REWORD': (_event, { tell, child }) => {
-          tell(child('history'), { type: 'CANCEL_REWORD' });
-        },
-        'commit.REWRITE_COMMIT': (ev, { tell, child }) => {
-          tell(child('history'), {
-            type: 'REWRITE_COMMIT',
-            hash: ev.hash,
-            action: ev.action,
-            message: ev.message,
-            evenIfPublished: ev.evenIfPublished,
-          });
-        },
-        'commit.REVERT_COMMIT': ({ hash }, { tell, child }) => {
-          tell(child('history'), { type: 'REVERT_COMMIT', hash });
-        },
-        'commit.RESET_TO_COMMIT': ({ hash }, { tell, child }) => {
-          tell(child('history'), { type: 'RESET_TO_COMMIT', hash });
-        },
-        'commit.GET_ALL_BRANCHES': (_event, { tell, child }) => {
-          tell(child('remotes'), { type: 'GET_ALL_BRANCHES' });
-        },
-        'commit.UPDATE_BRANCH_INPUT': ({ input }, { tell, child }) => {
-          tell(child('remotes'), { type: 'UPDATE_BRANCH_INPUT', input });
-        },
-        'commit.PREVIEW_MERGE': ({ target }, { tell, child }) => {
-          tell(child('remotes'), { type: 'PREVIEW_MERGE', target });
-        },
-        'commit.PUSH_BRANCH': (_event, { tell, child }) => {
-          tell(child('remotes'), { type: 'PUSH_BRANCH' });
-        },
-        'commit.STOP_PUSH': (_event, { tell, child }) => {
-          tell(child('remotes'), { type: 'STOP_PUSH' });
-        },
-        'commit.PULL_BRANCH': (_event, { tell, child }) => {
-          tell(child('remotes'), { type: 'PULL_BRANCH' });
-        },
-        'commit.CHECKOUT_BRANCH': ({ branchName, pull }, { tell, child }) => {
-          tell(child('remotes'), { type: 'CHECKOUT_BRANCH', branchName, pull });
-        },
-        'commit.CREATE_BRANCH': ({ branchName }, { tell, child }) => {
-          tell(child('remotes'), { type: 'CREATE_BRANCH', branchName });
-        },
-        'commit.SET_UP_SIGN_IN': ({ host }, { data, tell, child }) => {
-          tell(child('remotes'), { type: 'SET_UP_SIGN_IN', host, during: data.gitFailure?.during });
-        },
-        'commit.MOVE_OPERATION': ({ move }, { tell, child }) => {
-          tell(child('remotes'), { type: 'MOVE_OPERATION', move });
-        },
-        'commit.START_OPERATION': ({ kind, target }, { tell, child }) => {
-          tell(child('remotes'), { type: 'START_OPERATION', kind, target });
-        },
-        'commit.PUSH_TAG': ({ name }, { tell, child }) => {
-          tell(child('remotes'), { type: 'PUSH_TAG', name });
-        },
-        'commit.DELETE_TAG': ({ name }, { tell, child }) => {
-          tell(child('remotes'), { type: 'DELETE_TAG', name });
-        },
-        'commit.RENAME_BRANCH': ({ name, to }, { tell, child }) => {
-          tell(child('remotes'), { type: 'RENAME_BRANCH', name, to });
-        },
-        'commit.CREATE_TAG': ({ name, commit, message }, { tell, child }) => {
-          tell(child('remotes'), { type: 'CREATE_TAG', name, commit, message });
-        },
-        'commit.STASH_LIST': (_event, { tell, child }) => {
-          tell(child('stashes'), { type: 'STASH_LIST' });
-        },
-        'commit.TOGGLE_STASH_FILES': ({ index }, { tell, child }) => {
-          tell(child('stashes'), { type: 'TOGGLE_STASH_FILES', index });
-        },
-        'commit.STASH_PUSH': ({ message, stagedOnly, paths }, { data, tell, child }) => {
-          tell(child('stashes'), {
-            type: 'STASH_PUSH',
-            message,
-            stagedOnly,
-            paths,
-            takesMessage: !!message && message === data.commitMessage,
-          });
-        },
-        'commit.STASH_APPLY': ({ index }, { tell, child }) => {
-          tell(child('stashes'), { type: 'STASH_APPLY', index });
-        },
-        'commit.STASH_POP': ({ index }, { tell, child }) => {
-          tell(child('stashes'), { type: 'STASH_POP', index });
-        },
-        'commit.STASH_DROP': ({ index }, { tell, child }) => {
-          tell(child('stashes'), { type: 'STASH_DROP', index });
-        },
-        'commit.STASH_CLEAR': (_event, { tell, child }) => {
-          tell(child('stashes'), { type: 'STASH_CLEAR' });
-        },
-        'commit.WORKTREE_LIST': (_event, { tell, child }) => {
-          tell(child('worktrees'), { type: 'WORKTREE_LIST' });
-        },
-        'commit.WORKTREE_ADD': (ev, { tell, child }) => {
-          tell(child('worktrees'), { type: 'WORKTREE_ADD', path: ev.path, branch: ev.branch, createBranch: ev.createBranch });
-        },
-        'commit.WORKTREE_REMOVE': (ev, { tell, child }) => {
-          tell(child('worktrees'), { type: 'WORKTREE_REMOVE', path: ev.path, force: ev.force });
-        },
-        'commit.WORKTREE_SWITCH': ({ path }, { tell, child }) => {
-          tell(child('worktrees'), { type: 'WORKTREE_SWITCH', path });
-        },
+        'commit.DISMISS_REWRITE': () => ({ data: { rewriteConfirmation: null } }),
 
         // ── Reports from the 6 children ─────────────────────────────────────────
         CHILD_ERROR: ({ failure }) => ({ data: failureShown(failure) }),
-        CHILD_CLEAR_ERROR: () => ({ data: { gitError: null, gitFailure: null } }),
+        CHILD_CLEAR_ERROR: () => ({ data: { gitError: null, gitFailure: null, rewriteConfirmation: null } }),
         CHILD_UNDOABLE: ({ undoable }, { tell, child }) => {
           tell(child('recovery'), { type: 'SET_UNDOABLE', undoable });
         },
@@ -2015,25 +1768,90 @@ export const commitState = state<CommitShape, CommitEvent>()({
           if (expectedMessage !== undefined && data.commitMessage !== expectedMessage) return;
           return { data: { commitMessage: message } };
         },
+        GENERATE_MESSAGE_STARTED: () => ({ data: { isGeneratingMessage: true } }),
         GENERATE_MESSAGE_FAILED: () => ({ data: { isGeneratingMessage: false } }),
-        REQUEST_STATUS_REFRESH: (_event, { data }) => ({ data: { statusRev: data.statusRev + 1 } }),
+        REQUEST_STATUS_REFRESH: (_event, { reload }) => {
+          reload('status');
+        },
         REQUEST_LOG_REFRESH: (_event, { tell, child }) => {
           tell(child('history'), { type: 'LOG_LIST' });
         },
         CHILD_PROGRESS: ({ progress }) => ({ data: { progress } }),
         CHILD_CLEAR_PROGRESS: ({ during }, { data }) =>
           data.progress?.during === during ? { data: { progress: null } } : undefined,
-        CHILD_PUBLISHED_REWRITE: ({ message, request }, { tell, child }) => {
-          tell(child('composer'), { type: 'SET_REWRITE_CONFIRMATION', message, request });
+        CHILD_PUBLISHED_REWRITE: ({ message, request }) => ({
+          data: { rewriteConfirmation: { message, request } },
+        }),
+      },
+      states: {
+        hidden: {
+          data: {
+            missedChange: null,
+          },
+          on: {
+            'commit.HIDDEN': () => {},
+            'commit.REPOSITORY_CHANGED': ({ changed }, { data }) => ({
+              data: { missedChange: bothChanges(data.missedChange, changed) },
+            }),
+            'commit.SHOWN': (_event, { data, tell, child, call, reload }) => {
+              const missed = data.missedChange;
+              if (missed) {
+                if (missed.history || missed.refs) tell(child('history'), { type: 'LOG_LIST' });
+                if (missed.stashes) tell(child('stashes'), { type: 'STASH_LIST' });
+                if (missed.worktrees) tell(child('worktrees'), { type: 'WORKTREE_LIST' });
+                if (missed.diffs) {
+                  if (!missed.status) {
+                    for (const path of Object.keys(data.openFolders)) {
+                      if (!missed.files || missed.files.includes(path)) {
+                        call('untracked', path);
+                      }
+                    }
+                  }
+                  for (const d of data.openDiffs) {
+                    if (
+                      missed.files &&
+                      !missed.files.some((named) => named === d.path || (named.endsWith('/') && d.path.startsWith(named)))
+                    ) {
+                      continue;
+                    }
+                    call('diffRefresh', d.tab, { path: d.path, staged: d.staged });
+                  }
+                }
+                if (missed.status) reload('status');
+              }
+              return { at: 'open.shown', data: { isShown: true } };
+            },
+          },
         },
-        CONFIRMED_HISTORY_REWRITE: ({ request }, { tell, child }) => {
-          tell(child('history'), {
-            type: 'REWRITE_COMMIT',
-            hash: request.hash,
-            action: request.action,
-            message: request.message,
-            evenIfPublished: true,
-          });
+        shown: {
+          on: {
+            'commit.SHOWN': () => {},
+            'commit.HIDDEN': () => ({ at: 'open.hidden', data: { isShown: false, missedChange: null } }),
+            'commit.REPOSITORY_CHANGED': ({ changed }, { data, tell, child, call, reload }) => {
+              if (changed.history || changed.refs) tell(child('history'), { type: 'LOG_LIST' });
+              if (changed.stashes) tell(child('stashes'), { type: 'STASH_LIST' });
+              if (changed.worktrees) tell(child('worktrees'), { type: 'WORKTREE_LIST' });
+              if (changed.diffs) {
+                if (!changed.status) {
+                  for (const path of Object.keys(data.openFolders)) {
+                    if (!changed.files || changed.files.includes(path)) {
+                      call('untracked', path);
+                    }
+                  }
+                }
+                for (const d of data.openDiffs) {
+                  if (
+                    changed.files &&
+                    !changed.files.some((named) => named === d.path || (named.endsWith('/') && d.path.startsWith(named)))
+                  ) {
+                    continue;
+                  }
+                  call('diffRefresh', d.tab, { path: d.path, staged: d.staged });
+                }
+              }
+              if (changed.status) reload('status');
+            },
+          },
         },
       },
     },

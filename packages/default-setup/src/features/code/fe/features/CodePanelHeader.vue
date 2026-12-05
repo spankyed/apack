@@ -80,6 +80,7 @@
 import type { Component } from 'vue'
 import { computed } from 'vue'
 import { isAnyMenuOpen } from '@apackdev/sdk/fe'
+import { within } from '@apackdev/state'
 import { useState } from '#generated/state-fe.ts'
 import BaseDirectoryMenu from '#features/code/fe/features/explorer/components/BaseDirectoryMenu.vue'
 import {
@@ -106,7 +107,7 @@ const { send: sendExplorer } = useState(() => child('explorer'))
 const { send: sendTerminal } = useState(() => child('terminal'))
 const { state: git } = useState(() => child('commit'))
 
-const changeCount = computed(() => (git.value?.at === 'open' ? git.value.data.gitStatus.length : 0))
+const changeCount = computed(() => (git.value && within(git.value, 'open') ? git.value.data.gitStatus.length : 0))
 
 const directoryMenuPanels = ['explorer', 'commit', 'pr', 'search'] as const
 const showDirectoryMenu = computed(() =>

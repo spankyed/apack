@@ -14,7 +14,7 @@ const sent = (h: CommitHarness) => h.made.map((ask) => ask.event.type);
 async function panelRefused(during: 'push' | 'pull' | undefined) {
   const h = startCommit();
   running.push(h);
-  h.send({ type: during === 'pull' ? 'commit.PULL_BRANCH' : 'commit.PUSH_BRANCH' });
+  h.sendRemotes({ type: during === 'pull' ? 'PULL_BRANCH' : 'PUSH_BRANCH' });
   await h.latestAsk(during === 'pull' ? 'commit.PULL_BRANCH' : 'commit.PUBLISH_BRANCH').refuse('Failed: the remote asked for a sign-in', { kind: 'git', code: 'authentication', during, signIn: GITHUB });
   h.reset();
   return h;
@@ -31,7 +31,7 @@ it('keeps what can be done about a sign-in with the error, and lets go of both t
 it('asks for the sign-in to be set up for the host, and is busy with it until it is answered', async () => {
   const h = await panelRefused('push');
 
-  h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+  h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
 
   expect(h.latestAsk('commit.SET_UP_SIGN_IN').event, 'with the push that was refused, which the answer brings back').toEqual({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com', during: 'push' });
   expect(h.remotes().pending.signIn).toBe(true);
@@ -44,7 +44,7 @@ it('asks for the sign-in to be set up for the host, and is busy with it until it
 it.each([['push', 'commit.PUBLISH_BRANCH', 'push'], ['pull', 'commit.PULL_BRANCH', 'pull']] as const)(
   'runs the %s again once git can sign in, and clears the error', async (during, command, busy) => {
     const h = await panelRefused(during);
-    h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+    h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
 
     await h.latestAsk('commit.SET_UP_SIGN_IN').answer({ host: 'github.com', during });
 
@@ -56,7 +56,7 @@ it.each([['push', 'commit.PUBLISH_BRANCH', 'push'], ['pull', 'commit.PULL_BRANCH
 
 it('runs nothing again when the sign-in was not for a push or a pull', async () => {
   const h = await panelRefused(undefined);
-  h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+  h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
 
   await h.latestAsk('commit.SET_UP_SIGN_IN').answer({ host: 'github.com' });
 
@@ -74,7 +74,7 @@ it('holds what can be done about the sign-in that stopped fetching, as the statu
 
 it('runs the push again when a status was answered while the sign-in was being set up', async () => {
   const h = await panelRefused('push');
-  h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+  h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
   const asked = h.latestAsk('commit.SET_UP_SIGN_IN');
   h.send({ type: 'commit.DISMISS_ERROR' });
 
@@ -85,9 +85,9 @@ it('runs the push again when a status was answered while the sign-in was being s
 
 it('runs the push again when the sign-in is set up at the second try', async () => {
   const h = await panelRefused('push');
-  h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+  h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
   await h.latestAsk('commit.SET_UP_SIGN_IN').refuse('Sign in to GitHub to give git a sign-in for github.com.', { kind: 'git', code: 'authentication', during: 'push', signIn: GITHUB });
 
-  h.send({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com' });
+  h.sendRemotes({ type: 'SET_UP_SIGN_IN', host: 'github.com', during: h.open().data.gitFailure?.during });
   expect(h.latestAsk('commit.SET_UP_SIGN_IN').event).toEqual({ type: 'commit.SET_UP_SIGN_IN', host: 'github.com', during: 'push' });
 });
