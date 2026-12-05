@@ -23,7 +23,7 @@ function watchNativeModelPolicy(listener){
 }
 function nativeModelPolicyKey(){return String(nativeModelPolicyRevision);}
 function NativePolicyModel({n,element}){
- const key=n.modelPolicyStore.Dt(watchNativeModelPolicy,nativeModelPolicyKey,nativeModelPolicyKey);
+ const key=n.modelPolicyStore.Ht(watchNativeModelPolicy,nativeModelPolicyKey,nativeModelPolicyKey);
  // The original picker memoizes its catalog. A policy change also retires any in-flight decision UI.
  return n.jsx.e(element.type,element.props,key);
 }

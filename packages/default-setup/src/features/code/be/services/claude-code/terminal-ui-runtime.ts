@@ -512,7 +512,7 @@ async function initialize(){
   const planProactivity=await import('/$bunfs/root/chunk-ck4jw7jw.js');
 
   const settingsDetector=await import('/$bunfs/root/chunk-ayzz9bjs.js');
-  const modelPolicyStore=await import('/$bunfs/root/chunk-p88y3pzf.js');
+  const modelPolicyStore=await import('/$bunfs/root/chunk-ged0ft2g.js');
   let fileSuggestionPolicyRevision=0;
   settingsDetector.Ta.subscribe(source=>{if(source==='policySettings')fileSuggestionPolicyRevision++;});
   const fileSuggestionSettings=()=>runtime.bgr(readEffectiveSettings().fileSuggestion);

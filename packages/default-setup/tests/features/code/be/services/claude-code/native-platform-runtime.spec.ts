@@ -83,6 +83,19 @@ it('uses the x64 native module identities and the same reviewed API surface', as
   expect(f.api.nativeFunctionHash(hash)).toBe(x64.functionHashes[hash])
 })
 
+it.each([
+  ['darwin', mac, 'arm64', 'chunk-ged0ft2g.js', 'Ht'],
+  ['linux', claudeNativeLinuxBindings.binarySha256, 'arm64', 'chunk-p88y3pzf.js', 'Dt'],
+  ['linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64', 'chunk-62g3fzpp.js', 'Ht'],
+])('loads the reviewed model policy subscription on %s %s %s', async (platform, binary, arch, nativeModule, nativeExport) => {
+  const f = fixture(platform, binary, arch)
+  const hook = vi.fn()
+  const load = vi.fn(async () => ({[nativeExport]: hook}))
+  const module = await f.api.importClaudeNativeModule('chunk-ged0ft2g.js', load)
+  expect(module.Ht).toBe(hook)
+  expect(load).toHaveBeenCalledExactlyOnceWith('/$bunfs/root/' + nativeModule)
+})
+
 it('refuses unreviewed modules, fields, absent original exports and unknown producers', async () => {
   const f = fixture(), load = vi.fn(async () => ({}))
   await expect(f.api.importClaudeNativeModule('../unreviewed', load)).rejects.toThrow('Unreviewed native module')

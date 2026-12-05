@@ -100,7 +100,7 @@ it('retires a mounted model frame on policy change and remounts the original com
   let unsubscribe: (() => void) | undefined
   const n = {
     jsx: {e: (type: unknown, props: unknown, key: string) => ({type, props, key})},
-    modelPolicyStore: {Dt(subscribe: (fn: () => void) => () => void, read: () => string) {
+    modelPolicyStore: {Ht(subscribe: (fn: () => void) => () => void, read: () => string) {
       unsubscribe ??= subscribe(notify)
       return read()
     }},
