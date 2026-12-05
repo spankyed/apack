@@ -2,12 +2,12 @@
 // and peer events to them, validates outgoing surface sends, and manages pack activation, reload, and teardown.
 import {
   system,
-  type AnyState,
   type Clock,
   type Defect,
   type Handle,
   type Port,
   type PortOutcome,
+  type PortSending,
   type State,
   type StepLog,
   type System,
@@ -32,8 +32,9 @@ import {
   type Message,
 } from '@apackdev/sdk/events';
 import { isState, SYSTEM_EVENT_TYPES, type PackSystemLogic } from '@apackdev/sdk/framework';
-import { splitRef } from '@apackdev/sdk/ids';
 import { reportError } from '@apackdev/sdk/logger';
+import { _withPerformanceCarrier } from '@apackdev/sdk/runtime';
+import { isPlainObject } from '@apackdev/sdk/utils/pure';
 import { carrySettingsRequest } from '../features/settings/be/access.ts';
 import type { PackRegistry } from '../packs/registry.ts';
 import { HOST } from '../refs.ts';
@@ -49,182 +50,6 @@ const ALLOWED_INCOMING_BUS_EVENTS = new Set<string>([
   'DATA_REPLACED',
   'DATA_CHANGED_ELSEWHERE',
 ]);
-
-type LooseFn = (...args: any[]) => unknown;
-type LooseDef = {
-  data?: Record<string, unknown>;
-  initial?: string;
-  on?: Record<string, LooseFn>;
-  internal?: Record<string, LooseFn>;
-  answers?: Record<string, LooseFn>;
-  setup?: LooseFn;
-  run?: LooseFn;
-  failed?: LooseFn;
-  states?: Record<string, LooseDef>;
-  starts?: (start: LooseFn) => Record<string, unknown>;
-  follows?: (follow: LooseFn) => Record<string, Record<string, unknown>>;
-  loads?: (load: LooseFn) => Record<string, Record<string, unknown>>;
-  calls?: (calls: { single: LooseFn; each: LooseFn; many: LooseFn }) => Record<string, Record<string, unknown>>;
-  arms?: (arms: { single: LooseFn; each: LooseFn }) => Record<string, Record<string, unknown>>;
-};
-
-function wrapScope(senderRef: string, scope: any, tagEvent: (event: unknown, ref: string) => unknown): any {
-  if (!scope || typeof scope !== 'object') return scope;
-  const wrapped = Object.create(scope);
-  if (typeof scope.broadcast === 'function') {
-    wrapped.broadcast = (to: string, event: unknown) => {
-      scope.broadcast(to, tagEvent(event, senderRef));
-    };
-  }
-  if (typeof scope.tell === 'function') {
-    wrapped.tell = (to: unknown, event: unknown) => {
-      const tagged = typeof to === 'object' && to !== null && 'peer' in to
-        && typeof (to as { peer?: unknown }).peer === 'string'
-        && (to as { peer: string }).peer.startsWith('role:')
-        ? tagEvent(event, senderRef)
-        : event;
-      scope.tell(to, tagged);
-    };
-  }
-  return wrapped;
-}
-
-function invokeInSystemScope<T>(senderRef: string, event: unknown, run: () => T): T {
-  if (_currentDelivery()?.receiver === senderRef) return run();
-  const evObj = event !== null && typeof event === 'object' ? (event as object) : {};
-  return deliverAs({ to: senderRef }, evObj, run);
-}
-
-function wrapTwoArgHandler(senderRef: string, fn: LooseFn, tagEvent: (event: unknown, ref: string) => unknown): LooseFn {
-  return (first: unknown, scope: unknown) =>
-    invokeInSystemScope(senderRef, first, () => fn(first, wrapScope(senderRef, scope, tagEvent)));
-}
-
-function wrapHandlerRecord(
-  senderRef: string,
-  record: Record<string, LooseFn> | undefined,
-  tagEvent: (event: unknown, ref: string) => unknown,
-): Record<string, LooseFn> | undefined {
-  if (!record) return undefined;
-  const next: Record<string, LooseFn> = {};
-  for (const [key, fn] of Object.entries(record)) {
-    next[key] = typeof fn === 'function' ? wrapTwoArgHandler(senderRef, fn, tagEvent) : fn;
-  }
-  return next;
-}
-
-function instrumentDef(senderRef: string, def: LooseDef, tagEvent: (event: unknown, ref: string) => unknown): LooseDef {
-  const next: LooseDef = { ...def };
-  if (def.on) next.on = wrapHandlerRecord(senderRef, def.on, tagEvent);
-  if (def.internal) next.internal = wrapHandlerRecord(senderRef, def.internal, tagEvent);
-  if (def.answers) next.answers = wrapHandlerRecord(senderRef, def.answers, tagEvent);
-  if (typeof def.run === 'function') {
-    const origRun = def.run;
-    next.run = (scope: unknown) =>
-      invokeInSystemScope(senderRef, {}, () => origRun(wrapScope(senderRef, scope, tagEvent)));
-  }
-  if (typeof def.failed === 'function') {
-    const origFailed = def.failed;
-    next.failed = (error: unknown, scope: unknown) =>
-      invokeInSystemScope(senderRef, {}, () => origFailed(error, wrapScope(senderRef, scope, tagEvent)));
-  }
-  if (typeof def.setup === 'function') {
-    const origSetup = def.setup;
-    next.setup = (scope: unknown) => origSetup(wrapScope(senderRef, scope, tagEvent));
-  }
-  if (typeof def.follows === 'function') {
-    const origFollows = def.follows;
-    next.follows = (follow: LooseFn) => {
-      const specs = origFollows(follow);
-      const wrapped: Record<string, Record<string, unknown>> = {};
-      for (const [key, spec] of Object.entries(specs)) {
-        wrapped[key] = typeof spec.updated === 'function'
-          ? { ...spec, updated: wrapTwoArgHandler(senderRef, spec.updated as LooseFn, tagEvent) }
-          : spec;
-      }
-      return wrapped;
-    };
-  }
-  if (typeof def.loads === 'function') {
-    const origLoads = def.loads;
-    next.loads = (load: LooseFn) => {
-      const specs = origLoads(load);
-      const wrapped: Record<string, Record<string, unknown>> = {};
-      for (const [key, spec] of Object.entries(specs)) {
-        wrapped[key] = {
-          ...spec,
-          ...(typeof spec.done === 'function' ? { done: wrapTwoArgHandler(senderRef, spec.done as LooseFn, tagEvent) } : {}),
-          ...(typeof spec.progress === 'function' ? { progress: wrapTwoArgHandler(senderRef, spec.progress as LooseFn, tagEvent) } : {}),
-        };
-      }
-      return wrapped;
-    };
-  }
-  if (typeof def.calls === 'function') {
-    const origCalls = def.calls;
-    next.calls = (calls) => {
-      const specs = origCalls(calls);
-      const wrapped: Record<string, Record<string, unknown>> = {};
-      for (const [key, spec] of Object.entries(specs)) {
-        wrapped[key] = {
-          ...spec,
-          ...(typeof spec.done === 'function' ? { done: wrapTwoArgHandler(senderRef, spec.done as LooseFn, tagEvent) } : {}),
-          ...(typeof spec.progress === 'function' ? { progress: wrapTwoArgHandler(senderRef, spec.progress as LooseFn, tagEvent) } : {}),
-        };
-      }
-      return wrapped;
-    };
-  }
-  if (typeof def.arms === 'function') {
-    const origArms = def.arms;
-    next.arms = (arms) => {
-      const specs = origArms(arms);
-      const wrapped: Record<string, Record<string, unknown>> = {};
-      for (const [key, spec] of Object.entries(specs)) {
-        wrapped[key] = typeof spec.expired === 'function'
-          ? {
-              ...spec,
-              expired: (scope: unknown) =>
-                invokeInSystemScope(senderRef, {}, () => (spec.expired as LooseFn)(wrapScope(senderRef, scope, tagEvent))),
-            }
-          : spec;
-      }
-      return wrapped;
-    };
-  }
-  if (def.states) {
-    const wrappedStates: Record<string, LooseDef> = {};
-    for (const [name, childDef] of Object.entries(def.states)) {
-      wrappedStates[name] = instrumentDef(senderRef, childDef, tagEvent);
-    }
-    next.states = wrappedStates;
-  }
-  if (typeof def.starts === 'function') {
-    const origStarts = def.starts;
-    next.starts = (start: LooseFn) => {
-      const specs = origStarts(start);
-      const wrapped: Record<string, unknown> = {};
-      for (const [key, spec] of Object.entries(specs)) {
-        if (isState(spec)) {
-          wrapped[key] = instrumentState(senderRef, spec, tagEvent);
-        } else if (spec && typeof spec === 'object' && 'state' in spec && isState((spec as { state: unknown }).state)) {
-          wrapped[key] = { ...spec, state: instrumentState(senderRef, (spec as { state: AnyState }).state, tagEvent) };
-        } else {
-          wrapped[key] = spec;
-        }
-      }
-      return wrapped;
-    };
-  }
-  return next;
-}
-
-function instrumentState(senderRef: string, stateObj: AnyState, tagEvent: (event: unknown, ref: string) => unknown): AnyState {
-  return {
-    ...stateObj,
-    def: instrumentDef(senderRef, stateObj.def as LooseDef, tagEvent),
-  } as AnyState;
-}
 
 const defaultClock: Clock = {
   now: () => Date.now(),
@@ -299,6 +124,20 @@ export interface RunningSystemRef {
 /** Running status of the backend bus. */
 export type BusStatus = 'stopped' | 'awaitingClient' | 'clientSeen';
 
+/** Parameters for dispatching a native ask through `BackendBus.ask(...)` (serialized on the bus queue). */
+export interface BusAskRequest {
+  readonly to: string;
+  readonly name: string;
+  readonly args: unknown;
+  readonly client?: string;
+  readonly sender?: string;
+  readonly call?: string;
+  readonly diagnostics?: Message['diagnostics'];
+  readonly how?: PortSending;
+  readonly onProgress: (update: unknown, how?: PortSending) => void;
+  readonly onDone: (outcome: PortOutcome, how?: PortSending) => void;
+}
+
 /** The running backend bus hosting all registered `@apackdev/state` systems. */
 export interface BackendBus {
   /** The single shared `@apackdev/state` `System` running all backend systems. */
@@ -313,6 +152,11 @@ export interface BackendBus {
   stop(): void;
   /** Sends a bus event (`INCOMING`, `OUTGOING`, `CLIENT_CONNECTED`, pack lifecycle events, etc.). */
   send(event: BackendEvents | StateEvent): void;
+  /**
+   * Dispatches a native ask through the bus queue using the same delivery, abort, diagnostics, and wire-origin
+   * plumbing as `INCOMING` asks. Returns a cancel function that aborts the ask (or skips it if still queued).
+   */
+  ask(request: BusAskRequest): () => void;
   /** Returns the running system reference for `id`, or `undefined` if not currently running. */
   getSystem(id: string): RunningSystemRef | undefined;
   /** Reads the committed `@apackdev/state` value for a running system, or `undefined`. */
@@ -360,45 +204,115 @@ export interface BusOptions {
   onEvent?(event: BackendEvents): void;
 }
 
+interface DispatchAskOptions {
+  readonly incomingEvent: object;
+  readonly kinds: readonly string[];
+  readonly sender?: string;
+  readonly client?: string;
+  readonly call?: string;
+  readonly diagnostics?: Message['diagnostics'];
+  readonly how?: PortSending;
+  readonly onProgress: (update: unknown, how?: PortSending) => void;
+  readonly onDone: (outcome: PortOutcome, how?: PortSending) => void;
+  readonly onAborted?: () => void;
+  readonly onEnter?: (delivery: ReturnType<typeof _currentDelivery>) => void;
+}
+
 /**
- * Dispatches a declared ask arriving on the bus to a `@apackdev/state` backend system, wiring progress,
- * cancellation (`_askSignal` / `_askEnded`), answer/failure replies, and orphan-failure reporting.
+ * Single ask dispatch path for both `INCOMING` bus asks and direct `BackendBus.ask(...)` calls
+ * (e.g. from `@apackdev/link`). Wires performance carrier, `deliverAs`, `_askSignal` / `_askEnded`,
+ * progress, wire `origin` (`how`), and cancellation.
  */
 function dispatchStateAsk(
+  sys: System,
+  ref: string,
+  asked: string,
+  args: unknown,
+  options: DispatchAskOptions,
+): () => void {
+  const { incomingEvent, kinds, sender, client, call, diagnostics, how } = options;
+  const ask = { kinds, taken: false };
+
+  return _withPerformanceCarrier(diagnostics, () =>
+    deliverAs({ to: ref, sender, client, ...(call !== undefined ? { call } : {}), ...(diagnostics ? { diagnostics } : {}) }, incomingEvent, () => {
+      const delivery = _currentDelivery();
+      if (delivery?.ask) delivery.ask.taken = true;
+      options.onEnter?.(delivery);
+      const signal = _askSignal(call, _clientOf(delivery));
+      if (signal.aborted) {
+        _askEnded(call);
+        options.onAborted?.();
+        return () => {};
+      }
+
+      let settled = false;
+      let cancel: (() => void) | undefined;
+      const abortActive = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abortActive);
+        _askEnded(call);
+        cancel?.();
+        options.onAborted?.();
+      };
+      const onProgress = (update: unknown, outHow?: PortSending) => {
+        if (!settled && !signal.aborted) options.onProgress(update, outHow);
+      };
+      const onDone = (outcome: PortOutcome, outHow?: PortSending) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abortActive);
+        _askEnded(call);
+        if (signal.aborted) {
+          options.onAborted?.();
+          return;
+        }
+        options.onDone(outcome, outHow);
+      };
+
+      cancel = sys.port.ask(ref, asked, args, onProgress, onDone, how);
+      if (!settled) {
+        if (signal.aborted) abortActive();
+        else signal.addEventListener('abort', abortActive, { once: true });
+      }
+
+      return () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abortActive);
+        _askEnded(call);
+        cancel?.();
+      };
+    }, ask),
+  );
+}
+
+/** Dispatches an `INCOMING` bus message representing a declared ask and bridges replies/errors back onto the bus. */
+function dispatchIncomingAsk(
   sys: System,
   ref: string,
   message: Message,
   kinds: readonly string[],
 ): void {
-  const { to, event: incoming, sender, client, call, diagnostics } = message;
+  const { event: incoming, sender, client, call, diagnostics } = message;
   const { type: asked, [_CALL_KEY]: _ignoredCall, ...args } = incoming;
   carrySettingsRequest(incoming, args);
-  const ask = { kinds, taken: false };
 
-  deliverAs({ to, sender, client, call, diagnostics }, incoming, () => {
-    const delivery = _currentDelivery();
-    if (delivery?.ask) delivery.ask.taken = true;
-    const reply = sender !== undefined ? _replyTo(delivery) : undefined;
-    const signal = _askSignal(call, _clientOf(delivery));
-    if (signal.aborted) {
-      _askEnded(call);
-      return;
-    }
-
-    let settled = false;
-    let cancel: (() => void) | undefined;
-    const onAbort = () => {
-      cancel?.();
-    };
-    const onProgress = (update: unknown) => {
-      if (!signal.aborted) reply?.(_progressed(asked, update));
-    };
-    const onDone = (outcome: PortOutcome) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', onAbort);
-      _askEnded(call);
-      if (signal.aborted) return;
+  let reply: ReturnType<typeof _replyTo> | undefined;
+  dispatchStateAsk(sys, ref, asked, args, {
+    incomingEvent: incoming,
+    kinds,
+    sender,
+    client,
+    call,
+    diagnostics,
+    onEnter: (delivery) => {
+      if (sender !== undefined) reply = _replyTo(delivery);
+    },
+    onProgress: (update) => {
+      reply?.(_progressed(asked, update));
+    },
+    onDone: (outcome) => {
       if (outcome.ok) {
         reply?.(_answered(asked, outcome.value));
         return;
@@ -412,15 +326,17 @@ function dispatchStateAsk(
           source: ref,
         });
       }
-    };
-
-    cancel = sys.port.ask(ref, asked, args, onProgress, onDone);
-    if (!settled) {
-      if (signal.aborted) cancel();
-      else signal.addEventListener('abort', onAbort, { once: true });
-    }
-  }, ask);
+    },
+  });
 }
+
+interface PendingBusAsk {
+  readonly request: BusAskRequest;
+  cancelled: boolean;
+  cancel?: () => void;
+}
+
+type QueueItem = BackendEvents | { readonly type: 'BUS_ASK'; readonly entry: PendingBusAsk };
 
 /** Creates a backend bus backed by one shared `@apackdev/state` `System`. */
 export function createBus(options: BusOptions): BackendBus {
@@ -470,16 +386,9 @@ export function createBus(options: BusOptions): BackendBus {
    */
   const reportedDrops = new Set<string>();
 
-  const queue: BackendEvents[] = [];
+  const queue: QueueItem[] = [];
   let draining = false;
   let scheduledDrain = false;
-  const eventEmitters = new WeakMap<object, string>();
-  const tagEvent = (event: unknown, ref: string): unknown => {
-    if (event === null || typeof event !== 'object') return event;
-    const target = eventEmitters.has(event) ? { ...(event as Record<string, unknown>) } : event;
-    eventEmitters.set(target, ref);
-    return target;
-  };
 
   const scheduleDrain = () => {
     if (scheduledDrain || status === 'stopped') return;
@@ -505,7 +414,7 @@ export function createBus(options: BusOptions): BackendBus {
   /**
    * Delivers an `OUTGOING` broadcast from `@apackdev/state`'s `down` port during `flush()`.
    * `notifyOutgoing` never re-enters `sys`, so when no outer `drain()` is active we deliver it synchronously
-   * (preserving synchronous broadcast visibility for `listen`-triggered updates such as `onPackCatalogChanged`).
+   * (preserving synchronous broadcast visibility for `setup`-triggered updates such as `onPackCatalogChanged`).
    * Any non-`OUTGOING` events enqueued by listeners while `sys` is still flushing defer to a microtask.
    */
   const deliverOutgoingFromFlush = (event: Extract<BackendEvents, { type: 'OUTGOING' }>) => {
@@ -611,8 +520,7 @@ export function createBus(options: BusOptions): BackendBus {
       if (!isState(entry)) {
         throw new Error(`Backend system "${id}" must be an @apackdev/state State definition.`);
       }
-      const instrumented = instrumentState(id, entry as AnyState, tagEvent);
-      const handle = sys.start(id, instrumented as State<any, any, any, never>);
+      const handle = sys.start(id, entry as State<any, any, any, never>);
       handles.set(id, makeRunningRef(id, handle));
     }
     return spawned;
@@ -745,7 +653,7 @@ export function createBus(options: BusOptions): BackendBus {
     if (handles.has(to)) {
       reportUndeclaredIncoming(to, incoming.type, message);
       if (kinds !== undefined) {
-        dispatchStateAsk(sys, to, message, kinds);
+        dispatchIncomingAsk(sys, to, message, kinds);
         return;
       }
       const delivered = _CALL_KEY in incoming
@@ -762,7 +670,50 @@ export function createBus(options: BusOptions): BackendBus {
     }
   }
 
-  function processEvent(event: BackendEvents): void {
+  function processBusAsk(entry: PendingBusAsk): void {
+    if (entry.cancelled) return;
+    const { request } = entry;
+    const { to, name, args, client, sender, diagnostics, how, onProgress, onDone } = request;
+    if (!handles.has(to)) {
+      onDone({ ok: false, failure: { kind: 'unavailable', message: `No "${to}" system is running to answer "${name}"` } });
+      return;
+    }
+    const kinds = registry.askKinds(to, name);
+    if (kinds === undefined) {
+      onDone({ ok: false, failure: { kind: 'unavailable', message: `System "${to}" does not declare ask "${name}"` } });
+      return;
+    }
+    const payload = isPlainObject(args) ? args : {};
+    const incomingEvent = { ...payload, type: name };
+    entry.cancel = dispatchStateAsk(sys, to, name, args, {
+      incomingEvent,
+      kinds,
+      sender,
+      client,
+      call: request.call,
+      diagnostics,
+      how,
+      onProgress: (update, outHow) => {
+        if (!entry.cancelled) onProgress(update, outHow);
+      },
+      onDone: (outcome, outHow) => {
+        if (!entry.cancelled) onDone(outcome, outHow);
+      },
+      onAborted: () => {
+        if (!entry.cancelled) {
+          onDone({ ok: false, failure: { kind: 'unavailable', message: 'Connection ended' } });
+        }
+      },
+    });
+    if (entry.cancelled) entry.cancel();
+  }
+
+  function processEvent(item: QueueItem): void {
+    if (item.type === 'BUS_ASK') {
+      processBusAsk(item.entry);
+      return;
+    }
+    const event = item;
     options.onEvent?.(event);
 
     switch (event.type) {
@@ -860,23 +811,59 @@ export function createBus(options: BusOptions): BackendBus {
     }
   }
 
-  function settlePendingTeardowns(events: readonly BackendEvents[]): void {
-    for (const event of events) {
-      if (event.type === 'TEARDOWN_PACK' && event.afterStop) {
-        try { event.afterStop(); } catch (error) { notifyError(error); }
-      } else if (event.type === 'SYSTEMS_STOPPED') {
-        try { event.afterStop(); } catch (error) { notifyError(error); }
+  function settlePendingOnStop(items: readonly QueueItem[]): void {
+    for (const item of items) {
+      if (item.type === 'BUS_ASK') {
+        if (!item.entry.cancelled) {
+          item.entry.cancelled = true;
+          try {
+            item.entry.request.onDone({
+              ok: false,
+              failure: {
+                kind: 'unavailable',
+                message: `No "${item.entry.request.to}" system is running to answer "${item.entry.request.name}"`,
+              },
+            });
+          } catch (error) {
+            notifyError(error);
+          }
+        }
+      } else if (item.type === 'TEARDOWN_PACK' && item.afterStop) {
+        try { item.afterStop(); } catch (error) { notifyError(error); }
+      } else if (item.type === 'SYSTEMS_STOPPED') {
+        try { item.afterStop(); } catch (error) { notifyError(error); }
       }
     }
   }
 
   function send(event: BackendEvents | StateEvent): void {
     if (status === 'stopped') {
-      settlePendingTeardowns([event as BackendEvents]);
+      settlePendingOnStop([event as BackendEvents]);
       return;
     }
     queue.push(event as BackendEvents);
     drain();
+  }
+
+  function ask(request: BusAskRequest): () => void {
+    if (status === 'stopped') {
+      request.onDone({
+        ok: false,
+        failure: {
+          kind: 'unavailable',
+          message: `No "${request.to}" system is running to answer "${request.name}"`,
+        },
+      });
+      return () => {};
+    }
+    const entry: PendingBusAsk = { request, cancelled: false };
+    queue.push({ type: 'BUS_ASK', entry });
+    drain();
+    return () => {
+      if (entry.cancelled) return;
+      entry.cancelled = true;
+      entry.cancel?.();
+    };
   }
 
   const bus: BackendBus = {
@@ -895,15 +882,11 @@ export function createBus(options: BusOptions): BackendBus {
         sys.attach({
           tell: (to, event) => {
             if (isStopped()) return;
-            const sender = event !== null && typeof event === 'object' ? eventEmitters.get(event) : undefined;
-            const packId = sender ? splitRef(sender)?.packId : undefined;
             deliverOutgoingFromFlush({
               type: 'OUTGOING',
               message: {
                 to,
                 event: event as StateEvent,
-                ...(packId !== undefined ? { from: packId } : {}),
-                ...(sender !== undefined ? { sender } : {}),
                 call: newCall(),
               },
             });
@@ -930,13 +913,11 @@ export function createBus(options: BusOptions): BackendBus {
               const role = name.slice('role:'.length);
               const target = registry.designation?.(role);
               if (!target) return;
-              const sender = event !== null && typeof event === 'object' ? eventEmitters.get(event) : undefined;
               enqueueFromFlush({
                 type: 'INCOMING',
                 message: {
                   to: target,
                   event: event as StateEvent,
-                  ...(sender !== undefined ? { sender } : {}),
                   call: newCall(),
                 },
               });
@@ -964,9 +945,10 @@ export function createBus(options: BusOptions): BackendBus {
       sys.stop();
       for (const detach of detaches) detach();
       detaches.length = 0;
-      settlePendingTeardowns(pending);
+      settlePendingOnStop(pending);
     },
     send,
+    ask,
     getSystem: (id) => handles.get(id),
     read: (id) => readSystem(id),
     onError: (listener) => {
