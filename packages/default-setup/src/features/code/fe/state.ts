@@ -1022,7 +1022,13 @@ const codeState = state<CodeShape, CodeEvent>()({
         panelUpdate = { panelTerminalId: next?.id ?? null };
       }
 
-      const patch: Partial<CodeContext> = { ...result, tabViewHistory, tabGroups, ...panelUpdate };
+      const patch: Partial<CodeContext> = {
+        ...result,
+        tabViewHistory,
+        tabGroups,
+        ...panelUpdate,
+        ...(data.pendingTerminalClose?.path === terminalPath ? { pendingTerminalClose: null } : {}),
+      };
       saveTabs({ ...data, ...patch });
       return { data: patch };
     },
@@ -1077,10 +1083,10 @@ const codeState = state<CodeShape, CodeEvent>()({
       saveTabs({ ...data, ...next });
       return { data: next };
     },
-    REFRESH_DIFF_TAB: ({ diff }, { data }) => {
+    REFRESH_DIFF_TAB: ({ diff }, { data, now }) => {
       const tabPath = diffTabPath(diff);
       const openFiles = (data.openFiles as CodeTab[]).map((file) =>
-        file.path === tabPath ? refreshedDiffTab(file as OpenFile, diff) : file,
+        file.path === tabPath ? refreshedDiffTab(file as OpenFile, diff, now) : file,
       );
       return { data: { openFiles } };
     },
@@ -1335,10 +1341,13 @@ const codeState = state<CodeShape, CodeEvent>()({
       const tabViewHistory = (data.tabViewHistory as string[]).filter((p) => openPaths.has(p));
       const activeWasRemoved = closeTabsInGroup && data.activeFilePath && !openPaths.has(data.activeFilePath);
       const activeFilePath = activeWasRemoved ? nextActiveFromHistory(tabViewHistory, openFiles) : data.activeFilePath;
-      const next = { ...data, tabGroups, openFiles, activeFilePath, tabViewHistory };
+      const clearPendingClose = data.pendingTerminalClose && !openPaths.has(data.pendingTerminalClose.path)
+        ? { pendingTerminalClose: null }
+        : {};
+      const next = { ...data, tabGroups, openFiles, activeFilePath, tabViewHistory, ...clearPendingClose };
       tell(child('commit'), { type: 'OPEN_DIFFS_CHANGED', openDiffs: openDiffRefsOf(openFiles) });
       saveTabs(next, true);
-      return { data: { tabGroups, openFiles, activeFilePath, tabViewHistory } };
+      return { data: { tabGroups, openFiles, activeFilePath, tabViewHistory, ...clearPendingClose } };
     },
     TOGGLE_GROUP_COLLAPSE: ({ groupId }, { data }) => {
       const tabGroups = (data.tabGroups as TabGroup[]).map((g) =>
@@ -1494,6 +1503,7 @@ const codeState = state<CodeShape, CodeEvent>()({
         tabGroups,
         panelTerminalId: terminalId,
         panelTerminalExpanded: true,
+        ...(data.pendingTerminalClose?.path === path ? { pendingTerminalClose: null } : {}),
       };
       saveTabs({ ...data, ...patch });
       return { data: patch };
@@ -1641,7 +1651,8 @@ const codeState = state<CodeShape, CodeEvent>()({
       if (!pending) return;
       const { path } = pending;
       const file = data.openFiles.find((f) => f.path === path);
-      if (file && 'isTerminal' in file && file.isTerminal && (data.settings?.closeTerminalOnTabClose ?? true)) {
+      if (!file) return { data: { pendingTerminalClose: null } };
+      if ('isTerminal' in file && file.isTerminal && (data.settings?.closeTerminalOnTabClose ?? true)) {
         tell(child('terminal'), { type: 'terminal.CLOSE', terminalId: (file as Read<TerminalTab>).terminalInfo.id });
       }
       tell(child('explorer'), { type: 'explorer.CLOSE_FILE', path });

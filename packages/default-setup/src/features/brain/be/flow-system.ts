@@ -554,8 +554,12 @@ export const flowState = state<FlowShape, FlowEvent>()({
           given: (key, data) => ({ spec: data.steps[key]! }),
         }),
       }),
-      setup: ({ data, raise, tell }) => {
+      setup: ({ data, raise, tell, onExit }) => {
         const flowRunNodeId = data.spec.flowRunNodeId;
+        // Register cleanup before trigger registration so a mid-loop throw still unregisters earlier schedules.
+        onExit(() => {
+          appServices.scheduler.unregisterByPrefix(flowRunNodeId);
+        });
 
         // Register runtime hooks for registered trigger types (skip nodes with no downstream steps)
         for (const sn of data.spec.eventNodes) {
@@ -565,7 +569,10 @@ export const flowState = state<FlowShape, FlowEvent>()({
           if (!hasSteps) continue;
           triggerFacet.register(sn as any, {
             flowRunNodeId,
-            tell: (_target, event) => {
+            tell: (target, event) => {
+              if (target.role !== 'brain') {
+                throw new Error(`Unsupported trigger tell target role "${target.role}" (expected "brain")`);
+              }
               tell('brain', event as never);
               return '';
             },
@@ -578,10 +585,6 @@ export const flowState = state<FlowShape, FlowEvent>()({
           eventType: 'flow.entry',
           ...(data.spec.entryData !== undefined ? { hasData: true, data: data.spec.entryData } : {}),
         });
-
-        return () => {
-          appServices.scheduler.unregisterByPrefix(flowRunNodeId);
-        };
       },
       on: {
         KILL_FLOW: (ev, { data, broadcast, report }) => {

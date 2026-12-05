@@ -26,12 +26,12 @@ export const diffTab = (diff: GitDiff) => ({
  * the left side moved on: the file having changed under their edit is theirs to settle when they save, as it is
  * in any other tab.
  */
-export function refreshedDiffTab(tab: OpenFile, diff: GitDiff): OpenFile {
+export function refreshedDiffTab(tab: OpenFile, diff: GitDiff, now: number): OpenFile {
   if (diff.staged || !tab.modified) return { ...tab, ...shown(diff) } as OpenFile
   const changedOnDisk = diff.modifiedContent !== tab.originalContent
   return {
     ...tab,
     gitDiff: diff,
-    ...(changedOnDisk && { externallyModified: true, externalModificationTime: new Date(), pendingSaveConflict: true }),
+    ...(changedOnDisk && { externallyModified: true, externalModificationTime: new Date(now), pendingSaveConflict: true }),
   }
 }

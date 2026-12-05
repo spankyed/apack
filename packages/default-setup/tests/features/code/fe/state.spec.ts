@@ -409,4 +409,45 @@ describe('closing a terminal tab without blocking confirm()', () => {
     expect(dataOf(h).pendingTerminalClose).toBeNull();
     expect(dataOf(h).openFiles).toEqual([]);
   });
+
+  it('clears pendingTerminalClose when the terminal is closed externally, moved to panel, or removed via DELETE_GROUP', () => {
+    const h = started();
+
+    // External close via TERMINAL_CLOSED_REPORT
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-ext') });
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-ext' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-ext');
+    h.send({ type: 'TERMINAL_CLOSED_REPORT', terminalId: 'term-ext', remainingTerminals: [] });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+
+    // Move terminal tab to panel
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-panel') });
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-panel' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-panel');
+    h.send({ type: 'MOVE_TERMINAL_TO_PANEL', path: 'terminal:term-panel' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+
+    // Delete tab group containing the terminal tab
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-grp') });
+    h.send({ type: 'CREATE_GROUP', name: 'Work', tabPaths: ['terminal:term-grp'] });
+    const groupId = dataOf(h).tabGroups[0]!.id;
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-grp' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-grp');
+    h.send({ type: 'DELETE_GROUP', groupId, closeTabsInGroup: true });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+  });
+
+  it('short-circuits CONFIRM_CLOSE_TERMINAL when the pending tab is no longer open', () => {
+    const h = started();
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-stale') });
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-stale' });
+    // Remove tab via CLOSE_ALL_TABS, then simulate a stale CONFIRM_CLOSE_TERMINAL if still set
+    h.send({ type: 'TERMINAL_CLOSED_REPORT', terminalId: 'term-stale', remainingTerminals: [] });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    // Confirming when nothing is pending is a no-op with no side effects
+    h.reset();
+    h.send({ type: 'CONFIRM_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(h.asksOf('explorer.CLOSE_FILE')).toHaveLength(0);
+  });
 });

@@ -133,7 +133,7 @@ const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|
 /** A backend `@apackdev/state` system module or feature sub-handler, whose steps already run inside `host.transact`. */
 const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/((?:[^/]+-)?system\.ts|features\/[^/]+\.ts)$/;
 /** Any `@apackdev/state` backend or frontend machine module (systems, feature sub-handlers, FE state machines). */
-const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|features\/[^/]+\.ts|[^/]+-actor\.ts)|fe\/(?:(?:features\/[^/]+\/)?state\.ts|machine\.ts)|state\.ts)$/;
+const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts)|fe\/(?:(?:features\/[^/]+\/)?(?:state|machine)\.ts|(?:entity-opening|pack-frontends)\.ts)|state\.ts)$/;
 /** A feature's frontend contract module, where inbox events are declared. */
 const FE_CONTRACT_PATH = /^features\/[^/]+\/fe\/contract\.ts$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
@@ -169,14 +169,24 @@ function stateTransactUse(node: ts.Node): string[] | undefined {
 const EVENTS_MODULE = /^(?:#generated\/events(?:\.ts)?|.*\/events(?:\.ts)?)$/;
 const DIALOG_GLOBALS: ReadonlySet<string> = new Set(['confirm', 'alert', 'prompt']);
 
-/** Flags value imports of module-level `tell` / `broadcast` from an `events` facade inside state machine modules. */
+/** Property name text from an identifier or string literal (strips quotes from string-keyed bindings). */
+const propertyNameText = (name: ts.PropertyName | ts.BindingName): string | undefined => {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  return undefined;
+};
+
+/** Flags value imports/re-exports of module-level `tell` / `broadcast` from an `events` facade inside state machine modules. */
 function stateModuleSends(node: ts.Node): string[] | undefined {
   if (ts.isImportDeclaration(node)) {
     if (node.importClause?.isTypeOnly) return undefined;
     const module = moduleOf(node);
     if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
     const bindings = node.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) return undefined;
+    if (!bindings) return undefined;
+    if (ts.isNamespaceImport(bindings)) {
+      return [`* as ${bindings.name.text} from ${module}`];
+    }
+    if (!ts.isNamedImports(bindings)) return undefined;
     const found: string[] = [];
     for (const el of bindings.elements) {
       if (el.isTypeOnly) continue;
@@ -187,13 +197,35 @@ function stateModuleSends(node: ts.Node): string[] | undefined {
     }
     return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
   }
-  if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
+  if (ts.isExportDeclaration(node)) {
+    if (node.isTypeOnly) return undefined;
+    const module = moduleOf(node);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    if (!node.exportClause) return [`* from ${module}`];
+    if (ts.isNamespaceExport(node.exportClause)) {
+      return [`* as ${node.exportClause.name.text} from ${module}`];
+    }
+    const found: string[] = [];
+    for (const el of node.exportClause.elements) {
+      if (el.isTypeOnly) continue;
+      const importedName = (el.propertyName ?? el.name).text;
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  if (ts.isVariableDeclaration(node) && node.initializer) {
     const call = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
     const module = moduleOf(call);
     if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    if (ts.isIdentifier(node.name)) {
+      return [`${node.name.text} from ${module}`];
+    }
+    if (!ts.isObjectBindingPattern(node.name)) return undefined;
     const found: string[] = [];
     for (const el of node.name.elements) {
-      const importedName = (el.propertyName ?? el.name).getText();
+      const importedName = propertyNameText(el.propertyName ?? el.name);
       if (importedName === 'tell' || importedName === 'broadcast') {
         found.push(importedName);
       }
@@ -203,21 +235,64 @@ function stateModuleSends(node: ts.Node): string[] | undefined {
   return undefined;
 }
 
-const isDateGlobal = (expr: ts.Expression): boolean => {
-  const inner = ts.isParenthesizedExpression(expr) ? expr.expression : expr;
-  return (ts.isIdentifier(inner) && inner.text === 'Date')
-    || (ts.isPropertyAccessExpression(inner)
-      && ts.isIdentifier(inner.expression)
-      && WINDOW_GLOBALS.has(inner.expression.text)
-      && inner.name.text === 'Date');
+const unwrapExpr = (expr: ts.Expression): ts.Expression => {
+  let cur = expr;
+  while (ts.isParenthesizedExpression(cur) || ts.isNonNullExpression(cur)) {
+    cur = cur.expression;
+  }
+  return cur;
 };
 
-/** Flags `Date.now()` and zero-argument `new Date()` inside state machine modules (use `scope.now`). */
+/** True for `window`, `globalThis`, `self`, or chains of them like `globalThis.window`. */
+const isWindowGlobalChain = (expr: ts.Expression): boolean => {
+  const inner = unwrapExpr(expr);
+  if (ts.isIdentifier(inner)) return WINDOW_GLOBALS.has(inner.text);
+  if (ts.isPropertyAccessExpression(inner) && WINDOW_GLOBALS.has(inner.name.text)) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  if (
+    ts.isElementAccessExpression(inner)
+    && ts.isStringLiteralLike(inner.argumentExpression)
+    && WINDOW_GLOBALS.has(inner.argumentExpression.text)
+  ) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  return false;
+};
+
+const isDateGlobal = (expr: ts.Expression): boolean => {
+  const inner = unwrapExpr(expr);
+  if (ts.isIdentifier(inner) && inner.text === 'Date') return true;
+  if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'Date') {
+    return isWindowGlobalChain(inner.expression);
+  }
+  if (
+    ts.isElementAccessExpression(inner)
+    && ts.isStringLiteralLike(inner.argumentExpression)
+    && inner.argumentExpression.text === 'Date'
+  ) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  return false;
+};
+
+/** Flags `Date.now()`, `Date()`, and zero-argument `new Date()` inside state machine modules (use `scope.now`). */
 function stateWallClock(node: ts.Node): string[] | undefined {
   if (ts.isCallExpression(node)) {
-    const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+    const callee = unwrapExpr(node.expression);
     if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'now' && isDateGlobal(callee.expression)) {
       return ['Date.now()'];
+    }
+    if (
+      ts.isElementAccessExpression(callee)
+      && ts.isStringLiteralLike(callee.argumentExpression)
+      && callee.argumentExpression.text === 'now'
+      && isDateGlobal(callee.expression)
+    ) {
+      return ["Date['now']()"];
+    }
+    if (node.arguments.length === 0 && isDateGlobal(callee)) {
+      return ['Date()'];
     }
     return undefined;
   }
@@ -261,15 +336,22 @@ function stateUpdateBackdoor(node: ts.Node): string[] | undefined {
 /** Flags blocking browser dialogs (`confirm`, `alert`, `prompt`) inside state machine modules. */
 function blockingBrowserDialog(node: ts.Node): string[] | undefined {
   if (!ts.isCallExpression(node)) return undefined;
-  const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+  const callee = unwrapExpr(node.expression);
   if (ts.isIdentifier(callee) && DIALOG_GLOBALS.has(callee.text)) {
     return [`${callee.text}(...)`];
   }
   if (
     ts.isPropertyAccessExpression(callee)
     && DIALOG_GLOBALS.has(callee.name.text)
-    && ts.isIdentifier(callee.expression)
-    && WINDOW_GLOBALS.has(callee.expression.text)
+    && isWindowGlobalChain(callee.expression)
+  ) {
+    return [`${callee.getText()}(...)`];
+  }
+  if (
+    ts.isElementAccessExpression(callee)
+    && ts.isStringLiteralLike(callee.argumentExpression)
+    && DIALOG_GLOBALS.has(callee.argumentExpression.text)
+    && isWindowGlobalChain(callee.expression)
   ) {
     return [`${callee.getText()}(...)`];
   }

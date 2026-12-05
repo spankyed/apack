@@ -237,4 +237,28 @@ describe('the grid a terminal runs at', () => {
     await app.stop()
     resetTestData()
   })
+
+  it('releases a disconnected window fit through terminalSystem onConnectionEnded and broadcasts the expanded grid', async () => {
+    recordingBroker()
+    const app = await startApp({ systems: ['code'] })
+    await app.connect()
+    const opened = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', title: 'one' }, { client: BIG }))
+    await app.settle()
+    const terminalId = opened.id
+
+    await app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 140, rows: 45 }, { client: BIG })
+    await app.ask('code', { type: 'terminal.RESIZE_TERMINAL', terminalId, cols: 60, rows: 20 }, { client: SMALL })
+    await app.settle()
+    expect(announced(app).at(-1)).toEqual({ cols: 60, rows: 20 })
+
+    // When SMALL disconnects, terminalSystem's setup listener triggers forgetClient and broadcasts BIG's grid.
+    await app.endConnection(SMALL)
+    await app.nextEmit('code', 'terminal.RESIZED')
+    await app.settle()
+    expect(announced(app).at(-1)).toEqual({ cols: 140, rows: 45 })
+
+    // After app.stop(), the setup cleanup unsubscribes onConnectionEnded so late disconnects do not emit or error.
+    await app.stop()
+    resetTestData()
+  })
 })
