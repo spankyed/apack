@@ -1,3 +1,5 @@
+import { commandSuggestionKey } from '@apackdev/ui/components/tiptap/extensions/command-suggestion'
+import { referenceSuggestionKey } from '../../../../extensions/tiptap/reference-suggestion.ts'
 import type { Editor } from '@tiptap/core'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import { parseClaudePromptMarkdown, rewriteClaudePromptSource } from './native-prompt-source.ts'
@@ -25,8 +27,9 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
   function ownsCompletionFocus(element: EventTarget | null): boolean {
     return element instanceof Element && (dom.contains(element) || completion?.ownsMenuFocus?.(element) === true)
   }
+  let nativeRestoration = false
   function hasCompletionFocus(): boolean {
-    return completion?.available?.() !== false && dom.ownerDocument.hasFocus() && ownsCompletionFocus(dom.ownerDocument.activeElement)
+    return !nativeRestoration && completion?.available?.() !== false && dom.ownerDocument.hasFocus() && ownsCompletionFocus(dom.ownerDocument.activeElement)
   }
   function askCompletions(templateOfferId?: string) {
     if (!completion || disposed || editor.isDestroyed || editor.view.composing || !hasCompletionFocus()) return
@@ -228,6 +231,10 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     if (next.doc !== tr.doc) tr.replaceWith(0, tr.doc.content.size, next.doc.content)
     return tr
   }
+  function retainNativeRestoration(tr: import('@tiptap/pm/state').Transaction) {
+    tr.setMeta(commandSuggestionKey, { restoredPrompt: 'native' })
+      .setMeta(referenceSuggestionKey, { restoredPrompt: 'native' })
+  }
   function placeDraft(input: DraftFill, expectedRevision: number, origin: 'app' | 'person', prepend = false): boolean {
     const prepared = prepareDraft(input, expectedRevision, prepend)
     if (!prepared) return false
@@ -237,6 +244,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     const tr = rewriteTransaction(next)
     tr.setSelection(TextSelection.create(tr.doc, next.position)).setStoredMarks(next.storedMarks ?? null).setMeta('claude-prompt-by', origin)
     tr.setMeta(decorations.key, drawn)
+    if (input.focus && origin === 'app') retainNativeRestoration(tr)
     if (next.doc.firstChild?.type.name === 'claudePromptSource' && dom.ownerDocument.hasFocus()) tr.scrollIntoView()
     editor.view.dispatch(tr)
     if (fillPaint?.revision === revision) fillPaint = { ...fillPaint, text: serialize(editor.state.doc), drawn: decorations.key.getState(editor.state) ?? drawn }
@@ -258,6 +266,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
     }
   }
   const transaction = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
+    if (transaction.docChanged && !applying) nativeRestoration = transaction.getMeta(commandSuggestionKey)?.restoredPrompt === 'native'
     if (transaction.docChanged || transaction.selectionSet) publish(transaction.getMeta('claude-prompt-by'))
   }
   // Preedit can begin before ProseMirror publishes a document or selection change.
@@ -343,6 +352,7 @@ export function bindClaudePromptEditor(editor: Editor, send: (edit: ClaudePrompt
         // can restore the model selection before Chromium delivers its latest selectionchange.
         if (tr.docChanged || tr.selectionSet || drawn !== currentPaint) {
           tr.setMeta(decorations.key, drawn)
+          if (tr.docChanged && nativeRestoration) retainNativeRestoration(tr)
           if (next.doc.firstChild?.type.name === 'claudePromptSource' && editor.isFocused && dom.ownerDocument.hasFocus()) tr.scrollIntoView()
           editor.view.dispatch(tr)
         }

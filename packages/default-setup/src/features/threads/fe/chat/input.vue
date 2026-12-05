@@ -821,8 +821,8 @@ function restoreHistoryEntry(editor: Editor) {
   navigatingHistory.value = true
   editor.chain()
     .setMeta('claude-prompt-by', 'app')
-    .setMeta(commandSuggestionKey, { historyRecall: true })
-    .setMeta(referenceSuggestionKey, { historyRecall: true })
+    .setMeta(commandSuggestionKey, { restoredPrompt: 'history' })
+    .setMeta(referenceSuggestionKey, { restoredPrompt: 'history' })
     .setContent(sentHistory.value[historyIndex.value]).run()
   navigatingHistory.value = false
 }

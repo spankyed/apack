@@ -54,8 +54,8 @@ export const commandSuggestionKey = new PluginKey<CommandSuggestionState>('comma
 function plugin(
   editor: Editor,
   getCommands: () => PackCommand[],
-): Plugin<CommandSuggestionState & { historyRecall?: true }> {
-  return new Plugin<CommandSuggestionState & { historyRecall?: true }>({
+): Plugin<CommandSuggestionState & { restoredPrompt?: true }> {
+  return new Plugin<CommandSuggestionState & { restoredPrompt?: true }>({
     key: commandSuggestionKey,
 
     state: {
@@ -66,14 +66,14 @@ function plugin(
       apply(tr, prev) {
         if (!getEditorCommandSuggestionsEnabled(editor)) return { ...defaultState }
         const meta = tr.getMeta(commandSuggestionKey)
-        if (meta?.historyRecall) {
-          // A recalled command with arguments still dispatches as an app command.
-          const name = /^\s*\/([^\s/]+) /.exec(tr.doc.firstChild?.textContent ?? '')?.[1]
+        if (meta?.restoredPrompt) {
+          // History keeps its app command route. A native restore keeps the native route until edited.
+          const name = meta.restoredPrompt === 'history' ? /^\s*\/([^\s/]+) /.exec(tr.doc.firstChild?.textContent ?? '')?.[1] : undefined
           const selectedCommand = name ? getCommands().find(command => command.name === name) : undefined
-          return { ...defaultState, historyRecall: true, active: !!selectedCommand, selectedCommand: selectedCommand ?? null }
+          return { ...defaultState, restoredPrompt: true, active: !!selectedCommand, selectedCommand: selectedCommand ?? null }
         }
-        if (prev.historyRecall) {
-          if (!tr.docChanged) return meta?.deactivate ? { ...defaultState, historyRecall: true } : prev
+        if (prev.restoredPrompt) {
+          if (!tr.docChanged) return meta?.deactivate ? { ...defaultState, restoredPrompt: true } : prev
           prev = defaultState
         }
         const deactivateIf = (active: boolean) => active ? { ...defaultState } : prev
@@ -165,7 +165,7 @@ function plugin(
     // Normalization pass: strip whitespace to keep `/query` clean, collapse extra
     // paragraphs (e.g., from paste) into the first paragraph.
     appendTransaction(transactions, _oldState, newState) {
-      if (transactions.some(tr => tr.getMeta(commandSuggestionKey)?.historyRecall) || !transactions.some(tr => tr.docChanged)) return null
+      if (transactions.some(tr => tr.getMeta(commandSuggestionKey)?.restoredPrompt) || !transactions.some(tr => tr.docChanged)) return null
 
       const firstText = newState.doc.firstChild?.textContent ?? ''
       if (!firstText.trimStart().startsWith('/')) return null

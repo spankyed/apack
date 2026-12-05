@@ -679,6 +679,51 @@ it('recalls an app command with its arguments and sends it without opening compl
   expect(nativeSubmit).not.toHaveBeenCalled()
 })
 
+it('restores a refused prompt without opening suggestions or changing its route before an edit', async () => {
+  const f = await nativeMount(true)
+  const nativeSubmit = vi.fn(async () => ({ queued: false }))
+  f.state.nativeSubmit = nativeSubmit
+  editor.commands.clearContent()
+  const ack = async () => {
+    const edit = f.prompt.mock.lastCall![0]
+    f.state.nativePrompt!.reply = { revision: edit.revision, status: 'applied', frame: { text: edit.text, cursor: edit.cursor } }
+    await nextTick()
+  }
+  await ack()
+  f.complete.mockClear()
+  const text = '/cc-model haiku #'
+  const restore = async () => {
+    f.state.nativePrompt!.hostRequest = {
+      kind: 'fill', requestId: crypto.randomUUID(), revision: f.prompt.mock.lastCall![0].revision,
+      expiresAt: Date.now() + 3000, input: { text, mode: 'replace', ifEmpty: true, focus: true },
+    }
+    await nextTick()
+    expect(f.hostResponse.mock.lastCall![0]).toMatchObject({ kind: 'fill', filled: true })
+    expect(editor.state.doc.textContent).toBe(text)
+    await ack()
+  }
+  await restore()
+  editor.commands.setTextSelection(3)
+  await ack()
+  expect(commandSuggestionKey.getState(editor.state)?.active).toBe(false)
+  expect(referenceSuggestionKey.getState(editor.state)?.active).toBe(false)
+  expect(f.complete).not.toHaveBeenCalled()
+  expect(nativeSubmit).not.toHaveBeenCalled()
+
+  f.submit()
+  await vi.waitFor(() => expect(nativeSubmit).toHaveBeenCalledExactlyOnceWith(text, {}))
+  expect(f.command).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(editor.isEmpty).toBe(true))
+  await ack()
+
+  f.complete.mockClear()
+  await restore()
+  editor.commands.insertContent(' updated')
+  await ack()
+  expect(f.complete).toHaveBeenCalledOnce()
+  expect(commandSuggestionKey.getState(editor.state)?.selectedCommand?.name).toBe('cc-model')
+})
+
 it('suppresses the recalled command picker until text changes', async () => {
   const f = mount(async () => undefined)
   const nativeSubmit = vi.fn(async () => ({ queued: false }))
