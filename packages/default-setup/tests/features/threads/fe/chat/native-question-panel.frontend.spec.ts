@@ -31,7 +31,10 @@ it('reads the local folder label while keeping the exact native question as the 
   const question = "Enable hot reloading? Mods in [this session's folder](file:///private/dev-mods/this-session) run with your permissions."
   const f = mount({ questions: [{ question, header: 'Mods', options: [option('Enable'), option('Not now')] }] })
   try {
-    const heading = f.root.querySelector('h2')
+    const details = f.root.querySelector('[aria-label="Question details"]')
+    const heading = details?.querySelector('h2')
+    expect(details?.contains(f.root.querySelector('input[type=radio]'))).toBe(true)
+    expect(details?.contains(f.button('Submit answers'))).toBe(false)
     expect(heading?.textContent).toBe("Enable hot reloading? Mods in this session's folder run with your permissions.")
     expect(heading?.querySelector('a')).toBeNull()
     f.root.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click()
