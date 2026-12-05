@@ -12,11 +12,6 @@ import {
   pushNavHistory,
   surfaceStorage,
   untypedOpenSurface,
-  viewRead,
-  viewWrites,
-  writeEnded,
-  writeSent,
-  writing,
   type HotkeyEvent,
   type HotkeysMap,
   type SurfaceChrome,
@@ -67,7 +62,7 @@ export const id = 'threads' as const;
 // and the archived ones are three views from which the thread map is derived; the open thread's chat, its detail
 // page and each open tab are one view each; and each message either lists is its own view, so a reply streaming into
 // one message re-runs that message's view alone. This window's thread writes hold the thread-level views back until
-// each is answered (`ViewWrites`), so a result from before an edit never undoes it on screen.
+// each is answered (`PendingWrites`), so a result from before an edit never undoes it on screen.
 //
 // What it starts from — the thread to open, the tabs every window opens, the settings — is asked for when the shell
 // starts the surface (`SURFACE_STARTED`), in a delivery naming it, which is what lets the system answer.
@@ -187,6 +182,28 @@ type ChatFollowupEvent =
 
 type RecentViewArgs = { limit: number; sortOrder: RecentThreadsSortOrder };
 
+/** Private pending-write hold tracker for threads' optimistic edits. */
+interface PendingWrites {
+  readonly pending: Readonly<Record<string, true>>;
+  readonly stale: boolean;
+}
+
+const viewWrites = (): PendingWrites => ({ pending: {}, stale: false });
+const writeSent = (writes: PendingWrites, write: string): PendingWrites =>
+  ({ ...writes, pending: { ...writes.pending, [write]: true } });
+const writing = (writes: PendingWrites): boolean => Object.keys(writes.pending).length > 0;
+function viewRead(writes: PendingWrites): { writes: PendingWrites; apply: boolean } {
+  if (writing(writes)) return { writes: { ...writes, stale: true }, apply: false };
+  return { writes: { ...writes, stale: false }, apply: true };
+}
+function endWrite(writes: PendingWrites, write: string, refused = false): { writes: PendingWrites; refreshed: boolean } {
+  if (!(write in writes.pending)) return { writes, refreshed: false };
+  const { [write]: _ended, ...pending } = writes.pending;
+  const stale = writes.stale || refused;
+  if (Object.keys(pending).length > 0) return { writes: { ...writes, pending, stale }, refreshed: false };
+  return { writes: { pending, stale: false }, refreshed: stale };
+}
+
 type ThreadsData = Omit<
   ThreadsContext,
   'selectedThreadCode' | 'pendingActionId' | 'pendingThreadCwd' | 'pendingForceDirectoryPicker'
@@ -195,6 +212,8 @@ type ThreadsData = Omit<
   pendingActionId: string | undefined;
   pendingThreadCwd: string | undefined;
   pendingForceDirectoryPicker: boolean | undefined;
+  /** This window's thread writes, which hold the views back until they are answered. */
+  writes: PendingWrites;
   /** Whether `SURFACE_STARTED` has run and the list view should be followed. */
   started: boolean;
   /** Incremented when a held/refused write settles so thread-level views re-subscribe cleanly. */
@@ -613,8 +632,7 @@ function settleWrite(
   ask: string,
   outcome: { readonly ok: true } | { readonly ok: false; readonly failure: { readonly message: string } },
 ) {
-  const writes = writeEnded(data.writes, ask, !outcome.ok);
-  const refreshed = writes.refreshes !== data.writes.refreshes;
+  const { writes, refreshed } = endWrite(data.writes, ask, !outcome.ok);
   const viewRefresh = refreshed ? data.viewRefresh + 1 : data.viewRefresh;
   return {
     writes,

@@ -18,11 +18,6 @@ type UIEvent =
   | { type: 'CLEAR_WRITE_ERROR' }
   | ActionsInboxEvent
   | { type: 'ACTION.SAVE' }
-  /**
-   * What the open action's view read, which the canvas hands on: the action, or `null` once it's gone (deleted here
-   * or in another window). About the UI, not the data — it fills the form once and keeps the breadcrumb's label.
-   */
-  | { type: 'ACTION.LOADED'; actionId: EARS.EntityId; action: ActionEntity | null }
   | { type: 'ACTIONS.LOAD_MORE' }
   | { type: 'FORM.UPDATE_CATEGORY'; category: string }
   | { type: 'FORM.UPDATE_LABEL'; label: string }
@@ -42,11 +37,15 @@ type UIEvent =
   | { type: 'ACTIONS.EXPORT'; directory: string }
   | { type: 'ACTIONS.FORGET_EXPORT' };
 
-/** What the machine holds: what the surface publishes, and how the last import and export ended */
+/** What the machine holds: what the surface publishes, the followed views, and how the last import and export ended */
 type ActionsData = Omit<ActionsContext, 'selectedActionId' | 'selectedLabel' | 'formFor'> & {
   selectedActionId: EARS.EntityId | undefined;
+  selectedAction: ActionEntity | undefined;
   selectedLabel: string | undefined;
   formFor: EARS.EntityId | undefined;
+  listActions: ActionEntity[];
+  listTotalCount: number;
+  listLoading: boolean;
   /** How the last import ended, until another file is picked */
   imported: OutcomeOf<ActionsAsks['IMPORT_ACTIONS']> | undefined;
   /** How the last export ended, until another is made */
@@ -74,6 +73,7 @@ export type ActionsEvents = OpenEntity | UIEvent | TrailClickEvent;
 // The list shows no action, so reopening one fills its form afresh from what its view reads then
 const CLEAR_SELECTED = {
   selectedActionId: undefined,
+  selectedAction: undefined,
   selectedLabel: undefined,
   formFor: undefined,
 } as const;
@@ -89,7 +89,7 @@ const CREATE_FORM_DATA = {
 
 function selectActionData(currentId: EARS.EntityId | undefined, actionId: EARS.EntityId) {
   if (currentId === actionId) return undefined;
-  return { selectedActionId: actionId, selectedLabel: undefined, formFor: undefined };
+  return { selectedActionId: actionId, selectedAction: undefined, selectedLabel: undefined, formFor: undefined };
 }
 
 const formUpdateHandlers = {
@@ -144,8 +144,12 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
   initial: 'list',
   data: {
     selectedActionId: undefined,
+    selectedAction: undefined,
     selectedLabel: undefined,
     formFor: undefined,
+    listActions: [],
+    listTotalCount: 0,
+    listLoading: true,
     imported: undefined,
     exported: undefined,
     listLimit: ACTIONS_PAGE_SIZE,
@@ -211,7 +215,7 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
       data: { formData: { ...data.formData, metadataExpanded: event.show } },
     }),
     'ACTIONS.LOAD_MORE': (_event, { data }) => ({
-      data: { listLimit: data.listLimit + ACTIONS_PAGE_SIZE },
+      data: { listLimit: data.listLimit + ACTIONS_PAGE_SIZE, listLoading: true },
     }),
     'FILTER.TOGGLE_CATEGORY': (event, { data }) => {
       const categoryName = event.categoryName;
@@ -221,10 +225,11 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
           selectedCategories: isSelected
             ? data.selectedCategories.filter(c => c !== categoryName)
             : [...data.selectedCategories, categoryName],
+          listLoading: true,
         },
       };
     },
-    'FILTER.CLEAR': () => ({ data: { selectedCategories: [] } }),
+    'FILTER.CLEAR': () => ({ data: { selectedCategories: [], listLoading: true } }),
     'ACTION.UPDATE_INPUT': (event, { call }) => {
       call('updateAction', { actionId: event.actionId, input: event.input });
     },
@@ -242,6 +247,18 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
   },
   states: {
     list: {
+      follows: (follow) => ({
+        list: follow('actions', 'list', {
+          from: ['listLimit', 'selectedCategories'],
+          args: ({ listLimit, selectedCategories }) => ({ limit: listLimit, categories: [...selectedCategories] }),
+          updated: (update) => {
+            if (!update.ok) return { data: { listLoading: false } };
+            return {
+              data: { listActions: update.value.actions, listTotalCount: update.value.totalCount, listLoading: false },
+            };
+          },
+        }),
+      }),
       on: {
         'ACTION.CREATE': () => ({
           at: 'create',
@@ -266,29 +283,39 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
       },
     },
     detail: {
-      on: {
-        // The open action deleted, here or in another window: there is nothing left to show
-        'ACTION.LOADED': (event, { data }) => {
-          if (event.actionId !== data.selectedActionId) return;
-          if (event.action === null) return { at: 'list', data: CLEAR_SELECTED };
-          // The form is filled once per opening: a change the view brings later (another window's edit) leaves what the
-          // user is typing alone, and saving writes the form as it stands
-          if (data.formFor === event.actionId) return { data: { selectedLabel: event.action.label } };
-          return {
-            data: {
-              selectedLabel: event.action.label,
-              formFor: event.actionId,
-              formData: {
-                label: event.action.label,
-                description: event.action.description,
-                category: event.action.category,
-                input: event.action.input,
-                actionFn: event.action.actionFn,
-                output: event.action.output,
+      follows: (follow) => ({
+        open: follow('actions', 'byId', {
+          from: ['selectedActionId'],
+          args: ({ selectedActionId }) => (selectedActionId ? { id: selectedActionId } : null),
+          updated: (update, { data }) => {
+            if (!update.ok) return;
+            const action = update.value;
+            // The open action deleted, here or in another window: there is nothing left to show
+            if (action === null) return { at: 'list', data: CLEAR_SELECTED };
+            // The form is filled once per opening: a change the view brings later (another window's edit) leaves what the
+            // user is typing alone, and saving writes the form as it stands
+            if (data.formFor === data.selectedActionId) {
+              return { data: { selectedAction: action, selectedLabel: action.label } };
+            }
+            return {
+              data: {
+                selectedAction: action,
+                selectedLabel: action.label,
+                formFor: data.selectedActionId,
+                formData: {
+                  label: action.label,
+                  description: action.description,
+                  category: action.category,
+                  input: action.input,
+                  actionFn: action.actionFn,
+                  output: action.output,
+                },
               },
-            },
-          };
-        },
+            };
+          },
+        }),
+      }),
+      on: {
         ...formUpdateHandlers,
         'ACTION.SAVE': (_event, { data, call }) => {
           if (!data.selectedActionId) call('createAction', data.formData);

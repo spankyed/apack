@@ -87,7 +87,7 @@ navigated every window, six features announced an import to windows that had not
 
 | the kind | the channel | correlation |
 |---|---|---|
-| **data** — what the feature stores, as a window shows it | a **view** (`useView`, `fromView`) | none: it is the window's own subscription |
+| **data** — what the feature stores, as a window shows it | a **view** (`follows` in machine, `useView` in components) | none: it is the window's own subscription |
 | a **result** — the answer to one window's read, write or command | an **ask** (`asks` in the contract, answered by `answers`) | the envelope's call, which every send already carries |
 | **news** — something happened that every window should know | `broadcast` | none, and guarding one is a category error |
 
@@ -106,13 +106,15 @@ actions (`list`, `byId`), flows (`list`, `graph`), notes (`tree`, `note`, `recen
   disk as news (`FOLDER_CHANGED`) for the windows showing it to ask again.
 - **Arguments come from the window.** A view that read the settings would not re-run when they change, so the
   threads' recent list takes its limit and order as arguments from the settings the surface holds.
-- **An editor holds its views behind its own writes** (`ViewWrites`, `@apackdev/sdk/fe`): it applies an edit at
-  once, so a result from before the write landed would undo it. Once the last write is answered it reads the views
-  again. Every write such a surface records must be answered, a refusal included. The commit panel does the same
-  over a list it fetches: a staged file moves on the click to where git will list it (`@apackdev/git/staging`),
-  and no status is shown until the write is answered.
-- **A surface drawn in several areas follows its views from its machine** (`fromView`, `#generated/fe`), since no one
-  component is mounted for as long as it runs — threads is the example.
+- **An editor buffers `follows` updates behind its own writes**: it applies an edit optimistically, holds incoming
+  `follows` snapshots while any write ask is unanswered, and applies the buffered server state (or rolls back on
+  refusal) when the last write settles. Every write such a surface records must be answered, a refusal included. The
+  commit panel does the same over a list it fetches: a staged file moves on the click to where git will list it
+  (`@apackdev/git/staging`), and no status is shown until the write is answered.
+- **Surfaces follow their state-driving views directly in machine `follows`**: views whose results feed machine data
+  (actions, prompts, library, flows, notes, threads) live in `follows` rather than bouncing through component `useView`
+  watchers. Component-level `useView` is reserved for leaf UI display (such as live search popovers or trash dialogs)
+  that never sends synthetic `*.READ`/`*.LOADED` events back into a machine.
 
 **A result is an ask's answer.** Whatever a window or another system needs an answer to — a fetch, a write a surface
 holds its views behind, a command whose outcome the user is shown — is declared in the system's contract under `asks`,

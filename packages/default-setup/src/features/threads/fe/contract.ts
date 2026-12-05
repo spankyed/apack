@@ -4,7 +4,7 @@
 // codegen read the contract without resolving the machine, whose imports cycle back through `#generated/events`.
 // `apack.json` names it at `features[].surface.contract`.
 import type { Simplify } from '@apackdev/sdk/helpers'
-import type { HotkeysMap, NavHistory, SurfaceInbox, ViewWrites } from '@apackdev/sdk/fe'
+import type { HotkeysMap, NavHistory, SurfaceInbox } from '@apackdev/sdk/fe'
 import type {
   AgentMode as AgentModeConfig, AgentSettings, AgentThreadData, MessageEntity, MessageSearchResult, Tab, ThreadCreateData,
   ThreadEntity, ThreadExtended, ThreadTagOption, ThreadViewData, ThreadsSettings,
@@ -101,8 +101,6 @@ export interface ThreadsContext {
   openedThreadId: string | null;
   /** The threads this window just created, marked new in the list for its animation */
   freshThreadIds: string[];
-  /** This window's thread writes, which hold the views back until they are answered */
-  writes: ViewWrites;
   /** The ask the link form's last save is, by the key it was made under, until it ends, and why that save was refused, if it was */
   linkSave: string | null;
   linkRefusal: string | null;

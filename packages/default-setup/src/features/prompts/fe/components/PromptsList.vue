@@ -126,10 +126,11 @@ import Button from '@apackdev/ui/design/button';
 import CategoryFilter from '@apackdev/ui/design/CategoryFilter';
 import type { Category } from '#generated/types.ts';
 import { useInfiniteScroll } from '@apackdev/ui/composables/useInfiniteScroll';
+import type { Read } from '@apackdev/state';
 import type { PromptEntity, EARS } from '@apackdev/sdk';
 
 const props = defineProps<{
-  prompts: PromptEntity[];
+  prompts: readonly Read<PromptEntity>[];
   categories: Category[];
   selectedCategories: readonly string[];
   hasPrompts: boolean;
@@ -152,7 +153,7 @@ const { onScroll } = useInfiniteScroll({
   onLoadMore: () => emit('load-more'),
 })
 
-function confirmDelete(prompt: PromptEntity) {
+function confirmDelete(prompt: Read<PromptEntity>) {
   if (confirm(`Are you sure you want to delete "${prompt.label}"?`)) {
     emit('delete', prompt.id);
   }

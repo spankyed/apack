@@ -24,7 +24,7 @@
     <!-- Create/Edit View -->
     <ActionDetail
       v-else-if="actions.at === 'create' || actions.at === 'detail'"
-      :action="actions.at === 'detail' ? (open.data ?? undefined) : undefined"
+      :action="actions.at === 'detail' ? actions.data.selectedAction : undefined"
       :form-data="actions.data.formData"
       :categories="categories"
       @update-label="handleUpdateLabel"
@@ -40,37 +40,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import ActionsList from './components/ActionsList.vue';
 import ActionDetail from './components/ActionDetail.vue';
 import type { EARS } from '@apackdev/sdk';
 import type { ActionParameter } from '@apackdev/sdk';
-import { useView } from '#generated/fe.ts';
 import { useSettings } from '#generated/settings-fe.ts';
 import { useState } from '#generated/state-fe.ts';
 
 const { state: actions, send } = useState('actions');
-const showingList = computed(() => actions.value.at === 'list');
-const showingDetail = computed(() => actions.value.at === 'detail');
 
 const settings = useSettings('actions');
 const categories = computed(() => settings.value.value?.categories ?? []);
 
-// The list this window shows, and the action it has open: each the view's result for what this window asked, kept
-// up to date by the backend, so a change in another window reaches this one without anyone sending it
-const list = useView('actions', 'list', () => (showingList.value ? { limit: actions.value.data.listLimit, categories: actions.value.data.selectedCategories } : null), { keepPrevious: true });
-const open = useView('actions', 'byId', () => (showingDetail.value && actions.value.data.selectedActionId ? { id: actions.value.data.selectedActionId } : null));
-
-const filteredActions = computed(() => list.data?.actions ?? []);
-const totalCount = computed(() => list.data?.totalCount ?? 0);
+const filteredActions = computed(() => actions.value.data.listActions);
+const totalCount = computed(() => actions.value.data.listTotalCount);
 const hasMore = computed(() => filteredActions.value.length < totalCount.value);
-const loadingMore = computed(() => list.status === 'loading');
-
-// The machine fills its form from the open action once, and leaves the detail view when the action is gone
-watch(() => [open.status, open.data] as const, ([status, action]) => {
-  if (status !== 'ready' || !actions.value.data.selectedActionId) return;
-  send({ type: 'ACTION.LOADED', actionId: actions.value.data.selectedActionId, action: action ?? null });
-});
+const loadingMore = computed(() => actions.value.data.listLoading);
 
 // List handlers
 function handleSelectAction(actionId: EARS.EntityId) {
