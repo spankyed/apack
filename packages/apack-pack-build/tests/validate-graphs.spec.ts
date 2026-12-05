@@ -906,7 +906,9 @@ describe('validatePackGraphs', () => {
       'src/features/beta/be/factory.ts': `
         ${netBlock}
         type BetaMachine = {};
-        export function makeBeta() {
+        export function makeBeta(mode: 'a'): unknown;
+        export function makeBeta(mode: 'b'): unknown;
+        export function makeBeta(_mode: 'a' | 'b') {
           return netState<BetaMachine, never, Net['systems']['beta']['asks']>()({
             answers: {
               PONG: async (_args, { ask }) => {
@@ -919,7 +921,7 @@ describe('validatePackGraphs', () => {
       `,
       'src/features/beta/be/system.ts': `
         import { makeBeta } from './factory.ts';
-        export default makeBeta();
+        export default makeBeta('a');
       `,
     });
     const result = validatePackGraphs(root, {

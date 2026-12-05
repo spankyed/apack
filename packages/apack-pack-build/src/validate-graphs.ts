@@ -266,14 +266,14 @@ function resolveExportTarget(
           namespaceImports.set(stmt.importClause.namedBindings.name.text, specifier);
         }
       }
-    } else if (ts.isVariableStatement(stmt)) {
+    } else if (ts.isVariableStatement(stmt) && !stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name)) {
           const isFunction = Boolean(decl.initializer && isFunctionExpr(unwrapExpr(decl.initializer)));
           localDecls.set(decl.name.text, { span: sourceSpanOf(sf, decl), init: decl.initializer, isFunction });
         }
       }
-    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+    } else if (ts.isFunctionDeclaration(stmt) && stmt.body && stmt.name) {
       localDecls.set(stmt.name.text, { span: sourceSpanOf(sf, stmt), isFunction: true });
     }
   }
@@ -346,7 +346,7 @@ function resolveExportTarget(
     if (exportName === 'default' && ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
       return resolveExpr(stmt.expression);
     }
-    if (ts.isFunctionDeclaration(stmt) && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.body && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
       const isDefault = stmt.modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword);
       if ((exportName === 'default' && isDefault) || (exportName !== 'default' && !isDefault && stmt.name?.text === exportName)) {
         return { file, exportName, span: sourceSpanOf(sf, stmt), isFunction: true };
@@ -356,6 +356,7 @@ function resolveExportTarget(
       exportName !== 'default'
       && ts.isVariableStatement(stmt)
       && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+      && !stmt.modifiers.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)
     ) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && decl.name.text === exportName) {
