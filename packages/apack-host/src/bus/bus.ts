@@ -57,14 +57,15 @@ type LooseDef = {
   on?: Record<string, LooseFn>;
   internal?: Record<string, LooseFn>;
   answers?: Record<string, LooseFn>;
-  listen?: LooseFn;
+  setup?: LooseFn;
   run?: LooseFn;
   failed?: LooseFn;
   states?: Record<string, LooseDef>;
   starts?: (start: LooseFn) => Record<string, unknown>;
   follows?: (follow: LooseFn) => Record<string, Record<string, unknown>>;
   loads?: (load: LooseFn) => Record<string, Record<string, unknown>>;
-  calls?: (calls: { one: LooseFn; each: LooseFn; many: LooseFn }) => Record<string, Record<string, unknown>>;
+  calls?: (calls: { single: LooseFn; each: LooseFn; many: LooseFn }) => Record<string, Record<string, unknown>>;
+  arms?: (arms: { single: LooseFn; each: LooseFn }) => Record<string, Record<string, unknown>>;
 };
 
 function wrapScope(senderRef: string, scope: any, tagEvent: (event: unknown, ref: string) => unknown): any {
@@ -127,9 +128,9 @@ function instrumentDef(senderRef: string, def: LooseDef, tagEvent: (event: unkno
     next.failed = (error: unknown, scope: unknown) =>
       invokeInSystemScope(senderRef, {}, () => origFailed(error, wrapScope(senderRef, scope, tagEvent)));
   }
-  if (typeof def.listen === 'function') {
-    const origListen = def.listen;
-    next.listen = (scope: unknown) => origListen(wrapScope(senderRef, scope, tagEvent));
+  if (typeof def.setup === 'function') {
+    const origSetup = def.setup;
+    next.setup = (scope: unknown) => origSetup(wrapScope(senderRef, scope, tagEvent));
   }
   if (typeof def.follows === 'function') {
     const origFollows = def.follows;
@@ -170,6 +171,23 @@ function instrumentDef(senderRef: string, def: LooseDef, tagEvent: (event: unkno
           ...(typeof spec.done === 'function' ? { done: wrapTwoArgHandler(senderRef, spec.done as LooseFn, tagEvent) } : {}),
           ...(typeof spec.progress === 'function' ? { progress: wrapTwoArgHandler(senderRef, spec.progress as LooseFn, tagEvent) } : {}),
         };
+      }
+      return wrapped;
+    };
+  }
+  if (typeof def.arms === 'function') {
+    const origArms = def.arms;
+    next.arms = (arms) => {
+      const specs = origArms(arms);
+      const wrapped: Record<string, Record<string, unknown>> = {};
+      for (const [key, spec] of Object.entries(specs)) {
+        wrapped[key] = typeof spec.expired === 'function'
+          ? {
+              ...spec,
+              expired: (scope: unknown) =>
+                invokeInSystemScope(senderRef, {}, () => (spec.expired as LooseFn)(wrapScope(senderRef, scope, tagEvent))),
+            }
+          : spec;
       }
       return wrapped;
     };
@@ -899,14 +917,14 @@ export function createBus(options: BusOptions): BackendBus {
             return { stop: () => {} };
           },
         }),
-        sys.attach('bus', {
+        sys.peer('bus', {
           tell: (_peer, event) => {
             if (status === 'stopped') return;
             enqueueFromFlush(event as BackendEvents);
           },
         }),
         ...ROLE_PEERS.map((peer) =>
-          sys.attach(peer, {
+          sys.peer(peer, {
             tell: (name, event) => {
               if (status === 'stopped') return;
               const role = name.slice('role:'.length);

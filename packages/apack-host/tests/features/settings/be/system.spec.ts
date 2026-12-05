@@ -52,7 +52,7 @@ function runSettingsSystem() {
       return { stop: () => {} };
     },
   });
-  sys.attach('role:brain', {
+  sys.peer('role:brain', {
     tell: (peer, event) => { peers.push({ peer, event: event as SentPeer['event'] }); },
   });
   expect(isState(settingsSystem)).toBe(true);

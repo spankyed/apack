@@ -82,4 +82,4 @@ export interface HostNet {
   };
 }
 
-export const hostState = /*#__PURE__*/ forNet<HostNet>((name) => resolveName(name, HOST_PACK_ID));
+export const hostState: ReturnType<typeof forNet<HostNet>> = /*#__PURE__*/ forNet<HostNet>((name) => resolveName(name, HOST_PACK_ID));

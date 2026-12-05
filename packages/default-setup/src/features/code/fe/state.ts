@@ -431,8 +431,11 @@ export type CodeEvent =
 
 type CodeShape = {
   data: CodeContext;
+  arms: {
+    restorePersistedTabsSettle: 'single';
+  };
   calls: {
-    codeStart: 'one';
+    codeStart: 'single';
   };
   starts: {
     explorer: typeof explorerState;
@@ -503,25 +506,29 @@ const codeState = state<CodeShape, CodeEvent>()({
    * Owns the terminal pool lifecycle, window focus external-change checks, and the persisted-tab restore settle timer.
    * Stopping the surface disposes every pooled emulator and removes every listener and timer cleanly.
    */
-  listen: ({ send, tell }) => {
+  setup: ({ arm, tell }) => {
     const checkExternal = () => {
       tell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES', by: 'window' });
     };
     const hasWindow = typeof window !== 'undefined';
-    if (hasWindow) window.addEventListener('focus', checkExternal);
-
-    const settleTimer = hasWindow
-      ? window.setTimeout(() => {
-          send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
-        }, 2500)
-      : undefined;
+    if (hasWindow) {
+      window.addEventListener('focus', checkExternal);
+      arm('restorePersistedTabsSettle');
+    }
 
     return () => {
       if (hasWindow) window.removeEventListener('focus', checkExternal);
-      if (settleTimer !== undefined) clearTimeout(settleTimer);
       terminalPool.disposeAll();
     };
   },
+  arms: ({ single }) => ({
+    restorePersistedTabsSettle: single({
+      after: 2500,
+      expired: ({ raise }) => {
+        raise({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
+      },
+    }),
+  }),
   /** Restores persisted tabs on surface startup */
   run: ({ tell, child }) => {
     const {
@@ -588,8 +595,8 @@ const codeState = state<CodeShape, CodeEvent>()({
       },
     };
   },
-  calls: ({ one }) => ({
-    codeStart: one('code', 'GET_CODE_START', {
+  calls: ({ single }) => ({
+    codeStart: single('code', 'GET_CODE_START', {
       done: (outcome, { data, tell, child }) => {
         if (!outcome.ok) return;
         const started = outcome.value;
@@ -1361,7 +1368,7 @@ const codeState = state<CodeShape, CodeEvent>()({
     },
 
     // ── Hotkeys & Navigation ──────────────────────────────────────────────────────────
-    HOTKEY_PRESSED: (event, { data, send }) => {
+    HOTKEY_PRESSED: (event, { data, raise }) => {
       const actionType = processHotkeys(event, data.hotkeys as HotkeysMap, {
         openTerminal: 'OPEN_TERMINAL',
         openTerminalTab: 'OPEN_TERMINAL_TAB',
@@ -1372,21 +1379,21 @@ const codeState = state<CodeShape, CodeEvent>()({
         saveFile: 'SAVE_ACTIVE_FILE',
         closeTab: 'CLOSE_ACTIVE_TAB',
       });
-      if (actionType) send({ type: actionType });
+      if (actionType) raise({ type: actionType });
     },
-    NAVIGATE_PREV_PANEL: (_event, { data, send }) => {
+    NAVIGATE_PREV_PANEL: (_event, { data, raise }) => {
       const currentIndex = ALL_PANELS.indexOf(data.selectedPanel);
       const newIndex = currentIndex === 0 ? ALL_PANELS.length - 1 : currentIndex - 1;
-      send({ type: 'SELECT_PANEL', panel: ALL_PANELS[newIndex] });
+      raise({ type: 'SELECT_PANEL', panel: ALL_PANELS[newIndex] });
     },
-    NAVIGATE_NEXT_PANEL: (_event, { data, send }) => {
+    NAVIGATE_NEXT_PANEL: (_event, { data, raise }) => {
       const currentIndex = ALL_PANELS.indexOf(data.selectedPanel);
       const newIndex = currentIndex === ALL_PANELS.length - 1 ? 0 : currentIndex + 1;
-      send({ type: 'SELECT_PANEL', panel: ALL_PANELS[newIndex] });
+      raise({ type: 'SELECT_PANEL', panel: ALL_PANELS[newIndex] });
     },
-    FOCUS_SEARCH: (_event, { data, send }) => {
+    FOCUS_SEARCH: (_event, { data, raise }) => {
       const selectedText = _editorSelectionGetter?.() || '';
-      send({ type: 'SELECT_PANEL', panel: 'search' });
+      raise({ type: 'SELECT_PANEL', panel: 'search' });
       return {
         data: {
           searchFocusTrigger: data.searchFocusTrigger + 1,
@@ -1394,7 +1401,7 @@ const codeState = state<CodeShape, CodeEvent>()({
         },
       };
     },
-    SEARCH_IN_FOLDER: ({ folder }, { data, tell, child, send }) => {
+    SEARCH_IN_FOLDER: ({ folder }, { data, tell, child, raise }) => {
       const relativePath = folder.startsWith(data.baseDirectory)
         ? folder.slice(data.baseDirectory.length + 1)
         : folder;
@@ -1402,7 +1409,7 @@ const codeState = state<CodeShape, CodeEvent>()({
         type: 'search.UPDATE_OPTIONS',
         options: { includePattern: `${relativePath}/**` },
       });
-      send({ type: 'SELECT_PANEL', panel: 'search' });
+      raise({ type: 'SELECT_PANEL', panel: 'search' });
     },
 
     // ── Terminal panel / tab actions ──────────────────────────────────────────────────
@@ -1617,7 +1624,8 @@ const codeState = state<CodeShape, CodeEvent>()({
      * **Settling writes nothing to storage.** Every real change persists through `saveTabs`, so leaving storage
      * alone means a tab that is still missing is still there to try again.
      */
-    RESTORE_PERSISTED_TABS_SETTLED: (_event, { data }) => {
+    RESTORE_PERSISTED_TABS_SETTLED: (_event, { data, disarm }) => {
+      disarm('restorePersistedTabsSettle');
       const updates = finalizeRestoreState(data);
       if (Object.keys(updates).length === 0) return;
 

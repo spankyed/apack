@@ -1,4 +1,5 @@
-// A tool changing rows holds no lock, so an app can start while one runs. This keeps a real `apack db script` writing
+// Offline row-writing tools hold `db-write.lock` by default so an app does not race them; passing
+// `--allow-running-app` opts out. This keeps a real `apack db script --allow-running-app` writing
 // across a restart of the real app: both have to come through it, and the app has to end up told.
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -61,7 +62,7 @@ test('an app starts while a script writes rows, and both come through', async ()
         }
         return written;
       };`);
-    const tool = spawn(process.execPath, [CLI, 'db', 'script', script, '--data-dir', userDataDir],
+    const tool = spawn(process.execPath, [CLI, 'db', 'script', script, '--allow-running-app', '--data-dir', userDataDir],
       { env: { ...process.env, APACK_ENV: 'test' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';

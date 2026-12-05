@@ -101,8 +101,8 @@ type NotesShape = {
     reorderNote: { readonly each: NotesAsks['REORDER_NOTE']['args'] };
     permanentlyDeleteNote: { readonly each: NotesAsks['PERMANENTLY_DELETE_NOTE']['args'] };
     emptyTrash: 'each';
-    importNotes: { readonly one: NotesAsks['IMPORT_NOTES']['args'] };
-    exportNotes: { readonly one: NotesAsks['EXPORT_NOTES']['args'] };
+    importNotes: { readonly single: NotesAsks['IMPORT_NOTES']['args'] };
+    exportNotes: { readonly single: NotesAsks['EXPORT_NOTES']['args'] };
   };
   states: {
     welcome: {};
@@ -282,7 +282,7 @@ const notesState = state<NotesShape, NotesEvents>()({
     imported: undefined,
     exported: undefined,
   },
-  calls: ({ one, each }) => ({
+  calls: ({ single, each }) => ({
     createNote: each('notes', 'CREATE_NOTE', {
       args: (_key, input) => input,
       done: (outcome, { key, data, snapshot, tell }) => {
@@ -447,10 +447,10 @@ const notesState = state<NotesShape, NotesEvents>()({
     emptyTrash: each('notes', 'EMPTY_TRASH', {
       done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
     }),
-    importNotes: one('notes', 'IMPORT_NOTES', {
+    importNotes: single('notes', 'IMPORT_NOTES', {
       done: (outcome) => ({ data: { imported: outcome } }),
     }),
-    exportNotes: one('notes', 'EXPORT_NOTES', {
+    exportNotes: single('notes', 'EXPORT_NOTES', {
       done: (outcome) => ({ data: { exported: outcome } }),
     }),
   }),

@@ -162,9 +162,9 @@
     "@elmdb/ears": "https://github.com/spankyed/elmdb/releases/download/pkg-9aafb09b2a9870d882c584ca99634d6fbf5b1b01/elmdb-ears-0.1.0.tgz",
     "@apackdev/clock": "https://github.com/spankyed/apack-clock/releases/download/pkg-5ead3a1c0973bbda995d48d249aa9eeb3f70feaf/apackdev-clock-0.1.0.tgz",
     "@apackdev/git": "https://github.com/spankyed/apack-git/releases/download/pkg-90e5881747d4adb4ac8690d1e23932b3df68d7b3/apackdev-git-0.1.0.tgz",
-    "@apackdev/link": "https://github.com/spankyed/apack-link/releases/download/pkg-51a406fc27e9e7bd11ac1eb7ca6995e73f1eef55/apackdev-link-0.1.0.tgz",
+    "@apackdev/link": "https://github.com/spankyed/apack-link/releases/download/pkg-b06c5b612e15422713c2ba77796dbb10b016d134/apackdev-link-0.1.0.tgz",
     "@apackdev/orderings": "https://github.com/spankyed/apack-orderings/releases/download/pkg-65dda86e8e69679dd420ed32d8c3b5df171cbe2c/apackdev-orderings-0.1.0.tgz",
-    "@apackdev/state": "https://github.com/spankyed/apack-state/releases/download/pkg-e893141a09fd55a60e6e68d0ac63a281ef6392c3/apackdev-state-0.1.0.tgz",
+    "@apackdev/state": "https://github.com/spankyed/apack-state/releases/download/pkg-05489da726ec297433c3059794619bbe9dbc06b7/apackdev-state-0.1.0.tgz",
     "@apackdev/terminal": "https://github.com/spankyed/apack-terminal/releases/download/bin-cfc498ff12c91af8e19858a9fd69fd4303e7a69a/apackdev-terminal-0.1.0.tgz",
     "@apackdev/terminal-view": "https://github.com/spankyed/apack-terminal/releases/download/bin-cfc498ff12c91af8e19858a9fd69fd4303e7a69a/apackdev-terminal-view-0.1.0.tgz"
   },

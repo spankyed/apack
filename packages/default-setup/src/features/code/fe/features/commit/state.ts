@@ -177,8 +177,8 @@ type ComposerShape = {
   };
   reports: CommitChildReport;
   calls: {
-    commit: { readonly one: { message: string } };
-    amend: { readonly one: { message?: string; evenIfPublished?: boolean } };
+    commit: { readonly single: { message: string } };
+    amend: { readonly single: { message?: string; evenIfPublished?: boolean } };
     removeTrailer: { readonly many: { message: string; trailer: CommitTrailer } };
     generateMessage: 'many';
   };
@@ -218,8 +218,8 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
       },
     }),
   }),
-  calls: ({ one, many }) => ({
-    commit: one('code', 'commit.COMMIT', {
+  calls: ({ single, many }) => ({
+    commit: single('code', 'commit.COMMIT', {
       done: (outcome, { report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -233,7 +233,7 @@ export const composerState = state<ComposerShape, ComposerEvent>()({
         return { data: { trailersMessage: '', trailersParagraph: null, trailersRequestMessage: '', trailers: [] } };
       },
     }),
-    amend: one('code', 'commit.AMEND', {
+    amend: single('code', 'commit.AMEND', {
       done: (outcome, { data, report }) => {
         if (!outcome.ok) {
           if (outcome.failure.kind === 'published') {
@@ -514,7 +514,7 @@ type HistoryShape = {
   calls: {
     rewrite: { readonly many: { hash: string; action: RewriteAction; message?: string; evenIfPublished?: boolean } };
     revertCommit: { readonly many: string };
-    reset: { readonly one: string };
+    reset: { readonly single: string };
   };
 };
 
@@ -572,7 +572,7 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
       },
     }),
   }),
-  calls: ({ one, many }) => ({
+  calls: ({ single, many }) => ({
     rewrite: many('code', 'commit.REWRITE_COMMIT', {
       done: (outcome, { input, data, report }) => {
         if (!outcome.ok) {
@@ -610,7 +610,7 @@ export const historyState = state<HistoryShape, HistoryEvent>()({
         return { data: { logRev: data.logRev + 1, logLoadCursor: null } };
       },
     }),
-    reset: one('code', 'commit.RESET_TO_COMMIT', {
+    reset: single('code', 'commit.RESET_TO_COMMIT', {
       args: (hash) => ({ hash }),
       done: (outcome, { report }) => {
         if (!outcome.ok) {
@@ -665,15 +665,15 @@ type RemotesShape = {
   };
   reports: CommitChildReport;
   calls: {
-    push: 'one';
-    pull: 'one';
-    checkout: { readonly one: { branchName: string; pull?: boolean } };
-    createBranch: { readonly one: string };
-    signIn: { readonly one: { host: string; during?: 'push' | 'pull' } };
-    moveOperation: { readonly one: OperationMove };
-    startOperation: { readonly one: { kind: StartableOperation; target: string } };
-    tagPush: { readonly one: string };
-    tagDelete: { readonly one: string };
+    push: 'single';
+    pull: 'single';
+    checkout: { readonly single: { branchName: string; pull?: boolean } };
+    createBranch: { readonly single: string };
+    signIn: { readonly single: { host: string; during?: 'push' | 'pull' } };
+    moveOperation: { readonly single: OperationMove };
+    startOperation: { readonly single: { kind: StartableOperation; target: string } };
+    tagPush: { readonly single: string };
+    tagDelete: { readonly single: string };
     renameBranch: { readonly many: { name: string; to: string } };
     createTag: { readonly many: { name: string; commit?: string; message?: string } };
   };
@@ -738,8 +738,8 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
       },
     }),
   }),
-  calls: ({ one, many }) => ({
-    push: one('code', 'commit.PUBLISH_BRANCH', {
+  calls: ({ single, many }) => ({
+    push: single('code', 'commit.PUBLISH_BRANCH', {
       progress: (updates, { report }) => {
         const latest = updates.at(-1);
         if (latest) report({ type: 'CHILD_PROGRESS', progress: latest });
@@ -751,7 +751,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         }
       },
     }),
-    pull: one('code', 'commit.PULL_BRANCH', {
+    pull: single('code', 'commit.PULL_BRANCH', {
       progress: (updates, { report }) => {
         const latest = updates.at(-1);
         if (latest) report({ type: 'CHILD_PROGRESS', progress: latest });
@@ -761,7 +761,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
       },
     }),
-    checkout: one('code', 'commit.CHECKOUT_BRANCH', {
+    checkout: single('code', 'commit.CHECKOUT_BRANCH', {
       progress: (updates, { report }) => {
         const latest = updates.at(-1);
         if (latest) report({ type: 'CHILD_PROGRESS', progress: latest });
@@ -775,7 +775,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         return { data: { branchInput: '', branchesRev: data.branchesRev + 1 } };
       },
     }),
-    createBranch: one('code', 'commit.CREATE_BRANCH', {
+    createBranch: single('code', 'commit.CREATE_BRANCH', {
       args: (branchName) => ({ branchName }),
       done: (outcome, { data, report }) => {
         if (!outcome.ok) {
@@ -785,7 +785,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         return { data: { branchInput: '', branchesRev: data.branchesRev + 1 } };
       },
     }),
-    signIn: one('code', 'commit.SET_UP_SIGN_IN', {
+    signIn: single('code', 'commit.SET_UP_SIGN_IN', {
       args: (input) => ({ host: input.host, ...(input.during ? { during: input.during } : {}) }),
       done: (outcome, { snapshot, call, report }) => {
         if (!outcome.ok) {
@@ -802,13 +802,13 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         }
       },
     }),
-    moveOperation: one('code', 'commit.MOVE_OPERATION', {
+    moveOperation: single('code', 'commit.MOVE_OPERATION', {
       args: (move) => ({ move }),
       done: (outcome, { report }) => {
         if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
       },
     }),
-    startOperation: one('code', 'commit.START_OPERATION', {
+    startOperation: single('code', 'commit.START_OPERATION', {
       done: (outcome, { report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -820,7 +820,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         report({ type: 'REQUEST_LOG_REFRESH' });
       },
     }),
-    tagPush: one('code', 'commit.PUSH_TAG', {
+    tagPush: single('code', 'commit.PUSH_TAG', {
       args: (name) => ({ name }),
       done: (outcome, { report }) => {
         if (!outcome.ok) {
@@ -830,7 +830,7 @@ export const remotesState = state<RemotesShape, RemotesEvent>()({
         return { data: { tagBusy: null, tagPushed: { name: outcome.value.name } } };
       },
     }),
-    tagDelete: one('code', 'commit.DELETE_TAG', {
+    tagDelete: single('code', 'commit.DELETE_TAG', {
       args: (name) => ({ name }),
       done: (outcome, { data, report }) => {
         if (!outcome.ok) {
@@ -950,7 +950,7 @@ type StashesShape = {
   reports: CommitChildReport;
   calls: {
     stashFiles: 'each';
-    stash: { readonly one: { message?: string; stagedOnly?: boolean; paths?: string[] } };
+    stash: { readonly single: { message?: string; stagedOnly?: boolean; paths?: string[] } };
     stashApply: { readonly many: number };
     stashPop: { readonly many: number };
     stashDrop: { readonly many: number };
@@ -977,19 +977,19 @@ export const stashesState = state<StashesShape, StashesEvent>()({
   loads: (load) => ({
     stashes: load('code', 'commit.STASH_LIST', {
       from: ['stashesRev'],
-      done: (outcome, { data, snapshot, cancel, report }) => {
+      done: (outcome, { data, cancel, report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
           return;
         }
         const { stashes } = outcome.value;
         if (sameStashes(data.stashList, stashes)) return { data: { stashList: stashes } };
-        for (const key of Object.keys(snapshot.pending.stashFiles)) cancel('stashFiles', key);
+        cancel('stashFiles');
         return { data: { stashList: stashes, stashFiles: {} } };
       },
     }),
   }),
-  calls: ({ one, each, many }) => ({
+  calls: ({ single, each, many }) => ({
     stashFiles: each('code', 'commit.GET_STASH_CHANGES', {
       args: (key) => ({ index: Number(key) }),
       done: (outcome, { key, report }) => {
@@ -1004,7 +1004,7 @@ export const stashesState = state<StashesShape, StashesEvent>()({
         };
       },
     }),
-    stash: one('code', 'commit.STASH_PUSH', {
+    stash: single('code', 'commit.STASH_PUSH', {
       args: (input) => ({
         message: input.message,
         stagedOnly: input.stagedOnly,
@@ -1100,9 +1100,9 @@ type WorktreesShape = {
   };
   reports: CommitChildReport;
   calls: {
-    worktreeAdd: { readonly one: { path: string; branch?: string; createBranch?: boolean } };
-    worktreeRemove: { readonly one: { path: string; force?: boolean } };
-    worktreeSwitch: { readonly one: string };
+    worktreeAdd: { readonly single: { path: string; branch?: string; createBranch?: boolean } };
+    worktreeRemove: { readonly single: { path: string; force?: boolean } };
+    worktreeSwitch: { readonly single: string };
   };
 };
 
@@ -1129,8 +1129,8 @@ export const worktreesState = state<WorktreesShape, WorktreesEvent>()({
       },
     }),
   }),
-  calls: ({ one }) => ({
-    worktreeAdd: one('code', 'commit.WORKTREE_ADD', {
+  calls: ({ single }) => ({
+    worktreeAdd: single('code', 'commit.WORKTREE_ADD', {
       done: (outcome, { data, report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -1139,7 +1139,7 @@ export const worktreesState = state<WorktreesShape, WorktreesEvent>()({
         return { data: { worktreesRev: data.worktreesRev + 1 } };
       },
     }),
-    worktreeRemove: one('code', 'commit.WORKTREE_REMOVE', {
+    worktreeRemove: single('code', 'commit.WORKTREE_REMOVE', {
       done: (outcome, { data, report }) => {
         if (!outcome.ok) {
           report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -1148,7 +1148,7 @@ export const worktreesState = state<WorktreesShape, WorktreesEvent>()({
         return { data: { worktreesRev: data.worktreesRev + 1 } };
       },
     }),
-    worktreeSwitch: one('code', 'commit.WORKTREE_SWITCH', {
+    worktreeSwitch: single('code', 'commit.WORKTREE_SWITCH', {
       args: (path) => ({ path }),
       done: (outcome, { report }) => {
         if (!outcome.ok) report({ type: 'CHILD_ERROR', failure: outcome.failure });
@@ -1235,9 +1235,9 @@ export type CommitShape = {
         markResolved: { readonly many: string };
         resolveAllConflicts: { readonly many: 'ours' | 'theirs' };
         untracked: 'each';
-        hunk: { readonly one: { path: string; staged: boolean; hunk: string } };
-        speedUp: 'one';
-        submodule: { readonly one: string };
+        hunk: { readonly single: { path: string; staged: boolean; hunk: string } };
+        speedUp: 'single';
+        submodule: { readonly single: string };
       };
       starts: {
         composer: typeof composerState;
@@ -1540,7 +1540,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
           },
         }),
       }),
-      calls: ({ one, each, many }) => ({
+      calls: ({ single, each, many }) => ({
         stage: many('code', 'commit.STAGE_FILES', {
           args: (paths) => ({ paths }),
           done: (outcome, { data, snapshot }) => {
@@ -1600,7 +1600,7 @@ export const commitState = state<CommitShape, CommitEvent>()({
             };
           },
         }),
-        hunk: one('code', 'commit.APPLY_HUNK', {
+        hunk: single('code', 'commit.APPLY_HUNK', {
           done: (outcome) => {
             if (!outcome.ok) return { data: failureShown(outcome.failure) };
             const tab = diffTabPath(outcome.value);
@@ -1612,11 +1612,11 @@ export const commitState = state<CommitShape, CommitEvent>()({
             };
           },
         }),
-        speedUp: one('code', 'commit.SPEED_UP_STATUS', {
+        speedUp: single('code', 'commit.SPEED_UP_STATUS', {
           done: (outcome) =>
             outcome.ok ? { data: { slowStatus: null } } : { data: failureShown(outcome.failure) },
         }),
-        submodule: one('code', 'commit.UPDATE_SUBMODULE', {
+        submodule: single('code', 'commit.UPDATE_SUBMODULE', {
           args: (path) => ({ path }),
           progress: (updates) => {
             const latest = updates.at(-1);

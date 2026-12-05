@@ -30,13 +30,13 @@ export type CodeGitHubEvent =
 type CodeGitHubShape = {
   data: CodeGitHubData;
   calls: {
-    account: 'one';
+    account: 'single';
   };
   states: {
     idle: {};
     signingIn: {
       calls: {
-        signIn: 'one';
+        signIn: 'single';
       };
     };
   };
@@ -62,8 +62,8 @@ export const githubState = state<CodeGitHubShape, CodeGitHubEvent>()({
     code: null,
     failure: null,
   },
-  calls: ({ one }) => ({
-    account: one('code', 'github.GET_ACCOUNT', {
+  calls: ({ single }) => ({
+    account: single('code', 'github.GET_ACCOUNT', {
       done: (outcome) => (outcome.ok ? { data: { account: outcome.value } } : undefined),
     }),
   }),
@@ -90,8 +90,8 @@ export const githubState = state<CodeGitHubShape, CodeGitHubEvent>()({
     idle: {},
     // A sign-in is under way for exactly as long as this state is: leaving it ends the sign-in on the backend
     signingIn: {
-      calls: ({ one }) => ({
-        signIn: one('code', 'github.SIGN_IN', {
+      calls: ({ single }) => ({
+        signIn: single('code', 'github.SIGN_IN', {
           progress: (updates) => {
             const latest = updates.at(-1);
             if (!latest) return;

@@ -106,5 +106,7 @@ export function fakeShell(start: { surfaces: Surface[]; defaultSurface?: Surface
     publishCatalog() { for (const listener of catalogListeners) listener(); } };
 }
 
-/** Lets the loader's read of the loaded packs and its frontend loads settle */
-export const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets the loader's `outside()` read of the loaded packs and its frontend loads settle across macrotask turns */
+export const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};

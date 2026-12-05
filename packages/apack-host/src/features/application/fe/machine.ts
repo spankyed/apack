@@ -400,9 +400,9 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       entityOpening: entityOpeningState,
       packLoader: packLoaderState,
     }),
-    listen: ({ send }) => {
+    setup: ({ raise }) => {
       const dispatch = (event: ShellEvent) => {
-        send(event);
+        raise(event);
         runtime.drainEffects();
       };
       const stopCatalog = catalog.subscribe(() => dispatch({ type: 'SURFACE_DECLARATIONS_CHANGED' }));
@@ -426,9 +426,9 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         states: {
           letter: {
             on: {
-              CLOSE_DEV_LETTER: (_event, { send }) => {
+              CLOSE_DEV_LETTER: (_event, { raise }) => {
                 const threads = packs.designation('threads');
-                if (threads) send({ type: 'SELECT_SURFACE', surface: threads });
+                if (threads) raise({ type: 'SELECT_SURFACE', surface: threads });
                 return { at: 'onboarding.wizard' };
               },
             },
@@ -448,8 +448,8 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
             },
             failed: () => {},
             on: {
-              CLIENT_CONNECTED: (event, { data, send }) => {
-                const applied = applyShellState(event, data, send);
+              CLIENT_CONNECTED: (event, { data, raise }) => {
+                const applied = applyShellState(event, data, raise);
                 if (event.hasOnboarded === false) {
                   return {
                     at: 'onboarding.letter',
@@ -467,16 +467,15 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           // Still waiting, with the user told. A connection that arrives now takes the page down and carries on:
           // a backend slow to start on a busy machine, or on a first boot, is not one that failed.
           unreachable: {
-            run: async ({ signal, onExit }) => {
+            run: async ({ outside, onExit }) => {
               onExit(() => notify.clearErrorPage(UNREACHABLE));
-              const details = await client.describeConnection();
-              // Said only while it is still true: the connection may have arrived while this was being read
-              if (!signal.aborted) notify.errorPage(UNREACHABLE, details);
+              const details = await outside(() => client.describeConnection());
+              notify.errorPage(UNREACHABLE, details);
             },
             failed: () => {},
             on: {
-              CLIENT_CONNECTED: (event, { data, send }) => {
-                const applied = applyShellState(event, data, send);
+              CLIENT_CONNECTED: (event, { data, raise }) => {
+                const applied = applyShellState(event, data, raise);
                 if (event.hasOnboarded === false) {
                   return {
                     at: 'onboarding.letter',
@@ -493,9 +492,9 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           connected: {
             on: {
               // The backend reconnected (after a crash and restart, say)
-              CLIENT_CONNECTED: (event, { data, send }) => ({
+              CLIENT_CONNECTED: (event, { data, raise }) => ({
                 at: 'running.connected',
-                data: applyShellState(event, data, send),
+                data: applyShellState(event, data, raise),
               }),
             },
           },
@@ -505,11 +504,11 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
       error: {},
     },
     on: {
-      SURFACE_DECLARATIONS_CHANGED: (_event, { data, send, tell, child }) => {
+      SURFACE_DECLARATIONS_CHANGED: (_event, { data, raise, tell, child }) => {
         const claimed = selectedDefaultSurface(data.surfaces) ?? null;
         const patch: Partial<ShellContext> = { defaultSurface: claimed };
         if (data.wantsDefaultSurface && !data.pendingSurfaceId && claimed) {
-          send({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
+          raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
         }
         // A frontend may be admitted before its declaration frame reaches this window. Reconcile
         // from accepted bindings when that frame arrives, without keeping a second pending inventory.
@@ -523,7 +522,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           const accepted = [...bindings.values()].filter((binding) => binding.packId === packId);
           if (!accepted.every((binding) => getEligibleSurface(catalog, bindings, binding.binding.id))) continue;
           pending.add(packId);
-          send({
+          raise({
             type: 'PACK_FRONTEND_LOADED',
             packId,
             registrationId: accepted[0]!.registrationId!,
@@ -533,7 +532,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         const waiting: Array<SurfaceRequest & { events: SurfaceEvent[] }> = [];
         for (const request of data.awaitingSurface) {
           if (currentSurface(data.surfaces, request.surface)) {
-            send(request.select
+            raise(request.select
               ? { type: 'OPEN_SURFACE', surface: request.surface, events: request.events, entityToken: request.entityToken }
               : { type: 'SEND_TO_SURFACE', surface: request.surface, events: request.events, ...request.sender, answering: request.answering, call: request.call });
           } else if (
@@ -549,7 +548,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         if (data.pendingSurfaceId) {
           if (unavailable(data.pendingSurfaceId)) patch.pendingSurfaceId = null;
           else if (currentSurface(data.surfaces, data.pendingSurfaceId)) {
-            send({ type: 'SELECT_SURFACE_BY_SHELL', surface: data.pendingSurfaceId });
+            raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: data.pendingSurfaceId });
           }
         }
         tell(child('entityOpening'), { type: 'CHANGED' });
@@ -604,7 +603,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         return { data: { packLoadRunning: true, packLoadQueued: false } };
       },
 
-      PACK_FRONTENDS_SETTLED: (event, { data, send, tell, child }) => {
+      PACK_FRONTENDS_SETTLED: (event, { data, raise, tell, child }) => {
         const { loadedPacksError, failedPacks } = event;
         const refresh = data.packFrontendsNeedRefresh && (!!loadedPacksError || !!failedPacks?.length);
         const patch: Partial<ShellContext> = { packFrontendsNeedRefresh: refresh };
@@ -617,7 +616,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           Object.entries(data.acceptedPackRuntimes).filter(([id]) => !refusedIncumbents.includes(id)),
         );
         for (const packId of refusedIncumbents) {
-          send({ type: 'PACK_SURFACES_UNLOADED', packId, refused: true });
+          raise({ type: 'PACK_SURFACES_UNLOADED', packId, refused: true });
         }
 
         // Every result of the run that finished has arrived, so nothing is left to drop
@@ -661,7 +660,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         return { data: patch };
       },
 
-      PACK_FRONTEND_LOADED: (event, { data, send }) => {
+      PACK_FRONTEND_LOADED: (event, { data, raise }) => {
         const { packId, registrationId, surfaces: packSurfaces } = event;
 
         // The pack was unloaded while its frontend was loading: keep its surfaces out, since nothing would ever take
@@ -690,7 +689,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
               const decl = selectSurfaceDeclaration(catalog, surface.id);
               return decl !== undefined && decl.enabled !== true;
             });
-          if (withdrawn) send({ type: 'PACK_SURFACES_UNLOADED', packId, refused: true });
+          if (withdrawn) raise({ type: 'PACK_SURFACES_UNLOADED', packId, refused: true });
           return;
         }
 
@@ -737,18 +736,18 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
             patch.defaultSurface = claimed;
             patch.wantsDefaultSurface = false;
             if (data.wantsDefaultSurface && !data.pendingSurfaceId) {
-              send({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
+              raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: claimed.id });
             }
           }
           const pending = data.pendingSurfaceId;
-          if (pending && added.has(pending)) send({ type: 'SELECT_SURFACE_BY_SHELL', surface: pending });
+          if (pending && added.has(pending)) raise({ type: 'SELECT_SURFACE_BY_SHELL', surface: pending });
 
           // Surfaces asked to open while their pack loaded open now, with their events
           const arrived = data.awaitingSurface.filter((work) => added.has(work.surface));
           if (arrived.length > 0) {
             patch.awaitingSurface = data.awaitingSurface.filter((work) => !added.has(work.surface));
             for (const { surface, events, select, sender, answering, call, entityToken } of arrived) {
-              send(select
+              raise(select
                 ? { type: 'OPEN_SURFACE', surface, events, entityToken }
                 : { type: 'SEND_TO_SURFACE', surface, events, ...sender, answering, call });
             }
@@ -768,14 +767,14 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         return { data: patch };
       },
 
-      PACK_RUNTIMES_UPDATED: (event, { data, send, tell, child }) => {
+      PACK_RUNTIMES_UPDATED: (event, { data, raise, tell, child }) => {
         const { runtimes } = event;
         const accepted = data.acceptedPackRuntimes;
         tell(child('entityOpening'), { type: 'RUNTIMES_UPDATED', runtimes });
         if (data.packFrontendsNeedRefresh
           || Object.keys(accepted).length !== Object.keys(runtimes).length
           || Object.entries(runtimes).some(([id, revision]) => accepted[id] !== revision)) {
-          send({ type: 'LOAD_PACK_FRONTENDS' });
+          raise({ type: 'LOAD_PACK_FRONTENDS' });
         }
       },
 
@@ -849,7 +848,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         data: { awaitingSurface: data.awaitingSurface.filter((request) => request.entityToken !== event.token) },
       }),
 
-      OPEN_SURFACE: (event, { data, send, tell, read, child }) => {
+      OPEN_SURFACE: (event, { data, raise, tell, read, child }) => {
         const { surface, events, entityToken } = event;
         if (!entityToken) tell(child('entityOpening'), { type: 'CANCEL' });
         const awaitingSurface = supersedeWaitingOpens(data.awaitingSurface);
@@ -883,8 +882,8 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         }
 
         if (entityToken) tell(child('entityOpening'), { type: 'READY', token: entityToken });
-        if (data.activeSurface.id !== surface) send({ type: 'SELECT_SURFACE_BY_SHELL', surface });
-        if (data.defaultToggles.canvas) send({ type: 'DEFAULT_TOGGLE', area: 'canvas' });
+        if (data.activeSurface.id !== surface) raise({ type: 'SELECT_SURFACE_BY_SHELL', surface });
+        if (data.defaultToggles.canvas) raise({ type: 'DEFAULT_TOGGLE', area: 'canvas' });
         if (events.length > 0 || entityToken) {
           runtime.enqueueEffect(() => runtime.sendShellAsync({ type: 'DELIVER_SURFACE_EVENTS', surface, events, entityToken }));
         }
@@ -926,7 +925,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         }
       },
 
-      OPEN_SURFACE_FROM_APP: (event, { data, send }) => {
+      OPEN_SURFACE_FROM_APP: (event, { data, raise }) => {
         if (!data.ownsLastActiveSurface) return;
         const { surface, events = [] } = event;
         const deliverable = Array.isArray(events) && events.every((e) => isPlainObject(e) && typeof e.type === 'string');
@@ -936,7 +935,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
           });
           return;
         }
-        send({ type: 'OPEN_SURFACE', surface, events: events as SurfaceEvent[] });
+        raise({ type: 'OPEN_SURFACE', surface, events: events as SurfaceEvent[] });
       },
 
       DELIVER_SURFACE_EVENTS: (event, { data, tell, child }) => {
@@ -1027,24 +1026,24 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         data: { panelSizes: saved(chatRestored(data.panelSizes)) },
       }),
 
-      SWITCH_SURFACE_UP: (_event, { data, send }) => {
+      SWITCH_SURFACE_UP: (_event, { data, raise }) => {
         const next = neighbourOf(
           surfaceNavigationItems(catalog, packs.surfaceBindings(), data.surfaceVisibility)
             .filter((surface) => surface.visible && surface.loaded),
           data.activeSurface.id,
           'up',
         );
-        if (next) send({ type: 'SELECT_SURFACE', surface: next.id });
+        if (next) raise({ type: 'SELECT_SURFACE', surface: next.id });
       },
 
-      SWITCH_SURFACE_DOWN: (_event, { data, send }) => {
+      SWITCH_SURFACE_DOWN: (_event, { data, raise }) => {
         const next = neighbourOf(
           surfaceNavigationItems(catalog, packs.surfaceBindings(), data.surfaceVisibility)
             .filter((surface) => surface.visible && surface.loaded),
           data.activeSurface.id,
           'down',
         );
-        if (next) send({ type: 'SELECT_SURFACE', surface: next.id });
+        if (next) raise({ type: 'SELECT_SURFACE', surface: next.id });
       },
 
       NAVIGATE_BACK: (event, { data, tell, child }) => {
@@ -1081,7 +1080,7 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         });
       },
 
-      PROCESS_GLOBAL_HOTKEY: (event, { data, send }) => {
+      PROCESS_GLOBAL_HOTKEY: (event, { data, raise }) => {
         if (data.hotkeysDisabled) return;
         const { hotkeyEvent, originalEvent } = event;
         const actionType = processHotkeys(hotkeyEvent, data.hotkeys, {
@@ -1091,9 +1090,9 @@ export function createShellState(options: ShellOptions, runtime: ShellRuntimeBri
         });
         if (actionType) {
           originalEvent?.preventDefault();
-          send({ type: actionType });
+          raise({ type: actionType });
         } else {
-          send({ type: 'FORWARD_HOTKEY', event: hotkeyEvent });
+          raise({ type: 'FORWARD_HOTKEY', event: hotkeyEvent });
         }
       },
 
@@ -1432,7 +1431,7 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
 
   for (const peer of ROLE_PEERS) {
     const role = peer.slice('role:'.length);
-    cleanups.push(sys.attach(peer, {
+    cleanups.push(sys.peer(peer, {
       tell: (_name, event) => {
         const targetRef = packs.designation(role);
         if (!targetRef) return;
@@ -1441,7 +1440,7 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
     }));
   }
 
-  cleanups.push(sys.attach('shell', {
+  cleanups.push(sys.peer('shell', {
     tell: (_name, event) => {
       sendToShell(event as ShellEvent);
       scheduleDrain();

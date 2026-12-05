@@ -116,7 +116,7 @@ function runPacksSystem({ deferStops = false } = {}) {
       return { stop: () => {} };
     },
   });
-  sys.attach('bus', {
+  sys.peer('bus', {
     tell: (_peer, event) => {
       const ev = event as AnyEventObject;
       sent.push(ev);
@@ -127,7 +127,7 @@ function runPacksSystem({ deferStops = false } = {}) {
       }
     },
   });
-  sys.attach('role:brain', {
+  sys.peer('role:brain', {
     tell: (_peer, event) => { sent.push(event as AnyEventObject); },
   });
   const stateDef = createPacksSystem(registry);
