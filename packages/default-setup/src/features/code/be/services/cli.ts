@@ -11,7 +11,7 @@ import { prepareClaudeNativeTerminal } from './claude-code/terminal-owner.ts'
 import type { ClaudeNativeTerminalOwner } from './claude-code/terminal-owner.ts'
 import type { ClaudeNativeTerminalHandoffOptions } from './claude-code/handle-store.ts'
 import { getModels } from './claude-code/models.ts'
-import { setClaudeAutoMemory } from './claude-code/memory.ts'
+import { setClaudeMemoryPreference } from './claude-code/memory.ts'
 import type { ClaudeModelCatalog } from './claude-code/host-controls.ts'
 import type { ClaudeConversation, ClaudeTurnConsumer } from './claude-code/conversation.ts'
 import { getSessionPlan, type ClaudeSessionPlanOptions } from './claude-code/plan.ts'
@@ -135,6 +135,7 @@ export interface CliServiceType {
     listSkills(opts?: {env?: NodeJS.ProcessEnv}): Promise<Array<{ name: string; scope: string; path: string }>>
     /** Persist the explicit Auto-memory preference through Claude's native user settings writer. */
     setAutoMemory(enabled: boolean, opts: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<void>
+    setAutoDream(enabled: boolean, opts: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<void>
     /** Rename a Claude Code session through the native process. */
     renameSession(id: string, title: string, opts?: { cwd?: string; env?: NodeJS.ProcessEnv }): Promise<void>
     /** Check whether a session JSONL file exists under the given (or default) project directory. */
@@ -390,7 +391,10 @@ function createCliService(): CliServiceType {
         return results
       },
       async setAutoMemory(enabled, {cwd, env}) {
-        return setClaudeAutoMemory(enabled, {cwd, env: await prepareClaudeEnvironment(env)})
+        return setClaudeMemoryPreference('autoMemoryEnabled', enabled, {cwd, env: await prepareClaudeEnvironment(env)})
+      },
+      async setAutoDream(enabled, {cwd, env}) {
+        return setClaudeMemoryPreference('autoDreamEnabled', enabled, {cwd, env: await prepareClaudeEnvironment(env)})
       },
       async renameSession(id, title, opts) {
         const cwd = opts?.cwd ?? resolveCwd()

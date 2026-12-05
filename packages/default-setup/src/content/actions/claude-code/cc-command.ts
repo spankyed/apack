@@ -263,9 +263,11 @@ async function handleMemory(
   threadId?: string,
 ): Promise<{ text: string }> {
   const editing = args.length > 0;
-  if (editing && (args.length !== 2 || args[0] !== 'auto' || !['on', 'off'].includes(args[1]!))) {
-    return { text: 'Use /cc-memory to list instructions, or /cc-memory auto on|off to change Auto-memory. Edit instruction files in your editor.' };
+  const dream = args[0] === 'dream';
+  if (editing && (args.length !== 2 || (!dream && args[0] !== 'auto') || !['on', 'off'].includes(args[1]!))) {
+    return { text: 'Use /cc-memory to list instructions, /cc-memory auto on|off for Auto-memory, or /cc-memory dream on|off for Auto-dream.' };
   }
+  const label = dream ? 'Auto-dream' : 'Auto-memory';
   const claude = services.cli.claudeCode;
   const state = () => threadId ? getClaudeState(services, threadId) : undefined;
   const prior = state();
@@ -299,12 +301,20 @@ async function handleMemory(
     if (!current()) return { text: 'Claude conversation or profile changed while reading memory.' };
     let notice = '';
     if (editing) {
-      if (busy()) return { text: 'Wait for the Claude conversation to become idle before changing Auto-memory.' };
-      if (!memory.auto_memory.toggleable) return { text: `Auto-memory cannot be changed in this session: ${memory.auto_memory.status}` };
+      if (busy()) return { text: `Wait for the Claude conversation to become idle before changing ${label}.` };
+      const preference = dream ? memory.auto_dream : memory.auto_memory;
+      if (dream && !memory.auto_dream.shown) return { text: 'Auto-dream is unavailable in this Claude session.' };
+      if (!preference.toggleable) return { text: `${label} cannot be changed in this session: ${preference.status}` };
       const enabled = args[1] === 'on';
-      if (native) await native.setAutoMemory(enabled);
-      else await claude.setAutoMemory(enabled, opts);
-      notice = `Saved user Auto-memory preference: ${enabled ? 'on' : 'off'}.\n`;
+      if (native) {
+        if (dream) await native.setAutoDream(enabled);
+        else await native.setAutoMemory(enabled);
+      } else if (dream) {
+        await claude.setAutoDream(enabled, opts);
+      } else {
+        await claude.setAutoMemory(enabled, opts);
+      }
+      notice = `Saved user ${label} preference: ${enabled ? 'on' : 'off'}.\n`;
       try {
         memory = await handle.getMemoryDialog();
       } catch {

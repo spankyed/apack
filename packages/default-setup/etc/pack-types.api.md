@@ -4747,6 +4747,10 @@ interface CliServiceType {
             cwd: string;
             env?: NodeJS.ProcessEnv;
         }): Promise<void>;
+        setAutoDream(enabled: boolean, opts: {
+            cwd: string;
+            env?: NodeJS.ProcessEnv;
+        }): Promise<void>;
         /** Rename a Claude Code session through the native process. */
         renameSession(id: string, title: string, opts?: {
             cwd?: string;

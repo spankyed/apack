@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cpuBudget } from '@apackdev/testing/vitest'
 import { query } from '#features/code/be/services/claude-code/query.ts'
-import { setClaudeAutoMemory } from '#features/code/be/services/claude-code/memory.ts'
+import { setClaudeMemoryPreference } from '#features/code/be/services/claude-code/memory.ts'
 import * as cliResolver from '#features/code/be/utils/resolve-cli.ts'
 import { mockService } from '@apackdev/testing/harness'
 import { expect, it, vi } from 'vitest'
@@ -25,11 +25,12 @@ function setup(live = false) {
   const owner = { sessionId: 'session', sessionCwd: '/picked', handle }
   const query = vi.fn().mockResolvedValue(handle)
   const setAutoMemory = vi.fn().mockResolvedValue(undefined)
+  const setAutoDream = vi.fn().mockResolvedValue(undefined)
   const isConversationBusy = vi.fn().mockReturnValue(false)
   const getNativeTerminal = vi.fn()
   const sendBlockMessage = vi.fn()
   mockService<Services, 'cli'>('cli', { claudeCode: {
-    query, setAutoMemory, getNativeTerminal, isConversationBusy,
+    query, setAutoMemory, setAutoDream, getNativeTerminal, isConversationBusy,
     getWorkingDir: () => '/configured', profile: () => ({ configDir: '/default-profile' }),
     getConversation: () => live ? { owner } : undefined,
   } as never })
@@ -37,7 +38,7 @@ function setup(live = false) {
     byId: () => ({ context: { claudeCode: state } }),
   } } as never)
   mockService<Services, 'chat'>('chat', { sendBlockMessage })
-  return { handle, owner, query, setAutoMemory, getNativeTerminal, sendBlockMessage,
+  return { handle, owner, query, setAutoMemory, setAutoDream, getNativeTerminal, sendBlockMessage,
     selectDirectory: (path: string) => { state = { ...state, cwdOverride: path } } }
 }
 
@@ -82,6 +83,35 @@ it('does not write a locked native preference or a stale thread selection', asyn
   expect(f.setAutoMemory).not.toHaveBeenCalled()
 })
 
+it('edits only Auto-dream through the retained print owner and reads back the effective value', async () => {
+  const f = setup(true)
+  f.handle.getMemoryDialog
+    .mockResolvedValueOnce({ ...memory, auto_dream: { shown: true, enabled: false, toggleable: true, status: 'off', detail: '' } })
+    .mockResolvedValueOnce({ ...memory, auto_dream: { shown: true, enabled: true, toggleable: true, status: 'on', detail: '' } })
+  expect((await run('dream on')).text).toContain('Saved user Auto-dream preference: on.')
+  expect(f.setAutoDream).toHaveBeenCalledWith(true, { cwd: '/picked', env: {
+    CLAUDE_CONFIG_DIR: '/thread-profile', CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined,
+  } })
+  expect(f.setAutoMemory).not.toHaveBeenCalled()
+  expect(f.handle.getMemoryDialog).toHaveBeenCalledTimes(2)
+  expect(f.query).not.toHaveBeenCalled()
+})
+
+it('refuses hidden Auto-dream, a managed lock, and a response without native write eligibility', async () => {
+  const f = setup()
+  expect((await run('dream on')).text).toContain('Auto-dream is unavailable')
+  f.handle.getMemoryDialog.mockResolvedValueOnce({ ...memory, auto_dream: {
+    shown: true, enabled: false, toggleable: false, status: 'off, set by policy', detail: '',
+  } })
+  expect((await run('dream on')).text).toContain('set by policy')
+  f.handle.getMemoryDialog.mockResolvedValueOnce({ ...memory, auto_dream: {
+    shown: true, status: 'off', detail: '',
+  } })
+  expect((await run('dream on')).text).toContain('Auto-dream cannot be changed')
+  expect(f.setAutoDream).not.toHaveBeenCalled()
+  expect(f.setAutoMemory).not.toHaveBeenCalled()
+})
+
 it('keeps read, edit and readback on the current terminal owner', async () => {
   const f = setup()
   const getMemoryDialog = vi.fn().mockResolvedValueOnce(memory).mockResolvedValueOnce({
@@ -121,9 +151,21 @@ it.skipIf(!nativeBinary)('reads and updates original memory through the command 
   const config = join(home, '.claude')
   const settings = join(config, 'settings.json')
   const sendBlockMessage = vi.fn()
-  let requests = 0
-  const server = createServer((_request, response) => {
-    requests++
+  const requests: { path: string; quota: boolean }[] = []
+  const server = createServer(async (request, response) => {
+    const path = request.url?.split('?')[0] ?? ''
+    let quota = false
+    if (path === '/v1/messages') {
+      try {
+        const chunks: Buffer[] = []
+        for await (const chunk of request) chunks.push(chunk)
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        quota = body.messages?.length === 1 && body.messages[0]?.role === 'user' && body.messages[0]?.content === 'quota'
+      } catch {
+        // An unrecognized model request is a test failure below.
+      }
+    }
+    requests.push({ path, quota })
     response.writeHead(503).end()
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -136,7 +178,7 @@ it.skipIf(!nativeBinary)('reads and updates original memory through the command 
     await writeFile(settings, JSON.stringify({ language: 'research-preserve' }))
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing isolated provider address')
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       DISABLE_AUTOUPDATER: '1', ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
     }
@@ -147,8 +189,10 @@ it.skipIf(!nativeBinary)('reads and updates original memory through the command 
     mockService<Services, 'cli'>('cli', { claudeCode: {
       getNativeTerminal: () => undefined, getConversation: () => undefined, isConversationBusy: () => false,
       query: (options: Parameters<typeof query>[0]) => query({ ...options, env: { ...env, ...options.env } }),
-      setAutoMemory: (enabled: boolean, options: Parameters<typeof setClaudeAutoMemory>[1]) =>
-        setClaudeAutoMemory(enabled, { ...options, env: { ...env, ...options.env } }),
+      setAutoMemory: (enabled: boolean, options: Parameters<typeof setClaudeMemoryPreference>[2]) =>
+        setClaudeMemoryPreference('autoMemoryEnabled', enabled, { ...options, env: { ...env, ...options.env } }),
+      setAutoDream: (enabled: boolean, options: Parameters<typeof setClaudeMemoryPreference>[2]) =>
+        setClaudeMemoryPreference('autoDreamEnabled', enabled, { ...options, env: { ...env, ...options.env } }),
     } as never })
     const listed = await run()
     expect(listed.text).toContain(join(config, 'CLAUDE.md'))
@@ -163,8 +207,36 @@ it.skipIf(!nativeBinary)('reads and updates original memory through the command 
     expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
       autoMemoryEnabled: true, language: 'research-preserve',
     })
-    expect(sendBlockMessage).toHaveBeenCalledTimes(3)
-    expect(requests).toBe(0)
+    expect((await run('dream on')).text).toContain('Auto-dream is unavailable')
+    expect(requests).toEqual([])
+    const profilePath = join(config, '.claude.json')
+    const savedProfile = JSON.parse(await readFile(profilePath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return '{}'
+    }))
+    await writeFile(profilePath, JSON.stringify({
+      ...savedProfile,
+      oauthAccount: {
+        accountUuid: '11111111-1111-4111-8111-111111111111',
+        organizationUuid: '22222222-2222-4222-8222-222222222222',
+        emailAddress: 'memory-review@example.test', billingType: 'stripe_subscription',
+      },
+      cachedGrowthBookFeatures: { tengu_onyx_plover: { available: true, enabled: false } },
+    }))
+    env.CLAUDE_CODE_OAUTH_TOKEN = 'research-only-memory-account-token'
+    env.CLAUDE_CODE_SUBSCRIPTION_TYPE = 'pro'
+    env.CLAUDE_CODE_OAUTH_SCOPES = 'user:inference user:profile'
+    delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+    expect((await run('dream on')).text).toContain('Auto-dream: on')
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
+      autoMemoryEnabled: true, autoDreamEnabled: true, language: 'research-preserve',
+    })
+    expect((await run('dream off')).text).toContain('Auto-dream: off')
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
+      autoMemoryEnabled: true, autoDreamEnabled: false, language: 'research-preserve',
+    })
+    expect(sendBlockMessage).toHaveBeenCalledTimes(6)
+    expect(requests.filter(request => request.path === '/v1/messages' && !request.quota)).toEqual([])
   } finally {
     resolver.mockRestore()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
