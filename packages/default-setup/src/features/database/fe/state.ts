@@ -331,9 +331,14 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
           call('aiQuery', { prompt: event.prompt.trim(), mode: event.mode });
         },
         'VIEW_MODE.TOGGLE': (_event, { data, call, cancel }) => {
+          const viewMode = data.viewMode === 'database' ? ('runs' as const) : ('database' as const);
           cancel('flowRuns');
-          call('flowRuns');
-          return { data: { viewMode: data.viewMode === 'database' ? 'runs' as const : 'database' as const } };
+          if (viewMode === 'runs') {
+            call('flowRuns');
+          } else {
+            cancel('flowEvents');
+          }
+          return { data: { viewMode } };
         },
         'RUNS.SELECT_FLOW': (event, { call, cancel }) => {
           cancel('flowEvents');

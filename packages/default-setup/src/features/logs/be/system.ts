@@ -40,7 +40,7 @@ export const logsSystem = state<
       const settings = featureSettings.forFeature('logs').get();
       const maxLogs = settings?.maxLogs || 1000;
       if (data.logs.length > maxLogs) {
-        return { data: { logs: data.logs.slice(data.logs.length - maxLogs) } };
+        return { data: { logs: data.logs.slice(0, maxLogs) } };
       }
     },
   },
