@@ -453,7 +453,7 @@ export interface TriggerFacet {
     decompile(node: Record<string, unknown>): Record<string, unknown>;
     persistent?: boolean;
     queryFields?: string[];
-    register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void>;
+    register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void | (() => void)>;
     trackField: string;
     validate?(node: Record<string, unknown>): {
         valid: boolean;

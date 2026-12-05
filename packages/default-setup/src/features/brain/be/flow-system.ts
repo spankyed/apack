@@ -611,6 +611,10 @@ export const flowState = state<FlowShape, FlowEvent>()({
       }),
       setup: ({ data, raise, tell, onExit }) => {
         const flowRunNodeId = data.spec.flowRunNodeId;
+        let exited = false;
+        onExit(() => {
+          exited = true;
+        });
 
         // Register runtime hooks for registered trigger types (skip nodes with no downstream steps)
         for (const sn of data.spec.eventNodes) {
@@ -618,6 +622,13 @@ export const flowState = state<FlowShape, FlowEvent>()({
           if (!triggerFacet?.register) continue;
           const hasSteps = repository.brainQueries.eventAllSteps(sn.id as EARS.EntityId).length > 0;
           if (!hasSteps) continue;
+          const runDisposer = (fn: () => void) => {
+            try {
+              fn();
+            } catch (error) {
+              brainLogger.error(`Trigger disposer failed for ${sn.triggerType} (${sn.id})`, { error });
+            }
+          };
           const disposer = triggerFacet.register(sn as any, {
             flowRunNodeId,
             tell: (target, event) => {
@@ -628,11 +639,25 @@ export const flowState = state<FlowShape, FlowEvent>()({
               return '';
             },
             schedule: (nodeId, cronExpression) => {
+              if (exited) return;
               raise({ type: 'REGISTER_SCHEDULE', nodeId, cronExpression });
             },
           });
           if (typeof disposer === 'function') {
-            onExit(disposer);
+            onExit(() => runDisposer(disposer));
+          } else if (disposer && typeof (disposer as PromiseLike<unknown>).then === 'function') {
+            void Promise.resolve(disposer)
+              .then((resolved) => {
+                if (typeof resolved !== 'function') return;
+                if (exited) {
+                  runDisposer(resolved);
+                } else {
+                  onExit(() => runDisposer(resolved));
+                }
+              })
+              .catch((error) => {
+                brainLogger.error(`Trigger registration failed for ${sn.triggerType} (${sn.id})`, { error });
+              });
           }
         }
 

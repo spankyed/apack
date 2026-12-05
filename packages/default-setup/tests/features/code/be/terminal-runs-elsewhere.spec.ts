@@ -145,13 +145,43 @@ describe('a terminal on a target', () => {
     // One ask of the target, not one for the shell it had and another for a new one
     expect(broker.refusedByTarget).toBe(1)
     const afterFailure = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
-    expect(afterFailure.find(({ id }) => id === there), 'a terminal whose target was away was closed').toBeDefined()
+    expect(afterFailure.find(({ id }) => id === there), 'a terminal whose target was away was closed').toMatchObject({
+      active: false,
+      exited: { code: null, unreached: true },
+    })
 
     broker.targetsUnreachable(undefined)
     answered(await app.ask('code', { type: 'terminal.RESTART_TERMINAL', terminalId: there }, { client: WINDOW }))
     const restarted = (await app.nextEmit('code', 'terminal.RESTARTED')).data as TerminalInfo
     expect(restarted).toMatchObject({ active: true })
     await app.stop()
+  })
+
+  it('still terminates its surviving remote session on close after a failed restart attempt', async () => {
+    const { app, broker } = await started()
+    const opened = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', target: DEVBOX.id }, { client: WINDOW }))
+    await app.settle()
+    await app.stop()
+
+    const restartedApp = await startApp({ systems: ['code'] })
+    await restartedApp.connect()
+    answered<TerminalInfo[]>(await restartedApp.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
+
+    broker.targetsUnreachable('ssh: connect to host devbox port 22: Operation timed out')
+    expect(await restartedApp.ask('code', { type: 'terminal.RESTART_TERMINAL', terminalId: opened.id }, { client: WINDOW }))
+      .toMatchObject({ ok: false, failure: { message: expect.stringMatching(/Operation timed out/) } })
+
+    const afterFailure = answered<TerminalInfo[]>(await restartedApp.ask('code', { type: 'terminal.REFRESH_LIST' }, { client: WINDOW }))
+    expect(afterFailure.find(({ id }) => id === opened.id)).toMatchObject({
+      active: false,
+      exited: { code: null, unreached: true },
+    })
+
+    broker.targetsUnreachable(undefined)
+    answered(await restartedApp.ask('code', { type: 'terminal.CLOSE_TERMINAL', terminalId: opened.id }, { client: WINDOW }))
+    await restartedApp.nextEmit('code', 'terminal.CLOSED')
+    expect(broker.terminated, 'surviving remote session must still be terminated after failed restart').toContain(opened.session)
+    await restartedApp.stop()
   })
 
   it('is started once however many times it is asked to start while it is starting', async () => {

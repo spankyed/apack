@@ -5,6 +5,7 @@
 // 4. Brain Scheduler (`flowState` `arms` — per-instance schedule isolation, >24.8-day chunking, no double-fire)
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { system, within } from '@apackdev/state';
+import { stepRegistry } from '@apackdev/sdk/steps';
 import { importFlows, manualClock, mockService, resetTestData, startApp } from '@apackdev/testing/harness';
 import { repository } from '#generated/repository.ts';
 import { services } from '#generated/services.ts';
@@ -572,6 +573,69 @@ describe('PR 10 singleton isolation: brain schedule arms', () => {
       expect(ticks()).toHaveLength(1);
     } finally {
       runner.sys.stop();
+    }
+  });
+
+  it('invokes async TriggerFacet.register disposers on normal exit and immediately when resolving after exit', async () => {
+    importFlows({
+      AsyncTrigger: { root: true, tracks: [schedule('0 * * * *', [[noopStep]])] },
+    });
+
+    const realScheduleTrigger = stepRegistry.getTrigger('schedule')!;
+    expect(realScheduleTrigger).toBeDefined();
+
+    // Case 1: async register resolves while active -> disposer runs on flow exit
+    const normalDisposer = vi.fn();
+    let resolveNormal!: (fn: () => void) => void;
+    const spy1 = vi.spyOn(stepRegistry, 'getTrigger').mockImplementation((type) => {
+      if (type !== 'schedule') return realScheduleTrigger;
+      return {
+        ...realScheduleTrigger,
+        register: () =>
+          new Promise<() => void>((resolve) => {
+            resolveNormal = resolve;
+          }),
+      };
+    });
+    const r1 = createStandaloneSystem();
+    try {
+      r1.sys.start('default-setup/brain', brainSystem);
+      resolveNormal(normalDisposer);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(normalDisposer).not.toHaveBeenCalled();
+      r1.sys.stop();
+      expect(normalDisposer).toHaveBeenCalledTimes(1);
+    } finally {
+      spy1.mockRestore();
+      r1.sys.stop();
+    }
+
+    // Case 2: flow exits BEFORE async register resolves -> disposer runs immediately on resolution
+    const lateDisposer = vi.fn();
+    let resolveLate!: (fn: () => void) => void;
+    const spy2 = vi.spyOn(stepRegistry, 'getTrigger').mockImplementation((type) => {
+      if (type !== 'schedule') return realScheduleTrigger;
+      return {
+        ...realScheduleTrigger,
+        register: () =>
+          new Promise<() => void>((resolve) => {
+            resolveLate = resolve;
+          }),
+      };
+    });
+    const r2 = createStandaloneSystem();
+    try {
+      r2.sys.start('default-setup/brain', brainSystem);
+      r2.sys.stop();
+      expect(lateDisposer).not.toHaveBeenCalled();
+      resolveLate(lateDisposer);
+      await vi.waitFor(() => {
+        expect(lateDisposer).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      spy2.mockRestore();
+      r2.sys.stop();
     }
   });
 });

@@ -246,7 +246,7 @@ export interface TriggerFacet {
   /** Whether this trigger keeps the flow alive after all tracks drain. */
   persistent?: boolean;
   /** Register trigger-specific runtime hooks (e.g. cron schedules). May return a disposer invoked when the flow exits. */
-  register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void>;
+  register?(node: TriggerRuntimeNode, ctx: TriggerRuntimeContext): void | (() => void) | Promise<void | (() => void)>;
   /** Additional entity fields needed when querying this trigger's nodes (e.g. ['cronExpression']). */
   queryFields?: string[];
   /** Validate a DSL track before compilation. */
