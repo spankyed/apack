@@ -1,3 +1,4 @@
+import type { ClaudeUiVimEdit, ClaudeUiVimInput, ClaudeUiVimState } from '#features/code/common/native-vim.ts'
 import type { ClaudeUiMountState, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply } from '#features/code/be/services/claude-code/ui-presentation.ts';
 export type * from './export-types.ts';
 import { type BaseEntity, EARS, type PackShapes, type ShortCodeOf } from '#generated/ears.ts';
@@ -715,7 +716,7 @@ export type ClaudeVimRequest = {
   threadId: string
   mountId: string
   attachmentId: string
-  input?: import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimInput
+  input?: ClaudeUiVimInput
 }
 
 export type ClaudeMemoryRequest = {
@@ -737,7 +738,7 @@ export type ThreadsAsks = {
     args: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpRequest;
     answer: import('#features/code/common/print-mcp-authentication.ts').ClaudePrintMcpReply;
   };
-  CLAUDE_VIM: { args: ClaudeVimRequest; answer: { state: import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimState; edit?: Extract<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiVimResult, { enabled: true }> } };
+  CLAUDE_VIM: { args: ClaudeVimRequest; answer: { state: ClaudeUiVimState; edit?: ClaudeUiVimEdit } };
   CLAUDE_MEMORY: { args: ClaudeMemoryRequest; answer: { dialog?: import('#features/code/be/services/claude-code/host-controls.ts').ClaudeMemoryDialog; saved?: boolean; path?: string } };
   READ_CLAUDE_SESSION_TITLE: { args: { threadId: string; sessionId: string }; answer: { title?: string } };
   SET_CLAUDE_PERMISSION_MODE: { args: { threadId: string; mode: PermissionMode } };

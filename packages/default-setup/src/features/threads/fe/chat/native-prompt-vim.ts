@@ -1,8 +1,7 @@
 import { ask } from '#generated/events.ts'
-import type { ClaudeUiVimInput, ClaudeUiVimResult, ClaudeUiVimState } from '#features/code/be/services/claude-code/ui-controls.ts'
+import type { ClaudeUiVimEdit, ClaudeUiVimInput, ClaudeUiVimState } from '#features/code/common/native-vim.ts'
 
 type VimState = Extract<ClaudeUiVimState, { enabled: true }>
-type VimEdit = Extract<ClaudeUiVimResult, { enabled: true }>
 type Prompt = { text: string; cursor: number; columns: number }
 
 const namedKeys: Record<string, string> = {
@@ -19,7 +18,7 @@ export type ClaudePromptVimOptions = {
 
 export function bindClaudePromptVim(options: ClaudePromptVimOptions, read: () => {
   prompt: Prompt
-  apply(edit: VimEdit, fallback?: string): boolean
+  apply(edit: ClaudeUiVimEdit, fallback?: string): boolean
 } | undefined, problem: (message: string | undefined) => void) {
   const lifetime = new AbortController()
   let state: VimState | undefined

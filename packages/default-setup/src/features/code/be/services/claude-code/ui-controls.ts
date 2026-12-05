@@ -1,6 +1,7 @@
 import { claudeSettingsSnapshot, claudeSettingsOperation, type ClaudeSettingsOperation } from '../../../common/native-settings.ts'
 import type { ClaudePrintClientProjection } from './print-client-bridge.ts'
 import { z } from 'zod'
+import { claudeVimModes, type ClaudeUiVimInput, type ClaudeUiVimResult, type ClaudeUiVimState } from '../../../common/native-vim.ts'
 import type { ClaudePromptHost, createClaudePromptHosts } from './ui-prompt-host.ts'
 import { ClaudeProtocolError } from './errors.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from './ui-text-limits.ts'
@@ -57,7 +58,7 @@ export type ClaudeUiActionKeyState = {
   continuations: ClaudeUiActionStroke[][]
   pending: ClaudeUiActionStroke[] | null
 }
-const vimMode = z.enum(['INSERT', 'NORMAL', 'VISUAL', 'VISUAL LINE'])
+const vimMode = z.enum(claudeVimModes)
 const vimState = z.discriminatedUnion('enabled', [
   z.object({ enabled: z.literal(false) }).strict(),
   z.object({ enabled: z.literal(true), mode: vimMode, pending: z.boolean() }).strict(),
@@ -81,9 +82,6 @@ const vimResult = z.discriminatedUnion('enabled', [
     text: z.string().max(CLAUDE_UI_TEXT_MAX_LENGTH), cursor: z.number().int().nonnegative(), anchor: z.number().int().nonnegative().optional(),
   }).strict(),
 ]).refine(value => !value.enabled || value.cursor <= value.text.length && (value.anchor === undefined || value.anchor <= value.text.length))
-export type ClaudeUiVimState = z.infer<typeof vimState>
-export type ClaudeUiVimInput = z.infer<typeof vimInput>
-export type ClaudeUiVimResult = z.infer<typeof vimResult>
 
 export type ClaudeUiActionKeyRequest = {
   revision: string

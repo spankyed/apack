@@ -12,6 +12,7 @@ import { createClaudePaneHost } from './ui-pane-host.ts'
 import { randomUUID } from 'node:crypto'
 import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
 import type { ClaudeUiControls } from './ui-controls.ts'
+import type { ClaudeUiVimInput } from '../../../common/native-vim.ts'
 
 import type { ClaudeUiNode, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocusReply, ClaudeUiMountState, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply } from './ui-presentation.ts'
 
@@ -560,7 +561,7 @@ export function mountClaudeUi(options: {
         if (current() && revision === completionRevision && editRevision === promptRevision) return { revision, status: 'error', message: error instanceof Error ? error.message : 'Native autocomplete failed' }
       }
     },
-    async vim(input?: import('./ui-controls.ts').ClaudeUiVimInput) {
+    async vim(input?: ClaudeUiVimInput) {
       await ready
       if (!current() || !attached) throw new Error('Claude Vim composer is not attached')
       const { ui } = owner.handle
