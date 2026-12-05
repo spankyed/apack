@@ -341,6 +341,55 @@ describe('failed manual selection and substate recovery', () => {
     expect(asked(h, 'pr.MERGE_PR')).toHaveLength(1);
     expect(openData(h).prError).toBe('diff failed');
   });
+
+  it('cancels an in-flight branchPR check when deleting a merged PR branch', async () => {
+    const h = started();
+    await pick(h, pr(7, { state: 'OPEN', headInRemote: true, openFromSameHead: [] }));
+    h.send({ type: 'pr.MERGE' });
+    await answer(h, 'pr.MERGE_PR', { number: 7 });
+    const postMergeCheck = h.latestAsk('pr.CHECK_BRANCH_PR');
+    expect(postMergeCheck.stopped).toBe(false);
+
+    h.send({ type: 'pr.DELETE_BRANCH' });
+    await answer(h, 'pr.DELETE_BRANCH', { number: 7 });
+    expect(postMergeCheck.stopped, 'stale post-merge branch check is cancelled').toBe(true);
+    expect(h.read().at).toBe('open.branchCheck.empty');
+
+    await postMergeCheck.answer({ pr: pr(7, { state: 'MERGED', headInRemote: true }) });
+    expect(selectedPR(h)).toBeNull();
+  });
+
+  it('preserves an in-flight manual PR pick when a branchPR check settles first in selected state', async () => {
+    const h = started();
+    await onBranchPR(h, pr(5));
+    h.send({ type: 'pr.GIT_STATUS_REFRESHED', data: { timestamp: new Date() } });
+    h.send({ type: 'pr.SELECT_PR_BY_NUMBER', number: 7 });
+    const pickAsk = h.latestAsk('pr.SELECT_PR');
+
+    await answer(h, 'pr.CHECK_BRANCH_PR', { pr: null });
+    expect(pickAsk.stopped, 'in-flight manual pick stays alive').toBe(false);
+
+    await pickAsk.answer(details(pr(7)));
+    expect(selectedPR(h)?.number).toBe(7);
+    expect(selectedData(h).selectionMode).toBe('manual');
+  });
+
+  it('updates prBaseBranch unconditionally when entering a PR whose diff is already cached', async () => {
+    const h = started();
+    await onBranchPR(h, pr(1, { baseRefName: 'main', headRefName: 'feature-1' }));
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'main', headBranch: 'feature-1' });
+
+    await pick(h, pr(2, { baseRefName: 'develop', headRefName: 'feature-2', state: 'MERGED', headInRemote: true, openFromSameHead: [] }));
+    await answer(h, 'pr.GET_BRANCH_DIFF', { files: [], baseBranch: 'develop', headBranch: 'feature-2' });
+    expect(openData(h).prBaseBranch).toBe('develop');
+
+    h.send({ type: 'pr.DELETE_BRANCH' });
+    await answer(h, 'pr.DELETE_BRANCH', { number: 2 });
+    await onBranchPR(h, pr(1, { baseRefName: 'main', headRefName: 'feature-1' }));
+
+    expect(selectedPR(h)?.number).toBe(1);
+    expect(openData(h).prBaseBranch).toBe('main');
+  });
 });
 
 describe('merging or closing a pull request picked from the list', () => {
