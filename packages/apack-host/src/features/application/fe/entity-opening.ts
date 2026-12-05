@@ -37,7 +37,9 @@ export type EntityOpeningEvent =
 
 export type EntityOpeningReport =
   | { type: 'ENTITY_OPEN_FINISHED'; token: string }
-  | { type: 'OPEN_SURFACE'; surface: string; events: SurfaceEvent[]; entityToken: string };
+  | { type: 'OPEN_SURFACE'; surface: string; events: SurfaceEvent[]; entityToken: string }
+  | { type: 'DELIVER_ENTITY'; surface: string; event: OpenEntity }
+  | { type: 'NOTIFY_ERROR'; title: string; detail: string };
 
 export type EntityOpeningShape = {
   data: {
@@ -58,8 +60,6 @@ export interface EntityOpeningOptions {
   bindings(): ReadonlyMap<string, SurfaceFrontendBinding>;
   isConnected(): boolean;
   hasSurface(surfaceRef: string): boolean;
-  deliverEntity(surfaceRef: string, event: OpenEntity): void;
-  refuse(title: string, detail: string): void;
 }
 
 function destinationDetail(selection: EntityDestinationSelection): string {
@@ -86,8 +86,12 @@ export function destinationProblem(
 /** One owner from intent to delivery; the shell readiness queue carries only its token. */
 export function createEntityOpeningState(options: EntityOpeningOptions) {
   const { client, catalog, bindings } = options;
-  const refuse = (request: EntityOpenRequest | null, detail: string) => {
-    if (request) options.refuse(`Couldn't open ${request.id}`, detail);
+  const refuse = (
+    report: (event: EntityOpeningReport) => void,
+    request: EntityOpenRequest | null,
+    detail: string,
+  ) => {
+    if (request) report({ type: 'NOTIFY_ERROR', title: `Couldn't open ${request.id}`, detail });
   };
 
   return state<EntityOpeningShape, EntityOpeningEvent>()({
@@ -100,12 +104,12 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         if (data.request) report({ type: 'ENTITY_OPEN_FINISHED', token: data.request.token });
         const request: EntityOpenRequest = { id: event.id, token: newCall() };
         if (typeof request.id !== 'string' || !request.id.includes('-')) {
-          refuse(request, 'The entity ID is invalid.');
+          refuse(report, request, 'The entity ID is invalid.');
           report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
           return { at: 'idle', data: { request: null } };
         }
         if (!options.isConnected()) {
-          refuse(request, 'The app is disconnected.');
+          refuse(report, request, 'The app is disconnected.');
           report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
           return { at: 'idle', data: { request: null } };
         }
@@ -114,7 +118,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         }
         const problem = destinationProblem(options, request);
         if (problem) {
-          refuse(request, problem);
+          refuse(report, request, problem);
           report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
           return { at: 'idle', data: { request: null } };
         }
@@ -135,20 +139,20 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
       },
       REFUSED: (event, { data, report }) => {
         if (!data.request || data.request.token !== event.token) return;
-        refuse(data.request, event.detail);
+        refuse(report, data.request, event.detail);
         report({ type: 'ENTITY_OPEN_FINISHED', token: data.request.token });
         return { at: 'idle', data: { request: null } };
       },
       UNLOADED: (event, { data, report }) => {
         if (data.request?.target?.declaration.packId !== event.packId) return;
-        refuse(data.request, 'Its destination was unloaded.');
+        refuse(report, data.request, 'Its destination was unloaded.');
         report({ type: 'ENTITY_OPEN_FINISHED', token: data.request.token });
         return { at: 'idle', data: { request: null } };
       },
       RUNTIMES_UPDATED: (event, { data, report }) => {
         const binding = data.request?.target?.binding;
         if (!binding?.registrationId || event.runtimes[binding.packId] === binding.registrationId) return;
-        refuse(data.request, 'Its destination was replaced. Open it again.');
+        refuse(report, data.request, 'Its destination was replaced. Open it again.');
         report({ type: 'ENTITY_OPEN_FINISHED', token: data.request!.token });
         return { at: 'idle', data: { request: null } };
       },
@@ -156,7 +160,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         if (!data.request?.target) return;
         const problem = destinationProblem(options, data.request);
         if (!problem) return;
-        refuse(data.request, problem);
+        refuse(report, data.request, problem);
         report({ type: 'ENTITY_OPEN_FINISHED', token: data.request.token });
         return { at: 'idle', data: { request: null } };
       },
@@ -169,14 +173,14 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
             const request = data.request;
             if (!request) return { at: 'idle', data: { request: null } };
             if (!options.isConnected()) {
-              refuse(request, 'The app is disconnected.');
+              refuse(report, request, 'The app is disconnected.');
               report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
               return { at: 'idle', data: { request: null } };
             }
             if (catalog.status() === 'loading') return;
             const problem = destinationProblem(options, request);
             if (problem) {
-              refuse(request, problem);
+              refuse(report, request, problem);
               report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
               return { at: 'idle', data: { request: null } };
             }
@@ -199,7 +203,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
           if (!request) return { at: 'idle', data: { request: null } };
           const exists = await outside((signal) => client.entityExists(request.id, signal));
           if (!exists) {
-            refuse(request, 'This entity no longer exists or is in the trash.');
+            refuse(report, request, 'This entity no longer exists or is in the trash.');
             report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
             return { at: 'idle', data: { request: null } };
           }
@@ -207,7 +211,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         },
         failed: (error, { data, report }) => {
           const request = data.request;
-          refuse(request, errorMessage(error));
+          refuse(report, request, errorMessage(error));
           if (request) report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
           return { at: 'idle', data: { request: null } };
         },
@@ -229,7 +233,7 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
             if (!request || request.token !== event.token) return;
             const problem = destinationProblem(options, request);
             if (problem) {
-              refuse(request, problem);
+              refuse(report, request, problem);
               report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
               return { at: 'idle', data: { request: null } };
             }
@@ -252,8 +256,8 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
             const problem = destinationProblem(options, request)
               ?? (!getEligibleSurface(catalog, bindings(), surface) ? `The surface "${surface}" is no longer ready.` : undefined)
               ?? (!options.hasSurface(surface) ? `The destination actor "${surface}" is no longer available.` : undefined);
-            if (problem) refuse(request, problem);
-            else options.deliverEntity(surface, { type: 'OPEN_ENTITY', id: request.id });
+            if (problem) refuse(report, request, problem);
+            else report({ type: 'DELIVER_ENTITY', surface, event: { type: 'OPEN_ENTITY', id: request.id } });
             report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });
             return { at: 'idle', data: { request: null } };
           },

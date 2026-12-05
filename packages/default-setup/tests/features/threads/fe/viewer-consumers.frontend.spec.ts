@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import { system } from '@apackdev/state';
 import { startFeTestRuntime, stopFeTestRuntime } from '@apackdev/sdk/testing';
-import { SurfaceScope, type ArtifactFrontendBinding, type BlockFrontendBinding } from '@apackdev/sdk/fe';
+import type { ArtifactFrontendBinding, BlockFrontendBinding } from '@apackdev/sdk/fe';
 import type { ArtifactCatalogEntry, BlockCatalogEntry } from '@apackdev/sdk/framework';
 import ContentViewer from '#features/threads/fe/canvas/agent/content-viewer.vue';
 import ChatMessage from '#features/threads/fe/chat/message.vue';
@@ -27,9 +27,7 @@ function fixture() {
   const state = { artifacts: [artifact], blocks: [block] };
   const artifacts = new Map<string, ArtifactFrontendBinding>(); const blocks = new Map<string, BlockFrontendBinding>();
   const catalogListeners = new Set<() => void>(); const bindingListeners = new Set<() => void>();
-  const actor = { id: 'external/threads', sessionId: 'surface-1', getSnapshot: () => ({ status: 'active' as const, value: '', context: {} }), subscribe: () => ({ unsubscribe() {} }), send: () => {} };
   startFeTestRuntime({
-    application: { surface: () => actor, subscribe: () => ({ unsubscribe() {} }) } as never,
     catalog: { status: () => 'ready', problem: () => undefined, references: () => [], frontend: () => [], steps: () => [],
       artifacts: () => state.artifacts, blocks: () => state.blocks, events: () => [], dsl: () => [],
       subscribe(listener) { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; } },
@@ -68,10 +66,8 @@ it('renders current block bindings inside conversation node views and drops disa
     blockResponse: { approved: true } };
   stateSys = system({ side: 'window' });
   stateSys.start('default-setup/threads', threadsState);
-  app = createApp({ render: () => h(SurfaceScope, { surface: 'external/threads' }, {
-    default: () => h(ConversationViewer, { messages: [message] }, {
-      default: ({ content }: { content: object }) => h(ChatMessage, { message }, { default: () => h(content) }),
-    }),
+  app = createApp({ render: () => h(ConversationViewer, { messages: [message] }, {
+    default: ({ content }: { content: object }) => h(ChatMessage, { message }, { default: () => h(content) }),
   }) });
   providePackState(app, stateSys);
   app.mount(f.root);

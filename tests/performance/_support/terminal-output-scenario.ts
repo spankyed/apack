@@ -54,11 +54,11 @@ export async function terminalOutputScenario({ app, appPage, electronApp }: Para
       // Opening is not the measured action; this trial's terminal exists before the recording starts
       const terminalId = await appPage.evaluate(async () => {
         const win = window as unknown as PerformanceWindow;
-        const code = () => win.applicationState.surface('default-setup/code');
-        const before = code().getSnapshot().context.panelTerminalId ?? null;
+        const code = () => win.applicationState.readSurface('default-setup/code')!.data;
+        const before = code().panelTerminalId ?? null;
         win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/code', events: [{ type: 'terminal.CREATE' }] });
         for (let i = 0; i < 200; i++) {
-          const now = code().getSnapshot().context.panelTerminalId ?? null;
+          const now = code().panelTerminalId ?? null;
           if (now && now !== before) return now;
           await new Promise(r => setTimeout(r, 25));
         }

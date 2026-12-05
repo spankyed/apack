@@ -7,9 +7,9 @@ import { test, expect } from '@apackdev/testing';
 /** Selects a declared feature form through the host Settings surface. */
 async function selectFeature(page: Page, featureId: string): Promise<void> {
   await page.evaluate((id) => {
-    const settings = (window as any).applicationState.surface('host/settings');
-    settings.send({ type: 'TAB.SELECT', tab: 'features' });
-    settings.send({ type: 'FEATURE.SELECT', featureId: id });
+    const app = (window as any).applicationState;
+    app.sendToSurface('host/settings', { type: 'TAB.SELECT', tab: 'features' });
+    app.sendToSurface('host/settings', { type: 'FEATURE.SELECT', featureId: id });
   }, featureId);
 }
 
@@ -44,9 +44,9 @@ test('a surface setting changed in Settings is what its canvas reads', async ({ 
   await app.waitForSurface('default-setup/code');
   await app.navigate('host/settings');
   await appPage.evaluate(() => {
-    const settings = (window as any).applicationState.surface('host/settings');
-    settings.send({ type: 'TAB.SELECT', tab: 'general' });
-    settings.send({ type: 'GENERAL_NAV.SELECT', item: 'secrets' });
+    const app = (window as any).applicationState;
+    app.sendToSurface('host/settings', { type: 'TAB.SELECT', tab: 'general' });
+    app.sendToSurface('host/settings', { type: 'GENERAL_NAV.SELECT', item: 'secrets' });
   });
 
   const inputs = appPage.getByPlaceholder('Path override (auto-detected if empty)');
@@ -54,7 +54,7 @@ test('a surface setting changed in Settings is what its canvas reads', async ({ 
     .filter({ has: inputs }).last().getByPlaceholder('Path override (auto-detected if empty)');
   await claude.fill(override);
   // CLI Providers owns its save feedback; observe the accepted value at the receiving feature.
-  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.surface('default-setup/code').getSnapshot().context.settings.cliPaths?.['claude-code'])).toBe(override);
+  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.readSurface('default-setup/code').data.settings.cliPaths?.['claude-code'])).toBe(override);
   await app.navigate('default-setup/code');
   await app.navigate('host/settings');
   await expect(claude).toHaveValue(override);
@@ -74,10 +74,10 @@ test('a link to another surface opens it and hands it the events', async ({ app,
   await app.navigate('default-setup/logs');
   await appPage.getByTitle('Click to manage excluded sources').click();
 
-  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.getSnapshot().context.activeSurface.id))
+  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.activeSurface.id))
     .toBe('host/settings');
   const settings = () => appPage.evaluate(() => {
-    const { activeTab, selectedFeatureId } = (window as any).applicationState.surface('host/settings').getSnapshot().context;
+    const { activeTab, selectedFeatureId } = (window as any).applicationState.readSurface('host/settings').data;
     return { activeTab, selectedFeatureId };
   });
   await expect.poll(settings).toEqual({ activeTab: 'features', selectedFeatureId: 'default-setup/logs' });

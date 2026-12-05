@@ -8,14 +8,14 @@
         :style="{ width: canShowPanel && shell.data.panelSizes.inspectionWidth > 0 ? `calc(100% - ${shell.data.panelSizes.inspectionWidth}px)` : '100%' }"
       >
         <PopoutTitlebar
-          :breadcrumbs="shell.data.breadcrumbs"
+          :breadcrumbs="trail.crumbs"
           :menu-items="allMenuItems"
           :header-class="shell.data.activeSurface.options?.headerClass"
           @crumb-click="(target: string, info?: any) => send({ type: 'TRAIL_CLICK', target, info })"
           @menu-action="handleMenuAction"
         />
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <SurfacePane :surface="shell.data.activeSurface" area="canvas" :target="shell.data.targetView" />
+          <SurfacePane :surface="shell.data.activeSurface" area="canvas" :target="trail.target ?? ''" />
         </div>
       </div>
 
@@ -46,6 +46,7 @@ import InspectionPanel from '@/views/layout/InspectionPanel.vue'
 import PanelResizer from '@apackdev/ui/layout/panel-resizer'
 import PopoutTitlebar from '@/views/layout/PopoutTitlebar.vue'
 import SurfacePane from '@/views/layout/SurfacePane.vue'
+import { useSurfaceTrail } from '@/views/layout/useSurfaceTrail'
 import ToastNotification from '@apackdev/ui/design/ToastNotification'
 import { registerGlobalToast } from '@/adapters/toast'
 import type { ContextMenuItem } from '@apackdev/sdk/fe'
@@ -58,18 +59,20 @@ onMounted(() => registerGlobalToast(toast.value))
 onUnmounted(() => registerGlobalToast(null))
 
 const { state: shell } = useHostState('application')
+const activeSurface = computed(() => shell.value.data.activeSurface)
+const trail = useSurfaceTrail(activeSurface)
 
 const canShowPanel = computed(() => !!shell.value.data.activeSurface.panel)
 const isPanelOpen = computed(() => shell.value.data.panelSizes.inspectionWidth > 0)
 
 const allMenuItems = computed<ContextMenuItem[]>(() => [
-  ...shell.value.data.contextMenuItems,
+  ...trail.value.menuItems,
   ...(canShowPanel.value ? [{
     label: 'Context Panel',
     icon: PanelRight,
     event: { type: 'APP_TOGGLE_INSPECTION_PANEL' },
     isActive: isPanelOpen.value,
-    separator: shell.value.data.contextMenuItems.length > 0,
+    separator: trail.value.menuItems.length > 0,
   }] : []),
 ])
 
@@ -93,7 +96,9 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
 
   // Through the funnel, as the main window's does. The lookup stays guarded here rather than inside it:
   // whether a missing surface is a bug or a race is the call site's to know.
-  const actor = applicationState.surface(shell.value.data.activeSurface.id)
-  if (actor) notifySurfaceActor(actor, shell.value.data.activeSurface.id, event)
+  const surfaceId = shell.value.data.activeSurface.id
+  if (applicationState.readSurface(surfaceId)) {
+    notifySurfaceActor({ send: (ev) => applicationState.sendToSurface(surfaceId, ev) }, surfaceId, event)
+  }
 }
 </script>

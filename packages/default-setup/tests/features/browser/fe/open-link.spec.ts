@@ -16,11 +16,10 @@ let external: string[]
 
 afterAll(startFeTestRuntime({
   client: { send() {} },
-  application: {
-    getSnapshot: () => ({ context: {}, hasTag: () => false }),
-    send: (event: unknown) => asked.push(event),
-    system: { get: () => undefined },
-    subscribe: () => ({ unsubscribe() {} }),
+  stateSystem: {
+    read: () => undefined,
+    send: (_handle: unknown, event: unknown) => asked.push(event),
+    subscribe: () => () => {},
   } as never,
 }))
 

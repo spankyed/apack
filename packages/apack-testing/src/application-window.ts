@@ -9,8 +9,8 @@ import type { ElectronApplication, Page } from '@playwright/test';
  * when Playwright serializes it into the page.
  */
 export const isMainApplicationWindow = (): boolean =>
-  (window as unknown as { applicationState?: { getSnapshot(): { context?: { ownsLastActiveSurface?: boolean } } } })
-    .applicationState?.getSnapshot().context?.ownsLastActiveSurface === true;
+  (window as unknown as { applicationState?: { read(): { data?: { ownsLastActiveSurface?: boolean } } | undefined } })
+    .applicationState?.read()?.data?.ownsLastActiveSurface === true;
 
 /** The main window; one unresponsive renderer cannot block another window or the discovery deadline. */
 export async function waitForApplicationWindow(application: ElectronApplication, timeout: number): Promise<Page> {

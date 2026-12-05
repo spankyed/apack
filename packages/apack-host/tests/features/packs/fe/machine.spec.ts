@@ -31,7 +31,7 @@ afterEach(() => { app.stop(); });
 
 /** What the `host/packs` system sent its surface */
 const receive = (event: Record<string, unknown>) => shell.client.receive({ to: 'host/packs', event: event as never });
-const packsTab = () => app.surface('host/packs')!;
+const packsTab = () => ({ send: (event: Record<string, unknown>) => app.sendToSurface('host/packs', event as never) });
 const packsData = () => (app.system.read({ ref: 'host/packs' }) as { data: Record<string, unknown> }).data;
 
 describe('the Packs surface', () => {

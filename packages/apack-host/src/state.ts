@@ -9,10 +9,14 @@ import type {
   HostSurfaceEvents,
   HostSystemEvents,
   IncomingOnlyEventsOf,
+  Message,
   NormalizeAsks,
+  _Asker,
 } from '@apackdev/sdk/events';
+import type { Surface, SurfaceEvent } from '@apackdev/sdk/fe';
 import { HOST_PACK_ID, resolveName } from '@apackdev/sdk/ids';
 import type { ActivatePackEvent, PackChangedEvent, ReloadPackEvent, TeardownPackEvent } from './bus/bus.ts';
+import type { ShellFailure } from './fe/client.ts';
 import type { Contract as ApplicationContract } from './features/application/be/contract.ts';
 import type { ApplicationSurfaceEvents } from './features/application/events.ts';
 import type {
@@ -78,6 +82,32 @@ export interface HostNet {
       events:
         | { type: 'LOAD_PACK_FRONTENDS' }
         | { type: 'PACK_SURFACES_UNLOADED'; packId: string };
+    };
+    shellNotify: {
+      events:
+        | { type: 'ERROR'; title: string; detail?: string; warn?: readonly unknown[] }
+        | { type: 'ERROR_PAGE'; title: string; detail: ShellFailure }
+        | { type: 'WARN'; args: readonly unknown[] };
+    };
+    shellHost: {
+      events:
+        | { type: 'ANNOUNCE_PACK_READY'; packId: string; registrationId: string }
+        | { type: 'UNLOAD_PACK'; packId: string };
+    };
+    shellDeliver: {
+      events: {
+        type: 'DELIVER';
+        ref: string;
+        event: SurfaceEvent;
+        asker?: _Asker;
+        call?: Pick<Message, 'call' | 'answering' | 'diagnostics'>;
+      };
+    };
+    shellLifecycle: {
+      events:
+        | { type: 'STOP_FOR_RELOAD'; stopIds: string[]; packId: string; registrationId: string; surfaces: Surface[] | null }
+        | { type: 'START_PACK_SURFACES'; surfaces: Surface[]; packId: string; registrationId: string; packSurfaces: Surface[] | null }
+        | { type: 'UNLOAD_PACK_SURFACES'; surfaceIds: string[]; packId: string; activateId?: string };
     };
   };
 }

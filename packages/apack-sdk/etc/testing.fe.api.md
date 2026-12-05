@@ -7,7 +7,7 @@
 import type { AnyExtension } from '@tiptap/vue-3';
 import type { AnyState } from '@apackdev/state';
 import type { Component } from 'vue';
-import { EARS } from '@elmdb/ears';
+import { EARS as EARS_2 } from '@elmdb/ears';
 import type { EditorState } from '@tiptap/pm/state';
 import type { EmbedDeclaration } from '@elmdb/ears';
 import type { RankDeclaration } from '@elmdb/ears';

@@ -47,10 +47,10 @@ export async function terminalResizeScenario({ app, appPage, electronApp }: Para
     // One terminal for the whole run: resizing is the measured action, opening one is not
     const terminalId = await appPage.evaluate(async () => {
       const win = window as unknown as PerformanceWindow;
-      const code = () => win.applicationState.surface('default-setup/code');
+      const code = () => win.applicationState.readSurface('default-setup/code')!.data;
       win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/code', events: [{ type: 'terminal.CREATE' }] });
-      for (let i = 0; i < 100 && !code().getSnapshot().context.panelTerminalId; i++) await new Promise(r => setTimeout(r, 50));
-      return code().getSnapshot().context.panelTerminalId ?? null;
+      for (let i = 0; i < 100 && !code().panelTerminalId; i++) await new Promise(r => setTimeout(r, 50));
+      return code().panelTerminalId ?? null;
     });
     if (!terminalId) throw new Error('No terminal to resize');
 

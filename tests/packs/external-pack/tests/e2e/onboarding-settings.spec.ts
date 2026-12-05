@@ -11,9 +11,9 @@ test('real onboarding writes app and feature preferences without a settings asse
   const openJson = async () => {
     await app.navigate('host/settings');
     await appPage.evaluate(() => {
-      const actor = (window as any).applicationState.surface('host/settings');
-      actor.send({ type: 'TAB.SELECT', tab: 'general' });
-      actor.send({ type: 'GENERAL_NAV.SELECT', item: 'json' });
+      const app = (window as any).applicationState;
+      app.sendToSurface('host/settings', { type: 'TAB.SELECT', tab: 'general' });
+      app.sendToSurface('host/settings', { type: 'GENERAL_NAV.SELECT', item: 'json' });
     });
     await expect(appPage.getByRole('heading', { name: 'Settings JSON' })).toBeVisible();
     await expect(appPage.locator('.monaco-editor')).toBeVisible();
@@ -31,9 +31,9 @@ test('real onboarding writes app and feature preferences without a settings asse
   const lifecycle = async () => {
     await app.navigate('default-setup/database');
     await appPage.evaluate(() => {
-      const actor = (window as any).applicationState.surface('default-setup/database');
-      actor.send({ type: 'BACK_TO_EXPLORER' });
-      actor.send({ type: 'QUERY.UPDATE', code: `return {
+      const app = (window as any).applicationState;
+      app.sendToSurface('default-setup/database', { type: 'BACK_TO_EXPLORER' });
+      app.sendToSurface('default-setup/database', { type: 'QUERY.UPDATE', code: `return {
         app: query('AppState').pickOne(['hasOnboarded']),
         threads: query.all().withRole('assistant_birth').pick(['context', 'topic'])
       };` });
@@ -41,7 +41,7 @@ test('real onboarding writes app and feature preferences without a settings asse
     await appPage.getByRole('button', { name: 'Execute', exact: true }).click();
     await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.system.snapshot()['default-setup/database']?.pending?.query)).toBe(false);
     const result = await appPage.evaluate(() => {
-      const context = (window as any).applicationState.surface('default-setup/database').getSnapshot().context;
+      const context = (window as any).applicationState.readSurface('default-setup/database').data;
       return { value: context.queryResult, error: context.error };
     });
     expect(result.error).toBeNull();

@@ -55,7 +55,6 @@ export interface FeClient {
 
 // @public
 export interface FeHostRuntime {
-    application: HostShell;
     catalog: PackCatalogView;
     client: FeClient;
     clock?: FeClock;
@@ -64,6 +63,7 @@ export interface FeHostRuntime {
     packs: FePackRegistryView;
     secrets: SecretsClient;
     settings: SettingsPort;
+    stateSystem: System;
     terminalViews?(target?: string): TerminalViewStream;
 }
 

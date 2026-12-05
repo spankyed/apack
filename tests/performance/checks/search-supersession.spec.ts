@@ -16,41 +16,40 @@ test('a late old result cannot replace current search results, including after c
     await app.navigate('default-setup/threads');
     await app.send('default-setup/threads', { type: 'IMPORT_THREADS', directory });
     await appPage.waitForFunction(() => {
-      const context = (window as unknown as PerformanceWindow).applicationState.surface('default-setup/threads').getSnapshot().context as unknown as { threadMap: Record<string, unknown> };
+      const context = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads').data as unknown as { threadMap: Record<string, unknown> };
       return !!context.threadMap['Thread-search-11'];
     });
     const stale = await appPage.evaluate(async () => {
       const win = window as unknown as PerformanceWindow;
-      const actor = win.applicationState.surface('default-setup/threads');
+      const readSearch = () => win.applicationState.readSurface('default-setup/threads')!.data.messageSearch;
       win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEARCH_MESSAGES', query: 'quartzalpha' }] });
       await new Promise<void>((resolve, reject) => {
         const started = performance.now();
         const poll = () => {
-          const search = actor.getSnapshot().context.messageSearch;
+          const search = readSearch();
           if (search.query === 'quartzalpha' && !search.searching && search.results.length === 20) return resolve();
           if (performance.now() - started > 10_000) return reject(Error('Missing old query result'));
           setTimeout(poll, 10);
         };
         poll();
       });
-      return actor.getSnapshot().context.messageSearch.results;
+      return readSearch().results;
     });
     const dispatch = (query: string) => appPage.evaluate(query => (window as unknown as PerformanceWindow).applicationState.send({
       type: 'SEND_TO_SURFACE', surface: 'default-setup/threads', events: [{ type: 'SEARCH_MESSAGES', query }],
     }), query);
     await dispatch('quartzbeta');
     await expect.poll(() => appPage.evaluate(() => {
-      const search = (window as unknown as PerformanceWindow).applicationState.surface('default-setup/threads').getSnapshot().context.messageSearch;
+      const search = (window as unknown as PerformanceWindow).applicationState.readSurface('default-setup/threads')!.data.messageSearch;
       return search.query === 'quartzbeta' && !search.searching && search.results.length === 20 && search.results.every(row => row.threadId === 'Thread-search-1');
     })).toBe(true);
     for (const cancelled of [false, true]) {
       if (cancelled) await dispatch('');
       const search = await appPage.evaluate(async stale => {
         const win = window as unknown as PerformanceWindow;
-        const actor = win.applicationState.surface('default-setup/threads');
-        actor.send({ type: 'SEARCH.READ', query: 'quartzalpha', results: stale });
+        win.applicationState.sendToSurface('default-setup/threads', { type: 'SEARCH.READ', query: 'quartzalpha', results: stale });
         await win.__performance.flushView();
-        return actor.getSnapshot().context.messageSearch;
+        return win.applicationState.readSurface('default-setup/threads')!.data.messageSearch;
       }, stale);
       expect(search.query).toBe(cancelled ? '' : 'quartzbeta');
       expect(search.searching).toBe(false);

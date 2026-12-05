@@ -16,7 +16,7 @@ describe('frontend reference declaration access', () => {
       } }];
     const catalog: PackCatalogView = { status: () => 'ready', problem: () => undefined, frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], references: () => declarations, subscribe: () => () => {} };
     const forbidden = new Proxy({}, { get() { throw new Error('Do not activate or read executable registrations'); } });
-    bindFeHost({ catalog, packs: forbidden as never, application: forbidden as never, client: forbidden as never, secrets: forbidden as never, settings: forbidden as never });
+    bindFeHost({ catalog, packs: forbidden as never, stateSystem: forbidden as never, client: forbidden as never, secrets: forbidden as never, settings: forbidden as never });
     expect(getReferenceDeclarations()).toBe(declarations);
     expect(getReferenceCatalogStatus()).toBe('ready');
     expect(getReferenceTypeDeclaration('note')).toBe(declarations[0].declaration.types.note);
@@ -27,7 +27,7 @@ describe('frontend reference declaration access', () => {
     const listeners = new Set<() => void>();
     const catalog: PackCatalogView = { status: () => 'disconnected', problem: () => undefined, frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], references: () => [],
       subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } };
-    bindFeHost({ catalog, packs: {} as never, application: {} as never, client: {} as never, secrets: {} as never, settings: {} as never });
+    bindFeHost({ catalog, packs: {} as never, stateSystem: {} as never, client: {} as never, secrets: {} as never, settings: {} as never });
     const changed = vi.fn(); const stop = onReferenceDeclarationsChanged(changed);
     for (const listener of listeners) listener();
     expect(changed).toHaveBeenCalledOnce(); expect(getReferenceCatalogStatus()).toBe('disconnected');

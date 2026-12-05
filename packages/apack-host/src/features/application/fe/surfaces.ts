@@ -18,12 +18,12 @@ export function neighbourOf<T extends { id: string }>(visible: readonly T[], act
 
 /** The history after opening `surface`: moved within it when `historyIndex` is set (back and forward), else extended */
 export function historyAfter(
-  context: Pick<ShellContext, 'surfaceHistory' | 'historyIndex'>,
+  context: { readonly surfaceHistory: readonly string[]; readonly historyIndex: number },
   surface: string,
   historyIndex?: number,
 ): Pick<ShellContext, 'surfaceHistory' | 'historyIndex'> {
-  if (historyIndex !== undefined) return { surfaceHistory: context.surfaceHistory, historyIndex };
+  if (historyIndex !== undefined) return { surfaceHistory: [...context.surfaceHistory], historyIndex };
   const history = context.surfaceHistory.slice(0, context.historyIndex + 1);
-  if (history[history.length - 1] === surface) return { surfaceHistory: context.surfaceHistory, historyIndex: context.historyIndex };
+  if (history[history.length - 1] === surface) return { surfaceHistory: [...context.surfaceHistory], historyIndex: context.historyIndex };
   return { surfaceHistory: [...history, surface], historyIndex: history.length };
 }

@@ -41,11 +41,11 @@ export async function terminalReplayScenario({ app, appPage, electronApp }: Para
     // One terminal carrying a large history, built before anything is measured
     await appPage.evaluate(async fill => {
       const win = window as unknown as PerformanceWindow;
-      const code = () => win.applicationState.surface('default-setup/code');
+      const code = () => win.applicationState.readSurface('default-setup/code')!.data;
       win.applicationState.send({ type: 'SEND_TO_SURFACE', surface: 'default-setup/code', events: [{ type: 'terminal.CREATE' }] });
       let id: string | null = null;
       for (let i = 0; i < 200 && !id; i++) {
-        id = code().getSnapshot().context.panelTerminalId ?? null;
+        id = code().panelTerminalId ?? null;
         if (!id) await new Promise(r => setTimeout(r, 25));
       }
       if (!id) throw new Error('No terminal to fill');

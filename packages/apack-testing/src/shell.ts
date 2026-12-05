@@ -6,7 +6,7 @@ import type { System } from '@apackdev/state';
 import { createFePackRegistry, createShell, describeFailure, HOST, type ShellClient, type ShellConnection } from '@apackdev/host/fe';
 import type { Message } from '@apackdev/sdk/events';
 import { resolveName, type FeatureRef } from '@apackdev/sdk/ids';
-import type { HostShell, HostShellSurfaceRef, SurfaceDefinition, PackFERegistration } from '@apackdev/sdk/fe';
+import type { HostShellEvent, HostShellState, SurfaceDefinition, SurfaceEvent, PackFERegistration } from '@apackdev/sdk/fe';
 import { nativeFrontendDeclarationFixture, startFeTestRuntime, testRootEvents } from '@apackdev/sdk/testing';
 import { _isFeHostBound, type FePackRegistryView, type PackExtensionsView } from '@apackdev/sdk/runtime';
 import { testViews } from './app.ts';
@@ -27,17 +27,18 @@ export interface StartShellOptions {
 }
 
 export interface TestShell {
-  /**
-   * The shell, as frontend code reaches it (the SDK's `HostShell`). Published declarations name only published
-   * packages, and the shell's machine is the host's
-   */
-  actor: HostShell;
   /** The per-window `@apackdev/state` `System` owned by this shell, for `vueBinding` `provide` and direct inspection */
   readonly stateSystem: System;
+  /** Sends an event to `host/application` on the shell's `@apackdev/state` system. */
+  send(event: HostShellEvent): void;
+  /** Reads the current `host/application` snapshot from `stateSystem`. */
+  read(): { readonly at: string; readonly data: HostShellState } | undefined;
   /** The ref of the surface open */
   opened(): string;
-  /** A surface's running handle, named as the pack names it (its own by feature id, any other as `<packId>/<featureId>`) */
-  surface(name: string): HostShellSurfaceRef;
+  /** Reads a running surface's `@apackdev/state` snapshot, named as the pack names it (own by feature id, any other as `<packId>/<featureId>`) */
+  readSurface<D = Record<string, unknown>>(name: string): { readonly at?: string; readonly data: D };
+  /** Sends an event to a running surface, named as the pack names it */
+  sendToSurface(name: string, event: SurfaceEvent): void;
   /** What the shell told the user went wrong: `title` and `detail`, a toast or the error page, in order */
   notices: Array<{ title: string; detail?: string }>;
   /** Stops the shell and forgets the frontend host it bound; the harness does it after each test */
@@ -174,20 +175,26 @@ export async function startShell(packId: string, options: StartShellOptions, bac
     },
   }, { ownsLastActiveSurface: false });
   // Bound before the shell starts: starting it starts the surfaces' states, which may reach the frontend host
-  stops.defer(startFeTestRuntime({ application: runtime, client, packs: backendFirst(packs, backend) }));
+  stops.defer(startFeTestRuntime({ stateSystem: runtime.system, client, packs: backendFirst(packs, backend) }));
   const started = runtime.start();
   stops.defer(() => started.stop());
 
   const ownedStops = stops.move();
   const shell: TestShell = {
-    actor: started,
     stateSystem: started.system,
-    opened: () => started.getSnapshot().context.activeSurface.id,
-    surface: (name) => {
+    send: (event) => started.send(event),
+    read: () => started.read() as { readonly at: string; readonly data: HostShellState } | undefined,
+    opened: () => started.read()!.data.activeSurface.id,
+    readSurface: <D = Record<string, unknown>>(name: string) => {
       const ref = resolveName(name, packId);
-      const surface = started.surface(ref);
-      if (!surface) throw new Error(`No surface is running at "${ref}"`);
-      return surface;
+      const snap = started.readSurface<D>(ref);
+      if (!snap) throw new Error(`No surface is running at "${ref}"`);
+      return snap;
+    },
+    sendToSurface: (name, event) => {
+      const ref = resolveName(name, packId);
+      if (!started.readSurface(ref)) throw new Error(`No surface is running at "${ref}"`);
+      started.sendToSurface(ref, event);
     },
     notices,
     stop: () => {

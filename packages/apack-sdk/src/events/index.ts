@@ -471,7 +471,7 @@ function deliverInWindow(message: Message): void {
   const ref = message.to;
   if (!splitRef(ref)) throw new Error(`"${ref}" doesn't name a surface: a surface is named "<packId>/<featureId>"`);
   const { from, via, sender, answering, call, diagnostics } = message;
-  boundFeHost().application.send({
+  boundFeHost().stateSystem.send({ ref: 'host/application' }, {
     type: 'SEND_TO_SURFACE',
     ...(diagnostics && { diagnostics }),
     surface: ref,
@@ -866,7 +866,7 @@ export type Reply<E extends { type: string } = { type: string; [key: string]: un
  * **Both are assertions, not gates, and that is why they stay throws.** Nothing can reach either: an asker is
  * built at one of three doors and each door can only build the channel it is — `askerOf`
  * (`@apackdev/host/bus`'s `delivery.ts`) returns `bus` or `connection`, `connection.ts` in the shell returns
- * `bus`, `deliverInWindow` returns `window`, and `useSurface` builds no asker at all. So the subject is this
+ * `bus`, and `deliverInWindow` returns `window`. So the subject is this
  * program's own construction rather than anything a caller passes, and a `reportError` here would turn a
  * proven-impossible state into a line in a log while the process carried on inside it.
  *

@@ -15,7 +15,7 @@ import { getDesignated, hasDesignation } from '@apackdev/sdk/designations';
 
 // How this spec registers and reads: a frontend registry it creates, bound for the SDK's lookups
 const registry = createNativeFrontendTestRegistry();
-bindFeHost({ catalog: {} as never, application: {} as never, secrets: {} as never, settings: {} as never, client: {} as never, packs: registry });
+bindFeHost({ catalog: {} as never, stateSystem: {} as never, secrets: {} as never, settings: {} as never, client: {} as never, packs: registry });
 const register = (packId: string, registration: Omit<PackFERegistration, 'id'>) => registry.registerFixture({ id: packId, ...registration });
 const unregister = (packId: string) => registry.unregisterPackFE(packId);
 const surfaces = () => registry.getRegisteredSurfaces();

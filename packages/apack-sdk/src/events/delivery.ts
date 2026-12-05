@@ -16,10 +16,10 @@
  * it: an answer's address is read synchronously as its handler is entered, before any `await` can have happened,
  * so no store has to follow a handler across one — see `@apackdev/host/bus`'s `delivery.ts`.
  *
- * **Four doors set it, and that they are doors rather than call sites is the point.** On the backend,
+ * **Three doors set it, and that they are doors rather than call sites is the point.** On the backend,
  * `@apackdev/host/bus`'s `deliverAs`: the bus routing a message to a system, and the host handing one to an early
- * system. In a window, `notifySurfaceActor` and `sendToSurfaceActor` — the two functions every send to a surface's actor goes through — and
- * `useSurface`, which wraps the actor it gives a component rather than any one send.
+ * system. In a window, `notifySurfaceActor` and `sendToSurfaceActor` — the two functions every shell delivery to a
+ * surface goes through (and `openLink` for direct browser link opens).
  *
  * It was a list of four *places* until a test asked each of them to answer, and the real number was nine: the
  * shell reached surfaces from eight sites and named them at one, so a surface handling anything the backend
@@ -162,7 +162,7 @@ export function _currentDelivery(): _Delivery | undefined {
  * Runs `body` as the handling of `delivery`, restoring whatever was being handled before.
  *
  * @internal Called by the doors named above: `deliverAs` on the backend, `notifySurfaceActor`,
- * `sendToSurfaceActor` and `useSurface` in a window.
+ * `sendToSurfaceActor` and `openLink` in a window.
  */
 export function _runDelivery<T>(delivery: _Delivery, body: () => T): T {
   const previous = current;

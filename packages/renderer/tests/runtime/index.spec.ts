@@ -26,12 +26,13 @@ const { hostClock, onHostDispose, secretsClient, untypedOpenSurface, getStepFron
 const { untypedTell } = await import('@apackdev/sdk/events');
 const { unbindFeHost } = await import('@apackdev/sdk/runtime/internals');
 
-const application = {
-  getSnapshot: () => ({
-    context: { surfaces: [{ id: 'default-setup/notes' }, { id: 'default-setup/settings' }], activeSurface: { id: 'default-setup/notes' }, defaultToggles: { canvas: false } },
+const stateSystem = {
+  read: () => ({
+    at: 'running.connected',
+    data: { surfaces: [{ id: 'default-setup/notes' }, { id: 'default-setup/settings' }], activeSurface: { id: 'default-setup/notes' }, defaultToggles: { canvas: false } },
   }),
+  subscribe: () => () => {},
   send: vi.fn(),
-  surface: () => undefined,
 };
 
 const unhandled = vi.fn();
@@ -56,7 +57,7 @@ it("gives the SDK's frontend lookups the window's registered pack frontends", ()
   };
   fePacks.registerPackFE({ kind: 'native', declaration: nativeFrontendDeclarationFixture(registration) }, registration);
   try {
-    bindRendererHost(() => application as never);
+    bindRendererHost(() => stateSystem as never);
     expect(textEditorExtensionsRegistry.getAll()).toEqual([{ packId: 'fe-host-pack', groupId: 'mentions', binding: mentions }]);
     expect(getStepFrontendBindings().get('note')?.binding).toEqual(note);
     expect(getStepFrontendBindings().get('note')?.binding.fe?.nodeConfig.icon).toBe(icon);
@@ -69,34 +70,34 @@ it("gives the SDK's frontend lookups the window's registered pack frontends", ()
   }
 });
 
-it('binds before the application actor exists, naming it when SDK code reaches the actor too early', () => {
+it('binds before the application system exists, naming it when SDK code reaches the system too early', () => {
   // Read by the binding below before it is assigned, which is the case under test, so `const` would not compile.
   // eslint-disable-next-line prefer-const
-  let created: typeof application | undefined;
+  let created: typeof stateSystem | undefined;
   bindRendererHost(() => created as never);
   expect(() => untypedOpenSurface(settingsAddress)).toThrow(/isn't created yet/);
-  created = application;
+  created = stateSystem;
   untypedOpenSurface(settingsAddress);
-  expect(application.send).toHaveBeenCalledWith({ type: 'OPEN_SURFACE', surface: 'default-setup/settings', events: [] });
+  expect(stateSystem.send).toHaveBeenCalledWith({ ref: 'host/application' }, { type: 'OPEN_SURFACE', surface: 'default-setup/settings', events: [] });
 });
 
-it('gives secretsClient the API client and untypedOpenSurface the application actor', async () => {
-  bindRendererHost(() => application as never);
+it('gives secretsClient the API client and untypedOpenSurface the application system', async () => {
+  bindRendererHost(() => stateSystem as never);
   await expect(secretsClient.list()).resolves.toMatchObject({ secrets: [] });
   untypedOpenSurface(settingsAddress);
-  expect(application.send).toHaveBeenCalledWith({ type: 'OPEN_SURFACE', surface: 'default-setup/settings', events: [] });
+  expect(stateSystem.send).toHaveBeenCalledWith({ ref: 'host/application' }, { type: 'OPEN_SURFACE', surface: 'default-setup/settings', events: [] });
 });
 
 // Whether a ref names a registered surface is the shell's to answer, once pack frontends have loaded; a string that
 // isn't a ref at all never reaches it
 it('refuses a string that is not a ref, rather than asking the shell to open it', () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   expect(() => untypedOpenSurface('code')).toThrow(`"code" doesn't name a surface`);
-  expect(application.send).not.toHaveBeenCalled();
+  expect(stateSystem.send).not.toHaveBeenCalled();
 });
 
 it("sends to systems over the API client, reporting a rejected send to the console, the app's log and a toast, without an unhandled rejection or the payload", async () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   process.on('unhandledRejection', unhandled);
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   mutate.mockRejectedValue(new Error('socket closed'));
@@ -113,7 +114,7 @@ it("sends to systems over the API client, reporting a rejected send to the conso
 });
 
 it('exposes one shared ClockController and runs dispose hooks before closing it with zero waiting timers', () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   const controller = rendererClock();
   expect(controller).toBeDefined();
   expect(hostClock()).toBe(controller!.clock);
@@ -147,7 +148,7 @@ it('exposes one shared ClockController and runs dispose hooks before closing it 
 });
 
 it('tears down registered hooks before closing the shared clock on window pagehide', () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   const controller = rendererClock()!;
   const cancel = hostClock()!.after(60_000, () => {});
   let waitingAtCleanup = -1;
@@ -166,7 +167,7 @@ it('tears down registered hooks before closing the shared clock on window pagehi
 });
 
 it('runs remaining dispose hooks and closes the clock even when one hook throws', () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   const controller = rendererClock()!;
   const cancel = hostClock()!.after(60_000, () => {});
   const secondRan = vi.fn(() => { cancel(); });
@@ -181,20 +182,20 @@ it('runs remaining dispose hooks and closes the clock even when one hook throws'
 });
 
 it('keeps the active runtime intact if bindRendererHost is called twice, and still wires pagehide when re-binding after a throwing teardown', () => {
-  bindRendererHost(() => application as never);
+  bindRendererHost(() => stateSystem as never);
   const firstController = rendererClock()!;
   onHostDispose(() => {
     throw new Error('prior teardown failed');
   });
 
   // Duplicate bind without unbind throws and leaves the first lifecycle running
-  expect(() => bindRendererHost(() => application as never)).toThrow(/already bound/i);
+  expect(() => bindRendererHost(() => stateSystem as never)).toThrow(/already bound/i);
   expect(rendererClock()).toBe(firstController);
   expect(() => firstController.clock.after(10, () => {})()).not.toThrow();
 
   // After unbinding, re-binding still wires pagehide on the new lifecycle even when the previous teardown throws
   unbindFeHost();
-  expect(() => bindRendererHost(() => application as never)).toThrow('prior teardown failed');
+  expect(() => bindRendererHost(() => stateSystem as never)).toThrow('prior teardown failed');
   const secondController = rendererClock()!;
   expect(secondController).not.toBe(firstController);
   expect(() => firstController.clock.after(10, () => {})).toThrowError(/closed/i);

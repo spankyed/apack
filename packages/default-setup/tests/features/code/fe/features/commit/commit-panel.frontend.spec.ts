@@ -53,13 +53,17 @@ async function panel(status: { files?: File[]; commitsAhead?: number; hasUpstrea
   const codeHandle = sys.start(CODE_SURFACE, fakeCode);
   const commitHandle = sys.child(codeHandle, 'commit');
 
-  const shell = {
-    getSnapshot: () => ({ context: { surfaces: [], activeSurface: null, surfaceVisibility: {}, commands: [], panelSizes: {} }, hasTag: () => false }),
-    subscribe: () => ({ unsubscribe() {} }),
-    send() {},
-    system: { get: () => undefined },
+  const shellSnap = {
+    at: 'running.connected',
+    data: { surfaces: [], activeSurface: null, surfaceVisibility: {}, commands: [], panelSizes: {} },
   };
-  stopRuntime = startFeTestRuntime({ application: shell as never });
+  stopRuntime = startFeTestRuntime({
+    stateSystem: {
+      read: ({ ref }: { ref: string }) => (ref === 'host/application' ? shellSnap : sys?.read({ ref })),
+      subscribe: () => () => {},
+      send() {},
+    } as never,
+  });
   const bound = bindSettings(fakeSettings({ features: { [CODE_SURFACE]: { showStashes: true, showCommits: true } } }));
   bound.activate();
   settings = bound;

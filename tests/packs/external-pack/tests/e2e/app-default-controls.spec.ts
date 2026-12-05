@@ -18,21 +18,21 @@ import { test, expect } from '@apackdev/testing';
  */
 async function ownershipBecomes(appPage: Page, expected: string): Promise<void> {
   await appPage.evaluate(([want, ms]) => new Promise<void>((resolve, reject) => {
-    const actor = (window as unknown as { applicationState: { surface(ref: string): {
-      getSnapshot(): { context: { packs: { id: string; updatesWith?: string }[] } };
-      subscribe(listener: () => void): { unsubscribe(): void };
-    } } }).applicationState.surface('host/packs');
+    const app = (window as unknown as { applicationState: {
+      readSurface(ref: string): { data: { packs: { id: string; updatesWith?: string }[] } } | undefined;
+      system: { subscribe(listener: (changed: readonly string[]) => void): () => void };
+    } }).applicationState;
     const reading = (): string | undefined =>
-      actor.getSnapshot().context.packs.find((pack) => pack.id === 'default-setup')?.updatesWith;
+      app.readSurface('host/packs')?.data.packs.find((pack) => pack.id === 'default-setup')?.updatesWith;
     if (reading() === want) return resolve();
     const timer = setTimeout(() => {
-      subscription.unsubscribe();
+      unsubscribe();
       reject(new Error(`default-setup's updatesWith stayed ${String(reading())} after ${ms}ms, wanted ${want}`));
     }, ms as number);
-    const subscription = actor.subscribe(() => {
-      if (reading() !== want) return;
+    const unsubscribe = app.system.subscribe((changed) => {
+      if (!changed.includes('host/packs') || reading() !== want) return;
       clearTimeout(timer);
-      subscription.unsubscribe();
+      unsubscribe();
       resolve();
     });
   }), [expected, 20_000] as [string, number]);
@@ -40,13 +40,11 @@ async function ownershipBecomes(appPage: Page, expected: string): Promise<void> 
 
 test('an app default can be disabled, removed and restored while host settings remain usable', async ({ app, appPage }) => {
   await app.navigate('host/packs');
-  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.surface('host/packs').getSnapshot().context.appPackSources.find((source: any) => source.id === 'default-setup')?.sourceRevision)).toBeTruthy();
-  const source = await appPage.evaluate(() => (window as any).applicationState.surface('host/packs')
-    .getSnapshot().context.appPackSources.find((source: any) => source.id === 'default-setup'));
+  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.readSurface('host/packs').data.appPackSources.find((source: any) => source.id === 'default-setup')?.sourceRevision)).toBeTruthy();
+  const source = await appPage.evaluate(() => (window as any).applicationState.readSurface('host/packs').data.appPackSources.find((source: any) => source.id === 'default-setup'));
   let needsRestore = false;
   try {
-    await appPage.evaluate(() => (window as any).applicationState.surface('host/packs')
-      .send({ type: 'UI.SELECT_PACK', packId: 'default-setup' }));
+    await appPage.evaluate(() => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.SELECT_PACK', packId: 'default-setup' }));
     await expect(appPage.getByTestId('pack-replacement')).toBeVisible();
     needsRestore = true;
     await appPage.getByRole('button', { name: 'Disable', exact: true }).click();
@@ -70,13 +68,11 @@ test('an app default can be disabled, removed and restored while host settings r
     await appPage.getByTestId('pack-confirm-restore').click();
     await app.waitForSurface('default-setup/threads');
     await ownershipBecomes(appPage, 'app');
-    expect(await appPage.evaluate(() => (window as any).applicationState.surface('host/packs')
-      .getSnapshot().context.packs.find((pack: any) => pack.id === 'default-setup')?.enabled)).toBe(true);
+    expect(await appPage.evaluate(() => (window as any).applicationState.readSurface('host/packs').data.packs.find((pack: any) => pack.id === 'default-setup')?.enabled)).toBe(true);
     needsRestore = false;
   } finally {
     if (needsRestore) {
-      await appPage.evaluate(source => (window as any).applicationState.surface('host/packs')
-        .send({ type: 'UI.RESTORE', packId: source.id, sourceRevision: source.sourceRevision }), source);
+      await appPage.evaluate(source => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.RESTORE', packId: source.id, sourceRevision: source.sourceRevision }), source);
       await app.waitForSurface('default-setup/threads');
     }
   }

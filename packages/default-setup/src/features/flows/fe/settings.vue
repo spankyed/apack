@@ -205,7 +205,6 @@ import { untypedOpenSurface } from '@apackdev/sdk/fe'
 import { resolveName } from '@apackdev/sdk/ids'
 
 const HOST_SETTINGS = resolveName('settings', 'host')
-import { useSurfaceState } from '#generated/fe.ts'
 import { ref, computed, watch } from 'vue'
 import { useView } from '#generated/fe.ts'
 import CollapsibleSection from '@apackdev/ui/design/CollapsibleSection'
@@ -241,7 +240,8 @@ const isImporting = computed(() => flowsMachine.value.data.dslImport.status === 
 const exportDirectory = ref<string>('')
 const isExporting = computed(() => flowsMachine.value.data.dslExport.status === 'exporting')
 
-const runningRootFlowId = useSurfaceState('brain', (s) => s.runningRootFlowId)
+const { state: brain } = useState('brain')
+const runningRootFlowId = computed(() => brain.value.data.runningRootFlowId)
 
 // Check if restart is needed by comparing root flow IDs
 const needsRestart = computed(() => {

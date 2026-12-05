@@ -19,7 +19,7 @@
     <div class="flex-1 p-8 overflow-auto">
       <SettingsEditor v-if="selected" :key="selected.id" :target="selected.target" :title="selected.label"
         :description="selected.definition.description" :form="selected.form"
-        :value="snapshot?.values.features[selected.id]" :surface="selected.surface?.id">
+        :value="snapshot?.values.features[selected.id]">
         <template #actions>
           <button data-testid="feature-help" :aria-label="`Help for ${selected.label}`" v-if="hasHelp(selected.id)" @click="openFeatureHelp(selected.id)" class="text-sm text-neutral-400 underline">Help</button>
           <button v-if="selected.surface" @click="untypedOpenSurface(selected.id)" title="Open feature" class="text-neutral-400">
@@ -33,7 +33,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue';
-import { useShell, untypedOpenSurface } from '@apackdev/sdk/fe';
+import { untypedOpenSurface } from '@apackdev/sdk/fe';
 import { resolveName, type FeatureRef } from '@apackdev/sdk/ids';
 import { useHostState } from '@apackdev/host/fe';
 import { Eye, EyeOff, ExternalLink } from 'lucide-vue-next';
@@ -42,7 +42,7 @@ import { useSettingsFormLookup } from '@/views/settings/forms';
 import { useContextualHelp } from '@/views/settings/contextual-help';
 import SettingsEditor from '../components/SettingsEditor.vue';
 
-const shell = useShell();
+const { state: shell, send: sendShell } = useHostState('application');
 const snapshot = useWindowSettingsSnapshot();
 const settingsForm = useSettingsFormLookup();
 const { state: settings, send } = useHostState('settings');
@@ -50,7 +50,7 @@ const { hasHelp, openFeatureHelp } = useContextualHelp();
 const features = computed(() => Object.entries(snapshot.value?.catalog.features ?? {}).map(([name, definition]) => {
   const id = resolveName(name);
   const target = { kind: 'feature' as const, featureRef: id };
-  const surface = shell.surfaces.value.find(surface => surface.id === id);
+  const surface = shell.value.data.surfaces.find(surface => surface.id === id);
   return { id, target, definition, surface, label: definition.title ?? surface?.label ?? id, form: settingsForm(target) };
 }));
 const selected = computed(() => features.value.find(feature => feature.id === settings.value.data.selectedFeatureId) ?? features.value[0]);
@@ -59,6 +59,6 @@ const scrollToSelected = () => sidebar.value?.querySelector('[data-active="true"
 onMounted(scrollToSelected);
 watch(() => selected.value?.id, scrollToSelected, { flush: 'post' });
 const selectFeature = (featureId: FeatureRef) => send({ type: 'FEATURE.SELECT', featureId });
-const isVisible = (id: FeatureRef) => shell.surfaceVisibility.value[id] !== false;
-const toggleVisibility = (id: FeatureRef) => shell.setSurfaceVisible(id, !isVisible(id));
+const isVisible = (id: FeatureRef) => shell.value.data.surfaceVisibility[id] !== false;
+const toggleVisibility = (id: FeatureRef) => sendShell({ type: 'SET_SURFACE_VISIBILITY', surface: id, visible: !isVisible(id) });
 </script>

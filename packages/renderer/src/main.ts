@@ -65,13 +65,24 @@ fePacks.registerPackFE({ kind: 'native', declaration: hostDeclaration }, hostFro
 // initializer, and this one cannot have one until the actor exists. prefer-const misses the closure read.
 // eslint-disable-next-line prefer-const
 let createdApplication: typeof applicationState | undefined;
-bindRendererHost(() => createdApplication);
+bindRendererHost(() => createdApplication?.system);
 
 // The shell starts with the surfaces registered above, its default the one a pack claims
-export const applicationState = createAppShell({
-  initialSurfaceId,
-  ownsLastActiveSurface: !isSurfacePopout,
-});
+export const applicationState = createAppShell(
+  {
+    initialSurfaceId,
+    ownsLastActiveSurface: !isSurfacePopout,
+  },
+  (defect) => {
+    const error = defect.error ?? new Error(defect.message);
+    console.error('Application State Error:', error);
+    reportRendererError('application-state', error);
+    window.__showErrorPage?.(
+      'Something went wrong',
+      error instanceof Error ? error.stack || error.message : String(error),
+    );
+  },
+);
 
 createdApplication = applicationState;
 windowPerformance.withinStartup(() => applicationState.start());
@@ -86,17 +97,6 @@ window.__disableOnboardingUI = () => {
 
 window.__e2eSystems = e2eSystems;
 window.__performance = windowPerformance;
-
-applicationState.subscribe({
-  error: (error: unknown) => {
-    console.error('Application State Error:', error);
-    reportRendererError('application-state', error);
-    window.__showErrorPage?.(
-      'Something went wrong',
-      error instanceof Error ? error.stack || error.message : String(error)
-    );
-  }
-});
 
 // Listen for deep link protocol actions (apack://install?pack=...)
 window.electronAPI?.protocolAction?.onAction(({ action, params }) => {

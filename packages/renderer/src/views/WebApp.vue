@@ -27,12 +27,11 @@
             :style="isOnboarding || chatMaximized
                 ? { flex: '0 0 auto', height: 'auto' }
                 : { height: `${shell.data.panelSizes.canvasHeight}%` }"
-            :breadcrumbs="isOnboarding ? [] : shell.data.breadcrumbs"
+            :breadcrumbs="isOnboarding ? [] : trail.crumbs"
             :menu-items="isOnboarding ? [] : allMenuItems"
             :label="`${canvasSurface.label} Canvas`"
             :header-class="canvasSurface.options?.headerClass">
-            <!-- Each surface area renders as part of its surface, which is what useSurface() returns there -->
-            <SurfacePane :surface="canvasSurface" area="canvas" :target="shell.data.targetView" />
+            <SurfacePane :surface="canvasSurface" area="canvas" :target="trail.target ?? ''" />
             </CanvasArea>
 
             <!-- Vertical Resizer (hidden during onboarding) -->
@@ -95,6 +94,7 @@ import { applicationState } from '@/main'
 import { HOST, notifySurfaceActor, useHostState } from '@apackdev/host/fe'
 import { untypedOpenSurface } from '@apackdev/sdk/fe'
 import SurfacePane from '@/views/layout/SurfacePane.vue'
+import { useSurfaceTrail } from '@/views/layout/useSurfaceTrail'
 import { useContextualHelp } from '@/views/settings/contextual-help';
 const { hasHelp, openFeatureHelp } = useContextualHelp();
 import type { ContextMenuItem } from '@apackdev/sdk/fe'
@@ -133,6 +133,7 @@ const fallbackShown = computed(() => !!fallbackState.value && !!fallbackSurface.
 const canvasSurface = computed(() =>
   (shell.value.data.defaultToggles.canvas ? shell.value.data.defaultSurface : null) ?? shell.value.data.activeSurface
 )
+const trail = useSurfaceTrail(canvasSurface)
 
 const currentSurfaceId = computed(() => canvasSurface.value.id)
 
@@ -140,7 +141,7 @@ const canShowPanel = computed(() => fallbackShown.value || !!shell.value.data.ac
 const isPanelOpen = computed(() => shell.value.data.panelSizes.inspectionWidth > 0)
 
 const allMenuItems = computed<ContextMenuItem[]>(() => {
-  const surfaceItems = shell.value.data.contextMenuItems
+  const surfaceItems = trail.value.menuItems
 
   const defaultItems: ContextMenuItem[] = [
     ...(hasHelp(currentSurfaceId.value) ? [{ label: 'Help', icon: CircleHelp, event: { type: 'APP_OPEN_SURFACE_HELP', surfaceId: currentSurfaceId.value } }] : []),
@@ -198,7 +199,7 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
 
   if (event.type === 'APP_TOGGLE_FALLBACK_PANEL') {
     const surface = fallbackSurface.value
-    if (surface?.fallbackPanel) applicationState.surface(surface.id)?.send(surface.fallbackPanel.toggle)
+    if (surface?.fallbackPanel) applicationState.sendToSurface(surface.id, surface.fallbackPanel.toggle)
     return
   }
 
@@ -222,8 +223,9 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
   const surfaceId = canvasSurface.value.id
   // Through the funnel, so the surface is named while it handles this and a send it makes can be answered.
   // A menu click is nobody's question, so it carries no asker.
-  const target = applicationState.surface(surfaceId)
-  if (target) notifySurfaceActor(target, surfaceId, event)
+  if (applicationState.readSurface(surfaceId)) {
+    notifySurfaceActor({ send: (ev) => applicationState.sendToSurface(surfaceId, ev) }, surfaceId, event)
+  }
 }
 
 const MIN_CHAT_HEIGHT = 180 // px — enough for chat input to remain visible

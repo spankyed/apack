@@ -82,7 +82,7 @@ beforeEach(async () => {
   main = windowWithSurfaces();
   popout = windowWithSurfaces();
   // The SDK's frontend sends and `_replyTo` read the bound host; the renderer binds one per window at boot
-  startFeTestRuntime({ application: main.app, client: main.shell.client });
+  startFeTestRuntime({ stateSystem: main.app.system, client: main.shell.client });
   // The shell opens on a surface as it starts, which is traffic no case here is about: let it finish, then forget it
   await settle();
   handed = [];

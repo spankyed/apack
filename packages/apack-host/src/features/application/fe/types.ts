@@ -3,7 +3,7 @@ import type { Clock, Defect } from '@apackdev/state';
 import type { OpenEntity } from '@apackdev/sdk/events';
 // The app shell's state, events and the I/O it's given. Its machine (machine.ts) reads the rest of the app only
 // through these ports, so it runs the same in the renderer, over the API and the window, and in a pack's tests.
-import type { ContextMenuItem, HotkeyEvent, Surface, SurfaceEvent, ShellPanelSizes } from '@apackdev/sdk/fe';
+import type { HotkeyEvent, Surface, SurfaceEvent, ShellPanelSizes } from '@apackdev/sdk/fe';
 import type { HostSurfaceEvents, Message, _Asker } from '@apackdev/sdk/events';
 import type { ApplicationHotkeys } from '@apackdev/sdk/types';
 import type { PackCommand } from '@apackdev/sdk/commands';
@@ -12,7 +12,6 @@ import type { ShellPackFrontends } from '../../../fe/pack-frontends.ts';
 import type { ShellSurfaceCatalog } from '../../../fe/surface-selection.ts';
 import type { FePackRegistry } from '../../../fe/pack-store.ts';
 import type { ApplicationSurfaceEvents } from '../events.ts';
-import type { BreadcrumbItem } from './trail.ts';
 
 /** Where the panel sizes the user sets are kept, so the next window opens with them */
 export interface ShellStorage {
@@ -128,9 +127,8 @@ export interface ShellContext {
   /** The surfaces opened, for back and forward */
   surfaceHistory: string[];
   historyIndex: number;
-  breadcrumbs: BreadcrumbItem[];
-  contextMenuItems: ContextMenuItem[];
-  targetView: string;
+  /** Monotonic per-surface generation bumped on each start/reload so Vue panes remount cleanly. */
+  surfaceGenerations: Record<string, number>;
   panelSizes: ShellPanelSizes;
   hotkeysDisabled: boolean;
   hotkeys: ApplicationHotkeys;
@@ -186,8 +184,12 @@ export type ShellEvent =
   /** Hands an opened surface its events, once the shell has selected it */
   | { type: 'DELIVER_SURFACE_EVENTS'; diagnostics?: PerformanceCarrier; surface: string; events: SurfaceEvent[]; asker?: RequestSender['asker']; answering?: string; call?: string; entityToken?: string }
   | { type: 'DEFAULT_TOGGLE'; area: 'canvas' }
-  | { type: 'TRAIL_UPDATE'; crumbs: BreadcrumbItem[]; target?: string; menuItems: ContextMenuItem[] }
   | { type: 'TRAIL_CLICK'; target: string; info?: unknown }
+  | { type: 'DELIVER_ENTITY'; surface: string; event: OpenEntity }
+  | { type: 'NOTIFY_ERROR'; title: string; detail: string }
+  | { type: '_START_PACK_SURFACES'; packId: string; registrationId: string; surfaces: Surface[] | null }
+  | { type: '_COMMIT_PACK_FRONTEND'; packId: string; registrationId: string; surfaces: Surface[] | null }
+  | { type: '_FINISH_PACK_UNLOAD'; packId: string; activateId?: string }
   | { type: 'RESIZE_PANEL'; panel: 'canvas' | 'inspection'; size: number }
   | { type: 'TOGGLE_INSPECTION_PANEL' }
   | { type: 'MAXIMIZE_CHAT' }

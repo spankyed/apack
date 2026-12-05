@@ -24,16 +24,14 @@ export type { ShellPackFrontends } from './pack-frontends.ts';
 export {
   createShell,
   createShellState,
-  type ShellObserver,
   type ShellRuntime,
   type ShellShape,
-  type ShellSnapshot,
   type ShellState,
 } from '../features/application/fe/machine.ts';
 export { withHostLast } from '../features/application/fe/surfaces.ts';
 export { surfaceNavigationItems, type SurfaceNavigationItem } from './surface-navigation.ts';
 export { notifySurfaceActor, sendToSurfaceActor, type SurfaceEventTarget } from './surface-delivery.ts';
-export { computeCrumbs, type BreadcrumbItem, type TrailSurfaceState } from '../features/application/fe/trail.ts';
+export { computeCrumbs, type BreadcrumbItem, type TrailSurfaceState, type UpdateData } from '../features/application/fe/trail.ts';
 export {
   computeTrail,
   topLevelState,
@@ -65,25 +63,8 @@ const hostBinding = /*#__PURE__*/ vueBinding<HostSurfaces>(
 
 export const provideHostState = hostBinding.provide;
 
-/**
- * Vue binding for host surfaces and their started children.
- * Top-level surfaces retain their last committed snapshot across Vue's unmount tick after a synchronous stop.
- */
-export const useHostState: typeof hostBinding.useState = ((source: unknown) => {
-  const bound = (hostBinding.useState as (s: unknown) => { readonly state: { readonly value: unknown } })(source);
-  if (typeof source !== 'string') return bound;
-  let last: unknown = bound.state.value;
-  const state = {
-    __v_isRef: true,
-    __v_isReadonly: true,
-    get value() {
-      const now = bound.state.value;
-      if (now !== undefined) last = now;
-      return now !== undefined ? now : last;
-    },
-  };
-  return { ...bound, state };
-}) as typeof hostBinding.useState;
+/** Vue binding for host surfaces and their started children. */
+export const useHostState = hostBinding.useState;
 
 export { createWindowSettingsRuntime, type WindowSettingsIO } from './settings-runtime.ts';
 export { settingsProblems, isEqual } from '../features/settings/document.ts';

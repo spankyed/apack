@@ -26,7 +26,7 @@ import { DEV_SERVER_HOST } from '@apackdev/host/packs/dev-server';
 /** A host-shared module: the pack must get the app's instance, so the server leaves it for the import map */
 const SHARED = '@apackdev/sdk/fe';
 /** A name it really exports, so the import under test is one a pack could actually write */
-const EXPORTED = 'useSurface';
+const EXPORTED = 'useShell';
 
 let server: Awaited<ReturnType<typeof import('vite').createServer>>;
 let packDir: string;

@@ -10,10 +10,7 @@
     <p v-if="description" class="mb-6 text-sm text-neutral-400">{{ description }}</p>
     <ContributionBoundary v-if="form && formOwner" :pack-id="formOwner" :owner="formRef" area="settings form"
       :current="isCurrentForm">
-      <SurfaceScope v-if="surface" :surface="surface">
-        <component :is="form" :settings="value" @update-setting="update" />
-      </SurfaceScope>
-      <component v-else :is="form" :settings="value" @update-setting="update" />
+      <component :is="form" :settings="value" @update-setting="update" />
     </ContributionBoundary>
     <div v-else class="text-sm text-neutral-400">
       <p>A custom form is unavailable for these preferences.</p>
@@ -33,9 +30,8 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from 'vue';
 import ContributionBoundary from '@/views/layout/ContributionBoundary.vue';
-import { SurfaceScope } from '@apackdev/sdk/fe';
 import type { SettingUpdate, SettingsTarget } from '@apackdev/sdk/types';
-import { splitRef, type FeatureRef } from '@apackdev/sdk/ids';
+import { splitRef } from '@apackdev/sdk/ids';
 import { fePacks } from '@/runtime/packs';
 import { useHostState } from '@apackdev/host/fe';
 import { RotateCcw } from 'lucide-vue-next';
@@ -44,7 +40,7 @@ import { useSettingsSaveStatus } from '@/views/settings/save';
 
 const props = defineProps<{
   target: SettingsTarget; title: string; description?: string;
-  form?: Component; value: unknown; surface?: FeatureRef;
+  form?: Component; value: unknown;
 }>();
 const formOwner = computed(() => props.target.kind === 'pack' ? props.target.packId
   : props.target.kind === 'feature' ? splitRef(props.target.featureRef)?.packId : undefined);

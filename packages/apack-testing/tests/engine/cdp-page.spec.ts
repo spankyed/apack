@@ -20,7 +20,7 @@ const fakePage = (hasState: boolean | 'throws', url = 'pack://x') => ({
 const shellPage = (ownsLastActiveSurface: boolean, url: string) => ({
   url: () => url,
   evaluate: async (predicate: () => unknown) => {
-    vi.stubGlobal('window', { applicationState: { getSnapshot: () => ({ context: { ownsLastActiveSurface } }) } });
+    vi.stubGlobal('window', { applicationState: { read: () => ({ data: { ownsLastActiveSurface } }) } });
     try { return predicate(); } finally { vi.unstubAllGlobals(); }
   },
 });

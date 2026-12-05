@@ -41,11 +41,11 @@ export async function terminalHiddenScenario({ app, appPage, electronApp }: Para
       const result = await appPage.evaluate(async ({ mode, fixtureId }) => {
         const win = window as unknown as PerformanceWindow;
         const recording = win.__performance;
-        const code = () => win.applicationState.surface('default-setup/code');
+        const code = () => win.applicationState.readSurface('default-setup/code')!.data;
         const living = () => win.applicationState.system.snapshot()['default-setup/code/terminal']?.data?.terminals?.length ?? 0;
         await recording.start(mode);
 
-        const before = code().getSnapshot().context.panelTerminalId ?? null;
+        const before = code().panelTerminalId ?? null;
         const started = performance.now();
         const action = recording.begin('app.terminal.open', { 'app.scenario': 'terminal-hidden', 'app.fixture': fixtureId })!;
         let completed = false;
@@ -60,7 +60,7 @@ export async function terminalHiddenScenario({ app, appPage, electronApp }: Para
               if (changed.includes('default-setup/code') || changed.includes('default-setup/code/terminal')) notify();
             }),
             check: () => {
-              const context = code().getSnapshot().context;
+              const context = code();
               const panelTerminalId = context.panelTerminalId ?? null;
               if (!panelTerminalId || panelTerminalId === before) return false;
               const terminal = document.querySelector('[data-apack-terminal]');

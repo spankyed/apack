@@ -101,9 +101,9 @@ test("a reloaded pack's browser surface restores what its system saved, asking a
     // The answer is no event of the surface's: it is the output of the ask its machine invoked, so what shows it
     // arrived is the surface holding the bookmark
     await expect.poll(() => appPage.evaluate((ref) => {
-      const surface = (window as unknown as { applicationState: { surface(id: string): { getSnapshot(): { context: { bookmarks: { url: string }[] } } } | undefined } })
-        .applicationState.surface(ref);
-      return (surface?.getSnapshot().context.bookmarks ?? []).map((bookmark) => bookmark.url);
+      const snap = (window as unknown as { applicationState: { readSurface(id: string): { data: { bookmarks: { url: string }[] } } | undefined } })
+        .applicationState.readSurface(ref);
+      return (snap?.data.bookmarks ?? []).map((bookmark) => bookmark.url);
     }, builtIn('browser'))).toContain(url);
   } finally {
     await app.send(builtIn('browser'), { type: 'SYNC_BOOKMARKS', bookmarks: [] });

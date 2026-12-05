@@ -22,7 +22,7 @@ it('opens its surface by name, hands it the events, and the shell reads it as op
 
   expect(shell.opened()).toBe('e2e-fixture/memos');
   expect(state.activeSurface.value.id).toBe('e2e-fixture/memos');
-  expect(shell.surface('memos').getSnapshot().context.memos).toEqual([memo]);
+  expect(shell.readSurface('memos').data.memos).toEqual([memo]);
   expect(shell.notices).toEqual([]);
   scope.stop();
 });
@@ -36,7 +36,7 @@ it('sends a declared event to a surface in this window without opening it', asyn
 
   sendToSurface('memos', { type: 'MEMO.HIGHLIGHT', memoId: memo.id });
 
-  expect(shell.surface('memos').getSnapshot().context.highlighted).toBe(memo.id);
+  expect(shell.readSurface('memos').data.highlighted).toBe(memo.id);
   // still where it was: this send delivers, it doesn't navigate
   expect(shell.opened()).toBe('e2e-fixture/notes');
   expect(shell.notices).toEqual([]);
@@ -57,10 +57,10 @@ it("reaches its system and hears back over the harness's bus", async () => {
   await app.connect();
   const shell = await startShell({ surfaces: { memos: { state: memosState } } });
 
-  shell.surface('memos').send({ type: 'MEMOS.ADD', text: 'added from the surface' });
+  shell.sendToSurface('memos', { type: 'MEMOS.ADD', text: 'added from the surface' });
   await app.settle();
 
-  expect((shell.surface('memos').getSnapshot().context.memos as Array<{ text: string }>).map(m => m.text)).toContain('added from the surface');
+  expect((shell.readSurface('memos').data.memos as Array<{ text: string }>).map(m => m.text)).toContain('added from the surface');
 });
 
 it('refuses a second frontend host in one test, naming what to do', async () => {
@@ -74,7 +74,7 @@ it('opens an existing entity through compiled destinations and the real shell', 
   const shell = await startShell({ surfaces: { notes: { state: notesState }, memos: { state: memosState } } });
   expect(shell.opened()).toBe('e2e-fixture/notes');
   openEntity(id);
-  await expect.poll(() => shell.surface('memos').getSnapshot().context.highlighted).toBe(id);
+  await expect.poll(() => shell.readSurface('memos').data.highlighted).toBe(id);
   expect(shell.opened()).toBe('e2e-fixture/memos');
   expect(shell.notices).toEqual([]);
 });

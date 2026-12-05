@@ -11,8 +11,8 @@ import type { FeClock } from '../fe/clock.ts';
 import type { TerminalViewStream } from '../fe/terminal-views.ts';
 import type { SettingsPort } from '../fe/settings.ts';
 import type { Component } from 'vue';
+import type { System } from '@apackdev/state';
 import type { Surface } from '../fe/surface.ts';
-import type { HostShell } from '../fe/shell.ts';
 import type { TextEditorExtensionsBinding } from '../fe/text-editor-extensions.ts';
 import type { PackExtensionsView } from './packs-view.ts';
 
@@ -59,8 +59,8 @@ export interface FeHostRuntime {
   diagnostics?: PerformanceExecution;
   /** Common declarations, independent of the accepted executable frontend registry. */
   catalog: PackCatalogView;
-  /** The app shell, which spawns the surfaces, holds which is open and lays out the panels */
-  application: HostShell;
+  /** The per-window `@apackdev/state` system running `host/application` and every active surface. */
+  stateSystem: System;
   /** The API's secrets procedures */
   secrets: SecretsClient;
   /** The app's settings, as frontend code reads and changes them */
