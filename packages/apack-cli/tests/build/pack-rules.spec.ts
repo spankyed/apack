@@ -276,6 +276,10 @@ describe('every rule', () => {
         "import { boundEars } from '@apackdev/sdk/ears';",
         'export const commit = () => boundEars().transact(() => 1);',
       ].join('\n') + '\n',
+      'src/features/memos/be/flow-system.ts': [
+        "import { boundEars } from '@apackdev/sdk/ears';",
+        "export const sneak = () => boundEars()['transact'](() => 1);",
+      ].join('\n') + '\n',
       'src/features/memos/be/services/writer.ts': [
         "import { transact } from '@apackdev/sdk/ears';",
         'export const flush = () => transact(() => 1);',
@@ -287,6 +291,7 @@ describe('every rule', () => {
     });
     expect(problems(dir, 'state-transact')).toEqual([
       'src/features/memos/be/features/helper.ts:2: boundEars().transact(...)',
+      "src/features/memos/be/flow-system.ts:2: boundEars()['transact'](...)",
       'src/features/memos/be/system.ts:1: transact from @apackdev/sdk/ears',
       'src/features/memos/be/system.ts:2: transact(...)',
     ]);

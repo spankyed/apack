@@ -549,6 +549,9 @@ export function createPacksSystem(registry: PackRegistry) {
         const deferredBus: PackBusTarget = { send: (event) => (activeBus ?? busTarget(tell)).send(event) };
         let startAccepted: (() => boolean) | undefined;
         try {
+          // Yield out of `@apackdev/state`'s initial step transaction so `acceptInstalledPack`
+          // runs schema DDL (`admin.declare`) outside any EARS data unit.
+          await Promise.resolve();
           const result = await runInstall(packSlug, sourceKind, undefined, {
             installedPacksFile: resolveAppEnvironment().installedPacksFile,
             sha256,
@@ -618,6 +621,9 @@ export function createPacksSystem(registry: PackRegistry) {
         const deferredBus: PackBusTarget = { send: (event) => (activeBus ?? busTarget(tell)).send(event) };
         let startAccepted: (() => boolean) | undefined;
         try {
+          // Yield out of `@apackdev/state`'s initial step transaction so `acceptInstalledPack`
+          // runs schema DDL (`admin.declare`) outside any EARS data unit.
+          await Promise.resolve();
           const result = await runInstall(packSlug, sourceKind, undefined, {
             installedPacksFile: resolveAppEnvironment().installedPacksFile,
             sha256,
@@ -691,6 +697,8 @@ export function createPacksSystem(registry: PackRegistry) {
             throw new Error(`App default "${packId}" changed; refresh before restoring`);
           }
           const { packsDir, installedPacksFile } = resolveAppEnvironment();
+          // Yield out of `@apackdev/state`'s initial step transaction before `acceptInstalledPack` runs schema DDL.
+          await Promise.resolve();
           const result = await restoreShippedPack(packId, source.dir, packsDir, {
             installedPacksFile,
             expectedSourceRevision: sourceRevision,
@@ -769,6 +777,8 @@ export function createPacksSystem(registry: PackRegistry) {
             throw new Error(`App source "${packId}" changed; refresh before updating`);
           }
           const { packsDir, installedPacksFile } = resolveAppEnvironment();
+          // Yield out of `@apackdev/state`'s initial step transaction before `acceptInstalledPack` runs schema DDL.
+          await Promise.resolve();
           const result = await updateShippedPack(packId, source.dir, packsDir, {
             installedPacksFile,
             expectedSourceRevision: sourceRevision,
@@ -950,8 +960,18 @@ export function createPacksSystem(registry: PackRegistry) {
         // Yield out of `@apackdev/state`'s initial step transaction so `prepareActivatePack` runs
         // schema DDL (`admin.declare`) outside any EARS data unit before `COMMIT_ENABLE` runs data writes.
         await Promise.resolve();
-        const start = prepareActivatePack(registry, packId);
-        await commitInStep<void>((settle) => raise({ type: 'COMMIT_ENABLE', packId, start, settle }));
+        const prepared = prepareActivatePack(registry, packId);
+        try {
+          await commitInStep<void>((settle) => raise({
+            type: 'COMMIT_ENABLE',
+            packId,
+            ...(prepared ? { start: (bus: PackBusTarget) => prepared.start(bus) } : {}),
+            settle,
+          }));
+        } catch (err) {
+          prepared?.abort();
+          throw err;
+        }
         return { packId, enabled: true };
       },
 
@@ -964,14 +984,16 @@ export function createPacksSystem(registry: PackRegistry) {
         if (!claim) throw refuse('busy', 'another operation on this pack is in progress');
         using claims = new DisposableStack();
         claims.use(claim);
+        let prepared: Awaited<ReturnType<typeof preparePackReload>> | undefined;
         try {
-          const prepared = await preparePackReload(registry, args.packId);
+          prepared = await preparePackReload(registry, args.packId);
           const outcome = await commitInStep<DevPackCommitOutcome>(
-            (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared.commit(bus), settle }),
+            (settle) => raise({ type: 'COMMIT_DEV', commit: (bus) => prepared!.commit(bus), settle }),
           );
           if (!outcome.ok) throw refuse('refused', outcome.problem);
           return { ok: true as const };
         } catch (err) {
+          prepared?.abort();
           if (isRefusal(err) || err instanceof Cancelled) throw err;
           throw refuse('refused', errorMessage(err));
         }

@@ -444,7 +444,6 @@ export const threadsSystem = state<
       const { messageId, threadId, threadTopic } = args;
       if (!threadId) throw new Error('There is no thread to fork from');
 
-      let result: { id: EARS.EntityId } | undefined;
       const forkContext: Record<string, any> = {};
 
       try {
@@ -484,9 +483,8 @@ export const threadsSystem = state<
 
         services.chat.visitThread(created.id);
 
-        result = created;
         // A window that asked opens the fork from its answer. One no window asked for is shown to every window
-        if (!client) broadcast('threads', { type: 'SHOW_THREAD', threadId: result.id });
+        if (!client) broadcast('threads', { type: 'SHOW_THREAD', threadId: created.id });
 
         tell('brain', {
           type: 'TRIGGER_BRAIN_EVENT',
@@ -494,15 +492,15 @@ export const threadsSystem = state<
           payload: {
             sourceThreadId: threadId,
             sourceMessageId: messageId,
-            newThreadId: result.id,
+            newThreadId: created.id,
             sourceUserMessagesAfterFork,
           },
         });
+        return { threadId: created.id };
       } catch (err) {
         logger.error('forkThread failed', { error: err });
         throw err;
       }
-      return { threadId: result.id };
     },
   },
 });

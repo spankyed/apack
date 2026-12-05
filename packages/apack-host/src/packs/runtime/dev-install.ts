@@ -26,6 +26,9 @@ export async function prepareDevPackInstall(
   registry: PackRegistry,
   packRoot: string,
 ): Promise<{ id: string; dir: string; commit(backendActor: PackBusTarget): DevPackCommitOutcome; release(): void }> {
+  // Yield out of any caller's synchronous `@apackdev/state` step before `acceptInstalledPack`
+  // triggers EARS schema DDL (`admin.declare`).
+  await Promise.resolve();
   const { packsDir, installedPacksFile } = resolveAppEnvironment();
   const claims = new DisposableStack();
   let activeBus: PackBusTarget | undefined;

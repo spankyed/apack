@@ -131,15 +131,22 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 /** A pack's backend: where `createLogger` replaces `console`, by the layout every pack has */
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
 /** A backend `@apackdev/state` system module or feature sub-handler, whose steps already run inside `host.transact`. */
-const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/(system\.ts|features\/[^/]+\.ts)$/;
+const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/((?:[^/]+-)?system\.ts|features\/[^/]+\.ts)$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
 
-/** Flags direct `transact()` imports or calls inside backend state modules (`be/system.ts`, `be/features/*.ts`). */
+/** Flags direct `transact()` imports or calls inside backend state modules (`be/*system.ts`, `be/features/*.ts`). */
 function stateTransactUse(node: ts.Node): string[] | undefined {
   if (ts.isCallExpression(node)) {
     const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
     if (ts.isIdentifier(callee) && callee.text === 'transact') return ['transact(...)'];
     if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'transact') return [`${callee.getText()}(...)`];
+    if (
+      ts.isElementAccessExpression(callee)
+      && ts.isStringLiteralLike(callee.argumentExpression)
+      && callee.argumentExpression.text === 'transact'
+    ) {
+      return [`${callee.getText()}(...)`];
+    }
     return undefined;
   }
   const imported = importedFrom(node);

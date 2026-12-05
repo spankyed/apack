@@ -27,9 +27,14 @@ export function createOnboarding(
         let outcome: PortOutcome | undefined;
         const event = { type: 'COMPLETE_ONBOARDING' as const };
         const observed = _observeIncomingAsk(event, (result) => { outcome = result; });
-        rootEvents.emitIncoming({ to: HOST.application, event });
+        try {
+          rootEvents.emitIncoming({ to: HOST.application, event });
+        } finally {
+          observed.done();
+        }
         if (observed.accepted) {
-          if (outcome && !outcome.ok) throw new Error(outcome.failure.message);
+          if (!outcome) throw new Error('COMPLETE_ONBOARDING did not settle synchronously');
+          if (!outcome.ok) throw new Error(outcome.failure.message);
           return;
         }
       }

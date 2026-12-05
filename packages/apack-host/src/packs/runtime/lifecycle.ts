@@ -76,15 +76,21 @@ export function replacePackRuntime(registry: PackRegistry, pack: LoadedPack, bus
   } });
 }
 
+export interface PreparedActivation {
+  start(busActor: PackBusTarget): boolean;
+  /** Cleans up the provisional registration if the caller stops before `start()` runs. */
+  abort(): void;
+}
+
 /**
  * Loads and registers an installed pack (running schema DDL outside any EARS data transaction) and returns
- * the synchronous starter callback (`onInit`, migrations, content apply, bus activation) to run inside a step.
+ * a handle whose `start(bus)` runs `onInit`, migrations, content apply, and bus activation inside a step.
  * Returns `undefined` when it can't be read, loaded or registered, with why recorded as the pack's load problem.
  */
 export function prepareActivatePack(
   registry: PackRegistry,
   packId: string,
-): ((busActor: PackBusTarget) => boolean) | undefined {
+): PreparedActivation | undefined {
   const { packsDir } = resolveAppEnvironment();
   registry.refreshCatalog(packsDir);
   const packDir = path.join(packsDir, packId);
@@ -107,7 +113,18 @@ export function prepareActivatePack(
     return undefined;
   }
 
-  return (busActor: PackBusTarget) => startAcceptedPack(registry, pack, busActor);
+  let started = false;
+  return {
+    start(busActor: PackBusTarget): boolean {
+      started = true;
+      return startAcceptedPack(registry, pack, busActor);
+    },
+    abort(): void {
+      if (started) return;
+      try { registry.unregisterPack(packId); }
+      catch (err) { logger.error(`Cleaning up aborted activation of ${packId}:`, err as Error); }
+    },
+  };
 }
 
 /**
@@ -120,8 +137,8 @@ export function activatePack(
   packId: string,
   busActor: PackBusTarget,
 ): boolean {
-  const start = prepareActivatePack(registry, packId);
-  return start ? start(busActor) : false;
+  const prepared = prepareActivatePack(registry, packId);
+  return prepared ? prepared.start(busActor) : false;
 }
 
 /**

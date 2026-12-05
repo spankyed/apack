@@ -12,6 +12,7 @@ import { engineSchemaOf, readInstalledSchema, type DatabaseSchema, type Installe
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 import { createLogger } from '@apackdev/sdk/logger';
 import * as fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 const logger = createLogger('run-history');
 const databaseLogger = createLogger('database');
@@ -64,15 +65,15 @@ export interface DatabaseStoreOptions {
 function hasNewDeclarations(declared: EngineSchema, next: EngineSchema): boolean {
   const prevTypes = declared.types ?? {};
   for (const [k, v] of Object.entries(next.types ?? {})) {
-    if (!Object.hasOwn(prevTypes, k) || JSON.stringify(prevTypes[k]) !== JSON.stringify(v)) return true;
+    if (!Object.hasOwn(prevTypes, k) || !isDeepStrictEqual(prevTypes[k], v)) return true;
   }
   const prevRelations = declared.relations ?? {};
   for (const [k, v] of Object.entries(next.relations ?? {})) {
-    if (!Object.hasOwn(prevRelations, k) || JSON.stringify(prevRelations[k]) !== JSON.stringify(v)) return true;
+    if (!Object.hasOwn(prevRelations, k) || !isDeepStrictEqual(prevRelations[k], v)) return true;
   }
   const prevRanks = declared.ranks ?? {};
   for (const [k, v] of Object.entries(next.ranks ?? {})) {
-    if (!Object.hasOwn(prevRanks, k) || JSON.stringify(prevRanks[k]) !== JSON.stringify(v)) return true;
+    if (!Object.hasOwn(prevRanks, k) || !isDeepStrictEqual(prevRanks[k], v)) return true;
   }
   const prevRoles = new Set(declared.roles ?? []);
   for (const role of next.roles ?? []) {

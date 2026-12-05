@@ -1,7 +1,7 @@
 import * as path from 'path'
 import { repository } from '#generated/repository.ts';
 import type { DocumentDTO, CollectionDTO, LibraryItem } from '#features/library/be/types.ts';
-import { EARS } from '#generated/ears.ts';
+import { EARS, transact } from '#generated/ears.ts';
 import * as symlink from '#features/library/be/repository/symlink.ts';
 import type { ContentSection, DocumentShortCode } from '#features/library/be/types.ts';
 
@@ -147,13 +147,13 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(newId, name, content)
     }
 
-    return createDbDocument({
+    return transact(() => createDbDocument({
       name,
       content,
       tags,
       parentId,
       documentType: params.documentType,
-    })
+    }))
   }
 
   async update(params: {
@@ -180,7 +180,7 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(id, name, content)
     }
 
-    return updateDbDocument(params)
+    return transact(() => updateDbDocument(params))
   }
 
   async createFolder(params: {
@@ -201,11 +201,11 @@ export class LibraryService {
       return makeSymlinkCollectionDTO(newId, name)
     }
 
-    return repository.libraryCommands.createCollection(
+    return transact(() => repository.libraryCommands.createCollection(
       name,
       undefined,
       parentId ? parentId as EARS.EntityId : undefined
-    )
+    ))
   }
 
   async remove(ids: string[]): Promise<void> {
@@ -215,7 +215,7 @@ export class LibraryService {
     await removeSymlinkItems(symlinkIds)
 
     if (regularIds.length > 0) {
-      repository.libraryCommands.deleteItems(regularIds.map(id => id as EARS.EntityId))
+      transact(() => repository.libraryCommands.deleteItems(regularIds.map(id => id as EARS.EntityId)))
     }
   }
 
@@ -226,10 +226,10 @@ export class LibraryService {
     await moveSymlinkItems(symlinkIds, targetFolderId)
 
     if (regularIds.length > 0) {
-      repository.libraryCommands.moveItems(
+      transact(() => repository.libraryCommands.moveItems(
         regularIds.map(id => id as EARS.EntityId),
         targetFolderId ? targetFolderId as EARS.EntityId : null
-      )
+      ))
     }
   }
 
@@ -242,29 +242,31 @@ export class LibraryService {
       return
     }
 
-    // For DB items, determine type from existence checks
-    const doc = repository.libraryQueries.findDocument(id as EARS.EntityId)
-    if (doc) {
-      repository.libraryCommands.updateDocument(
-        id as EARS.EntityId,
-        newName,
-        doc.content,
-        doc.tags,
-        doc.collectionId
-      )
-      return
-    }
+    transact(() => {
+      // For DB items, determine type from existence checks
+      const doc = repository.libraryQueries.findDocument(id as EARS.EntityId)
+      if (doc) {
+        repository.libraryCommands.updateDocument(
+          id as EARS.EntityId,
+          newName,
+          doc.content,
+          doc.tags,
+          doc.collectionId
+        )
+        return
+      }
 
-    // Must be a collection
-    const collections = repository.libraryQueries.getCollections()
-    const collection = collections.find((c: CollectionDTO) => c.id === id)
-    if (collection) {
-      repository.libraryCommands.updateCollection(
-        id as EARS.EntityId,
-        newName,
-        collection.description
-      )
-    }
+      // Must be a collection
+      const collections = repository.libraryQueries.getCollections()
+      const collection = collections.find((c: CollectionDTO) => c.id === id)
+      if (collection) {
+        repository.libraryCommands.updateCollection(
+          id as EARS.EntityId,
+          newName,
+          collection.description
+        )
+      }
+    })
   }
 }
 

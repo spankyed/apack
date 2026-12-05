@@ -40,11 +40,21 @@ export function createPackServiceBinding({ caller, selection, settings, provider
     let outcome: PortOutcome | undefined;
     bindSettingsRequest(event, () => ({ kind: 'pack', service: settings }));
     const observed = _observeIncomingAsk(event, (result) => { outcome = result; });
-    host.rootEvents.emitIncoming({ to: HOST.settings, event });
+    try {
+      host.rootEvents.emitIncoming({ to: HOST.settings, event });
+    } finally {
+      observed.done();
+    }
     if (observed.accepted) {
-      if (outcome && !outcome.ok) {
-        const raw = 'data' in outcome.failure ? (outcome.failure.data as { problems?: string[] } | undefined) : undefined;
-        throw new SettingsRefusedError(raw?.problems?.length ? raw.problems : [outcome.failure.message]);
+      if (!outcome) {
+        throw new Error(`Settings request "${event.type}" did not settle synchronously`);
+      }
+      if (!outcome.ok) {
+        if (outcome.failure.kind === 'refused') {
+          const raw = 'data' in outcome.failure ? (outcome.failure.data as { problems?: string[] } | undefined) : undefined;
+          throw new SettingsRefusedError(raw?.problems?.length ? raw.problems : [outcome.failure.message]);
+        }
+        throw new Error(outcome.failure.message);
       }
       return;
     }

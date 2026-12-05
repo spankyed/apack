@@ -5,6 +5,7 @@ import { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '@apackdev/sdk/ears'
 import { documentRepository } from '@apackdev/sdk/repositories';
 import { EARS, query } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
+import { libraryService } from '#features/library/be/services/library.ts';
 
 afterEach(() => {
   setTestWriteUnitEnforcement(false);
@@ -34,15 +35,24 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     takeSystemErrors();
   });
 
-  it('threads: throwing mid-FORK_THREAD rolls back the forked thread, messages, and outgoing sayings', async () => {
+  it('threads: throwing mid-FORK_THREAD after copyMessagesUpTo and broadcast rolls back the forked thread, copied messages, and outgoing sayings', async () => {
     const source = repository.threadCommands.create({ topic: 'Original thread', instructions: '' });
     const msg = repository.chatCommands.addMessage({ threadId: source.id, text: 'hello', sender: 'user' });
     const app = await startApp({ systems: ['threads'] });
     await app.connect();
 
     setTestWriteUnitEnforcement(true);
-    vi.spyOn(repository.threadCommands, 'linkFork').mockImplementation(() => {
-      throw new Error('simulated failure linking fork');
+    let copiedMessages = 0;
+    const realCopy = repository.chatCommands.copyMessagesUpTo.bind(repository.chatCommands);
+    vi.spyOn(repository.chatCommands, 'copyMessagesUpTo').mockImplementation((...args) => {
+      copiedMessages++;
+      return realCopy(...args);
+    });
+    // Throw AFTER createThread, linkFork, copyMessagesUpTo, visitThread, AND broadcast('threads', SHOW_THREAD)
+    // have all executed inside the same step (on the final `tell('brain', ...)` call).
+    const eventsModule = await import('#generated/events.ts');
+    vi.spyOn(eventsModule, 'tell').mockImplementation(() => {
+      throw new Error('simulated failure after broadcast and message copy');
     });
 
     const outcome = await app.ask('threads', {
@@ -52,7 +62,10 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     });
 
     expect(outcome.ok).toBe(false);
+    expect(copiedMessages).toBe(1);
     expect(query(EARS.Entity.Thread).ids()).toEqual([source.id]);
+    expect(query(EARS.Entity.Message).ids()).toEqual([msg.id]);
+    // The SHOW_THREAD broadcast queued before the throw must be discarded when the step rolls back.
     expect(app.emitted('threads').filter((e) => e.type === 'SHOW_THREAD')).toEqual([]);
     takeSystemErrors();
   });
@@ -144,5 +157,17 @@ describe('multi-row step transaction rollback across default-setup systems', () 
     expect(repository.libraryQueries.findDocument(doc1.id)).toBeDefined();
     expect(repository.libraryQueries.findDocument(doc2.id)).toBeDefined();
     takeSystemErrors();
+  });
+
+  it('libraryService Category B methods run inside explicit transact() units under bare-write enforcement', async () => {
+    setTestWriteUnitEnforcement(true);
+    const folder = await libraryService.createFolder({ name: 'Folder A' });
+    const doc = await libraryService.create({ name: 'Doc A', content: 'hello', parentId: folder.id });
+    await libraryService.update({ id: doc.id, content: 'updated' });
+    await libraryService.rename(doc.id, 'Doc B');
+    await libraryService.move([doc.id], null);
+    expect(repository.libraryQueries.findDocument(doc.id)?.name).toBe('Doc B');
+    await libraryService.remove([doc.id, folder.id]);
+    expect(repository.libraryQueries.findDocument(doc.id)).toBeNull();
   });
 });

@@ -36,6 +36,10 @@ export function createAppData({ database, engine, history, registry, settings, o
     using guard = new DisposableStack();
     replacing = true;
     guard.defer(() => { replacing = false; });
+    // Yield out of any caller's synchronous `@apackdev/state` step (`host.transact`) before running
+    // whole-store operations (`engine.admin.clear()`, `adoptReplacement()`, `importDatabase()`) that
+    // require no open EARS unit.
+    await Promise.resolve();
     return await operation();
   }
 

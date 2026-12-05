@@ -20,7 +20,6 @@ export class WriteOutsideUnitError extends Error {
 interface GuardControl {
   setEnforced(enforced: boolean): void;
   isEnforced(): boolean;
-  inUnit(): boolean;
 }
 
 const GUARD_CONTROL = Symbol('apack.ears.writeUnitGuard');
@@ -100,7 +99,6 @@ export function _guardBareWrites(
       enforced = next;
     },
     isEnforced: () => enforced,
-    inUnit: () => unitDepth > 0,
   };
 
   const origTransact = engine.transact.bind(engine);

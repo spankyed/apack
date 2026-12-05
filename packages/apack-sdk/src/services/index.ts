@@ -163,11 +163,14 @@ export function _settingsAdmin(): SettingsAdmin {
  * Category B flow actions (running outside `@apackdev/state` steps) execute DB writes in explicit units,
  * while backend state systems (importing `#generated/repository` directly) stay guarded by `WROTE_OUTSIDE_A_STEP`.
  */
-function createActionRepository(ears: () => Pick<EarsEngine, 'transact'>): typeof repository {
+function createActionRepository(
+  packs: Pick<ReturnType<typeof boundHost>['packs'], 'repository'>,
+  ears: () => Pick<EarsEngine, 'transact'>,
+): typeof repository {
   return new Proxy({}, {
     get(_target, name) {
       if (typeof name !== 'string') return undefined;
-      const value = boundHost().packs.repository(name);
+      const value = packs.repository(name);
       if (value === undefined) {
         throw new Error(`[repository] "${name}" is not registered: a pack declares its repositories in apack.json (features[].repositories)`);
       }
@@ -187,16 +190,16 @@ function createActionRepository(ears: () => Pick<EarsEngine, 'transact'>): typeo
 export function _captureHostServices() {
   const runtime = boundHost();
   const generation = _boundHostGeneration();
-  const currentEars = () => boundHost().ears;
+  const capturedEars = () => runtime.ears;
   return {
     current: () => _boundHostGeneration() === generation,
-    ears: currentEars,
+    ears: capturedEars,
     rootEvents: runtime.transport.rootEvents,
     forAction(sender: ActionSender) {
       return {
         logger: createLogger(sender.via),
         emitter: createActionEmitter(sender),
-        repository: createActionRepository(currentEars),
+        repository: createActionRepository(runtime.packs, capturedEars),
       };
     },
     get(name: string): unknown {

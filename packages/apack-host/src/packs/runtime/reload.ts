@@ -16,6 +16,12 @@ const logger = createLogger('pack-reload');
 
 export type DevPackCommitOutcome = { readonly ok: true } | { readonly ok: false; readonly problem: string };
 
+export interface PreparedPackReload {
+  commit(backendActor: PackBusTarget): DevPackCommitOutcome;
+  /** Runs any buffered incumbent teardown disposers/shutdown hooks if `commit()` never runs (e.g., bus stopped). */
+  abort(): void;
+}
+
 /**
  * Async phase of pack reload: yields outside any open `@apackdev/state` step transaction, refreshes any
  * shipped copy on disk, loads and registers the rebuilt runtime (so EARS schema `declare()` DDL runs
@@ -25,19 +31,28 @@ export type DevPackCommitOutcome = { readonly ok: true } | { readonly ok: false;
 export async function preparePackReload(
   registry: PackRegistry,
   packId: string,
-): Promise<{ commit(backendActor: PackBusTarget): DevPackCommitOutcome }> {
+): Promise<PreparedPackReload> {
   // Yield out of any caller's synchronous `@apackdev/state` step before performing DDL (`admin.declare`).
   await Promise.resolve();
 
   const { packsDir } = resolveAppEnvironment();
   const packDir = path.join(packsDir, packId);
   let activeBus: PackBusTarget | undefined;
-  const pendingEvents: Array<{ type: string; [key: string]: unknown }> = [];
+  let committed = false;
+  const pendingEvents: Array<{ type: string; afterStop?: () => void; [key: string]: unknown }> = [];
   const deferredBus: PackBusTarget = {
     send: (event) => {
       if (activeBus) activeBus.send(event);
-      else pendingEvents.push(event);
+      else pendingEvents.push(event as { type: string; afterStop?: () => void; [key: string]: unknown });
     },
+  };
+  const drainPendingDisposers = () => {
+    for (const event of pendingEvents.splice(0)) {
+      if (typeof event.afterStop === 'function') {
+        try { event.afterStop(); }
+        catch (err) { logger.error(`Pack ${packId} abort cleanup failed:`, err as Error); }
+      }
+    }
   };
 
   // Refresh app-managed copies when the shipped source changes; user-owned forks stay in place.
@@ -66,11 +81,15 @@ export async function preparePackReload(
   if (disabled) {
     return {
       commit(backendActor: PackBusTarget): DevPackCommitOutcome {
+        committed = true;
         activeBus = backendActor;
         for (const event of pendingEvents.splice(0)) backendActor.send(event);
         registry.refreshCatalog(packsDir);
         backendActor.send({ type: 'PACK_CHANGED', packId });
         return { ok: true };
+      },
+      abort() {
+        if (!committed) drainPendingDisposers();
       },
     };
   }
@@ -78,12 +97,16 @@ export async function preparePackReload(
   if (startInstalled) {
     return {
       commit(backendActor: PackBusTarget): DevPackCommitOutcome {
+        committed = true;
         activeBus = backendActor;
         for (const event of pendingEvents.splice(0)) backendActor.send(event);
         if (!startInstalled!()) {
           return { ok: false, problem: `Accepted ${packId}, but ${registry.loadProblem(packId)}` };
         }
         return { ok: true };
+      },
+      abort() {
+        if (!committed) drainPendingDisposers();
       },
     };
   }
@@ -106,7 +129,7 @@ export async function preparePackReload(
   if ('problem' in loaded) {
     if (!previous) registry.recordLoadProblem(packId, loaded.problem);
     const problem = `Failed to load pack ${packId} after rebuild: ${loaded.problem}`;
-    return { commit: () => ({ ok: false, problem }) };
+    return { commit: () => ({ ok: false, problem }), abort: () => {} };
   }
 
   let registrationRefusal: string | undefined;
@@ -124,7 +147,7 @@ export async function preparePackReload(
   }
   if (registrationRefusal) {
     const problem = registrationRefusal;
-    return { commit: () => ({ ok: false, problem }) };
+    return { commit: () => ({ ok: false, problem }), abort: () => {} };
   }
 
   const newSystemIds = packSystemIds(loaded.registration);
@@ -132,6 +155,7 @@ export async function preparePackReload(
 
   return {
     commit(backendActor: PackBusTarget): DevPackCommitOutcome {
+      committed = true;
       activeBus = backendActor;
       for (const event of pendingEvents.splice(0)) backendActor.send(event);
 
@@ -157,6 +181,11 @@ export async function preparePackReload(
       backendActor.send({ type: 'PACK_CHANGED', packId });
       logger.info(`Pack reloaded: ${packId} (${newSystemIds.length} systems)`);
       return { ok: true };
+    },
+    abort() {
+      if (committed) return;
+      registry.runShutdownHooksForKey(packId);
+      drainPendingDisposers();
     },
   };
 }

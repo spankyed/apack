@@ -92,6 +92,12 @@ export const stepState = state<StepShape, never>()({
           return;
         }
 
+        // Yield out of `stepState`'s synchronous `@apackdev/state` step (`host.transact` / `bus.drain`)
+        // before running Category B step/action code so actions invoking `services.settings.set` or
+        // `services.onboarding.complete` route synchronously through their owning host systems.
+        await Promise.resolve();
+        if (signal.aborted) return;
+
         await new Promise<void>((resolve) => {
           let settled = false;
           let inSyncCall = true;
