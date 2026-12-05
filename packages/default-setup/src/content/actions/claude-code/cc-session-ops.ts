@@ -1,4 +1,4 @@
-import { claudeProfileOptions, sameClaudeProfile } from '../../../features/code/common/native-profile.ts';
+import { claudeProfileOptions } from '../../../features/code/common/native-profile.ts';
 /**
  * CC: Session Ops — handles session-heavy cc- commands (resume, import).
  *
@@ -6,9 +6,9 @@ import { claudeProfileOptions, sameClaudeProfile } from '../../../features/code/
  * parsing, message import, and session artifact setup plumbing.
  */
 
-import { importedSessionMetadata } from './_helpers/session-import.ts';
+import { importedSessionMetadata, representedClaudeSessions } from './_helpers/session-import.ts';
 import type { ActionMeta } from '@apackdev/sdk/build';
-import type { Services } from '#generated/services.ts';
+import type { EntityId, Services } from '#generated/services.ts';
 import { getClaudeState, persistClaudeState, ensureSessionMarker, updateChatState } from './_helpers/thread-context.ts';
 
 export const meta: ActionMeta = {
@@ -122,27 +122,28 @@ async function handleResume(
 
   const sessionId = session.id;
 
-  const represented = services.repository.threadQueries.all().filter(candidate => {
-    const state = candidate.context?.claudeCode;
-    return sameClaudeProfile(state?.profile ?? services.cli.claudeCode.profile(), profile) && !state?.forkFrom && !state?.revertTo && !state?.forkPending;
-  });
-  const liveSession = (id: string) => services.cli.claudeCode.getNativeTerminal(id)?.state.sessionId
-    ?? services.cli.claudeCode.getConversation(id)?.owner.sessionId;
-  const existing = represented.find(candidate => liveSession(candidate.id) === sessionId)
-    ?? represented.find(candidate => !liveSession(candidate.id) && candidate.context?.claudeCode?.sessionId === sessionId);
-  if (existing) {
+  const continueExisting = (existingId: EntityId) => {
     const text = 'Continuing the existing app conversation for this Claude Code session.';
-    services.chat.sendBlockMessage({ threadId: existing.id, text, blocks: [] });
-    services.chat.showThread(existing.id);
+    services.chat.sendBlockMessage({ threadId: existingId, text, blocks: [] });
+    services.chat.showThread(existingId);
     return { text, skipMessage: true };
-  }
+  };
+  const existingId = representedClaudeSessions(services, profile).get(sessionId);
+  if (existingId) return continueExisting(existingId);
 
-  // Fetch transcript for message import — use the session's own cwd bucket
+  // Fetch transcript for message import — use the session's own cwd bucket.
   const transcript = await services.cli.claudeCode.viewSession(sessionId, { cwd: (session as any).cwd, ...claudeProfileOptions({profile}) });
 
-  // Preserve existing conversation and staged history when importing an unrepresented session.
-  const existingMessages = services.repository.threadQueries.messages(threadId as any);
-  const requiresNewThread = !!(prior?.forkFrom || prior?.revertTo || prior?.forkPending) || existingMessages?.some((m: any) =>
+  // Another window or onboarding can publish the session during the file read.
+  const importedId = representedClaudeSessions(services, profile).get(sessionId);
+  if (importedId) return continueExisting(importedId);
+
+  // Read the current target after the file read so concurrent resumes preserve both histories.
+  const target = services.repository.threadQueries.byId(threadId as EntityId);
+  if (!target) return { text: 'No active thread.', skipMessage: true };
+  const current = target.context?.claudeCode;
+  const existingMessages = services.repository.threadQueries.messages(target.id);
+  const requiresNewThread = !!(current?.sessionId || current?.forkFrom || current?.revertTo || current?.forkPending) || existingMessages?.some((m: any) =>
     m.sender === 'user' && !m.isCommand
   );
   let targetThreadId = threadId;
@@ -224,16 +225,9 @@ async function handleImport(
 
   if (!sessions.length) return { text: 'No sessions found to import.' };
 
-  // Build set of already-imported sessionIds to avoid duplicates
-  const existingSessionIds = new Set<string>();
-  for (const thread of services.repository.threadQueries.all()) {
-    const sid = (thread as any)?.context?.claudeCode?.sessionId;
-    const state = thread.context?.claudeCode;
-    if (sid && sameClaudeProfile(state?.profile ?? services.cli.claudeCode.profile(), selectedProfile)) existingSessionIds.add(sid);
-  }
-
-  const toImport = sessions.filter((s: any) => !existingSessionIds.has(s.id));
-  const alreadyImported = sessions.length - toImport.length;
+  const represented = representedClaudeSessions(services, selectedProfile);
+  const toImport = sessions.filter(session => !represented.has(session.id));
+  let alreadyImported = sessions.length - toImport.length;
 
   if (!toImport.length) {
     return { text: `All ${sessions.length} sessions are already imported.` };
@@ -258,6 +252,11 @@ async function handleImport(
       const transcript = (session as any).file
         ? await services.cli.claudeCode.viewSessionByFile((session as any).file)
         : await services.cli.claudeCode.viewSession(session.id, { cwd: (session as any).cwd, ...profile });
+
+      if (representedClaudeSessions(services, selectedProfile).has(session.id)) {
+        alreadyImported++;
+        continue;
+      }
 
       const prefix = dirPrefix((session as any).cwd);
       const sessionTitle = (session as any).title || `Session ${session.id.slice(0, 8)}`;

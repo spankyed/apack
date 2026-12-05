@@ -39,7 +39,7 @@ it('does not reopen a staged fork as the original saved session', async () => {
 it('bulk import retains native cumulative cost without charging a new turn', async () => {
  const caller=repository.threadCommands.create({topic:'Import',instructions:''})
  const transcript=[{type:'cost-state',totalCostUSD:0.5},{type:'cost-state',totalCostUSD:1.25},{type:'cost-state',totalCostUSD:-1},{type:'cost-state',totalCostUSD:Number.NaN}]
- mockService<Services,'cli'>('cli',{claudeCode:{ profile: () => ({configDir:'/fixture/claude-profile'}),listSessions:vi.fn(async()=>[{id:'saved-native',cwd:'/fixture'}]),viewSession:vi.fn(async()=>transcript)} as never})
+ mockService<Services,'cli'>('cli',{claudeCode:{ profile: () => ({configDir:'/fixture/claude-profile'}),listSessions:vi.fn(async()=>[{id:'saved-native',cwd:'/fixture'}]),viewSession:vi.fn(async()=>transcript),getNativeTerminal:vi.fn(),getConversation:vi.fn()} as never})
  mockService<Services,'chat'>('chat',{...chatService,sendBlockMessage:vi.fn(()=>({messageId:'Message-progress' as const})),updateMessageState:vi.fn()})
  await action({command:'cc-import',threadId:caller.id},services)
  const imported=repository.threadQueries.all().find(t=>t.context?.claudeCode?.sessionId==='saved-native')
@@ -67,7 +67,7 @@ it('onboarding imports the same native metadata into thread context and remains 
  const caller=repository.threadCommands.create({topic:'Onboarding',instructions:''})
  repository.threadCommands.update(caller.id,{context:{onboarding:{step:'import-threads',threadId:caller.id,pendingMessageId:'Message-choice',data:{ccSessionCount:1}}}})
  const transcript=[{type:'user',sessionId:'11111111-1111-1111-1111-111111111111',uuid:'22222222-2222-2222-2222-222222222222',timestamp:'2026-10-18T01:00:00Z',message:{role:'user',content:'Hello'}},{type:'assistant',sessionId:'11111111-1111-1111-1111-111111111111',uuid:'33333333-3333-3333-3333-333333333333',timestamp:'2026-10-18T01:00:02Z',message:{model:'native-model',content:[{type:'text',text:'Answer'}]}},{type:'cost-state',totalCostUSD:1.25}]
- mockService<Services,'cli'>('cli',{claudeCode:{ profile: () => ({configDir:'/fixture/claude-profile'}),listAllSessions:vi.fn(async()=>[{id:'11111111-1111-1111-1111-111111111111',cwd:'/fixture'}]),viewSession:vi.fn(async()=>transcript)} as never})
+ mockService<Services,'cli'>('cli',{claudeCode:{ profile: () => ({configDir:'/fixture/claude-profile'}),listAllSessions:vi.fn(async()=>[{id:'11111111-1111-1111-1111-111111111111',cwd:'/fixture'}]),viewSession:vi.fn(async()=>transcript),getNativeTerminal:vi.fn(),getConversation:vi.fn()} as never})
  mockService<Services,'threads'>('threads',{updateChatState:vi.fn()})
  mockService<Services,'chat'>('chat',{...chatService,sendChoiceBlock:vi.fn(()=>({messageId:'Message-choice' as const}))})
  await onboardImport({threadId:caller.id,response:['cc']},services)
@@ -116,3 +116,47 @@ it('excludes native legacy command records from imported human turns without exc
  expect(importedSessionMetadata(rows,sessionId).turns).toBe(1);
  expect(importedSessionMetadata([user('literal',stdout,{entrypoint:'cli',origin:{kind:'human'}}),user('quoted','Explain '+stdout,{entrypoint:'cli'}),user('media',[{type:'text',text:stdout},{type:'image',source:{type:'base64',data:'YWJj',media_type:'image/png'}}],{entrypoint:'cli'})],sessionId).turns).toBe(3);
 });
+
+it.each(['cc-resume','cc-import','onboarding'])('reuses a conversation published by %s while Resume reads the journal', async winner => {
+ const sessionId='11111111-1111-4111-8111-111111111111'
+ const uuid='22222222-2222-4222-8222-222222222222'
+ const caller=repository.threadCommands.create({topic:'Resume window',instructions:''})
+ const other=repository.threadCommands.create({topic:'Other window',instructions:''})
+ if (winner==='onboarding') repository.threadCommands.update(other.id,{
+  context:{onboarding:{step:'import-threads',threadId:other.id,pendingMessageId:'Message-choice',data:{ccSessionCount:1}}},
+ })
+ const session={id:sessionId,cwd:'/fixture'}
+ const transcript=[{sessionId,uuid,type:'user',message:{role:'user',content:'Original saved prompt'}}]
+ const started=Promise.withResolvers<void>()
+ const held=Promise.withResolvers<typeof transcript>()
+ const read=vi.fn(async()=>transcript).mockImplementationOnce(()=>{
+  started.resolve()
+  return held.promise
+ })
+ const open=vi.fn()
+ mockService<Services,'cli'>('cli',{claudeCode:{
+  profile:()=>({configDir:'/fixture/profile'}),listSessions:vi.fn(async()=>[session]),listAllSessions:vi.fn(async()=>[session]),
+  viewSession:read,getNativeTerminal:vi.fn(),getConversation:vi.fn(),
+ } as never})
+ mockService<Services,'threads'>('threads',{updateChatState:vi.fn()})
+ mockService<Services,'chat'>('chat',{...chatService,showThread:open,sendBlockMessage:vi.fn(()=>({messageId:'Message-progress' as const})),
+  updateMessageState:vi.fn(),sendChoiceBlock:vi.fn(()=>({messageId:'Message-choice' as const})),
+ })
+
+ const resume=action({command:'cc-resume',text:sessionId,threadId:caller.id},services)
+ await started.promise
+ try {
+  if(winner==='onboarding') await onboardImport({threadId:other.id,response:['cc']},services)
+  else await action({command:winner,text:sessionId,threadId:other.id},services)
+ } finally {
+  held.resolve(transcript)
+ }
+
+ const result=await resume
+ expect(result.text).toContain('Continuing the existing app conversation')
+ const represented=repository.threadQueries.all().filter(thread=>thread.context?.claudeCode?.sessionId===sessionId)
+ expect(represented).toHaveLength(1)
+ expect(open).toHaveBeenLastCalledWith(represented[0]!.id)
+ expect(repository.chatQueries.threadData(represented[0]!.id)?.messages?.map(message=>message.context?.cliUuid)).toEqual([uuid])
+ expect(repository.threadQueries.byId(caller.id)?.context?.claudeCode?.sessionId).toBeUndefined()
+})

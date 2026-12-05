@@ -1,3 +1,5 @@
+import type { EntityId, Services } from '#generated/services.ts';
+import { sameClaudeProfile, type ClaudeNativeProfile } from '../../../../features/code/common/native-profile.ts';
 import { parseClaudeCommandEnvelope } from '../../../../features/code/common/claude-command-envelope.ts';
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
@@ -33,4 +35,23 @@ export function importedSessionMetadata(transcript: readonly Record<string, unkn
   }
   return { nativeLaunch: cwd ? {sessionId,cwd} : undefined, totalCostUsd, model, turns: turns.size, toolCallCount: tools.size,
     ...(startedAt !== undefined ? { startedAt } : {}), ...(lastTurnAt !== undefined ? { lastTurnAt } : {}) };
+}
+
+/** A running owner takes precedence over saved state, including while a replacement is settling. */
+export function representedClaudeSessions(services: Services, profile: ClaudeNativeProfile): Map<string, EntityId> {
+  const saved = new Map<string, EntityId>(), live = new Map<string, EntityId>();
+  const defaultProfile = services.cli.claudeCode.profile();
+  for (const thread of services.repository.threadQueries.all()) {
+    const state = thread.context?.claudeCode;
+    if (!sameClaudeProfile(state?.profile ?? defaultProfile, profile) || state?.forkFrom || state?.revertTo || state?.forkPending) continue;
+    const running = services.cli.claudeCode.getNativeTerminal(thread.id)?.state.sessionId
+      ?? services.cli.claudeCode.getConversation(thread.id)?.owner.sessionId;
+    if (running) {
+      if (!live.has(running)) live.set(running, thread.id);
+    } else if (state?.sessionId && !saved.has(state.sessionId)) {
+      saved.set(state.sessionId, thread.id);
+    }
+  }
+  for (const [sessionId, threadId] of live) saved.set(sessionId, threadId);
+  return saved;
 }

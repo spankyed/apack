@@ -1,4 +1,5 @@
-import { importedSessionMetadata } from '../../claude-code/_helpers/session-import.ts';
+import { claudeProfileOptions, type ClaudeNativeProfile } from '../../../../features/code/common/native-profile.ts';
+import { importedSessionMetadata, representedClaudeSessions } from '../../claude-code/_helpers/session-import.ts';
 import type { AppSettings } from '@apackdev/sdk/types';
 import type { ActionMeta } from '@apackdev/sdk/build';
 import type { EntityId, Services } from '#generated/services.ts';
@@ -74,22 +75,21 @@ async function importSelectedSessions(services: Services, providers: { cc: boole
     const selectedDirs = new Set((projects as any[]).flatMap((p: any) => p.directories ?? []));
 
     // Build dedup sets from existing threads
-    const existingCcIds = new Set<string>();
     const existingCodexIds = new Set<string>();
     for (const thread of services.repository.threadQueries.all()) {
-      const ccSid = (thread as any)?.context?.claudeCode?.sessionId;
-      if (ccSid) existingCcIds.add(ccSid);
       const cdxTid = (thread as any)?.context?.codex?.threadId;
       if (cdxTid) existingCodexIds.add(cdxTid);
     }
 
     // Fetch and import only the selected providers
     if (providers.cc) {
-      const ccSessions = await services.cli.claudeCode.listAllSessions({ limit: 50 }).catch(() => [] as any[]);
+      const profile = services.cli.claudeCode.profile();
+      const ccSessions = await services.cli.claudeCode.listAllSessions({ limit: 50, ...claudeProfileOptions({profile}) }).catch(() => []);
+      const represented = representedClaudeSessions(services, profile);
       const ccToImport = ccSessions
         .filter((s: any) => !selectedDirs.size || (s.cwd && selectedDirs.has(s.cwd)))
-        .filter((s: any) => !existingCcIds.has(s.id));
-      if (ccToImport.length) await importCcSessions(services, ccToImport);
+        .filter(session => !represented.has(session.id));
+      if (ccToImport.length) await importCcSessions(services, ccToImport, profile);
     }
 
     if (providers.codex) {
@@ -106,7 +106,7 @@ async function importSelectedSessions(services: Services, providers: { cc: boole
 
 // ─── CC import ──────────────────────────────────────────────────────────────
 
-async function importCcSessions(services: Services, toImport: any[]) {
+async function importCcSessions(services: Services, toImport: any[], profile: ClaudeNativeProfile) {
   const CONCURRENCY = 8;
   const loaded: Array<{ session: any; transcript: any[] }> = [];
   for (let i = 0; i < toImport.length; i += CONCURRENCY) {
@@ -116,7 +116,7 @@ async function importCcSessions(services: Services, toImport: any[]) {
         try {
           const transcript = session.file
             ? await services.cli.claudeCode.viewSessionByFile(session.file)
-            : await services.cli.claudeCode.viewSession(session.id, { cwd: session.cwd });
+            : await services.cli.claudeCode.viewSession(session.id, { cwd: session.cwd, ...claudeProfileOptions({profile}) });
           return { session, transcript };
         } catch { return null; }
       })
@@ -124,7 +124,9 @@ async function importCcSessions(services: Services, toImport: any[]) {
     for (const r of results) { if (r) loaded.push(r); }
   }
 
+  const represented = representedClaudeSessions(services, profile);
   for (const { session, transcript } of loaded) {
+    if (represented.has(session.id)) continue;
     try {
       const cwd = session.cwd || '';
       const dirName = cwd.split('/').filter(Boolean).pop();
@@ -150,11 +152,12 @@ async function importCcSessions(services: Services, toImport: any[]) {
 
       const thread = services.repository.threadQueries.byId(newThreadId) as any;
       services.repository.threadCommands.update(newThreadId, {
-        context: { ...thread?.context, claudeCode: { sessionId: session.id, cwd: cwd || undefined,
+        context: { ...thread?.context, claudeCode: { sessionId: session.id, profile, cwd: cwd || undefined,
           sessionWorktree: false, chatState: 'idle', permissionMode: 'default', ...importedSessionMetadata(transcript, session.id, cwd || undefined) } },
         tags: [...(thread?.tags || ['imported']), 'claude-code'],
       });
 
+      represented.set(session.id, newThreadId);
       services.repository.chatCommands.createArtifact({
         artifactType: 'claude-session',
         title: 'Claude Code session',
