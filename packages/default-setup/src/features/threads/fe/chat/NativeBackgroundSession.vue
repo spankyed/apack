@@ -19,6 +19,7 @@
     <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. Open Answer question to continue.</p>
     <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. Open Review request to continue.</p>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>
+    <p v-if="panel.session?.failureDetail" class="background-session__detail">{{ panel.session.failureDetail }}</p>
     <p v-if="panel.problem" role="alert" class="background-session__problem">{{ panel.problem }}</p>
     <div v-if="canReply && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"

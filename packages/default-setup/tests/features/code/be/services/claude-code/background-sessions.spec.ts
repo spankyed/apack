@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as agents from '../../../../../../src/features/code/be/services/claude-code/agents.ts'
 import { backgroundSession } from '../../../../../../src/features/code/be/services/claude-code/background-sessions.ts'
@@ -36,6 +39,32 @@ describe('linked background session controls', () => {
     await vi.advanceTimersByTimeAsync(250)
     await expect(pending).resolves.toMatchObject({ pid: 119 })
     expect(list).toHaveBeenCalledTimes(2)
+  })
+  it.skipIf(typeof process.getuid !== 'function')('shows only the original launcher diagnostic for the exact failed job', async () => {
+    const profile = await mkdtemp(join(tmpdir(), 'apack-claude-job-'))
+    try {
+      const options = { env: { CLAUDE_CONFIG_DIR: profile } }
+      const failedJob = { ...job, state: 'failed' as const, pid: undefined }
+      const list = vi.spyOn(agents, 'list').mockResolvedValue([failedJob])
+      const path = join(profile, 'jobs', job.id, 'state.json')
+      await mkdir(join(profile, 'jobs', job.id), { recursive: true })
+      const detail = 'launcher `/owned/launcher` could not be executed (EACCES)'
+      const record = { daemonShort: job.id, sessionId: job.sessionId, cwd: job.cwd, state: 'failed', detail }
+      await writeFile(path, JSON.stringify(record))
+      const refresh = () => backgroundSession(continuation, { operation: 'refresh' }, options)
+      await expect(refresh()).resolves.toMatchObject({ state: 'failed', failureDetail: detail })
+      for (const change of [{ sessionId: continuation.sessionId }, { cwd: '/foreign' }, { state: 'working' }, { detail: 'Unrelated worker output' }]) {
+        await writeFile(path, JSON.stringify({ ...record, ...change }))
+        expect(await refresh()).not.toHaveProperty('failureDetail')
+      }
+      const foreignFile = join(profile, 'different-state.json')
+      await writeFile(foreignFile, JSON.stringify(record))
+      await rm(path)
+      await symlink(foreignFile, path)
+      expect(await refresh()).not.toHaveProperty('failureDetail')
+      list.mockResolvedValue([job])
+      expect(await refresh()).not.toHaveProperty('failureDetail')
+    } finally { await rm(profile, { recursive: true, force: true }) }
   })
   it('returns absent rather than inventing completion when the job is not listed', async () => {
     vi.spyOn(agents, 'list').mockResolvedValue([])

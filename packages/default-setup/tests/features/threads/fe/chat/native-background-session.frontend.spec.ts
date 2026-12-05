@@ -199,3 +199,24 @@ it.each(['ready', 'pending'] as const)('hands off focused status when the replac
     root.remove()
   }
 })
+
+
+it('shows the failed launcher diagnostic only on its addressed background card', async () => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const failureDetail = 'launcher `/owned/launcher` could not be executed (EACCES)'
+  const state = reactive<ClaudeBackgroundSessionState>({
+    ...continuation, revision: 1, operation: 'refresh', status: 'done',
+    session: { id: '11111111', sessionId: 'root', cwd: '/owned', state: 'failed', failureDetail },
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, canReply: true }) })
+  try {
+    app.mount(root)
+    expect(root.textContent).toContain(failureDetail)
+    expect(root.querySelector('button[aria-label="Reply"]')).toBeNull()
+    state.continuedInSessionId = 'replacement'
+    await nextTick()
+    expect(root.textContent).not.toContain(failureDetail)
+  } finally { app.unmount(); root.remove() }
+})

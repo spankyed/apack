@@ -25,6 +25,7 @@ export interface ClaudeBackgroundSession {
   state: 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
   status?: 'idle' | 'waiting' | 'busy'
   waitingFor?: string
+  failureDetail?: string
 }
 export type ClaudeBackgroundSessionRequest = { operation: 'refresh' } | { operation: 'stop'; id: string; pid: number }
 
