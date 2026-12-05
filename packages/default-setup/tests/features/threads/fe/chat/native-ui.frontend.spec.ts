@@ -86,6 +86,30 @@ it('returns to the composer when the focused native status is withdrawn', async 
   expect(f.submit).not.toHaveBeenCalled()
 })
 
+it('keeps keyboard navigation in a surviving native status caption after its focused link is replaced', async () => {
+  const link = (url: string, label: string) => `\x1b]8;;${url}\x07${label}\x1b]8;;\x07`
+  const previous = 'https://example.test/release-draft'
+  const next = 'https://example.test/release-checklist'
+  const f = await mount({ nativeStatus: link(previous, 'Release draft') })
+  const caption = f.root.querySelector<HTMLElement>('[aria-label="Claude session status"]')!
+  const original = caption.querySelector('a')!
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    original.focus()
+    f.state.nativeStatus = link(previous, 'Updated release draft')
+    await nextTick()
+    expect(document.activeElement).toBe(original)
+    f.state.nativeStatus = link(next, 'Release checklist')
+    await nextTick()
+    expect(original.isConnected).toBe(false)
+    await vi.waitFor(() => expect(document.activeElement).toBe(caption))
+    expect(caption.querySelector('a')?.href).toBe(next)
+    expect(f.returnFocus).not.toHaveBeenCalled()
+  } finally {
+    vi.mocked(document.hasFocus).mockRestore()
+  }
+})
+
 it.each(['another control', 'an inactive window'])('does not redirect focus from %s when native status clears', async where => {
   const f = await mount({ statusLine: '/release', nativeStatus: 'Checklist ready' })
   const status = f.root.querySelector<HTMLElement>('[aria-label="Claude session status"]')!

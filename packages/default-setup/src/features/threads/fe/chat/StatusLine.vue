@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import type { PermissionMode } from '#features/code/be/services/claude-code/types.ts'
 import { claudeBillingText } from '#features/code/common/native-billing.ts'
-import { computed, provide, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, provide, onBeforeUnmount, ref, watch } from 'vue'
 import { FolderOpen, ChevronDown } from 'lucide-vue-next'
 import type { ClaudeUiMountState, ClaudeUiNode, ClaudeUiFieldEvent } from '#generated/types.ts'
 import type { ClaudeUiFocusEvent, ClaudeUiFocusReply } from '#features/code/be/services/claude-code/ui-presentation.ts'
@@ -56,8 +56,19 @@ const displayPath = computed(() => {
 const emit = defineEmits<{ 'tools-expanded': [expanded: boolean]; click: []; 'return-focus': []; press: [actionId: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'focus-report': [event: ClaudeUiFocusEvent]; scroll: [event: import('#generated/types.ts').ClaudeUiScrollEvent] }>()
 const statusOutput = ref<HTMLElement | null>(null)
 watch(() => props.nativeStatus, text => {
-  const output = statusOutput.value
-  if (!text && output && output.contains(document.activeElement) && document.hasFocus()) emit('return-focus')
+  const output = statusOutput.value, focused = document.activeElement
+  if (!output?.contains(focused) || !document.hasFocus()) return
+  if (!text) {
+    emit('return-focus')
+    return
+  }
+  if (!(focused instanceof HTMLAnchorElement)) return
+  const scope = props.attachmentScope
+  // The latest result may replace a focused link while the caption itself stays visible.
+  void nextTick(() => {
+    if (!focused.isConnected && statusOutput.value === output && props.attachmentScope === scope
+      && document.hasFocus() && document.activeElement === document.body) output.focus({ preventScroll: true })
+  })
 })
 const strip = ref<HTMLElement | null>(null), minimumHeight = ref<number>(), naturalMinimumHeight = ref<number>()
 const stripMinimumHeight = computed(() => {
