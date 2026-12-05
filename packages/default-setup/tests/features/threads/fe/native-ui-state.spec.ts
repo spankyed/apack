@@ -399,7 +399,7 @@ it('forwards the mounted background Agent request and clears its selection when 
   const identity = {mountId: 'background-agent-view', threadId: 'thread'}
   const worker = {ownerId: 'one', parentSessionId: 'parent', sessionId: 'active', jobSessionId: 'child', jobId: 'job', pid: 119, processStart: 'start'}
   const background = {sessionId: 'parent', continuedInSessionId: 'child', revision: 2, operation: 'refresh' as const, status: 'done' as const, desktop: worker}
-  const backgroundAgent = {worker, selection: {taskId: 'agent', revision: 4}, status: 'done' as const}
+  const backgroundAgent = {worker, selection: {taskId: 'agent', revision: 4, selectionId: resumeKey}, status: 'done' as const}
   const snapshot = {type: 'CLAUDE_TERMINAL_STATE' as const, ...identity, opening: false, output: []}
   const open = {type: 'CLAUDE_BACKGROUND_AGENT' as const, ...identity, operation: 'open' as const, taskId: 'agent', worker}
   try {

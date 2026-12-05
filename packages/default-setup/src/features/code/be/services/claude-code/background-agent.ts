@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ClaudeBackgroundAgentListItem, ClaudeBackgroundAgentView } from '../../../common/native-background.ts'
 import type { ClaudeBackgroundDesktopOwner } from './background-status-observer.ts'
@@ -19,10 +20,15 @@ const operating = new WeakSet<ClaudeBackgroundDesktopOwner>()
 
 export function matchesClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, target: ClaudeBackgroundAgentView) {
   const selected = selections.get(owner)
-  return selected?.taskId === target.taskId && selected.revision === target.revision
+  return selected?.taskId === target.taskId && selected.revision === target.revision && selected.selectionId === target.selectionId
 }
 
-async function requestAgent(owner: ClaudeBackgroundDesktopOwner, operation: 'view' | 'list' | 'foreground' | 'background' | 'inspect', target?: ClaudeBackgroundAgentView, before?: string) {
+/** A raw terminal can change the selected view while the desktop does not observe it. */
+export function retireClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner) {
+  selections.delete(owner)
+}
+
+async function requestAgent(owner: ClaudeBackgroundDesktopOwner, operation: 'view' | 'list' | 'foreground' | 'background' | 'inspect', target?: Pick<ClaudeBackgroundAgentView, 'taskId' | 'revision'>, before?: string) {
   const sessionId = owner.identity.activeSessionId
   const result = await owner.transport.request({
     subtype: 'apack_background_agent_control', operation, session_id: sessionId,
@@ -59,7 +65,9 @@ export async function selectClaudeBackgroundAgent(owner: ClaudeBackgroundDesktop
       ? await requestAgent(owner, 'foreground', {taskId, revision: current.sequence})
       : current
     if (facts.view.kind !== 'agent' || facts.view.taskId !== taskId) throw Error('A different Agent is selected in the background session')
-    const selected = {taskId, revision: facts.sequence}
+    const prior = selections.get(owner)
+    if (prior?.taskId === taskId && prior.revision === facts.sequence) return prior
+    const selected = {taskId, revision: facts.sequence, selectionId: randomUUID()}
     selections.set(owner, selected)
     return selected
   } finally {

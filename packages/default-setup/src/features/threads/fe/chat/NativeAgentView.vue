@@ -130,10 +130,10 @@ import NativeToolGroup from './NativeToolGroup.vue'
 import NativeManagedSettingsNotice from './NativeManagedSettingsNotice.vue'
 import type { ThreadsState } from '../state.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
-import type { ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
 import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget; backgroundReturning?: boolean }>()
+const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget & {agent: ClaudeBackgroundAgentView}; backgroundReturning?: boolean }>()
 const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
@@ -294,7 +294,7 @@ const terminalIdentity = () => ({ threadId: props.threadId, mountId: terminalMou
 function renew() {
   const worker = props.backgroundWorker
   if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_MOUNT', promptFocused: !worker && document.hasFocus(), ...identity(),
-    ...(worker ? {backgroundView: {...worker, agent: {taskId: props.target.taskId, revision: props.target.revision}}} : {nativeView: props.target}) })
+    ...(worker ? {backgroundView: worker} : {nativeView: props.target}) })
   if (!worker) sendToThreads({type: 'CLAUDE_TERMINAL_MOUNT', ...terminalIdentity()})
 }
 function detach() {

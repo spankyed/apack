@@ -1,13 +1,13 @@
 <template>
   <section :class="[displayActive ? 'native-session' : 'native-launch', { 'native-launch--credit': !displayActive && view?.state?.notice?.kind === 'fable_overage_consent_prompt', 'native-session--expanded': active && expanded, 'native-session--child': !!view?.attachment, 'native-session--child-expanded': !!view?.attachment && expanded, 'native-launch--background-composing': backgroundComposing, 'native-launch--background': !!continuation && !displayActive, 'native-session--inline-agent': inlineBackgroundAgent }]" aria-label="Claude native interface">
     <NativeBackgroundReview v-for="panel in leftArrowPanel ? [leftArrowPanel] : []" :key="JSON.stringify([panel.ownerId, panel.sessionId, panel.id])" :panel-id="panel.id" :state="panel.state" @answer="answerLeftArrow(panel, $event)" />
-    <NativeBackgroundSession v-if="continuation" :continuation="continuation" :vim-scope="{ threadId, mountId }" :state="view?.background" :agent-state="view?.backgroundAgent" :attached="!!view?.attachment || active" :info="view?.backgroundInfo" :can-reply="view?.canReplyBackground === true" @operate="operateBackground" @open="openBackground" @open-agent="openBackgroundAgent" @list-agents="listBackgroundAgents" @composing="backgroundComposing = $event">
+    <NativeBackgroundSession v-if="continuation" :continuation="continuation" :vim-scope="{ threadId, mountId }" :state="view?.background" :agent-state="view?.backgroundAgent" :agent-terminal-in-use="view?.backgroundTerminalInUse" :attached="!!view?.attachment || active" :info="view?.backgroundInfo" :can-reply="view?.canReplyBackground === true" @operate="operateBackground" @open="openBackground" @open-agent="openBackgroundAgent" @list-agents="listBackgroundAgents" @composing="backgroundComposing = $event">
       <template #composer="composer">
         <NativeBackgroundComposer :key="composer.target.ownerId" @open-native="composer.openNative" @leave="composer.close" :thread-id="threadId" :target="composer.target" :active="composer.active" :draft="composer.draft" :draft-snapshot="composer.draftSnapshot" :disabled="composer.pending" :send="composer.send" @draft="composer.updateDraft" @draft-snapshot="composer.saveSnapshot" />
       </template>
       <template #agent>
-        <NativeAgentView v-if="backgroundAgentTarget && view?.backgroundAgent" :key="JSON.stringify(backgroundAgentTarget)"
-          :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="view.backgroundAgent.worker" :background-returning="view.backgroundAgent.status === 'pending'"
+        <NativeAgentView v-if="backgroundAgentTarget && view?.backgroundAgent?.selection" :key="JSON.stringify(backgroundAgentTarget)"
+          :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="{ ...view.backgroundAgent.worker, agent: view.backgroundAgent.selection }" :background-returning="view.backgroundAgent.status === 'pending'"
           :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
           :approval-pending="!!(view.background?.question || view.background?.approval)" active
           @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" />

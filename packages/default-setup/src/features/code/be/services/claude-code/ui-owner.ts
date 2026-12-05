@@ -50,7 +50,7 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
     const agent = background.agent
     if (agent) {
       if (!matchesClaudeBackgroundAgent(desktop, agent)) return
-      const key = JSON.stringify([agent.taskId, agent.revision])
+      const key = agent.selectionId
       const cached = backgroundAgentOwners.get(desktop)
       if (cached?.key === key) return cached.owner
       const owner: ClaudeUiOwner = {

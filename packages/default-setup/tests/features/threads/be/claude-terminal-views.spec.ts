@@ -1710,7 +1710,7 @@ it('routes list, selection and return only through the currently mounted backgro
   const link = {sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now'}
   const job = {id: '11111111', sessionId: 'child', cwd: '/owned', state: 'working' as const, pid: 119}
   const worker = {ownerId: 'worker', parentSessionId: 'parent', sessionId: 'active', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start'}
-  const selection = {taskId: 'agent-one', revision: 3}
+  const selection = {taskId: 'agent-one', revision: 3, selectionId: 'agent-selection'}
   const roster = [{taskId: selection.taskId, name: 'Worker', status: 'completed'}]
   const listed = vi.fn(async () => roster)
   const operate = vi.fn().mockResolvedValueOnce(selection).mockResolvedValueOnce(undefined)
@@ -1737,5 +1737,64 @@ it('routes list, selection and return only through the currently mounted backgro
     views.handle({...request, operation: 'return', source: selection}, 'window', send)
     await vi.waitFor(() => expect(current()?.backgroundAgent).toMatchObject({roster, status: 'done', selection: undefined}))
     expect(operate).toHaveBeenLastCalledWith(mount.threadId, worker, selection.taskId, selection)
+  } finally { views.clear() }
+})
+
+it('retires peer Agent selections on Return and raw handoff, including a reacquired unchanged native view', async () => {
+  const link = {sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now'}
+  const job = {id: 'abcdef12', sessionId: 'child', cwd: '/child', state: 'working' as const, pid: 119}
+  const worker = {ownerId: 'worker', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start'}
+  const child = {snapshot: {id: 'attach', terminalSession: {id: 'broker', target: null}, jobId: job.id, sessionId: 'child',
+    cwd: job.cwd, clientPid: 123, status: 'live' as const, output: []},
+    subscribe: vi.fn(() => () => {}), input: vi.fn(), resize: vi.fn(), close: vi.fn(async () => {})}
+  type Selection = NonNullable<import('#features/code/common/native-background.ts').ClaudeBackgroundUiTarget['agent']>
+  let currentSelection: Selection | undefined
+  const select = vi.fn(async (_thread: string, _worker: typeof worker, taskId: string, source?: Selection) => {
+    if (source) { currentSelection = undefined; return }
+    return currentSelection ??= {taskId, revision: 3, selectionId: randomUUID()}
+  })
+  const first = vi.fn(), second = vi.fn()
+  const views = createClaudeTerminalViews({
+    get: () => undefined, open: vi.fn(), continuation: () => link, background: async () => job,
+    desktop: async () => worker, desktopCurrent: () => true, openAttachment: async () => child,
+    selectBackgroundAgent: select, backgroundAgentCurrent: (_thread, _worker, source) => source.selectionId === currentSelection?.selectionId,
+    retireBackgroundAgent: () => { currentSelection = undefined },
+  })
+  const request = {...mount, type: 'CLAUDE_BACKGROUND_AGENT' as const, worker}
+  const selectAgent = {...request, operation: 'open' as const, taskId: 'agent-one'}
+  const firstState = () => first.mock.lastCall?.[0]
+  const secondState = () => second.mock.lastCall?.[0]
+  try {
+    for (const [client, send] of [['first', first], ['second', second]] as const) {
+      views.handle(mount, client, send)
+      views.handle({...mount, type: 'CLAUDE_TERMINAL_BACKGROUND', ...link, revision: 1, operation: 'refresh'}, client, send)
+    }
+    await vi.waitFor(() => expect(secondState()?.background?.desktop).toEqual(worker))
+    views.handle(selectAgent, 'first', first)
+    await vi.waitFor(() => expect(firstState()?.backgroundAgent?.selection).toBeDefined())
+    views.handle(selectAgent, 'second', second)
+    await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toEqual(firstState()?.backgroundAgent?.selection))
+    views.handle({...request, operation: 'return', source: firstState().backgroundAgent.selection}, 'first', first)
+    await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeUndefined())
+    views.handle(selectAgent, 'second', second)
+    await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
+    const retired = secondState().backgroundAgent.selection
+    views.handle({...mount, type: 'CLAUDE_BACKGROUND_OPEN', ...link, jobId: job.id, revision: 1}, 'first', first)
+    await vi.waitFor(() => expect(firstState()?.attachment?.status).toBe('ready'))
+    expect(secondState()?.backgroundTerminalInUse).toBe(true)
+    expect(secondState()?.backgroundAgent?.selection).toBeUndefined()
+    const count = select.mock.calls.length
+    views.handle(selectAgent, 'second', second)
+    expect(select).toHaveBeenCalledTimes(count)
+    views.handle({...mount, type: 'CLAUDE_BACKGROUND_CLOSE', requestId: firstState().attachment.requestId}, 'first', first)
+    expect(secondState()?.backgroundTerminalInUse).toBe(false)
+    views.handle(selectAgent, 'second', second)
+    await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
+    const reacquired = secondState().backgroundAgent.selection
+    expect(reacquired.revision).toBe(retired.revision)
+    expect(reacquired.selectionId).not.toBe(retired.selectionId)
+    views.handle({...request, operation: 'return', source: retired}, 'second', second)
+    expect(secondState().backgroundAgent.selection).toEqual(reacquired)
+    expect(select).toHaveBeenCalledTimes(count + 1)
   } finally { views.clear() }
 })

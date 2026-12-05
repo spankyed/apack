@@ -12,7 +12,8 @@
         <button type="button" aria-label="Refresh status" data-background-status-focus title="Refresh status" :disabled="panel.pending" @click="operate(panel.target, { operation: 'refresh' })"><RefreshCw aria-hidden="true" /><span class="background-session__control-label">{{ panel.pending && panel.operation === 'refresh' ? 'Checking…' : 'Refresh status' }}</span></button>
         <button v-if="panel.session?.pid && ['working', 'blocked'].includes(panel.session.state)" type="button" class="background-session__stop" aria-label="Stop background session" title="Stop background session" :disabled="panel.pending" @click="operate(panel.target, { operation: 'stop', id: panel.session.id, pid: panel.session.pid })"><Square aria-hidden="true" /><span class="background-session__control-label">Stop background session</span></button>
         <button v-if="panel.desktop && !attached && !viewingAgent && !replyOpen" type="button"
-          :disabled="panel.pending || agentState?.status === 'pending'" aria-label="Agents" :aria-expanded="agentState?.roster !== undefined"
+          :disabled="panel.pending || agentState?.status === 'pending' || agentTerminalInUse" aria-label="Agents"
+          :title="agentTerminalInUse ? 'Close the native terminal to open an inline Agent' : 'Agents'" :aria-expanded="agentState?.roster !== undefined"
           @click="emit('list-agents')"><Users aria-hidden="true" /><span class="background-session__control-label">Agents</span></button>
         <slot name="parent-interface" />
       </div>
@@ -27,7 +28,7 @@
     <p v-if="agentState?.roster?.length === 0 && !attached && !replyOpen" role="status" class="background-session__detail">No Agents in this background session.</p>
     <ul v-if="panel.desktop && agentState?.roster?.length && !attached && !viewingAgent && !replyOpen" aria-label="Background Agents" class="background-session__agents">
       <li v-for="agent in agentState.roster" :key="agent.taskId">
-        <button type="button" :data-background-agent="agent.taskId" :disabled="panel.pending || agentState?.status === 'pending' || hasRequest" @click="openAgent(agent.taskId)">{{ agent.name }}</button>
+        <button type="button" :data-background-agent="agent.taskId" :disabled="panel.pending || agentState?.status === 'pending' || hasRequest || agentTerminalInUse" @click="openAgent(agent.taskId)">{{ agent.name }}</button>
       </li>
     </ul>
     <div v-if="viewingAgent && !attached" class="background-session__agent">
@@ -68,7 +69,7 @@ import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBack
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import type { ClaudeBackgroundSessionState, ClaudeBackgroundAgentState } from '#features/threads/be/claude-terminal-views.ts'
-const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; agentState?: ClaudeBackgroundAgentState; attached?: boolean; canReply?: boolean }>()
+const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; continuation: ClaudeNativeContinuation; state?: ClaudeBackgroundSessionState; info?: ClaudeBackgroundStatus; agentState?: ClaudeBackgroundAgentState; agentTerminalInUse?: boolean; attached?: boolean; canReply?: boolean }>()
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean]; 'open-agent': [taskId: string]; 'list-agents': [] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()

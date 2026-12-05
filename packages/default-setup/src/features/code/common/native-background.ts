@@ -89,6 +89,8 @@ export interface ClaudeBackgroundAgentListItem {
 export interface ClaudeBackgroundAgentView {
   taskId: string
   revision: number
+  /** Desktop selection lifetime, independent of the native view revision. */
+  selectionId: string
 }
 
 /** A pending native question in a particular background worker. */

@@ -91,7 +91,7 @@ const keyOf = (client: string, mountId: string) => JSON.stringify([client, mount
 const viewCurrent = (view: ClaudeUiView) => views.get(keyOf(view.client, view.mountId)) === view
 const sameNativeView = (first: ClaudeUiView['nativeView'], second: ClaudeUiView['nativeView']) => first?.ownerId === second?.ownerId && first?.sessionId === second?.sessionId && first?.revision === second?.revision && first?.taskId === second?.taskId
 
-const sameBackgroundView = (first: ClaudeUiView['backgroundView'], second: ClaudeUiView['backgroundView']) => first?.ownerId === second?.ownerId && first?.parentSessionId === second?.parentSessionId && first?.sessionId === second?.sessionId && first?.jobSessionId === second?.jobSessionId && first?.jobId === second?.jobId && first?.pid === second?.pid && first?.processStart === second?.processStart && first?.agent?.taskId === second?.agent?.taskId && first?.agent?.revision === second?.agent?.revision
+const sameBackgroundView = (first: ClaudeUiView['backgroundView'], second: ClaudeUiView['backgroundView']) => first?.ownerId === second?.ownerId && first?.parentSessionId === second?.parentSessionId && first?.sessionId === second?.sessionId && first?.jobSessionId === second?.jobSessionId && first?.jobId === second?.jobId && first?.pid === second?.pid && first?.processStart === second?.processStart && first?.agent?.taskId === second?.agent?.taskId && first?.agent?.revision === second?.agent?.revision && first?.agent?.selectionId === second?.agent?.selectionId
 
 function publish(view: ClaudeUiView, state: ClaudeUiMountState): void {
   view.state = state
@@ -288,7 +288,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     const target = event.backgroundView
     if (event.nativeView || !target || typeof target !== 'object' || ![target.ownerId, target.parentSessionId, target.sessionId, target.jobSessionId, target.jobId, target.processStart].every(validNativeBinding)
       || !Number.isSafeInteger(target.pid) || target.pid <= 1) return
-    if (target.agent !== undefined && (!target.agent || !validNativeBinding(target.agent.taskId)
+    if (target.agent !== undefined && (!target.agent || !validNativeBinding(target.agent.taskId) || typeof target.agent.selectionId !== 'string' || !validId(target.agent.selectionId)
       || !Number.isSafeInteger(target.agent.revision) || target.agent.revision < 1)) return
   }
   if (event.type === 'CLAUDE_UI_MOUNT' && event.nativeView !== undefined) {
@@ -521,7 +521,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   }
   if (!view) {
     if (views.size >= 256 || [...views.values()].filter(item => item.client === client).length >= 16) return
-    view = { client, promptFocused: event.promptFocused, resumeKey: randomUUID(), threadId: event.threadId, mountId: event.mountId, nativeView: event.nativeView ? { ...event.nativeView } : undefined, backgroundView: event.backgroundView ? {...event.backgroundView} : undefined, expires: 0, messageIds: new Set(), userExpansion: new Map(), blockExpansion: new Map(), reply, state: { status: 'disconnected' } }
+    view = { client, promptFocused: event.promptFocused, resumeKey: randomUUID(), threadId: event.threadId, mountId: event.mountId, nativeView: event.nativeView ? { ...event.nativeView } : undefined, backgroundView: event.backgroundView ? {...event.backgroundView, agent: event.backgroundView.agent && {...event.backgroundView.agent}} : undefined, expires: 0, messageIds: new Set(), userExpansion: new Map(), blockExpansion: new Map(), reply, state: { status: 'disconnected' } }
     views.set(key, view)
   }
   if (event.messageIds !== undefined) {

@@ -39,9 +39,17 @@ import { errorMessage } from '@apackdev/sdk/utils/pure';
 const terminalHistory = new WeakMap<Awaited<ReturnType<typeof services.cli.claudeCode.openNativeTerminal>>, ReturnType<typeof syncClaudeTerminalThread>>();
 import { snapshotClaudeBackgroundUiTarget, matchesClaudeBackgroundUiTarget } from '#features/code/be/services/claude-code/ui-owner.ts'
 
-import { listClaudeBackgroundAgents, selectClaudeBackgroundAgent } from '#features/code/be/services/claude-code/background-agent.ts'
+import { listClaudeBackgroundAgents, matchesClaudeBackgroundAgent, retireClaudeBackgroundAgent, selectClaudeBackgroundAgent } from '#features/code/be/services/claude-code/background-agent.ts'
 
 const terminalViews = createClaudeTerminalViews({
+  backgroundAgentCurrent(key, worker, source) {
+    const owner = getNativeBackgroundDesktopOwner(key, {sessionId: worker.parentSessionId, continuedInSessionId: worker.jobSessionId})
+    return !!owner && matchesClaudeBackgroundUiTarget(owner, worker) && matchesClaudeBackgroundAgent(owner, source)
+  },
+  retireBackgroundAgent(key, worker) {
+    const owner = getNativeBackgroundDesktopOwner(key, {sessionId: worker.parentSessionId, continuedInSessionId: worker.jobSessionId})
+    if (owner && matchesClaudeBackgroundUiTarget(owner, worker)) retireClaudeBackgroundAgent(owner)
+  },
   listBackgroundAgents(key, worker) {
     const owner = getNativeBackgroundDesktopOwner(key, {sessionId: worker.parentSessionId, continuedInSessionId: worker.jobSessionId})
     if (!owner || !matchesClaudeBackgroundUiTarget(owner, worker)) return Promise.reject(Error('Background Agent worker changed'))

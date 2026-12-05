@@ -675,7 +675,7 @@ it('routes main question rejection only through its current addressed drawing',a
 
 it('mounts a background Agent by its native short id and immutable selection revision', async () => {
   const {ui, owner} = await native()
-  const agent = {taskId: 'a31569196b259239a', revision: 2}
+  const agent = {taskId: 'a31569196b259239a', revision: 2, selectionId: randomUUID()}
   const nativeView = {session_id: 'child', agent_id: agent.taskId, revision: agent.revision}
   const read = vi.spyOn(uiOwners, 'getClaudeUiOwner').mockReturnValue({...owner, nativeView})
   const backgroundView = {ownerId: 'owner', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'job-session',
