@@ -238,7 +238,16 @@ async function nativeTaskControl(n,binding,request,abort,current){
    return {worker:{agentId:worker.agentId,operation,accepted:true}};
   }
   if(!['inspect','stop'].includes(request.operation))throw Error('Workflow tasks support inspection and native stop only');
-  if(request.operation==='stop'){await n.taskControls.gAe(task.id,{taskRegistry:registry,setAppState:context.setAppState,getAppState:context.getAppState,session:context.session,storageV5:context.storageV5,source:'user'});current();return {stopped:true};}
+  if(request.operation==='stop'){
+   if(!nativeWorkflowTaskFlags(n,task).canStop)throw Error('Workflow can no longer be stopped');
+   const runId=task.workflowRunId;
+   await n.taskControls.gAe(task.id,{taskRegistry:registry,setAppState:context.setAppState,getAppState:context.getAppState,session:context.session,storageV5:context.storageV5,source:'user'});
+   current();
+   // Claude can return normally for a task that already ended. Require the original user-stop marker.
+   const latest=registry.get(task.id);
+   if(latest?.type!=='local_workflow'||latest.workflowRunId!==runId||latest.stoppedByUser!==true)throw Error('Claude Workflow did not confirm Stop');
+   return {stopped:true};
+  }
   const numeric=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:undefined,start=numeric(task.startTime),end=numeric(task.endTime);
   current();return {details:{taskId:task.id,name:String(task.description??task.summary??task.workflowName??'Workflow').slice(0,256),status:task.status,canInput:false,canMessage:false,workflow:{...nativeWorkflowProgress(n,task),...nativeWorkflowTaskFlags(n,task),...(typeof task.workflowName==='string'?{name:task.workflowName.slice(0,256)}:{}),...(typeof task.workflowRunId==='string'?{runId:task.workflowRunId.slice(0,256)}:{}),agentCount:numeric(task.agentCount)??0,phaseCount:Array.isArray(task.phases)?task.phases.length:0},metadata:{promptTruncated:false,errorTruncated:(task.error?.length??0)>16384,...(typeof task.error==='string'?{error:task.error.slice(0,16384)}:{}),...(start===undefined?{}:{elapsedMs:Math.max(0,(end??Date.now())-start)}),tokenCount:numeric(task.totalTokens),toolUseCount:numeric(task.totalToolCalls)},messages:[],truncated:false}};
  }

@@ -29,13 +29,13 @@ function fixture() {
     return { sequence: selectionRevision, view: nativeState.viewingAgentTaskId === undefined ? { kind: 'main' } : { kind: 'agent', registryId: nativeState.viewingAgentTaskId, taskId: selected?.agentId } }
   }
   const transcriptState = {
-    AE: () => true,
+    AE: vi.fn(() => true),
     Ldt: (task?: typeof tasks[number]) => task?.type === 'local_agent' && !task.forkWorker && task.evictAfter !== 0,
     xp: (task?: typeof tasks[number]) => task?.type === 'in_process_teammate',
   }
   const run = vm.runInNewContext(claudeTerminalTaskRuntime + ';nativeTaskControl', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
   const request = (operation: string, id = 'agent-a', current: () => void = vi.fn(), text = 'User instruction', fromAgent?: { taskId: string; revision: number }, history?: { before: string; viewRevision: number }) => run({ transcriptState, workflowTasks:{UAe:pause}, runtime: { Jgr: (origin: { kind?: string } | undefined) => ({ kind: origin?.kind === 'human' ? 'composer' : 'unclassified' }), Dhs: pin, Ae: (value: unknown) => ({ uuid: '12345678-1234-1234-1234-123456789abc', ...value as object }), WXt: append, jXt: queue, CZ: raceQueue, Ewe: (text: string) => 'Native envelope: '+text, Z2: runner, _d: message, flt: (task: typeof tasks[number]) => ({ id: task.agentId }) }, taskInputGate: { ekt: liveGate }, taskControls: { gAe: stop }, taskResume: { MQ: resume, Y$: (value: any) => value?.deniedByPlugin !== undefined, OQ: ResumeRace, uSe: ResumeRace } }, { view: { show }, tools: () => tools, canUseTool, toolContext: () => context, savedAgentMessages: saved }, { operation, task_id: id, text, ...(fromAgent ? { from_agent: fromAgent } : {}), history }, new AbortController(), current)
-  return { pause, show, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
+  return { pause, show, transcriptState, nativeState, retireCommands, changeSelectionRevision(revision: number) { selectionRevision = revision }, liveGate, messageQueue, getMessages, pin, append, queue, resume, raceQueue, ResumeRace, setResumeResult(value: unknown) { resumeResult = value }, tasks, registry, context, stop, saved, request, runner, message, canUseTool, tools, refuse() { denied = true } }
 }
 it('stops the exact native registry task through the original user-stop callback', async () => {
   const f = fixture(); expect(await f.request('stop')).toEqual({ stopped: true })
@@ -555,7 +555,9 @@ it('never retires commands for a delayed return from an older selection of the s
 })
 
 it('keeps Workflow identity and stop native without admitting Agent-only operations', async () => {
- const f=fixture();f.tasks.push({id:'workflow-a',agentId:'not-an-agent',type:'local_workflow',status:'running',description:'Review release notes'})
+ const f=fixture(), task={id:'workflow-a',agentId:'not-an-agent',type:'local_workflow',status:'running',description:'Review release notes',stoppedByUser:false}
+ f.tasks.push(task)
+ f.stop.mockImplementationOnce(async () => { task.stoppedByUser = true })
  const result=await f.request('inspect','workflow-a')
  expect(result.details).toMatchObject({taskId:'workflow-a',name:'Review release notes',status:'running',canInput:false,canMessage:false,workflow:{agentCount:0,phaseCount:0},messages:[]})
  expect(f.saved).not.toHaveBeenCalled();expect(f.registry.getTranscript).not.toHaveBeenCalled()
@@ -624,6 +626,30 @@ it('uses native pause acknowledgement and original loop settlement for Workflow 
  task.workflowRunId='';expect(flags(n,task).canResume).toBe(false);task.workflowRunId='run-a'
  settled=true;expect(flags(n,task)).toMatchObject({settled:true,canStop:false,canResume:true})
 })
+it('refuses a settled Workflow before dispatching an old Stop click', async () => {
+  const f = fixture()
+  f.tasks.push({ id: 'workflow-a', agentId: 'not-an-agent', type: 'local_workflow', status: 'completed', description: 'Review' })
+  await expect(f.request('stop', 'workflow-a')).rejects.toThrow('Workflow can no longer be stopped')
+  expect(f.stop).not.toHaveBeenCalled()
+})
+
+it.each(['running', 'completed'])('requires the native Stop marker on the addressed %s Workflow run', async status => {
+  const f = fixture()
+  const task = { id: 'workflow-a', agentId: 'not-an-agent', type: 'local_workflow', status, description: 'Review', workflowRunId: 'run-a', stoppedByUser: false }
+  f.transcriptState.AE.mockReturnValue(false)
+  f.tasks.push(task)
+  await expect(f.request('stop', task.id)).rejects.toThrow('Workflow did not confirm Stop')
+  f.stop.mockImplementationOnce(async () => {
+    const replacement = { ...task, workflowRunId: 'run-b', stoppedByUser: true }
+    f.tasks[1] = replacement
+  })
+  await expect(f.request('stop', task.id)).rejects.toThrow('Workflow did not confirm Stop')
+  f.tasks[1] = task
+  f.stop.mockImplementationOnce(async () => { task.stoppedByUser = true })
+  await expect(f.request('stop', task.id)).resolves.toEqual({ stopped: true })
+  expect(f.stop).toHaveBeenLastCalledWith(task.id, expect.objectContaining({ taskRegistry: f.registry, source: 'user' }))
+})
+
 it.each([false,true])('resumes an original paused Workflow through its admitted command callback with settled=%s', async settled => {
  const done=vi.fn(),cancel=vi.fn(),task={id:'workflow-a',status:'paused',scriptPath:'/private/workflow.js',workflowRunId:'run-a'},ticket:any={},panel:any={workflowDone:done,cancel,closed:false,done:Promise.resolve()},parentCommands=new Map([['ticket',ticket]]),agentCommandDialogs=new Map([['panel',panel]])
  const nativeParentCommand=vi.fn(async(_n:unknown,request:any)=>request.operation==='prepare'?{kind:'prepared',id:'ticket'}:request.operation==='start'?{kind:'running'}:{kind:'finished',result:{kind:'panel',id:'panel'}})
