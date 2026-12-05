@@ -17,10 +17,13 @@ if(restartedFrom){
   request.end(JSON.stringify({sessionId:config.sessionId,pid:process.pid,previousEpoch:restartedFrom}));
  });
 }
+if(config.directOwnerLifetime===true&&!observerAdmitted)throw Error('Apack could not restore native terminal ownership');
 if(observerAdmitted){
 // The broker can keep this PTY after the API exits. Only its direct writer
 // holds this connection. Independent background workers have their own owner.
 if(config.directOwnerLifetime===true){
+ // An admitted renderer exec has already rotated the transport epoch.
+ const owner=restartedFrom?JSON.parse(readFileSync(configUrl,'utf8')):config;
  await new Promise((resolve,reject)=>{
   let admitted=false,retiring=false;
   const ownerLost=()=>{
@@ -31,8 +34,8 @@ if(config.directOwnerLifetime===true){
    setTimeout(()=>process.kill(process.pid,'SIGKILL'),2000).unref();
    process.kill(process.pid,'SIGTERM');
   };
-  const request=http.request({socketPath:config.socketPath,path:'/direct-owner-lifetime',method:'POST',agent:false,
-   headers:{'x-apack-native-token':config.token,'content-type':'application/json'}},response=>{
+  const request=http.request({socketPath:owner.socketPath,path:'/direct-owner-lifetime',method:'POST',agent:false,
+   headers:{'x-apack-native-token':owner.token,'content-type':'application/json'}},response=>{
    if(response.statusCode!==200){response.resume();ownerLost();return;}
    admitted=true;
    request.setTimeout(0);
@@ -44,7 +47,7 @@ if(config.directOwnerLifetime===true){
   });
   request.once('error',ownerLost);
   request.setTimeout(5000,()=>request.destroy(Error('Apack native terminal ownership timed out')));
-  request.end(JSON.stringify({sessionId:config.sessionId,pid:process.pid,ownerEpoch:config.transportEpoch}));
+  request.end(JSON.stringify({sessionId:owner.sessionId,pid:process.pid,ownerEpoch:owner.transportEpoch}));
  });
 }
 const execve=process.execve;
