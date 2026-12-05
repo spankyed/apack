@@ -367,27 +367,27 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     return
   }
   if (event.type === 'CLAUDE_PROMPT_AUTOCOMPLETE') {
-    if (!view) return
+    if (!view || !validId(event.attachmentId)) return
     bind(view)
     const target = view, mount = target.mount
-    if (!mount) return
-    const { type: _, threadId: __, mountId: ___, ...box } = event
+    const { type: _, threadId: __, mountId: ___, attachmentId, ...box } = event
+    if (!mount || target.attachmentId !== attachmentId) return
     void mount.autocompletePrompt(box).then(result => {
       if (result && viewCurrent(target) && target.mount === mount && getClaudeUiOwner(target.threadId, target.nativeView, target.backgroundView) === target.owner) {
-        target.reply({ type: 'CLAUDE_PROMPT_COMPLETIONS', threadId: target.threadId, mountId: target.mountId, result })
+        target.reply({ type: 'CLAUDE_PROMPT_COMPLETIONS', threadId: target.threadId, mountId: target.mountId, attachmentId, result })
       }
     }).catch(() => { /* delivery connection closed */ })
     return
   }
   if (event.type === 'CLAUDE_PROMPT_EDIT') {
-    if (!view) return
+    if (!view || !validId(event.attachmentId)) return
     bind(view)
     const target = view, mount = target.mount
-    if (!mount) return
-    const { type: _, threadId: __, mountId: ___, ...box } = event
+    const { type: _, threadId: __, mountId: ___, attachmentId, ...box } = event
+    if (!mount || target.attachmentId !== attachmentId) return
     void mount.editPrompt(box).then(result => {
       if (result && viewCurrent(target) && target.mount === mount && getClaudeUiOwner(target.threadId, target.nativeView, target.backgroundView) === target.owner) {
-        target.reply({ type: 'CLAUDE_PROMPT_STATE', threadId: target.threadId, mountId: target.mountId, result })
+        target.reply({ type: 'CLAUDE_PROMPT_STATE', threadId: target.threadId, mountId: target.mountId, attachmentId, result })
       }
     }).catch(() => { /* delivery connection closed */ })
     return

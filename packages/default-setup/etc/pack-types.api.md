@@ -4473,10 +4473,12 @@ type ClaudeUiViewRequest = ({
     type: 'CLAUDE_PROMPT_AUTOCOMPLETE';
     threadId: string;
     mountId: string;
+    attachmentId: string;
 } & ClaudePromptCompletionRequest) | ({
     type: 'CLAUDE_PROMPT_EDIT';
     threadId: string;
     mountId: string;
+    attachmentId: string;
 } & ClaudePromptEdit) | ({
     type: 'CLAUDE_UI_NOTICE';
     threadId: string;
@@ -8152,11 +8154,13 @@ type OutgoingThreadsEvents = {
     type: 'CLAUDE_PROMPT_COMPLETIONS';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     result: ClaudePromptCompletionReply;
 } | {
     type: 'CLAUDE_PROMPT_STATE';
     threadId: string;
     mountId: string;
+    attachmentId: string;
     result: ClaudePromptReply;
 } | {
     type: 'CLAUDE_PROMPT_HOST_REQUEST';

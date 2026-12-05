@@ -50,7 +50,7 @@ import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
 import { nativePromptEditors } from '#extensions/tiptap/native-prompt-scope.ts'
 import type { ClaudePromptHostRequest, ClaudePromptHostResponse, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow, ClaudeUiFieldEvent, ClaudeUiMountState, ClaudeUiFocusReply, ClaudeUiFocusEvent, ClaudeUiScrollEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
 const props = defineProps<{ audience?: 'background'; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
-const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit]; complete: [value: ClaudePromptCompletionRequest]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
+const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit, attachmentId: string]; complete: [value: ClaudePromptCompletionRequest, attachmentId: string]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
 const statusLineRef = ref<InstanceType<typeof StatusLine>>(), actionsRef = ref<HTMLElement>(), minimumHeight = ref(112)
@@ -89,7 +89,7 @@ const promptThemeStyle = computed(() => claudePromptThemeStyle(props.ui?.promptP
 let bridge: ReturnType<typeof bindClaudePromptEditor> | undefined, alive = true, adoptedEditor: Editor | undefined
 let committedState: Editor['state'] | undefined
 watch(submissionBlocked, blocked => { if (blocked) bridge?.dismissCompletions() }, { flush: 'sync' })
-watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmentId], ([editor, mountId], _old, cleanup) => {
+watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmentId], ([editor, mountId, attachmentId], _old, cleanup) => {
   bridge?.dispose(); bridge = undefined; offers.value = []; nativeProblem.value = undefined
   attachmentRefused.value = undefined
   if (!editor) return
@@ -170,9 +170,9 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
     compositionDom.removeEventListener('focus', focus, true)
   })
 
-  if (!mountId) return
-  bridge = bindClaudePromptEditor(editor, value => emit('edit', value), value => { nativeProblem.value = value }, props.promptRevision, {
-    initialRevision: props.completionRevision, available: () => !submissionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: value => emit('complete', value), update: (rows, id) => {
+  if (!mountId || !attachmentId) return
+  bridge = bindClaudePromptEditor(editor, value => emit('edit', value, attachmentId), value => { nativeProblem.value = value }, props.promptRevision, {
+    initialRevision: props.completionRevision, available: () => !submissionBlocked.value, ownsMenuFocus: element => nativeCompletionMenu.value?.ownsFocus(element) === true, request: value => emit('complete', value, attachmentId), update: (rows, id) => {
       offers.value = id ? rows.map(row => ({ ...row, offerId: id })) : []
       const owner = bridge
       setEditorCompletionOffer(editor, id && rows.length ? { id, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, id) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)

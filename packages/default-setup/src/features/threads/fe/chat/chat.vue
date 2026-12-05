@@ -642,13 +642,13 @@ function answerPromptHost(response: import('#generated/types.ts').ClaudePromptHo
   const mount = nativeUiMount.value
   if (mount) send({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...mount, ...response })
 }
-function completeNativePrompt(request: import('#generated/types.ts').ClaudePromptCompletionRequest) {
+function completeNativePrompt(request: import('#generated/types.ts').ClaudePromptCompletionRequest, attachmentId: string) {
   const mount = nativeUiMount.value
-  if (mount) send({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...mount, ...request })
+  if (mount) send({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...mount, attachmentId, ...request })
 }
-function editNativePrompt(edit: import('#generated/types.ts').ClaudePromptEdit) {
+function editNativePrompt(edit: import('#generated/types.ts').ClaudePromptEdit, attachmentId: string) {
   const mount = nativeUiMount.value
-  if (mount) send({ type: 'CLAUDE_PROMPT_EDIT', ...mount, ...edit })
+  if (mount) send({ type: 'CLAUDE_PROMPT_EDIT', ...mount, attachmentId, ...edit })
 }
 let heartbeat: ReturnType<typeof setInterval> | undefined
 let stopNativeUiWatch: (() => void) | undefined

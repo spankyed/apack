@@ -39,17 +39,19 @@ it('ignores another view/thread and late replies after unmount without reviving 
 
 it('correlates native draft replies with the latest edit in the mounted thread slot', () => {
   const actor = createActor(nativeState).start()
+  const attachmentId = 'current-attachment'
   actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, mountId: 'mounted', threadId: 'thread-one' })
-  const edit = { type: 'CLAUDE_PROMPT_EDIT' as const, mountId: 'mounted', threadId: 'thread-one', by: 'person' as const, text: 'draft', cursor: 5 }
+  actor.send({ type: 'CLAUDE_UI_STATE', resumeKey, attachmentId, mountId: 'mounted', threadId: 'thread-one', state: { status: 'rendering' } })
+  const edit = { type: 'CLAUDE_PROMPT_EDIT' as const, mountId: 'mounted', threadId: 'thread-one', attachmentId, by: 'person' as const, text: 'draft', cursor: 5 }
   actor.send({ ...edit, revision: 1 }); actor.send({ ...edit, revision: 2 })
-  const reply = { type: 'CLAUDE_PROMPT_STATE' as const, mountId: 'mounted', threadId: 'thread-one', result: { revision: 1, status: 'applied' as const, frame: { text: 'OLD', cursor: 3 } } }
+  const reply = { type: 'CLAUDE_PROMPT_STATE' as const, mountId: 'mounted', threadId: 'thread-one', attachmentId, result: { revision: 1, status: 'applied' as const, frame: { text: 'OLD', cursor: 3 } } }
   actor.send(reply)
   expect(actor.getSnapshot().context.nativeUiViews.mounted?.prompt).toBeUndefined()
   actor.send({ ...reply, threadId: 'foreign', result: { ...reply.result, revision: 2 } })
   expect(actor.getSnapshot().context.nativeUiViews.mounted?.prompt).toBeUndefined()
   actor.send({ ...reply, result: { ...reply.result, revision: 2 } })
   expect(actor.getSnapshot().context.nativeUiViews.mounted?.prompt?.revision).toBe(2)
-  actor.send({ type: 'CLAUDE_UI_STATE', resumeKey, mountId: 'mounted', threadId: 'thread-one', state: { status: 'live', tree: { kind: 'text', text: 'controls' } } })
+  actor.send({ type: 'CLAUDE_UI_STATE', resumeKey, attachmentId, mountId: 'mounted', threadId: 'thread-one', state: { status: 'live', tree: { kind: 'text', text: 'controls' } } })
   expect(actor.getSnapshot().context.nativeUiViews.mounted?.prompt?.revision).toBe(2)
   actor.send({ type: 'CLAUDE_UI_UNMOUNT', mountId: 'mounted', threadId: 'thread-one' }); actor.send({ ...reply, result: { ...reply.result, revision: 2 } })
   expect(actor.getSnapshot().context.nativeUiViews).toEqual({}); actor.stop()
@@ -60,22 +62,52 @@ it('rejects completion replies from another view or an older edit and retires ro
   const actor = createActor(nativeState).start()
   const identity = { mountId: 'view', threadId: 'thread' }
   actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, ...identity })
-  actor.send({ type: 'CLAUDE_PROMPT_EDIT', ...identity, revision: 1, by: 'app', text: 'tok', cursor: 3 })
-  actor.send({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity, revision: 1, text: 'tok', cursor: 3 })
+  const attachmentId = 'current-attachment'
+  actor.send({ type: 'CLAUDE_UI_STATE', resumeKey, attachmentId, ...identity, state: { status: 'rendering' } })
+  actor.send({ type: 'CLAUDE_PROMPT_EDIT', ...identity, attachmentId, revision: 1, by: 'app', text: 'tok', cursor: 3 })
+  actor.send({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity, attachmentId, revision: 1, text: 'tok', cursor: 3 })
   const result = { revision: 1, status: 'ready' as const, result: { start: 0, suggestions: [{ text: 'token' }] } }
-  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, mountId: 'foreign', result })
+  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, attachmentId, mountId: 'foreign', result })
   expect(actor.getSnapshot().context.nativeUiViews.view?.completions).toBeUndefined()
-  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, result })
+  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, attachmentId, result })
   expect(actor.getSnapshot().context.nativeUiViews.view?.completions).toEqual(result)
-  actor.send({ type: 'CLAUDE_PROMPT_EDIT', ...identity, revision: 2, by: 'person', text: 'toke', cursor: 4 })
-  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, result })
+  actor.send({ type: 'CLAUDE_PROMPT_EDIT', ...identity, attachmentId, revision: 2, by: 'person', text: 'toke', cursor: 4 })
+  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, attachmentId, result })
   expect(actor.getSnapshot().context.nativeUiViews.view?.completions).toBeUndefined()
   actor.send({ type: 'CLAUDE_UI_UNMOUNT', ...identity })
-  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, result })
+  actor.send({ type: 'CLAUDE_PROMPT_COMPLETIONS', ...identity, attachmentId, result })
   expect(actor.getSnapshot().context.nativeUiViews.view).toBeUndefined()
   actor.stop()
 })
 
+
+it('clears retired attachment results and ignores late edits and completions after rebinding', () => {
+  const actor = createActor(nativeState).start()
+  const identity = { mountId: 'view', threadId: 'thread' }
+  const attachmentId = 'original-attachment'
+  actor.send({ type: 'CLAUDE_UI_MOUNT', promptFocused: true, ...identity })
+  const frame = { type: 'CLAUDE_UI_STATE' as const, resumeKey, ...identity, attachmentId, state: { status: 'rendering' as const } }
+  actor.send(frame)
+  const edit = { type: 'CLAUDE_PROMPT_EDIT' as const, ...identity, attachmentId, revision: 1, by: 'person' as const, text: 'tok', cursor: 3 }
+  const query = { type: 'CLAUDE_PROMPT_AUTOCOMPLETE' as const, ...identity, attachmentId, revision: 1, text: 'tok', cursor: 3 }
+  const prompt = { type: 'CLAUDE_PROMPT_STATE' as const, ...identity, attachmentId, result: { revision: 1, status: 'applied' as const, frame: { text: 'tok', cursor: 3 } } }
+  const offer = { type: 'CLAUDE_PROMPT_COMPLETIONS' as const, ...identity, attachmentId, result: { revision: 1, status: 'ready' as const, result: { start: 0, suggestions: [{ text: 'token' }] } } }
+  actor.send(edit); actor.send(query); actor.send(prompt); actor.send(offer)
+  const view = () => actor.getSnapshot().context.nativeUiViews.view
+  expect(view()?.prompt).toEqual(prompt.result)
+  expect(view()?.completions).toEqual(offer.result)
+
+  actor.send({ ...frame, attachmentId: 'replacement-attachment' })
+  sent.mockClear()
+  actor.send({ ...edit, revision: 2 }); actor.send({ ...query, revision: 2 })
+  actor.send(prompt); actor.send(offer)
+  expect(sent).not.toHaveBeenCalled()
+  expect(view()?.prompt).toBeUndefined()
+  expect(view()?.completions).toBeUndefined()
+  expect(view()?.promptRevision).toBe(1)
+  expect(view()?.completionRevision).toBe(1)
+  actor.stop()
+})
 
 it('rejects foreign and superseded focus and clears a pending redirect when the person moves again', () => {
   const actor = createActor(nativeState).start(), identity = { mountId: 'view', threadId: 'thread' }

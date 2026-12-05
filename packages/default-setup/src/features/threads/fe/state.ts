@@ -1727,28 +1727,28 @@ const threadsState = setup({
     })] },
     CLAUDE_PROMPT_EDIT: { actions: [assign(({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (!view || view.threadId !== event.threadId || !Number.isSafeInteger(event.revision) || event.revision <= (view.promptRevision ?? 0)) return {}
+      if (!view || view.threadId !== event.threadId || !view.attachmentId || view.attachmentId !== event.attachmentId || !Number.isSafeInteger(event.revision) || event.revision <= (view.promptRevision ?? 0)) return {}
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...view, promptRevision: event.revision, completions: undefined } } }
     }), ({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (view?.threadId === event.threadId && view.promptRevision === event.revision) tell(id, event)
+      if (view?.threadId === event.threadId && view.attachmentId && view.attachmentId === event.attachmentId && view.promptRevision === event.revision) tell(id, event)
     }] },
     CLAUDE_PROMPT_AUTOCOMPLETE: { actions: [assign(({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (!view || view.threadId !== event.threadId || !Number.isSafeInteger(event.revision) || event.revision <= (view.completionRevision ?? 0)) return {}
+      if (!view || view.threadId !== event.threadId || !view.attachmentId || view.attachmentId !== event.attachmentId || !Number.isSafeInteger(event.revision) || event.revision <= (view.completionRevision ?? 0)) return {}
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...view, completions: undefined, completionRevision: event.revision, completionEditRevision: view.promptRevision } } }
     }), ({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (view?.threadId === event.threadId && view.completionRevision === event.revision) tell(id, event)
+      if (view?.threadId === event.threadId && view.attachmentId && view.attachmentId === event.attachmentId && view.completionRevision === event.revision) tell(id, event)
     }] },
     CLAUDE_PROMPT_COMPLETIONS: { actions: assign(({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (!view || view.threadId !== event.threadId || view.completionRevision !== event.result.revision || view.completionEditRevision !== view.promptRevision) return {}
+      if (!view || view.threadId !== event.threadId || !view.attachmentId || view.attachmentId !== event.attachmentId || view.completionRevision !== event.result.revision || view.completionEditRevision !== view.promptRevision) return {}
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...view, completions: event.result } } }
     }) },
     CLAUDE_PROMPT_STATE: { actions: assign(({ context, event }) => {
       const view = context.nativeUiViews[event.mountId]
-      if (!view || view.threadId !== event.threadId || view.promptRevision !== event.result.revision) return {}
+      if (!view || view.threadId !== event.threadId || !view.attachmentId || view.attachmentId !== event.attachmentId || view.promptRevision !== event.result.revision) return {}
       return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...view, prompt: event.result } } }
     }) },
     CLAUDE_PROMPT_HOST_REQUEST: { actions: assign(({ context, event }) => {
@@ -1858,14 +1858,21 @@ const threadsState = setup({
       // Module refresh can unmount the old view after startup; a native frame also proves readiness.
       for (const release of takeClaudeUiRetirements()) tell(id, { type: 'CLAUDE_UI_UNMOUNT', ...release })
     }, assign(({ context, event }) => {
-      if (context.nativeUiViews[event.mountId]?.threadId !== event.threadId) return {}
+      const view = context.nativeUiViews[event.mountId]
+      if (view?.threadId !== event.threadId) return {}
       if (event.state.status === 'disconnected') forgetClaudeUiLease(event)
       else rememberClaudeUiLease({ threadId: event.threadId, mountId: event.mountId, resumeKey: event.resumeKey })
-      return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...context.nativeUiViews[event.mountId], threadId: event.threadId, resumeKey: event.resumeKey, attachmentId: event.attachmentId, state: event.state, ...(['disconnected', 'connecting'].includes(event.state.status) || context.nativeUiViews[event.mountId].resumeKey !== event.resumeKey ? { promptHostRequest: undefined } : {}) } } }
+      const attachmentChanged = view.attachmentId !== event.attachmentId
+      const retireHostRequest = attachmentChanged || view.resumeKey !== event.resumeKey || ['disconnected', 'connecting'].includes(event.state.status)
+      return { nativeUiViews: { ...context.nativeUiViews, [event.mountId]: {
+        ...view, resumeKey: event.resumeKey, attachmentId: event.attachmentId, state: event.state,
+        ...(attachmentChanged ? { prompt: undefined, completions: undefined, completionEditRevision: undefined } : {}),
+        ...(retireHostRequest ? { promptHostRequest: undefined } : {}),
+      } } }
     })] },
     CLAUDE_UI_LEASE_EXPIRED: {
       guard: ({ context, event }) => context.nativeUiViews[event.mountId]?.threadId === event.threadId && context.nativeUiViews[event.mountId]?.resumeKey === event.resumeKey,
-      actions: [assign(({ context, event }) => ({ nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...context.nativeUiViews[event.mountId], resumeKey: undefined, promptHostRequest: undefined } } })), ({ context, event, self }) => {
+      actions: [assign(({ context, event }) => ({ nativeUiViews: { ...context.nativeUiViews, [event.mountId]: { ...context.nativeUiViews[event.mountId], resumeKey: undefined, attachmentId: undefined, prompt: undefined, completions: undefined, completionEditRevision: undefined, promptHostRequest: undefined } } })), ({ context, event, self }) => {
         const request = context.nativeUiViews[event.mountId]?.mountRequest
         if (request) self.send({ ...request, resumeKey: undefined })
       }],

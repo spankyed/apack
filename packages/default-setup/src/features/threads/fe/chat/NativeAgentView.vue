@@ -413,8 +413,8 @@ function field(value: ClaudeUiFieldEvent) { if (uiMount.value) sendToThreads({ t
 function scroll(value: ClaudeUiScrollEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_SCROLL', ...identity(), ...value }) }
 function notice(value: ClaudeUiNoticeEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_NOTICE', ...identity(), ...value }) }
 function focus(value: ClaudeUiFocusEvent) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_UI_FOCUS', ...identity(), ...value }) }
-function edit(value: ClaudePromptEdit) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), ...value }) }
-function complete(value: ClaudePromptCompletionRequest) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), ...value }) }
+function edit(value: ClaudePromptEdit, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), attachmentId, ...value }) }
+function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value }) }
 function host(value: ClaudePromptHostResponse) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value }) }
 onMounted(() => { window.addEventListener('blur', nativeActionKey.cancel); window.addEventListener('focus', renew); window.addEventListener('blur', renew) })
 onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cancel); window.removeEventListener('focus', renew); window.removeEventListener('blur', renew); detach(); unmountView('CLAUDE_TERMINAL_UNMOUNT', terminalIdentity()); emit('pending', false); emit('returning', false) })

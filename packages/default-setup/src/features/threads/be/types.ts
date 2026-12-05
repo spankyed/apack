@@ -652,8 +652,8 @@ export type ClaudeUiViewRequest =
   | { type: 'CLAUDE_UI_AGENT_INPUT'; threadId: string; mountId: string; attachmentId: string; revision: number; text: string }
   | ({ type: 'CLAUDE_PROMPT_HOST_RESPONSE'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudePromptHostResponse)
   | ({ type: 'CLAUDE_UI_FOCUS'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusEvent)
-  | ({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE'; threadId: string; mountId: string } & ClaudePromptCompletionRequest)
-  | ({ type: 'CLAUDE_PROMPT_EDIT'; threadId: string; mountId: string } & ClaudePromptEdit)
+  | ({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE'; threadId: string; mountId: string; attachmentId: string } & ClaudePromptCompletionRequest)
+  | ({ type: 'CLAUDE_PROMPT_EDIT'; threadId: string; mountId: string; attachmentId: string } & ClaudePromptEdit)
   | ({ type: 'CLAUDE_UI_NOTICE'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiNoticeEvent)
   | ({ type: 'CLAUDE_UI_TRANSCRIPT_LAYOUT'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiTranscriptLayout)
   | ({ type: 'CLAUDE_UI_SCROLL'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiScrollEvent)
@@ -760,8 +760,8 @@ export type ThreadsAsks = {
 export type OutgoingThreadsEvents =
   | { type: 'CLAUDE_UI_KEY_RESULT'; threadId: string; mountId: string; sequence: number; handled: boolean; actionKeys?: ClaudeUiMountState['actionKeys'] }
   | import('./claude-terminal-views.ts').ClaudeTerminalViewReply
-  | { type: 'CLAUDE_PROMPT_COMPLETIONS'; threadId: string; mountId: string; result: ClaudePromptCompletionReply }
-  | { type: 'CLAUDE_PROMPT_STATE'; threadId: string; mountId: string; result: ClaudePromptReply }
+  | { type: 'CLAUDE_PROMPT_COMPLETIONS'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptCompletionReply }
+  | { type: 'CLAUDE_PROMPT_STATE'; threadId: string; mountId: string; attachmentId: string; result: ClaudePromptReply }
   | { type: 'CLAUDE_PROMPT_HOST_REQUEST'; threadId: string; mountId: string; request: import('#generated/types.ts').ClaudePromptHostRequest }
   | { type: 'CLAUDE_UI_FOCUS_STATE'; threadId: string; mountId: string; result: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusReply }
   | { type: 'CLAUDE_UI_STATE'; threadId: string; mountId: string; resumeKey: string; attachmentId?: string; state: ClaudeUiMountState }

@@ -128,22 +128,47 @@ it('answers native UI updates only to the requesting connection through the actu
     await app.connect()
     await app.send('threads', mount, { sender: 'default-setup/threads', client: 'requested-window' })
     await app.send('threads', { type: 'CLAUDE_UI_FIELD', revision: 1, threadId: mount.threadId, mountId, actionId: randomUUID(), kind: 'change', value: 'foreign' }, { sender: 'default-setup/threads', client: 'requested-window' })
-    await app.send('threads', { type: 'CLAUDE_PROMPT_EDIT', threadId: mount.threadId, mountId, revision: 1, by: 'person', text: 'draft', cursor: 5 }, { sender: 'default-setup/threads', client: 'requested-window' })
+    await app.send('threads', { type: 'CLAUDE_PROMPT_EDIT', threadId: mount.threadId, mountId, attachmentId: randomUUID(), revision: 1, by: 'person', text: 'draft', cursor: 5 }, { sender: 'default-setup/threads', client: 'requested-window' })
     await app.settle()
     expect(sent.length).toBeGreaterThan(0)
     expect(sent.every(client => client === 'requested-window')).toBe(true)
   } finally { stop() }
 })
 
+it('does not dispatch retired prompt edits and completion queries through a rebound attachment', async () => {
+  const first = await native(), delivery = reply()
+  handleClaudeUiView(mount, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  const frame = delivery.mock.calls.at(-1)?.[0]
+  if (frame?.type !== 'CLAUDE_UI_STATE' || !frame.attachmentId) throw Error('expected native view')
+  const scope = { threadId: mount.threadId, mountId, attachmentId: frame.attachmentId }
+  await closeIdleConversation('thread')
+  const replacement = await native()
+  handleClaudeUiView({ ...scope, type: 'CLAUDE_PROMPT_EDIT', revision: 1, by: 'person', text: 'Retired draft', cursor: 13 }, 'owner-window', delivery)
+  handleClaudeUiView({ ...scope, type: 'CLAUDE_PROMPT_AUTOCOMPLETE', revision: 1, text: 'Retired draft', cursor: 13 }, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(replacement.ui.promptEdit).not.toHaveBeenCalled()
+  expect(replacement.ui.promptAutocomplete).not.toHaveBeenCalled()
+  expect(first.ui.promptEdit).not.toHaveBeenCalled()
+  const current = { ...scope, attachmentId: lease(delivery).attachmentId! }
+  expect(current.attachmentId).not.toBe(scope.attachmentId)
+  handleClaudeUiView({ ...current, type: 'CLAUDE_PROMPT_EDIT', revision: 2, by: 'person', text: 'Fresh draft', cursor: 11 }, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(0)
+  handleClaudeUiView({ ...current, type: 'CLAUDE_PROMPT_AUTOCOMPLETE', revision: 2, text: 'Fresh draft', cursor: 11 }, 'owner-window', delivery)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(replacement.ui.promptEdit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Fresh draft' }))
+  expect(replacement.ui.promptAutocomplete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Fresh draft' }))
+})
+
 it('returns composer replies only to the connection that owns the mounted native client', async () => {
   const { ui } = await native(), delivery = reply(), foreign = reply()
   handleClaudeUiView(mount, 'owner-window', delivery); await vi.advanceTimersByTimeAsync(50)
-  const edit = { type: 'CLAUDE_PROMPT_EDIT' as const, threadId: 'thread', mountId, revision: 1, by: 'person' as const, text: 'draft', cursor: 5 }
+  const edit = { type: 'CLAUDE_PROMPT_EDIT' as const, threadId: 'thread', mountId, attachmentId: lease(delivery).attachmentId!, revision: 1, by: 'person' as const, text: 'draft', cursor: 5 }
   handleClaudeUiView(edit, 'foreign-window', foreign)
   expect(ui.promptEdit).not.toHaveBeenCalled()
   handleClaudeUiView(edit, 'owner-window', delivery); await vi.advanceTimersByTimeAsync(0)
   expect(ui.promptEdit).toHaveBeenCalledWith(expect.objectContaining({ text: 'draft', cursor: 5, by: 'person', surface: 'desktop' }))
-  expect(delivery).toHaveBeenCalledWith({ type: 'CLAUDE_PROMPT_STATE', threadId: 'thread', mountId, result: { revision: 1, status: 'applied', frame: { text: 'native draft', cursor: 12 } } })
+  expect(delivery).toHaveBeenCalledWith({ type: 'CLAUDE_PROMPT_STATE', threadId: 'thread', mountId, attachmentId: edit.attachmentId, result: { revision: 1, status: 'applied', frame: { text: 'native draft', cursor: 12 } } })
   expect(foreign).not.toHaveBeenCalled()
 })
 
@@ -151,7 +176,7 @@ it('returns composer replies only to the connection that owns the mounted native
 it('routes autocomplete only to the requesting mounted window and refuses foreign thread identities', async () => {
   const { ui } = await native(), delivery = reply(), foreign = reply()
   handleClaudeUiView(mount, 'window', delivery); await vi.advanceTimersByTimeAsync(100)
-  const request = { ...mount, type: 'CLAUDE_PROMPT_AUTOCOMPLETE' as const, revision: 1, text: 'tok', cursor: 3 }
+  const request = { ...mount, type: 'CLAUDE_PROMPT_AUTOCOMPLETE' as const, attachmentId: lease(delivery).attachmentId!, revision: 1, text: 'tok', cursor: 3 }
   handleClaudeUiView(request, 'foreign-window', foreign)
   handleClaudeUiView({ ...request, threadId: 'foreign-thread' }, 'window', delivery)
   expect(ui.promptAutocomplete).not.toHaveBeenCalled()
@@ -306,13 +331,13 @@ it('delivers a valid pending native edit to the resumed window without rerunning
   const original = lease(first)
   let finish!: (frame: { text: string; cursor: number }) => void
   ui.promptEdit.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-  handleClaudeUiView({ ...mount, type: 'CLAUDE_PROMPT_EDIT', revision: 1, text: 'draft', cursor: 5, by: 'person' }, 'old', first)
+  handleClaudeUiView({ ...mount, type: 'CLAUDE_PROMPT_EDIT', attachmentId: original.attachmentId!, revision: 1, text: 'draft', cursor: 5, by: 'person' }, 'old', first)
   await vi.advanceTimersByTimeAsync(0)
   handleClaudeUiView({ ...mount, resumeKey: original.resumeKey }, 'new', next)
   finish({ text: 'native rewrite', cursor: 14 }); await vi.advanceTimersByTimeAsync(10)
   expect(ui.promptEdit).toHaveBeenCalledOnce()
   expect(first.mock.calls.some(([event]) => event.type === 'CLAUDE_PROMPT_STATE')).toBe(false)
-  expect(next).toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_PROMPT_STATE', result: expect.objectContaining({ revision: 1, frame: { text: 'native rewrite', cursor: 14 } }) }))
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_PROMPT_STATE', attachmentId: original.attachmentId, result: expect.objectContaining({ revision: 1, frame: { text: 'native rewrite', cursor: 14 } }) }))
 })
 it('releases a reconnecting window with its own lease proof without releasing other windows', async () => {
   const { ui } = await native(), first = reply(), other = reply()
@@ -468,7 +493,7 @@ it('recovers a failed attachment through a fresh view without replacing its conv
  ui.attach.mockRejectedValueOnce(new Error('Native UI request timed out'))
  handleClaudeUiView(mount,'window',delivery);await vi.advanceTimersByTimeAsync(100)
  expect(delivery.mock.calls.at(-1)?.[0]).toMatchObject({state:{status:'error',message:'Native UI request timed out'}})
- const oldHost=ui.servePrompt.mock.calls[0][1]
+ const oldHost=ui.servePrompt.mock.calls[0][1], retiredAttachment=lease(delivery).attachmentId!
  handleClaudeUiView(mount,'window',delivery);await vi.advanceTimersByTimeAsync(100)
  expect(ui.attach).toHaveBeenCalledOnce()
  handleClaudeUiView({...mount,type:'CLAUDE_UI_UNMOUNT'},'window',delivery)
@@ -477,7 +502,7 @@ it('recovers a failed attachment through a fresh view without replacing its conv
  expect(getConversation('thread')).toBe(conversation);expect(action(delivery)).toBeTruthy()
  expect(oldHost.available?.()).toBe(false);expect(ui.servePrompt.mock.calls[1][1].available?.()).toBe(true)
  handleClaudeUiView(mount,'window',delivery)
- handleClaudeUiView({...mount,type:'CLAUDE_PROMPT_EDIT',revision:99,text:'Retired draft',cursor:13,by:'person'},'window',delivery)
+ handleClaudeUiView({...mount,type:'CLAUDE_PROMPT_EDIT',attachmentId:retiredAttachment,revision:99,text:'Retired draft',cursor:13,by:'person'},'window',delivery)
  await vi.advanceTimersByTimeAsync(100)
  expect(ui.attach).toHaveBeenCalledTimes(2);expect(ui.promptEdit).not.toHaveBeenCalled()
 })
