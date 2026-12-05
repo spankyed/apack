@@ -5,13 +5,15 @@
       <h2>{{ title }}</h2>
     </header>
     <div ref="detailsElement" class="details" @focusin="ensureFocusedField" @input="ensureFocusedField" @change="ensureFocusedField" tabindex="0" :aria-label="`${toolName} request details`">
-      <p class="question">{{ question }}</p>
+      <p v-if="!workflow" class="question">{{ question }}</p>
       <template v-if="workflow">
-        <p class="reason">Dynamic workflows can run multiple subagents and consume substantial tokens.</p>
+        <p class="workflow-warning">Workflows can run multiple subagents and consume substantial tokens.</p>
         <p v-if="workflow.withheld" role="note">Claude withheld this script. Approval is unavailable; deny or send feedback.</p>
         <template v-else>
-          <p v-if="workflow.description" data-testid="native-workflow-description"><NativeStatusText :text="workflow.description" /></p>
-          <button v-if="workflow.summary" type="button" class="workflow-preview-toggle" :disabled="controlsDisabled" :aria-expanded="!showRawWorkflow" @click="rawWorkflow = !showRawWorkflow">{{ showRawWorkflow ? 'View workflow summary' : 'View raw script' }}</button>
+          <div v-if="workflow.description || workflow.summary" class="workflow-overview">
+            <p v-if="workflow.description" data-testid="native-workflow-description"><NativeStatusText :text="workflow.description" /></p>
+            <button v-if="workflow.summary" type="button" class="workflow-preview-toggle" :disabled="controlsDisabled" :aria-expanded="!showRawWorkflow" @click="rawWorkflow = !showRawWorkflow">{{ showRawWorkflow ? 'View workflow summary' : 'View raw script' }}</button>
+          </div>
           <p v-if="workflow.summaryUnavailable" role="note">The workflow summary exceeds the preview limit. Review the raw script.</p>
           <section v-if="workflow.summary && !showRawWorkflow" aria-label="Workflow summary" data-testid="native-workflow-summary">
             <p>This workflow will run subagents across these phases:</p>
@@ -23,7 +25,7 @@
               </li>
             </ol>
           </section>
-          <code v-else data-testid="native-workflow-script">{{ workflow.script }}</code>
+          <code v-else class="workflow-script" data-testid="native-workflow-script">{{ workflow.script }}</code>
         </template>
         <template v-if="workflow.canEdit"><button type="button" class="workflow-preview-toggle" :disabled="controlsDisabled" @click="emit('edit-workflow')">Edit in native interface</button><p class="reason">Press Ctrl+G there to open your configured editor, then return here to review before approving.</p></template>
         <code v-if="workflow.args" data-testid="native-workflow-args">{{ workflow.args }}</code>
@@ -230,13 +232,18 @@ button:disabled { opacity: .5; cursor: default; }
 .deny { background: #3b3b3b; color: #eee; }
 .approve { background: #e5e5e5; color: #202020; }
 button:hover:not(:disabled) { filter: brightness(1.12); }
+.workflow-warning { margin: 0 0 4px; color: #aaa; }
+.workflow-overview { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; }
+.workflow-overview p { flex: 1 1 12rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .workflow-preview-toggle { align-self: flex-start; margin-block: .5rem; padding: .35rem .6rem; border: 1px solid #ffffff26; border-radius: .4rem; font-size: .75rem; }
+.workflow-overview .workflow-preview-toggle { margin: 0; }
 .workflow-phases { padding-left: 1.25rem; list-style: decimal; }
 .workflow-phases > li { margin-block: .75rem; }
 .workflow-phases h3 { font-weight: 600; }
 .workflow-phases ul { margin-top: .35rem; padding-left: 1.25rem; list-style: disc; }
 /* Align labels beside their values where a stacked review uses too much of a short pane. */
 @container native-approval (max-width: 40rem) {
+  .workflow-script { padding: 4px 8px; }
   .tool-details {
     display: grid;
     grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);

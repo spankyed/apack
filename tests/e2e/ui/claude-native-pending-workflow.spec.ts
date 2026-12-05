@@ -132,8 +132,10 @@ test('mirrors original pending workflow duration and completion', async ({ app, 
     const summaryText=await summary.innerText();let scriptText=''
     for (const size of [{ width: 1100, height: 900 }, { width: 680, height: 600 }]) {
       await appPage.setViewportSize(size); await expect(approval.getByRole('button', { name: 'Yes, run it', exact: true })).toBeInViewport()
+      const rawPreview = approval.getByRole('button', { name: 'View raw script', exact: true })
+      await expect(rawPreview).toBeInViewport({ ratio: 1 })
       await expect(composer).toBeHidden();await appPage.screenshot({ path: testInfo.outputPath('native-workflow-summary-' + size.width + '.png') })
-      await approval.getByRole('button',{name:'View raw script',exact:true}).click()
+      await rawPreview.click()
       await expect(approval.getByTestId('native-workflow-script')).toContainText('export const meta');await expect(approval.getByTestId('native-workflow-script')).toContainText('status-fixture')
       scriptText=await approval.getByTestId('native-workflow-script').innerText();await expect(approval.getByRole('button',{name:'Yes, run it',exact:true})).toBeInViewport()
       await appPage.screenshot({ path: testInfo.outputPath('native-workflow-approval-' + size.width + '.png') })
