@@ -280,6 +280,7 @@ import { CLAUDE_UI_TEXT_LIMIT_MESSAGE } from '#features/code/common/native-promp
 import { CLAUDE_BUSY_DRAFT_MESSAGE, CLAUDE_STALE_DRAFT_MESSAGE } from '#features/code/common/native-terminal.ts'
 import { bindClaudeWindowDraft, trackClaudeWindowSubmittedDraft } from './native-window-draft.ts'
 import { ref, shallowRef, shallowReactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import type { Editor } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Mic, MicOff, PaperclipIcon, Sparkle, Hash, CornerDownLeft, EllipsisVertical, Settings2, BookOpen, ListTodo, Plug, Cpu, X } from 'lucide-vue-next'
 import FileBlock from './FileBlock.vue'
