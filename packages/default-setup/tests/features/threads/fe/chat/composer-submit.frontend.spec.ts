@@ -4,6 +4,7 @@ import { CommandSuggestion, commandSuggestionKey } from '@apackdev/ui/components
 import { computed, createApp, h, reactive, ref, nextTick, type App } from 'vue'
 import { startFeTestRuntime, stopFeTestRuntime } from '@apackdev/sdk/testing'
 import type { ClaudePromptReply, ClaudePromptCompletionReply, ClaudeUiMountState } from '#generated/types.ts'
+import * as events from '#generated/events.ts'
 import type { Editor } from '@tiptap/core'
 import type { ClaudeNativePromptQueue } from '#features/code/common/native-terminal.ts'
 import type { useAttachments } from '#features/threads/fe/chat/composables/useAttachments.ts'
@@ -45,11 +46,13 @@ vi.mock('#features/threads/fe/chat/ModePhaseSelector.vue', () => ({ default: { r
 vi.mock('#features/threads/fe/chat/FileBlock.vue', () => ({ default: { render: () => null } }))
 vi.mock('#features/threads/fe/chat/ImageThumbnail.vue', () => ({ default: { render: () => null } }))
 
-beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); previousElectronApi = Object.getOwnPropertyDescriptor(window, 'electronAPI'); startFeTestRuntime({ application: { getSnapshot: surface.getSnapshot, system: { get: () => surface }, subscribe: () => ({ unsubscribe() {} }) } as never }); localStorage.clear() })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); app?.unmount(); document.body.replaceChildren(); stopFeTestRuntime(); if (previousElectronApi) Object.defineProperty(window, 'electronAPI', previousElectronApi); else Reflect.deleteProperty(window, 'electronAPI'); vi.unstubAllGlobals() })
+beforeEach(() => {
+  vi.spyOn(events, 'ask').mockImplementation(async () => ({ ok: true, value: { state: { enabled: false } } }) as never)
+  HTMLElement.prototype.scrollIntoView = vi.fn(); vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); previousElectronApi = Object.getOwnPropertyDescriptor(window, 'electronAPI'); startFeTestRuntime({ application: { getSnapshot: surface.getSnapshot, system: { get: () => surface }, subscribe: () => ({ unsubscribe() {} }) } as never }); localStorage.clear() })
+afterEach(() => { vi.useRealTimers(); app?.unmount(); vi.restoreAllMocks(); document.body.replaceChildren(); stopFeTestRuntime(); if (previousElectronApi) Object.defineProperty(window, 'electronAPI', previousElectronApi); else Reflect.deleteProperty(window, 'electronAPI'); vi.unstubAllGlobals() })
 function mount(upload: (...args: unknown[]) => Promise<string | undefined>) {
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: { media: { upload } } })
-  const state = reactive({ currentThread: { id: 'thread-one', messages: [] } as any, currentMode: 'Claude Code', nativeBackgrounded: false, nativeDecisionPending: false, nativeConnectionInterrupted: false, nativeSendWaiting: false, isBusy: false, nativeSubmit: undefined as ((text: string, references: import('#generated/types.ts').MessageReferences) => Promise<import('#features/threads/fe/chat/native-submit.ts').ClaudeComposerSubmitResult>) | undefined, nativeUi: undefined as ClaudeUiMountState | undefined, nativePromptQueue: undefined as ClaudeNativePromptQueue | undefined, nativePrompt: undefined as { hostRequest?: import('#generated/types.ts').ClaudePromptHostRequest; mountId: string; reply?: ClaudePromptReply; completions?: ClaudePromptCompletionReply } | undefined, currentPhase: undefined as string | undefined, modes: [{ name: 'Claude Code' }] as any })
+  const state = reactive({ currentThread: { id: 'thread-one', messages: [] } as any, currentMode: 'Claude Code', draftVimAvailable: false, nativeBackgrounded: false, nativeDecisionPending: false, nativeConnectionInterrupted: false, nativeSendWaiting: false, isBusy: false, nativeSubmit: undefined as ((text: string, references: import('#generated/types.ts').MessageReferences) => Promise<import('#features/threads/fe/chat/native-submit.ts').ClaudeComposerSubmitResult>) | undefined, nativeUi: undefined as ClaudeUiMountState | undefined, nativePromptQueue: undefined as ClaudeNativePromptQueue | undefined, nativePrompt: undefined as { hostRequest?: import('#generated/types.ts').ClaudePromptHostRequest; mountId: string; attachmentId: string; reply?: ClaudePromptReply; completions?: ClaudePromptCompletionReply } | undefined, currentPhase: undefined as string | undefined, modes: [{ name: 'Claude Code' }] as any })
   const composer = ref<InstanceType<typeof ChatInput> | null>(null)
   const pause = vi.fn(), send = vi.fn(), hostResponse = vi.fn(), press = vi.fn(), command = vi.fn(), prompt = vi.fn(), complete = vi.fn(), root = document.createElement('div'); document.body.append(root)
   app = createApp({ render: () => h(SurfaceScope, { surface: 'default-setup/threads' }, { default: () => h(ChatInput, { ...state, ref: composer, onPause: pause, onSendMessage: send, onNativeUiPress: press, onSendCommand: command, onNativePromptHostResponse: hostResponse, onNativePromptEdit: prompt, onNativePromptAutocomplete: complete }) }) }); app.mount(root)
@@ -444,7 +447,7 @@ async function nativeMount(focused = false) {
     editor.view.focus()
     expect(document.activeElement).toBe(editor.view.dom)
   }
-  f.state.nativePrompt = { mountId: 'native-view' }; await nextTick()
+  f.state.nativePrompt = { mountId: 'native-view', attachmentId: 'native-attachment' }; await nextTick()
   const adoption = f.prompt.mock.lastCall![0]
   f.state.nativePrompt.reply = { revision: adoption.revision, status: 'applied', frame: { text: adoption.text, cursor: adoption.cursor } }
   await nextTick()
@@ -579,7 +582,7 @@ it('answers native host reads/fills through the actual input and refuses stale, 
   const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   try {
     const f = mount(vi.fn(async () => undefined))
-    f.state.nativePrompt = { mountId: 'native-owner' }; await nextTick()
+    f.state.nativePrompt = { mountId: 'native-owner', attachmentId: 'native-attachment' }; await nextTick()
     const request = (kind: 'read' | 'fill', extra = {}) => {
       const revision = f.prompt.mock.calls.at(-1)?.[0].revision ?? 0
       f.state.nativePrompt!.hostRequest = { requestId: crypto.randomUUID(), revision, expiresAt: Date.now() + 3000, ...(kind === 'read' ? { kind } : { kind, input: { text: 'native fill', mode: 'replace' as const } }), ...extra }
@@ -606,7 +609,7 @@ it('shows native ghost text without changing the draft, accepts Tab, waits for i
   try {
     const f = mount(vi.fn(async () => undefined))
     f.root.querySelector('[data-testid="editor-fixture"]')!.append(editor.view.dom)
-    f.state.nativePrompt = { mountId: 'native-owner' }; editor.commands.clearContent(); await nextTick()
+    f.state.nativePrompt = { mountId: 'native-owner', attachmentId: 'native-attachment' }; editor.commands.clearContent(); await nextTick()
     const propose = () => { f.state.nativePrompt!.hostRequest = { requestId: crypto.randomUUID(), revision: f.prompt.mock.calls.at(-1)![0].revision, expiresAt: Date.now() + 3000, kind: 'suggest', text: 'Native ghost' } }
     propose(); await nextTick()
     expect(f.hostResponse.mock.calls.at(-1)?.[0]).toMatchObject({ kind: 'suggest', shown: true })
@@ -653,6 +656,34 @@ it('retains a native draft until acceptance and keeps a rejected draft retryable
   f.state.nativeSubmit = vi.fn(async () => {})
   await nextTick(); f.submit()
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe(''))
+})
+
+it('keeps first-message Vim after an app command and releases it when the session takes ownership', async () => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const native = vi.mocked(events.ask).mockImplementation(async () =>
+    ({ ok: true, value: { state: { enabled: true, mode: 'INSERT', pending: false } } }) as never)
+  const f = mount(async () => undefined)
+  f.root.querySelector('[data-testid="editor-fixture"]')!.append(editor.view.dom)
+  editor.view.focus()
+  f.state.draftVimAvailable = true
+  await vi.waitFor(() => expect(f.root.textContent).toContain('Vim · INSERT'))
+
+  editor.commands.setContent('/cc-model haiku')
+  f.submit()
+  await vi.waitFor(() => expect(f.command).toHaveBeenCalledExactlyOnceWith('cc-model', 'haiku', {}))
+  expect(f.send).not.toHaveBeenCalled()
+  expect(f.root.textContent).toContain('Vim · INSERT')
+  const releases = () => native.mock.calls.filter(([, request]) =>
+    (request as { operation?: string }).operation === 'release')
+  expect(releases()).toHaveLength(0)
+
+  editor.commands.setContent('Start the review')
+  f.submit()
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledExactlyOnceWith('Start the review', {}))
+  expect(releases()).toHaveLength(0)
+  f.state.currentThread.context = { claudeCode: { sessionId: 'accepted-claude-session' } }
+  await vi.waitFor(() => expect(releases()).toHaveLength(1))
+  expect(f.root.textContent).not.toContain('Vim · INSERT')
 })
 
 it('routes an explicitly selected app command through the app while a native owner is attached', async () => {
@@ -837,7 +868,7 @@ it.each(['Claude settings','Claude tasks','Claude MCP servers'])('retains draft 
   f.root.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click()
   await vi.waitFor(()=>expect(f.root.textContent).toContain('Native settings refused'));expect(editor.state.doc.textContent).toBe('first')
   f.state.nativeSubmit=vi.fn(async()=>{});editor.commands.insertContent(' newer');await nextTick()
-  f.root.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click();f.state.nativePrompt={mountId:'replacement-native-view'}
+  f.root.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click();f.state.nativePrompt={mountId:'replacement-native-view', attachmentId:'replacement-attachment'}
   await nextTick();await nextTick();expect(f.state.nativeSubmit).not.toHaveBeenCalled();expect(editor.state.doc.textContent).toBe('first newer');expect(f.send).not.toHaveBeenCalled()
 })
 
