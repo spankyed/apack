@@ -111,8 +111,8 @@ async function handleAddDir(
     }
   }
 
-  const suffix = remember ? ' (remembered across sessions)' : ' (this session only)';
-  return { text: `Added directory: ${dirPath}${suffix}` };
+  if (remember) return { text: `Added directory: ${dirPath} (remembered across sessions)` };
+  return { text: `Staged directory: ${dirPath}. Claude will apply it the next time this conversation opens a session. To add a directory to a running Claude session, use /add-dir.` };
 }
 
 async function handleSetDir(

@@ -55,9 +55,11 @@ it('adds remembered roots after saving while retaining unrelated settings and de
   expect(JSON.parse(await readFile(join(root,'settings.json'),'utf8'))).toEqual({env:{FIXTURE:'retained'},permissions:{allow:['Read'],additionalDirectories:['/added']}});
   expect(writeSettings).toHaveBeenCalledTimes(1);
 });
-it('keeps thread-only directory selection independent of the settings file',async()=>{
+it('stages the directory for the next writer without changing settings',async()=>{
   readSettings.mockRejectedValue(new Error('must not read'));
-  expect((await run('/added')).success).toBe(true);
+  const result=await run('/added');
+  expect(result.success).toBe(true);
+  expect(result.text).toBe('Staged directory: /added. Claude will apply it the next time this conversation opens a session. To add a directory to a running Claude session, use /add-dir.');
   expect(directories()).toEqual(['/kept','/added']);
   expect(readSettings).not.toHaveBeenCalled();expect(writeSettings).not.toHaveBeenCalled();
 });
