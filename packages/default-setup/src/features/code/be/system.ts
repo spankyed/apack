@@ -37,7 +37,7 @@ import {
 } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 import type { AskScope, Asks, Outcome, Read } from '@apackdev/state';
-import { clearCliPathCache, isCliName, testCli } from './utils/resolve-cli.ts';
+import { clearCliPathCache, isCliName, testCli, type CliName } from './utils/resolve-cli.ts';
 import { terminalService } from './services/terminal.ts';
 import { createLogger, setDebugEnabled } from '@apackdev/sdk/logger';
 import {
@@ -91,25 +91,16 @@ function resolveInitialDirectory(codeSettings: CodeSettings | undefined, project
 }
 
 /**
- * Resolves a CLI and records where it was found, in this feature's own settings. It lives here because
- * `resolve-cli` and the stored paths are this feature's; the Settings view asks for it and is told the result.
+ * Sends a CLI test result to the Settings view of the window that asked, or to every window with no client.
  */
-function runTestCliProvider(provider: string, client: string | undefined): void {
-  // The Settings view of the window that asked; with no window, the Settings view in every window
-  const answer = (result: { success: boolean; error?: string; resolvedPath?: string }) => {
-    const tested = { type: 'CLI_TEST_RESULT' as const, provider, ...result };
-    if (client) sendToWindow(client, 'host/settings', tested);
-    else busBroadcast('host/settings', tested);
-  };
-
-  if (!isCliName(provider)) return answer({ success: false, error: `Unknown CLI provider: ${provider}` });
-
-  const paths = featureSettings.forFeature('code').get().cliPaths;
-  void testCli(provider, paths[provider]).then((result) => {
-    if (result.success) featureSettings.forFeature('code').set({ path: ['cliPaths', provider], value: result.resolvedPath });
-    else cliLogger.error(`CLI test failed for "${provider}"`, { error: result.error });
-    answer(result);
-  });
+function emitCliTestResult(
+  client: string | undefined,
+  provider: string,
+  result: { success: boolean; error?: string; resolvedPath?: string },
+): void {
+  const tested = { type: 'CLI_TEST_RESULT' as const, provider, ...result };
+  if (client) sendToWindow(client, 'host/settings', tested);
+  else busBroadcast('host/settings', tested);
 }
 
 type CodeStarts = {
@@ -145,9 +136,16 @@ class RepositoryOwner {
   }
 }
 
+type TestCliCallInput = {
+  readonly provider: CliName;
+  readonly configuredPath?: string;
+  readonly client?: string;
+};
+
 type CodeShape = {
   data: CodeSystemContext & { repositoryOwner: RepositoryOwner | null };
   starts: CodeStarts;
+  calls: { testCli: { readonly each: TestCliCallInput } };
 };
 
 type CodeEvent =
@@ -400,9 +398,35 @@ export const codeSystem = state<CodeShape, CodeEvent, CodeNormalizedAsks>()({
     codeActions: actionsSystem,
     codePrompts: promptsSystem,
   }),
+  calls: ({ each }) => ({
+    testCli: each({
+      whenPending: 'restart',
+      args: (_key, input) => input,
+      work: ({ provider, configuredPath }) => testCli(provider, configuredPath),
+      done: (outcome, { input }) => {
+        if (outcome.ok) {
+          if (outcome.value.success) {
+            featureSettings.forFeature('code').set({ path: ['cliPaths', input.provider], value: outcome.value.resolvedPath });
+          } else {
+            cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.value.error });
+          }
+          emitCliTestResult(input.client, input.provider, outcome.value);
+          return;
+        }
+        cliLogger.error(`CLI test failed for "${input.provider}"`, { error: outcome.failure.message });
+        emitCliTestResult(input.client, input.provider, { success: false, error: outcome.failure.message });
+      },
+    }),
+  }),
   on: {
-    TEST_CLI_PROVIDER: ({ provider }) => {
-      runTestCliProvider(provider, currentClient());
+    TEST_CLI_PROVIDER: ({ provider }, { call }) => {
+      const client = currentClient();
+      if (!isCliName(provider)) {
+        emitCliTestResult(client, provider, { success: false, error: `Unknown CLI provider: ${provider}` });
+        return;
+      }
+      const configuredPath = featureSettings.forFeature('code').get().cliPaths[provider];
+      call('testCli', provider, { provider, configuredPath, client });
     },
 
     /**

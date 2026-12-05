@@ -6,6 +6,7 @@ import type { SurfaceChrome } from '@apackdev/sdk/fe';
 import { hostState } from '../../../state.ts';
 import type { AppPackSourceSummary, InstalledPackSummary } from '../../../packs/registry.ts';
 import type { OutgoingPacksEvents } from '../../event-contracts.ts';
+import type { PacksAsks } from '../be/types.ts';
 
 export type { AppPackSourceSummary, InstalledPackSummary };
 
@@ -46,6 +47,15 @@ type PacksEvent = OutgoingPacksEvents
 
 type PacksShape = {
   data: PacksContext;
+  calls: {
+    install: { readonly single: PacksAsks['INSTALL_PACK']['args'] };
+    replace: { readonly single: PacksAsks['REPLACE_PACK']['args'] };
+    restore: { readonly single: PacksAsks['RESTORE_PACK']['args'] };
+    uninstall: { readonly single: PacksAsks['UNINSTALL_PACK']['args'] };
+    update: { readonly single: PacksAsks['UPDATE_PACK']['args'] };
+    updateApp: { readonly single: PacksAsks['UPDATE_APP_PACK']['args'] };
+    toggleEnabled: { readonly many: PacksAsks['TOGGLE_PACK_ENABLED']['args'] };
+  };
 };
 
 export const packsChrome: SurfaceChrome<Value<PacksShape>> = {
@@ -63,6 +73,48 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     updatingPackId: null,
     error: null,
   },
+  calls: ({ single, many }) => ({
+    install: single('packs', 'INSTALL_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { installing: null } : { installing: null, error: outcome.failure.message },
+      }),
+    }),
+    replace: single('packs', 'REPLACE_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { installing: null } : { installing: null, error: outcome.failure.message },
+      }),
+    }),
+    restore: single('packs', 'RESTORE_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { installing: null } : { installing: null, error: outcome.failure.message },
+      }),
+    }),
+    uninstall: single('packs', 'UNINSTALL_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { confirmingUninstall: null } : { confirmingUninstall: null, error: outcome.failure.message },
+      }),
+    }),
+    update: single('packs', 'UPDATE_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { updatingPackId: null } : { updatingPackId: null, error: outcome.failure.message },
+      }),
+    }),
+    updateApp: single('packs', 'UPDATE_APP_PACK', {
+      args: (input) => input,
+      done: (outcome) => ({
+        data: outcome.ok ? { updatingPackId: null } : { updatingPackId: null, error: outcome.failure.message },
+      }),
+    }),
+    toggleEnabled: many('packs', 'TOGGLE_PACK_ENABLED', {
+      args: (input) => input,
+      done: () => {},
+    }),
+  }),
   on: {
     CLIENT_CONNECTED: () => {},
     PACKS_LIST: (event) => ({
@@ -71,21 +123,6 @@ const packsState = hostState<PacksShape, PacksEvent>()({
         appPackSources: event.appPackSources,
         appPackSourceProblems: event.appPackSourceProblems,
       },
-    }),
-    PACK_INSTALL_STARTED: (event) => ({
-      data: { installing: event.packSlug, error: null },
-    }),
-    PACK_INSTALL_COMPLETE: () => ({
-      data: { installing: null },
-    }),
-    PACK_INSTALL_FAILED: (event) => ({
-      data: { installing: null, error: event.error },
-    }),
-    PACK_UNINSTALL_COMPLETE: () => ({
-      data: { confirmingUninstall: null },
-    }),
-    PACK_UNINSTALL_FAILED: (event) => ({
-      data: { confirmingUninstall: null, error: event.error },
     }),
     PACK_ENABLED_CHANGED: (event, { data }) => ({
       data: {
@@ -103,20 +140,20 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     PACK_DEACTIVATED: (event, { tell }) => {
       tell({ peer: 'shell' }, { type: 'PACK_SURFACES_UNLOADED', packId: event.packId });
     },
-    PACK_UPDATE_COMPLETE: () => ({
-      data: { updatingPackId: null },
-    }),
-    PACK_UPDATE_FAILED: (event) => ({
-      data: { updatingPackId: null, error: event.error },
-    }),
-    'UI.INSTALL': (event, { tell }) => {
-      tell('packs', { type: 'INSTALL_PACK', packSlug: event.packSlug, sourceKind: event.sourceKind });
+    'UI.INSTALL': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
+      call('install', { packSlug: event.packSlug, sourceKind: event.sourceKind });
+      return { data: { installing: event.packSlug, error: null } };
     },
-    'UI.REPLACE': (event, { tell }) => {
-      tell('packs', { type: 'REPLACE_PACK', packId: event.packId, packSlug: event.packSlug, sourceKind: event.sourceKind });
+    'UI.REPLACE': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
+      call('replace', { packId: event.packId, packSlug: event.packSlug, sourceKind: event.sourceKind });
+      return { data: { installing: event.packSlug, error: null } };
     },
-    'UI.RESTORE': (event, { tell }) => {
-      tell('packs', { type: 'RESTORE_PACK', packId: event.packId, sourceRevision: event.sourceRevision });
+    'UI.RESTORE': (event, { call, snapshot }) => {
+      if (snapshot.pending.install || snapshot.pending.replace || snapshot.pending.restore) return;
+      call('restore', { packId: event.packId, sourceRevision: event.sourceRevision });
+      return { data: { installing: event.packId, error: null } };
     },
     'UI.CONFIRM_UNINSTALL': (event) => ({
       data: { confirmingUninstall: event.packId },
@@ -124,11 +161,11 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     'UI.CANCEL_UNINSTALL': () => ({
       data: { confirmingUninstall: null },
     }),
-    'UI.UNINSTALL': (event, { tell }) => {
-      tell('packs', { type: 'UNINSTALL_PACK', packId: event.packId });
+    'UI.UNINSTALL': (event, { call }) => {
+      call('uninstall', { packId: event.packId });
     },
-    'UI.TOGGLE_ENABLED': (event, { tell }) => {
-      tell('packs', { type: 'TOGGLE_PACK_ENABLED', packId: event.packId });
+    'UI.TOGGLE_ENABLED': (event, { call }) => {
+      call('toggleEnabled', { packId: event.packId });
     },
     'UI.SELECT_PACK': (event) => ({
       data: { selectedPackId: event.packId },
@@ -142,12 +179,14 @@ const packsState = hostState<PacksShape, PacksEvent>()({
     'UI.REFRESH': (_event, { tell }) => {
       tell('packs', { type: 'GET_INSTALLED_PACKS' });
     },
-    'UI.UPDATE_APP': (event, { tell }) => {
-      tell('packs', { type: 'UPDATE_APP_PACK', packId: event.packId, sourceRevision: event.sourceRevision });
+    'UI.UPDATE_APP': (event, { call, snapshot }) => {
+      if (snapshot.pending.update || snapshot.pending.updateApp) return;
+      call('updateApp', { packId: event.packId, sourceRevision: event.sourceRevision });
       return { data: { updatingPackId: event.packId, error: null } };
     },
-    'UI.UPDATE': (event, { tell }) => {
-      tell('packs', { type: 'UPDATE_PACK', packId: event.packId });
+    'UI.UPDATE': (event, { call, snapshot }) => {
+      if (snapshot.pending.update || snapshot.pending.updateApp) return;
+      call('update', { packId: event.packId });
       return { data: { updatingPackId: event.packId, error: null } };
     },
     'UI.CHECK_UPDATES': (_event, { tell }) => {

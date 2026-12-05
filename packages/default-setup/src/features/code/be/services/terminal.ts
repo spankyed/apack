@@ -191,6 +191,36 @@ export type TerminalClose =
   /** There is no such terminal */
   | 'unknown'
 
+export type TerminalDbWrite =
+  | { readonly kind: 'create'; readonly args: Parameters<typeof repository.terminalCommands.create>[0] }
+  | { readonly kind: 'recordSession'; readonly id: EARS.EntityId; readonly session: string }
+  | { readonly kind: 'markClosed'; readonly id: EARS.EntityId };
+
+/** Applies a deferred terminal persistence write inside a `@apackdev/state` step transaction. */
+export function applyTerminalDbWrite(write: TerminalDbWrite): void {
+  switch (write.kind) {
+    case 'create':
+      repository.terminalCommands.create(write.args);
+      break;
+    case 'recordSession':
+      repository.terminalCommands.recordSession(write.id, write.session);
+      break;
+    case 'markClosed':
+      try {
+        repository.terminalCommands.markClosed(write.id);
+      } catch (error) {
+        logger.error(`Could not close ${write.id}`, { error });
+      }
+      break;
+  }
+}
+
+export type TerminalPersistEffect =
+  | { readonly kind: 'created'; readonly write: Extract<TerminalDbWrite, { kind: 'create' }>; readonly terminal: TerminalInfo }
+  | { readonly kind: 'restarted'; readonly write: Extract<TerminalDbWrite, { kind: 'recordSession' }>; readonly terminal: TerminalInfo }
+  | { readonly kind: 'closed'; readonly write: Extract<TerminalDbWrite, { kind: 'markClosed' }>; readonly terminalId: string }
+  | { readonly kind: 'restored'; readonly write: TerminalDbWrite };
+
 export interface TerminalHandlers {
   /**
    * The terminal's program did something that is not on its screen: set a title, rang the bell, finished
@@ -217,6 +247,11 @@ export interface TerminalHandlers {
    * message with it — which is the one thing the user needs.
    */
   onCrashed(terminalId: string, exitCode: number | null): void
+  /**
+   * Persists a terminal DB write and performs any accompanying post-commit broadcast (`created`, `restarted`,
+   * `closed`). In `terminalSystem`, this enters a synchronous `@apackdev/state` step via `raise(...)`.
+   */
+  onPersist(effect: TerminalPersistEffect): void
 }
 
 /**
@@ -336,9 +371,17 @@ class TerminalService {
       ...(target && { resumes: session.id }),
     }
     this.terminals.set(id, terminal)
-    repository.terminalCommands.create({ id, title, shell, cwd, cols, rows, session: session.id, ...(target && { target: target.id }) })
+    const info = published(terminal)
+    handlers.onPersist({
+      kind: 'created',
+      write: {
+        kind: 'create',
+        args: { id, title, shell, cwd, cols, rows, session: session.id, ...(target && { target: target.id }) },
+      },
+      terminal: info,
+    })
 
-    return published(terminal)
+    return info
   }
 
 
@@ -391,9 +434,13 @@ class TerminalService {
    */
   private removed(id: string, handlers: TerminalHandlers): void {
     this.terminals.delete(id)
-    try { repository.terminalCommands.markClosed(id as EARS.EntityId) } catch (error) { logger.error(`Could not close ${id}`, { error }) }
     // What it printed goes with it: a recording of a terminal nobody can open again is only a record
     void Promise.resolve().then(() => services.filesystem.remove(recordingFor(id))).catch(() => {})
+    handlers.onPersist({
+      kind: 'closed',
+      write: { kind: 'markClosed', id: id as EARS.EntityId },
+      terminalId: id,
+    })
     handlers.onExit(id)
   }
 
@@ -411,11 +458,13 @@ class TerminalService {
     // and a second ask that arrived inside it would start a second shell under the same terminal, the
     // first one's left running with nothing naming it. Whoever asks meanwhile is answered by the one
     // already on its way
-    const underway = this.restarting.get(id)
-    if (underway) return underway
-    const restarting = this.restartOnce(id, handlers).finally(() => { this.restarting.delete(id) })
-    this.restarting.set(id, restarting)
-    return restarting
+    let underway = this.restarting.get(id)
+    if (!underway) {
+      const started = this.restartOnce(id, handlers).finally(() => { this.restarting.delete(id) })
+      this.restarting.set(id, started)
+      underway = started
+    }
+    return await underway
   }
 
   private async restartOnce(id: string, handlers: TerminalHandlers): Promise<TerminalInfo | null> {
@@ -487,8 +536,13 @@ class TerminalService {
       // The row must name the session that is running now. A stored id pointing at the shell this just
       // replaced is the one case offering it cannot survive: the broker would answer for it, and a restart
       // of this process would take up a session no terminal is showing
-      repository.terminalCommands.recordSession(id as EARS.EntityId, session.id)
-      return published(terminal)
+      const info = published(terminal)
+      handlers.onPersist({
+        kind: 'restarted',
+        write: { kind: 'recordSession', id: id as EARS.EntityId, session: session.id },
+        terminal: info,
+      })
+      return info
     } catch (error) {
       // The state is already right — this terminal has no shell — but a rejection alone tells no window.
       // The feature replies `terminal.ERROR` to whoever asked and broadcasts nothing, so every other window
@@ -1154,12 +1208,18 @@ class TerminalService {
         // the one this replaced, the next restart of this process offers a stale id, is refused, and starts
         // a second shell beside one the app's hold is still keeping alive — the accumulation taking a
         // session up again exists to prevent, once per API restart for the life of the app.
-        repository.terminalCommands.recordSession(row.id, session.id)
+        handlers.onPersist({
+          kind: 'restored',
+          write: { kind: 'recordSession', id: row.id, session: session.id },
+        })
 
         logger.info(`Restored terminal ${row.title} (${row.id}) as a new shell (pid ${session.pid}); the previous process is gone`)
       } catch (error) {
         logger.error(`Failed to restore terminal ${row.id}`, { error })
-        repository.terminalCommands.markClosed(row.id)
+        handlers.onPersist({
+          kind: 'restored',
+          write: { kind: 'markClosed', id: row.id },
+        })
       }
     }
   }

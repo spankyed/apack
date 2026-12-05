@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { resetTestData, startApp } from '@apackdev/testing/harness'
 import { recordingBroker } from './_support/recording-broker.ts'
 
-const handlers = () => ({ onEvent: vi.fn(), onExit: vi.fn(), onCrashed: vi.fn() })
+import { applyTerminalDbWrite, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
+
+const handlers = (): TerminalHandlers => ({ onEvent: vi.fn(), onExit: vi.fn(), onCrashed: vi.fn(), onPersist: (effect) => applyTerminalDbWrite(effect.write) })
 
 async function aTerminal() {
   const broker = recordingBroker({ pidBase: 7000 })

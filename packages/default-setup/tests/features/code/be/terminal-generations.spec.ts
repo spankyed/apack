@@ -11,7 +11,14 @@ import { recordingBroker } from './_support/recording-broker.ts'
 import { repository } from '#generated/repository.ts'
 
 
-const handlers = () => ({ onEvent: vi.fn(), onExit: vi.fn(), onCrashed: vi.fn() })
+import { applyTerminalDbWrite, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
+
+const handlers = (): TerminalHandlers => ({
+  onEvent: vi.fn(),
+  onExit: vi.fn(),
+  onCrashed: vi.fn(),
+  onPersist: (effect) => applyTerminalDbWrite(effect.write),
+})
 
 /**
  * This terminal's descriptor, or nothing.

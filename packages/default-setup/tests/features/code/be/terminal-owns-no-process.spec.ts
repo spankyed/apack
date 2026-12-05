@@ -138,11 +138,11 @@ describe('what the broker owning the process removes', () => {
     await openATerminal(app)
     expect(repository.terminalQueries.all()).toHaveLength(1)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
+    const { applyTerminalDbWrite, terminalService } = await import('#features/code/be/services/terminal.ts')
     // Through the door the user has: there is no kill-everything operation, because the app ending the
     // sessions is the broker's job and not this process's
     // What the windows hear is another spec's subject; this one is about the rows
-    const told = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {} }
+    const told = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {}, onPersist: (effect: { write: Parameters<typeof applyTerminalDbWrite>[0] }) => applyTerminalDbWrite(effect.write) }
     for (const terminal of terminalService.list()) await terminalService.kill(terminal.id, told)
 
     // L2: a run that quit used to leave its rows open, so the next boot restored terminals that were never

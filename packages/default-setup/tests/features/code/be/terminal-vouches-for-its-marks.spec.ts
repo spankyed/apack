@@ -13,7 +13,9 @@ import { recordingBroker } from './_support/recording-broker.ts'
 import { featureSettings } from '#generated/settings.ts'
 import { MARKS_KEY_VARIABLE } from '#features/code/be/services/shell-integration.ts'
 
-const HANDLERS = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {} }
+import { applyTerminalDbWrite, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
+
+const HANDLERS: TerminalHandlers = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {}, onPersist: (effect) => applyTerminalDbWrite(effect.write) }
 
 async function started() {
   mockService('filesystem', { writeFile: async () => {}, remove: async () => {} })

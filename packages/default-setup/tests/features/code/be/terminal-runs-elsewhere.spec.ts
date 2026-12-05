@@ -11,7 +11,7 @@ import { recordingBroker } from './_support/recording-broker.ts'
 import { featureSettings } from '#generated/settings.ts'
 import { repository } from '#generated/repository.ts'
 import { EARS, newId } from '#generated/ears.ts'
-import { commandArguments } from '#features/code/be/services/terminal.ts'
+import { applyTerminalDbWrite, commandArguments, type TerminalHandlers } from '#features/code/be/services/terminal.ts'
 import type { TerminalInfo } from '#features/code/be/types.ts'
 import { answered } from './_support/answered.ts'
 
@@ -55,7 +55,7 @@ describe('a terminal on a target', () => {
     await app.stop()
   })
 
-  const HANDLERS = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {} }
+  const HANDLERS: TerminalHandlers = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {}, onPersist: (effect) => applyTerminalDbWrite(effect.write) }
   const rowOn = (target: string, session?: string) => {
     const id = newId(EARS.Entity.Terminal)
     repository.terminalCommands.create({ id, title: 'from before', shell: '', cwd: '', cols: 80, rows: 24, target, ...(session && { session }) })

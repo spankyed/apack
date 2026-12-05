@@ -102,8 +102,8 @@ describe('a terminal whose session outlived this process', () => {
     repository.terminalCommands.create({ id, title: 'survivor', shell: defaultShell(), cwd: '/tmp', cols: 80, rows: 24, session: survivor.id })
     repository.terminalCommands.recordStatusSeen(id, survivor.id, 6)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {} })
+    const { applyTerminalDbWrite, terminalService } = await import('#features/code/be/services/terminal.ts')
+    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {}, onPersist(effect) { applyTerminalDbWrite(effect.write) } })
 
     expect(terminalService.list().find(terminal => terminal.id === id)?.statuses).toEqual([
       expect.objectContaining({ id: '', state: 'done', seen: true }),
@@ -123,8 +123,8 @@ describe('a terminal whose session outlived this process', () => {
     // A count starts again with each session, so one from the shell before says nothing of this one
     repository.terminalCommands.recordStatusSeen(id, 'the-session-before', 50)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {} })
+    const { applyTerminalDbWrite, terminalService } = await import('#features/code/be/services/terminal.ts')
+    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {}, onPersist(effect) { applyTerminalDbWrite(effect.write) } })
     expect(terminalService.list().find(terminal => terminal.id === id)?.statuses?.[0]?.seen).toBe(false)
   })
 })

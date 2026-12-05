@@ -1,9 +1,14 @@
 import { given } from '@apackdev/state';
 import { featureSettings } from '#generated/settings.ts';
 import type { OutgoingTerminalEvents, TerminalAsks } from '../contract.ts';
-import { broadcast as busBroadcast, tell } from '#generated/events.ts';
+import { broadcast as busBroadcast, tell as busTell } from '#generated/events.ts';
 import { state } from '#generated/state.ts';
-import { terminalService } from '../services/terminal.ts';
+import {
+  applyTerminalDbWrite,
+  terminalService,
+  type TerminalHandlers,
+  type TerminalPersistEffect,
+} from '../services/terminal.ts';
 import { cwdAsReported } from '../utils/osc-cwd.ts';
 import { statusMoves } from '../utils/terminal-status.ts';
 import type { TerminalEvent } from '@apackdev/sdk/services';
@@ -53,6 +58,7 @@ async function awaitRestore(restore: { readonly ready: PromiseLike<void> } | nul
 export interface CodeTerminalSystemContext {
   baseDirectory: string | null;
   restore: RestoreGate | null;
+  handlers: TerminalHandlers | null;
 }
 
 /** What the terminal child handles: a window's input that nobody answers, and the code system's own */
@@ -120,93 +126,6 @@ export function startTerminalSizing(): () => void {
 let bellCount = 0;
 
 /**
- * Where a terminal's news and its exit go — **given to the service before the session exists**, not
- * registered after it returns, so nothing a shell does first has nowhere to go.
- */
-const terminalHandlers = {
-  onEvent(terminalId: string, event: TerminalEvent) {
-    switch (event.kind) {
-      // A command that finished may have changed the repository or an open file with no file event for it
-      case 'commandFinished':
-        tell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
-        break;
-      case 'cwdChanged': {
-        // Shaped for this platform: an OSC 7 URL gives `/C:/Users/...` on Windows, which nothing can open
-        const cwd = cwdAsReported(event.cwd);
-        const moved = cwd === undefined ? undefined : terminalService.updateCwd(terminalId, cwd);
-        if (moved) emitToFrontend({ type: 'terminal.CWD_CHANGED', data: { terminalId, cwd: moved.cwd, title: moved.title } });
-        break;
-      }
-      // **A claim, handed to the windows to act on.** The program asked; a window that has the person's
-      // attention is where putting text on their clipboard, or telling them something, happens
-      case 'clipboard':
-        // The person's to allow: what is on a clipboard is what the next paste runs
-        if (featureSettings.forFeature('code').get()?.terminalClipboardWrite === false) break;
-        emitToFrontend({ type: 'terminal.CLIPBOARD', data: { terminalId, text: event.text } });
-        break;
-      case 'bell':
-        emitToFrontend({ type: 'terminal.BELL', data: { terminalId, bellId: `${terminalId}#${++bellCount}` } });
-        break;
-      case 'notification':
-        emitToFrontend({ type: 'terminal.NOTIFIED', data: { terminalId, title: event.title, body: event.body } });
-        break;
-      case 'progress':
-        emitToFrontend({ type: 'terminal.PROGRESS', data: { terminalId, state: event.state, percent: event.percent } });
-        break;
-      case 'title':
-        emitToFrontend({ type: 'terminal.TITLED', data: { terminalId, title: event.title } });
-        break;
-      // **What the terminal's programs say they are doing** (OSC 7501): shown, and never acted on for them.
-      // Two things follow from a change, neither of which answers the program. A record leaving `working`
-      // is an agent's turn ending as far as anything says, and it may have changed the repository with no
-      // file event for it — the same hint a finished command gives. And a flow may be waiting to hear
-      case 'programStatus': {
-        const heard = terminalService.heardStatuses(terminalId, event.statuses);
-        if (!heard) break;
-        emitToFrontend({ type: 'terminal.STATUS', data: { terminalId, statuses: heard.after } });
-        const { moves, leftWorking } = statusMoves(heard.before, heard.after);
-        if (leftWorking) tell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
-        for (const { record, previous } of moves) {
-          // A record naming a program that is not the one in front is drawn as such and tells no flow:
-          // a flow acts on what it hears
-          if (record.confirmed === 'mismatched') continue;
-          tell(
-            { role: 'brain' },
-            {
-              type: 'TRIGGER_BRAIN_EVENT',
-              eventType: 'terminal.status',
-              payload: { terminalId, id: record.id, app: record.app, state: record.state, kind: record.kind, previous },
-            },
-          );
-        }
-        break;
-      }
-      // The shell saying a command began is the start of nothing this feature tracks
-      case 'commandStarted':
-        break;
-    }
-  },
-
-  onExit(terminalId: string) {
-    try {
-      emitToFrontend({ type: 'terminal.CLOSED', data: { terminalId } });
-    } catch (error) {
-      logger.error(`Error emitting CLOSED for ${terminalId}`, { error });
-    }
-  },
-
-  // **News, not an answer**: a shell dying is something that happened, which every window showing this
-  // terminal has to hear. Nobody asked, so there is nothing to correlate it against
-  onCrashed(terminalId: string, code: number | null) {
-    try {
-      emitToFrontend({ type: 'terminal.CRASHED', data: { terminalId, code } });
-    } catch (error) {
-      logger.error(`Error emitting CRASHED for ${terminalId}`, { error });
-    }
-  },
-};
-
-/**
  * A failure of something nobody asked for, reported to the user: keystrokes for a terminal that is not there.
  * `reportError` is what reaches them, the app turning a system error into a toast. An ask's failure is not
  * reported here: it is its asker's, which the ask's answer tells
@@ -218,9 +137,17 @@ const failTerminal = (operation: string, error: unknown): void => {
 /** A terminal's title, for saying which one was not found */
 const nameOf = (terminalId: string) => terminalService.get(terminalId)?.info.title ?? 'Terminal';
 
+type TerminalInternalEvent =
+  | { type: 'INIT'; restore: RestoreGate; handlers: TerminalHandlers }
+  | { type: 'BROKER_EVENT'; terminalId: string; event: TerminalEvent }
+  | { type: 'BROKER_CRASHED'; terminalId: string; code: number | null }
+  | { type: 'PERSIST_TERMINAL'; effect: TerminalPersistEffect; outcome?: { error?: unknown } };
+
 type TerminalShape = {
   data: CodeTerminalSystemContext;
+  internal: TerminalInternalEvent;
   states: {
+    booting: {};
     initializing: {};
     idle: {};
   };
@@ -230,9 +157,151 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   data: {
     baseDirectory: given,
     restore: null,
+    handlers: null,
   },
-  initial: 'initializing',
-  run: () => ({ data: { restore: new RestoreGate() } }),
+  initial: 'booting',
+  setup: ({ raise }) => {
+    let active = true;
+    const restore = new RestoreGate();
+    /**
+     * Per-instance broker push callbacks wired to this `terminalSystem`'s `setup` scope.
+     * Every push callback and DB persistence effect enters the system through `raise(...)` so DB writes,
+     * broadcasts, and tells all run inside a real `@apackdev/state` step; `onExit` cleanup silences late
+     * callbacks after teardown.
+     */
+    const handlers: TerminalHandlers = {
+      onEvent(terminalId: string, event: TerminalEvent) {
+        if (!active) return;
+        raise({ type: 'BROKER_EVENT', terminalId, event });
+      },
+
+      onExit() {
+        // Closed persistence and `terminal.CLOSED` broadcast run atomically via `onPersist({ kind: 'closed' })`.
+      },
+
+      // **News, not an answer**: a shell dying is something that happened, which every window showing this
+      // terminal has to hear. Nobody asked, so there is nothing to correlate it against
+      onCrashed(terminalId: string, code: number | null) {
+        if (!active) return;
+        raise({ type: 'BROKER_CRASHED', terminalId, code });
+      },
+
+      onPersist(effect: TerminalPersistEffect) {
+        if (!active) return;
+        const outcome: { error?: unknown } = {};
+        raise({ type: 'PERSIST_TERMINAL', effect, outcome });
+        if ('error' in outcome) throw outcome.error;
+      },
+    };
+    raise({ type: 'INIT', restore, handlers });
+    return () => {
+      active = false;
+      restore.open();
+    };
+  },
+  internal: {
+    BROKER_EVENT: ({ terminalId, event }, { broadcast }) => {
+      switch (event.kind) {
+        // A command that finished may have changed the repository or an open file with no file event for it
+        case 'commandFinished':
+          busTell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+          break;
+        case 'cwdChanged': {
+          // Shaped for this platform: an OSC 7 URL gives `/C:/Users/...` on Windows, which nothing can open
+          const reported = cwdAsReported(event.cwd);
+          const moved = reported === undefined ? undefined : terminalService.updateCwd(terminalId, reported);
+          if (moved) broadcast(surfaceId, { type: 'terminal.CWD_CHANGED', data: { terminalId, cwd: moved.cwd, title: moved.title } });
+          break;
+        }
+        // **A claim, handed to the windows to act on.** The program asked; a window that has the person's
+        // attention is where putting text on their clipboard, or telling them something, happens
+        case 'clipboard':
+          // The person's to allow: what is on a clipboard is what the next paste runs
+          if (featureSettings.forFeature('code').get()?.terminalClipboardWrite === false) break;
+          broadcast(surfaceId, { type: 'terminal.CLIPBOARD', data: { terminalId, text: event.text } });
+          break;
+        case 'bell':
+          broadcast(surfaceId, { type: 'terminal.BELL', data: { terminalId, bellId: `${terminalId}#${++bellCount}` } });
+          break;
+        case 'notification':
+          broadcast(surfaceId, { type: 'terminal.NOTIFIED', data: { terminalId, title: event.title, body: event.body } });
+          break;
+        case 'progress':
+          broadcast(surfaceId, { type: 'terminal.PROGRESS', data: { terminalId, state: event.state, percent: event.percent } });
+          break;
+        case 'title':
+          broadcast(surfaceId, { type: 'terminal.TITLED', data: { terminalId, title: event.title } });
+          break;
+        // **What the terminal's programs say they are doing** (OSC 7501): shown, and never acted on for them.
+        // Two things follow from a change, neither of which answers the program. A record leaving `working`
+        // is an agent's turn ending as far as anything says, and it may have changed the repository with no
+        // file event for it — the same hint a finished command gives. And a flow may be waiting to hear
+        case 'programStatus': {
+          const heard = terminalService.heardStatuses(terminalId, event.statuses);
+          if (!heard) break;
+          broadcast(surfaceId, { type: 'terminal.STATUS', data: { terminalId, statuses: heard.after } });
+          const { moves, leftWorking } = statusMoves(heard.before, heard.after);
+          if (leftWorking) busTell('code', { type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+          for (const { record, previous } of moves) {
+            // A record naming a program that is not the one in front is drawn as such and tells no flow:
+            // a flow acts on what it hears
+            if (record.confirmed === 'mismatched') continue;
+            busTell(
+              { role: 'brain' },
+              {
+                type: 'TRIGGER_BRAIN_EVENT',
+                eventType: 'terminal.status',
+                payload: { terminalId, id: record.id, app: record.app, state: record.state, kind: record.kind, previous },
+              },
+            );
+          }
+          break;
+        }
+        // The shell saying a command began is the start of nothing this feature tracks
+        case 'commandStarted':
+          break;
+      }
+    },
+    PERSIST_TERMINAL: ({ effect, outcome }, { broadcast }) => {
+      try {
+        switch (effect.kind) {
+          case 'created':
+            applyTerminalDbWrite(effect.write);
+            // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
+            // nothing the asker sent could have identified it
+            broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: effect.terminal.id } });
+            break;
+          case 'restarted':
+            applyTerminalDbWrite(effect.write);
+            // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
+            // this is news rather than the answer — a restart is not private to the window that clicked it
+            broadcast(surfaceId, { type: 'terminal.RESTARTED', data: effect.terminal });
+            break;
+          case 'closed':
+            applyTerminalDbWrite(effect.write);
+            try {
+              broadcast(surfaceId, { type: 'terminal.CLOSED', data: { terminalId: effect.terminalId } });
+            } catch (error) {
+              logger.error(`Error emitting CLOSED for ${effect.terminalId}`, { error });
+            }
+            break;
+          case 'restored':
+            applyTerminalDbWrite(effect.write);
+            break;
+        }
+      } catch (error) {
+        if (outcome) outcome.error = error;
+        throw error;
+      }
+    },
+    BROKER_CRASHED: ({ terminalId, code }, { broadcast }) => {
+      try {
+        broadcast(surfaceId, { type: 'terminal.CRASHED', data: { terminalId, code } });
+      } catch (error) {
+        logger.error(`Error emitting CRASHED for ${terminalId}`, { error });
+      }
+    },
+  },
   // Stateless handlers safe during initialization. The asks are taken in every state: those about the terminals
   // the restore takes up wait for `data.restore.ready`, so they are answered from the list as restored
   on: {
@@ -273,10 +342,12 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   },
   answers: {
     // **The answer waits for the session**, because the process is the broker's and a socket away
-    'terminal.CREATE_TERMINAL': async (args, { data, broadcast, signal }) => {
+    'terminal.CREATE_TERMINAL': async (args, { data, signal }) => {
       await awaitRestore(data.restore, signal);
+      const handlers = data.handlers;
+      if (!handlers) throw new Error('Terminal system is not initialized');
       const cwd = args.cwd || data.baseDirectory;
-      const terminalInfo = await terminalService.create(
+      return await terminalService.create(
         {
           title: args.title,
           cwd: cwd && cwd.trim() ? cwd : undefined,
@@ -285,27 +356,24 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           rows: args.rows || 24,
           target: args.target,
         },
-        terminalHandlers,
+        handlers,
       );
-      // Every window's list grows, and only the window that asked opens it. A terminal's id is minted here, so
-      // nothing the asker sent could have identified it
-      broadcast('code', { type: 'terminal.CREATED', data: { terminalId: terminalInfo.id } });
-      return terminalInfo;
     },
 
-    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, broadcast, signal }) => {
+    'terminal.RESTART_TERMINAL': async ({ terminalId }, { data, signal }) => {
       await awaitRestore(data.restore, signal);
-      const info = await terminalService.restart(terminalId, terminalHandlers);
+      const handlers = data.handlers;
+      if (!handlers) throw new Error('Terminal system is not initialized');
+      const info = await terminalService.restart(terminalId, handlers);
       if (!info) throw new Error(`No terminal ${terminalId}`);
-      // Every window showing this terminal has a new shell under it; the one that asked hears it too, which is why
-      // this is news rather than the answer — a restart is not private to the window that clicked it
-      broadcast('code', { type: 'terminal.RESTARTED', data: info });
     },
 
     'terminal.CLOSE_TERMINAL': async ({ terminalId }, { data, signal }) => {
       await awaitRestore(data.restore, signal);
+      const handlers = data.handlers;
+      if (!handlers) throw new Error('Terminal system is not initialized');
       const terminalName = nameOf(terminalId);
-      const outcome = await terminalService.kill(terminalId, terminalHandlers);
+      const outcome = await terminalService.kill(terminalId, handlers);
       // Only one of these is a terminal that was not there. A broker that would not end the session closed the
       // terminal all the same, so the user is told what happened rather than that they asked about something
       // that does not exist
@@ -371,18 +439,32 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
     },
   },
   states: {
+    booting: {
+      internal: {
+        INIT: ({ restore, handlers }) => ({
+          at: 'initializing',
+          data: { restore, handlers },
+        }),
+      },
+    },
     initializing: {
-      run: async ({ data, defer, outside }) => {
-        defer(() => data.restore?.open());
+      run: async ({ data, defer, outside, signal }) => {
+        defer(() => {
+          if (signal.aborted) data.restore?.open();
+        });
         const codeSettings = featureSettings.forFeature('code').get();
         if (codeSettings?.restoreTerminals === false) {
           logger.info('Terminal restoration disabled by settings');
-        } else {
-          await outside(() => terminalService.restoreAll(terminalHandlers));
+        } else if (data.handlers) {
+          const handlers = data.handlers;
+          await outside(() => terminalService.restoreAll(handlers));
           logger.info('Terminal restoration complete');
         }
-        // Whatever was left running and is under no terminal now: every one of them, where nothing is restored
-        await outside(() => terminalService.endUnclaimedKept());
+        // Whatever was left running and is under no terminal now: every one of them, where nothing is restored.
+        // Best-effort so a broker hiccup here cannot undo or fail the already-restored terminals.
+        await outside(() => terminalService.endUnclaimedKept()).catch((error) => {
+          logger.warn('Could not end unclaimed kept terminal sessions', { error });
+        });
         return { at: 'idle' };
       },
       // Restoring is best-effort — what it restores is a convenience, and the previous run's processes are gone
@@ -398,6 +480,9 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       },
     },
     idle: {
+      setup: ({ data }) => {
+        data.restore?.open();
+      },
       on: {
         /** News: what one window's person has looked at, every window stops marking */
         'terminal.STATUS_SEEN': ({ terminalId }, { broadcast }) => {
