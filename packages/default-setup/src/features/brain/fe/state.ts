@@ -1,4 +1,4 @@
-import { given, type Each, type Read, type Value } from '@apackdev/state';
+import { given, type Read, type Value } from '@apackdev/state';
 import type { SurfaceChrome, SurfaceLifecycleEvent, TrailClickEvent } from '@apackdev/sdk/fe';
 import { Activity, Play, RefreshCw, Power, PlayCircle, Pause } from 'lucide-vue-next';
 import type { StepRuntimeError, RunNode, RunTree } from '@apackdev/sdk/steps';
@@ -69,31 +69,17 @@ type BrainData = Omit<
   settings: any;
   /** Current details fetch request; bumping `seq` or changing `runNodeId` cancels any in-flight ask. */
   detailsRequest: { readonly runNodeId: string; readonly seq: number } | null;
-  /** Monotonic sequence for details requests and pulse timers. */
+  /** Monotonic sequence for details requests. */
   requestSeq: number;
-  /** Active pulse timer keyed by sequence number so each new pulse restarts the 400ms window. */
-  pulseTimers: Record<string, { readonly seq: number }>;
 };
 
 const _feContractCheck: BrainData extends BrainContext ? true : never = true;
 void _feContractCheck;
 
-const pulseTimerState = state<
-  { data: { seq: number }; reports: { type: 'CLEAR_PULSE'; seq: number } },
-  never
->()({
-  data: { seq: given },
-  run: async ({ data, sleep, report }) => {
-    await sleep(PULSE_DURATION_MS);
-    report({ type: 'CLEAR_PULSE', seq: data.seq });
-  },
-  failed: () => {},
-});
-
 type BrainShape = {
   data: BrainData;
-  starts: {
-    pulseTimers: Each<typeof pulseTimerState>;
+  arms: {
+    pulse: 'single';
   };
   states: {
     loading: {
@@ -194,15 +180,6 @@ function selectAndAskDetailsData(data: Read<BrainData>, nodeId: string) {
   };
 }
 
-function pulseData(data: Read<BrainData>, eventType: string) {
-  const seq = data.requestSeq + 1;
-  return {
-    pulsingEventType: eventType,
-    requestSeq: seq,
-    pulseTimers: { [String(seq)]: { seq } },
-  };
-}
-
 function applyRunNodeUpdate(data: Read<BrainData>, runNodeId: string, status: RunNode['status']) {
   if (!data.normalizedTree || !data.normalizedTree.byId[runNodeId]) {
     return {};
@@ -276,12 +253,11 @@ const brainState = state<BrainShape, BrainEvents>()({
     settings: undefined,
     detailsRequest: null,
     requestSeq: 0,
-    pulseTimers: {},
   },
-  starts: (start) => ({
-    pulseTimers: start(pulseTimerState, {
-      each: 'pulseTimers',
-      given: (key, data) => ({ seq: data.pulseTimers[key]!.seq }),
+  arms: ({ single }) => ({
+    pulse: single({
+      after: PULSE_DURATION_MS,
+      expired: () => ({ data: { pulsingEventType: undefined } }),
     }),
   }),
   on: {
@@ -355,9 +331,9 @@ const brainState = state<BrainShape, BrainEvents>()({
             },
           };
         },
-        CLEAR_PULSE: (event, { data }) => {
-          if (event.seq !== undefined && !data.pulseTimers[String(event.seq)]) return;
-          return { data: { pulsingEventType: undefined, pulseTimers: {} } };
+        CLEAR_PULSE: (_event, { disarm }) => {
+          disarm('pulse');
+          return { data: { pulsingEventType: undefined } };
         },
         FEATURE_SETTINGS_UPDATED: (event) => ({ data: { settings: event.settings } }),
         RESTART_BRAIN: (_event, { data, tell }) => {
@@ -386,13 +362,16 @@ const brainState = state<BrainShape, BrainEvents>()({
           data: { readFlowRunNodeId: data.flowRunNodeId },
         }),
         // The event's runs arrive as the run's feed (RUN_NODE_SPAWNED); the tree is asked for again as well
-        EVENT_PULSE: (event, { data }) => ({
-          at: 'ready.reading',
-          data: {
-            readFlowRunNodeId: data.flowRunNodeId,
-            ...pulseData(data, event.eventType),
-          },
-        }),
+        EVENT_PULSE: (event, { data, arm }) => {
+          arm('pulse');
+          return {
+            at: 'ready.reading',
+            data: {
+              readFlowRunNodeId: data.flowRunNodeId,
+              pulsingEventType: event.eventType,
+            },
+          };
+        },
         // News of a start: the new run's tree is the root's
         BRAIN_STARTED: (event) => ({
           at: 'ready.reading',
@@ -502,7 +481,10 @@ const brainState = state<BrainShape, BrainEvents>()({
           }),
           on: {
             SURFACE_ACTIVATED: () => {},
-            EVENT_PULSE: (event, { data }) => ({ data: pulseData(data, event.eventType) }),
+            EVENT_PULSE: (event, { arm }) => {
+              arm('pulse');
+              return { data: { pulsingEventType: event.eventType } };
+            },
           },
         },
         // Going back out to the flow that ran the one shown, or to the root run from a breadcrumb
@@ -520,7 +502,10 @@ const brainState = state<BrainShape, BrainEvents>()({
           }),
           on: {
             SURFACE_ACTIVATED: () => {},
-            EVENT_PULSE: (event, { data }) => ({ data: pulseData(data, event.eventType) }),
+            EVENT_PULSE: (event, { arm }) => {
+              arm('pulse');
+              return { data: { pulsingEventType: event.eventType } };
+            },
           },
         },
       },

@@ -1951,7 +1951,7 @@ ${viewsBlock}
  * Define a \`@apackdev/state\` machine bound to this pack's \`PackNet\`.
  * Bare names resolve to \`${manifest.id}/<name>\`; qualified \`<pack>/<feature>\` names pass through unchanged.
  */
-export const state = /*#__PURE__*/ forNet<PackNet>((name) => (name.includes('/') ? name : \`${manifest.id}/\${name}\`));
+export const state: ReturnType<typeof forNet<PackNet>> = /*#__PURE__*/ forNet<PackNet>((name) => (name.includes('/') ? name : \`${manifest.id}/\${name}\`));
 `;
   }
 

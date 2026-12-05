@@ -194,11 +194,10 @@ export function createEntityOpeningState(options: EntityOpeningOptions) {
         },
       },
       checking: {
-        run: async ({ data, signal, report }) => {
+        run: async ({ data, outside, report }) => {
           const request = data.request;
           if (!request) return { at: 'idle', data: { request: null } };
-          const exists = await client.entityExists(request.id, signal);
-          if (signal.aborted) return;
+          const exists = await outside((signal) => client.entityExists(request.id, signal));
           if (!exists) {
             refuse(request, 'This entity no longer exists or is in the trash.');
             report({ type: 'ENTITY_OPEN_FINISHED', token: request.token });

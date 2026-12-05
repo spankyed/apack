@@ -43,7 +43,7 @@ export function createApplicationSystem(registry: Pick<PackRegistry, 'surfaceDef
      * This is why no pack has to announce anything. An editor writes a document through the repository and the
      * app notices; a second editor would need no wiring at all.
      */
-    listen: ({ send }) => {
+    setup: ({ raise }) => {
       let last = JSON.stringify(commandsFromDocuments());
       let comparing = false;
       let disposed = false;
@@ -62,7 +62,7 @@ export function createApplicationSystem(registry: Pick<PackRegistry, 'surfaceDef
           const now = JSON.stringify(commandsFromDocuments());
           if (now === last) return;
           last = now;
-          send({ type: 'COMMANDS_CHANGED' });
+          raise({ type: 'COMMANDS_CHANGED' });
         });
       };
       const unsubscribe = documentRepository.onDocumentsChanged(compareSoon);

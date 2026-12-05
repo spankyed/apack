@@ -244,8 +244,8 @@ type LibraryShape = {
     deleteItems: { readonly many: LibraryAsks['DELETE_ITEMS']['args'] };
     moveItems: { readonly many: LibraryAsks['MOVE_ITEMS']['args'] };
     updateSymlinkPath: { readonly many: LibraryAsks['UPDATE_SYMLINK_PATH']['args'] };
-    importLibrary: { readonly one: LibraryAsks['IMPORT_LIBRARY']['args'] };
-    exportLibrary: { readonly one: LibraryAsks['EXPORT_LIBRARY']['args'] };
+    importLibrary: { readonly single: LibraryAsks['IMPORT_LIBRARY']['args'] };
+    exportLibrary: { readonly single: LibraryAsks['EXPORT_LIBRARY']['args'] };
   };
   states: {
     browser: {};
@@ -354,7 +354,7 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
     exported: undefined,
     navHistory: createNavHistory<EARS.EntityId | null>(null),
   },
-  calls: ({ one, each, many }) => ({
+  calls: ({ single, each, many }) => ({
     contents: each('library', 'GET_FOLDER_CONTENTS', {
       args: (_key, input) => input,
       done: (outcome, { key, data, call }) => {
@@ -424,10 +424,10 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
     updateSymlinkPath: many('library', 'UPDATE_SYMLINK_PATH', {
       done: (outcome) => (outcome.ok ? undefined : { data: { writeError: outcome.failure.message } }),
     }),
-    importLibrary: one('library', 'IMPORT_LIBRARY', {
+    importLibrary: single('library', 'IMPORT_LIBRARY', {
       done: (outcome) => ({ data: { imported: outcome } }),
     }),
-    exportLibrary: one('library', 'EXPORT_LIBRARY', {
+    exportLibrary: single('library', 'EXPORT_LIBRARY', {
       done: (outcome) => ({ data: { exported: outcome } }),
     }),
   }),

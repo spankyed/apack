@@ -3,7 +3,7 @@
 // projection, is caught up on from what the database says changed since the projection's cursor, in chunks, so a
 // backlog never holds a write up for longer than one chunk. The cursor is a checkpoint the database keeps, written in
 // the same unit as what it derives, so a crash can't leave the two apart.
-import type { ChangedEntities, ChangedPosition, EarsEngine, PendingChanges } from '@elmdb/ears';
+import type { BeforeCommit, ChangedEntities, ChangedPosition, EarsEngine, PendingChanges } from '@elmdb/ears';
 import type { ProjectionDefinition } from '../framework/projections.ts';
 import { _isHostBound, boundHost } from './host-runtime.ts';
 import { createLogger } from '../logger/index.ts';
@@ -159,7 +159,7 @@ export interface ProjectionRunner {
 }
 
 /** @internal Runs the bound app's projections in the unit of every write that changes what they derive from */
-export function _installProjections(engine: EarsEngine): ProjectionRunner {
+export function _installProjections(engine: EarsEngine, beforeCommit?: BeforeCommit): ProjectionRunner {
   const marked = engine as EarsEngine & { [PROJECTIONS_INSTALLED]?: true };
   if (marked[PROJECTIONS_INSTALLED]) {
     throw new Error('Projections are already installed on this engine; only one consumer may own an engine\'s cursors');
@@ -222,8 +222,9 @@ export function _installProjections(engine: EarsEngine): ProjectionRunner {
     return running;
   };
   engine.admin.beforeCommit({
-    wants: (type) => declared().some(({ projection }) => projection.from.includes(type)),
+    wants: (type) => Boolean(beforeCommit?.wants(type)) || declared().some(({ projection }) => projection.from.includes(type)),
     run: () => {
+      beforeCommit?.run();
       let behind = false;
       for (const each of declared()) behind = inWrite(engine, each, ownOf(each.name)) || behind;
       // Once the write has returned: a catch-up runs units of its own, and this is the write's

@@ -372,24 +372,22 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
   },
   states: {
     initializing: {
-      run: async ({ data, onExit }) => {
-        onExit(() => data.restore?.open());
+      run: async ({ data, defer, outside }) => {
+        defer(() => data.restore?.open());
         const codeSettings = featureSettings.forFeature('code').get();
         if (codeSettings?.restoreTerminals === false) {
           logger.info('Terminal restoration disabled by settings');
         } else {
-          await terminalService.restoreAll(terminalHandlers);
+          await outside(() => terminalService.restoreAll(terminalHandlers));
           logger.info('Terminal restoration complete');
         }
         // Whatever was left running and is under no terminal now: every one of them, where nothing is restored
-        await terminalService.endUnclaimedKept();
-        data.restore?.open();
+        await outside(() => terminalService.endUnclaimedKept());
         return { at: 'idle' };
       },
       // Restoring is best-effort — what it restores is a convenience, and the previous run's processes are gone
       // either way — so a failure is reported and the system moves to `idle` so waiting asks unblock.
-      failed: (error, { data }) => {
-        data.restore?.open();
+      failed: (error) => {
         reportError({
           error,
           title: 'Could not restore terminals',

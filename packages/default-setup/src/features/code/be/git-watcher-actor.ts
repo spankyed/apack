@@ -81,10 +81,10 @@ export const gitWatcherState = state<GitWatcherShape, GitWatcherEvent>()({
     selection: given,
     controller: null,
   },
-  listen: ({ data, send, report }) => {
+  setup: ({ data, raise, report }) => {
     const controller = new GitWatcherController(() => report({ type: 'GIT_WATCHER_CHANGED' }));
     controller.select(data.selection as GitWatcherSelection);
-    send({ type: 'ATTACH', controller });
+    raise({ type: 'ATTACH', controller });
     return () => controller.stop();
   },
   internal: {

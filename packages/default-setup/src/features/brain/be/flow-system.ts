@@ -554,7 +554,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
           given: (key, data) => ({ spec: data.steps[key]! }),
         }),
       }),
-      run: ({ data, send, onExit }) => {
+      run: ({ data, raise, onExit }) => {
         const flowRunNodeId = data.spec.flowRunNodeId;
         onExit(() => {
           appServices.scheduler.unregisterByPrefix(flowRunNodeId);
@@ -570,7 +570,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
         }
 
         // Raise flow.entry track
-        send({
+        raise({
           type: 'TRACK_EVENT',
           eventType: 'flow.entry',
           ...(data.spec.entryData !== undefined ? { hasData: true, data: data.spec.entryData } : {}),
@@ -586,7 +586,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
           completeFlow(data.spec, data.finalResult, broadcast, report);
           return { at: 'completed', data: { steps: {} } };
         },
-        SET_PAUSED: ({ paused }, { data, send, broadcast, report }) => {
+        SET_PAUSED: ({ paused }, { data, raise, broadcast, report }) => {
           if (paused) {
             return { data: { paused: true } };
           }
@@ -628,7 +628,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
           }
 
           for (const pendingEvent of data.pendingEvents) {
-            send({
+            raise({
               type: 'TRACK_EVENT',
               eventType: pendingEvent.eventType,
               payload: pendingEvent.payload,

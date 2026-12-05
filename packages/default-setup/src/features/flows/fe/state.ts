@@ -368,9 +368,9 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
     navHistory: createNavHistory<string | null>(null),
     _layout: null,
   },
-  listen: ({ send }) => {
-    const controller = new LayoutController((event) => send(event));
-    send({ type: 'INIT_LAYOUT', controller });
+  setup: ({ raise }) => {
+    const controller = new LayoutController((event) => raise(event));
+    raise({ type: 'INIT_LAYOUT', controller });
     return () => controller.stop();
   },
   calls: ({ each }) => ({
@@ -996,7 +996,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
             },
           };
         },
-        'NODE.CREATE': (event, { data, call, send }) => {
+        'NODE.CREATE': (event, { data, call, raise }) => {
           if (!data.selectedFlowId) return { data: { selectedNodeId: undefined } };
 
           const tempId = `temp-${randId()}`;
@@ -1085,7 +1085,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
               [...(data.graph.nodes as NodeEntity[]), tempNodeData],
               [...(data.graph.edges as EdgeEntity[]), autoEdge],
               positions as Record<string, { x: number; y: number }>,
-              (nodeId, position) => send({ type: 'NODE.UPDATE_POSITION', nodeId, position }),
+              (nodeId, position) => raise({ type: 'NODE.UPDATE_POSITION', nodeId, position }),
             );
           }
 
@@ -1103,7 +1103,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
             },
           };
         },
-        'NODE.CREATE_CONNECTED': (event, { data, call, send }) => {
+        'NODE.CREATE_CONNECTED': (event, { data, call, raise }) => {
           if (!data.selectedFlowId) return { data: { selectedNodeId: undefined } };
 
           const tempId = `temp-${randId()}`;
@@ -1169,7 +1169,7 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
             [...(data.graph.nodes as NodeEntity[]), newNode],
             [...(data.graph.edges as EdgeEntity[]), tempEdge],
             positions as Record<string, { x: number; y: number }>,
-            (nodeId, position) => send({ type: 'NODE.UPDATE_POSITION', nodeId, position }),
+            (nodeId, position) => raise({ type: 'NODE.UPDATE_POSITION', nodeId, position }),
           );
 
           return {

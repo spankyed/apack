@@ -120,7 +120,7 @@ type CodeExplorerShape = {
     findingFiles: {
       data: { quickOpenDir: string };
       calls: {
-        findFiles: 'one';
+        findFiles: 'single';
       };
     };
   };
@@ -171,7 +171,7 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
       },
     }),
     read: many('code', 'explorer.READ_FILE', {
-      done: (outcome, { data, report, send }) => {
+      done: (outcome, { data, report, raise }) => {
         if (!outcome.ok) {
           reportFailure(outcome.failure, report);
           return;
@@ -179,7 +179,7 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
         const file = outcome.value;
         const editorMode = data.pendingEditorMode[file.path];
         report({ type: 'EXPLORER_FILE_READ', file, ...(editorMode ? { editorMode } : {}) });
-        send({ type: 'explorer.REVEAL_IN_TREE', path: file.path });
+        raise({ type: 'explorer.REVEAL_IN_TREE', path: file.path });
 
         if (!editorMode) return;
         const { [file.path]: _consumed, ...pendingEditorMode } = data.pendingEditorMode;
@@ -414,8 +414,8 @@ export const explorerState = state<CodeExplorerShape, CodeExplorerEvent>()({
     // Every file under a folder is being listed for quick open, for exactly as long as this state is
     findingFiles: {
       data: { quickOpenDir: given },
-      calls: ({ one }) => ({
-        findFiles: one('code', 'explorer.QUICK_OPEN_SEARCH', {
+      calls: ({ single }) => ({
+        findFiles: single('code', 'explorer.QUICK_OPEN_SEARCH', {
           args: (data) => ({ baseDirectory: data.quickOpenDir }),
           done: (outcome, { report }) => {
             if (outcome.ok) {

@@ -70,15 +70,15 @@ type DatabaseData = DatabaseContext & {
 type DatabaseShape = {
   data: DatabaseData;
   calls: {
-    query: { readonly one: DatabaseAsks['EXECUTE_QUERY']['args'] };
-    transaction: { readonly one: DatabaseAsks['EXECUTE_TRANSACTION']['args'] };
-    aiQuery: { readonly one: DatabaseAsks['GENERATE_AI_QUERY']['args'] };
-    flowRuns: 'one';
-    flowEvents: { readonly one: DatabaseAsks['GET_FLOW_EVENTS']['args'] };
-    backupInfo: { readonly one: DatabaseAsks['GET_BACKUP_INFO']['args'] };
-    export: { readonly one: DatabaseAsks['EXPORT_DATABASE']['args'] };
-    import: { readonly one: DatabaseAsks['IMPORT_DATABASE']['args'] };
-    reset: 'one';
+    query: { readonly single: DatabaseAsks['EXECUTE_QUERY']['args'] };
+    transaction: { readonly single: DatabaseAsks['EXECUTE_TRANSACTION']['args'] };
+    aiQuery: { readonly single: DatabaseAsks['GENERATE_AI_QUERY']['args'] };
+    flowRuns: 'single';
+    flowEvents: { readonly single: DatabaseAsks['GET_FLOW_EVENTS']['args'] };
+    backupInfo: { readonly single: DatabaseAsks['GET_BACKUP_INFO']['args'] };
+    export: { readonly single: DatabaseAsks['EXPORT_DATABASE']['args'] };
+    import: { readonly single: DatabaseAsks['IMPORT_DATABASE']['args'] };
+    reset: 'single';
     /** A node's details are asked for per node, several at once: by the node's id */
     nodeDetails: 'each';
   };
@@ -161,14 +161,14 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
           : { data: { error: update.failure.message } },
     }),
   }),
-  calls: ({ one, each }) => ({
-    query: one('database', 'EXECUTE_QUERY', {
+  calls: ({ single, each }) => ({
+    query: single('database', 'EXECUTE_QUERY', {
       done: (outcome) =>
         outcome.ok
           ? { data: { queryResult: outcome.value.result, executionTime: outcome.value.executionTime, error: null } }
           : { data: { error: outcome.failure.message } },
     }),
-    transaction: one('database', 'EXECUTE_TRANSACTION', {
+    transaction: single('database', 'EXECUTE_TRANSACTION', {
       done: (outcome, { data, call, cancel }) => {
         if (!outcome.ok) return { data: { error: outcome.failure.message } };
         // A row was deleted: the current query is run again, to show what is left
@@ -185,11 +185,11 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
         };
       },
     }),
-    aiQuery: one('database', 'GENERATE_AI_QUERY', {
+    aiQuery: single('database', 'GENERATE_AI_QUERY', {
       // Generating a query was refused as it was asked: said where a query's error is
       done: (outcome) => (outcome.ok ? undefined : { data: { error: outcome.failure.message, isAiQueryLoading: false } }),
     }),
-    flowRuns: one('database', 'GET_FLOW_RUNS', {
+    flowRuns: single('database', 'GET_FLOW_RUNS', {
       done: (outcome, { data, call, cancel }) => {
         if (!outcome.ok) return;
         // Newest first, as the run history lists them
@@ -205,7 +205,7 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
         return { data: { flowRuns: flows } };
       },
     }),
-    flowEvents: one('database', 'GET_FLOW_EVENTS', {
+    flowEvents: single('database', 'GET_FLOW_EVENTS', {
       done: (outcome, { data }) => {
         if (!outcome.ok) return;
         const page = outcome.value;
@@ -231,15 +231,15 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
         return { data: { nodeDetails: newDetails } };
       },
     }),
-    backupInfo: one('database', 'GET_BACKUP_INFO', {
+    backupInfo: single('database', 'GET_BACKUP_INFO', {
       done: (outcome) => (outcome.ok ? { data: { backupInfo: outcome.value.info } } : undefined),
     }),
-    export: one('database', 'EXPORT_DATABASE', {
+    export: single('database', 'EXPORT_DATABASE', {
       done: (outcome) => ({
         data: { backupResult: { operation: 'export' as const, error: outcome.ok ? undefined : outcome.failure.message } },
       }),
     }),
-    import: one('database', 'IMPORT_DATABASE', {
+    import: single('database', 'IMPORT_DATABASE', {
       done: (outcome, { cancel }) => {
         if (outcome.ok) {
           for (const ask of ROW_ASKS) cancel(ask);
@@ -262,7 +262,7 @@ const databaseState = state<DatabaseShape, DatabaseEvents>()({
         };
       },
     }),
-    reset: one('database', 'RESET_DATABASE', {
+    reset: single('database', 'RESET_DATABASE', {
       done: (outcome, { cancel }) => {
         if (outcome.ok) {
           for (const ask of ROW_ASKS) cancel(ask);

@@ -60,8 +60,8 @@ type PromptsShape = {
     createPrompt: { readonly many: PromptsAsks['CREATE_PROMPT']['args'] };
     updatePrompt: { readonly many: PromptsAsks['UPDATE_PROMPT']['args'] };
     deletePrompt: { readonly many: PromptsAsks['DELETE_PROMPT']['args'] };
-    importPrompts: { readonly one: PromptsAsks['IMPORT_PROMPTS']['args'] };
-    exportPrompts: { readonly one: PromptsAsks['EXPORT_PROMPTS']['args'] };
+    importPrompts: { readonly single: PromptsAsks['IMPORT_PROMPTS']['args'] };
+    exportPrompts: { readonly single: PromptsAsks['EXPORT_PROMPTS']['args'] };
   };
   states: {
     list: {};
@@ -161,7 +161,7 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
       outputSchema: undefined,
     },
   },
-  calls: ({ one, many }) => ({
+  calls: ({ single, many }) => ({
     // What a write changed reaches every window through the views, so a landed one needs nothing here;
     // a refused write is shown until dismissed.
     createPrompt: many('prompts', 'CREATE_PROMPT', {
@@ -173,10 +173,10 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
     deletePrompt: many('prompts', 'DELETE_PROMPT', {
       done: (outcome) => (outcome.ok ? undefined : { data: { writeError: outcome.failure.message } }),
     }),
-    importPrompts: one('prompts', 'IMPORT_PROMPTS', {
+    importPrompts: single('prompts', 'IMPORT_PROMPTS', {
       done: (outcome) => ({ data: { imported: outcome } }),
     }),
-    exportPrompts: one('prompts', 'EXPORT_PROMPTS', {
+    exportPrompts: single('prompts', 'EXPORT_PROMPTS', {
       done: (outcome) => ({ data: { exported: outcome } }),
     }),
   }),

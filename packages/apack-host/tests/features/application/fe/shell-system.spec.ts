@@ -45,7 +45,7 @@ type NotesShape = {
     savedCount: number;
   };
   calls: {
-    save: { one: { id: string; title: string } };
+    save: { single: { id: string; title: string } };
   };
   states: {
     list: {};
@@ -98,8 +98,8 @@ function buildNotesState(hooks: { onExit?: () => void } = {}) {
         },
       }),
     }),
-    calls: ({ one }) => ({
-      save: one('notes', 'SAVE_NOTE', {
+    calls: ({ single }) => ({
+      save: single('notes', 'SAVE_NOTE', {
         done: (outcome, { data }) => {
           if (outcome.ok) return { data: { savedCount: data.savedCount + 1, saveError: null } };
           return { data: { saveError: `${outcome.failure.kind}:${outcome.failure.message}` } };

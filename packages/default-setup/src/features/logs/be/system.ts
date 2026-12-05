@@ -29,7 +29,7 @@ export const logsSystem = state<
   NormalizeAsks<ContractAsks<Contract>>
 >()({
   data: { logs: [] },
-  listen: ({ send }) => onLog((log) => send({ type: 'ADD_LOG', log })),
+  setup: ({ raise }) => onLog((log) => raise({ type: 'ADD_LOG', log })),
   on: {
     CLEAR_LOGS: (_event, { broadcast }) => {
       broadcast('logs', { type: 'LOGS_CLEARED' });

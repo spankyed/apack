@@ -1,6 +1,6 @@
 // One cancellable read/load cycle: reconcile absent owners, accept new frontends, and refresh existing
 // resources on reconnect. Refused candidates leave accepted resources to their owner.
-import { state } from '@apackdev/state';
+import { Cancelled, state } from '@apackdev/state';
 import type { Surface } from '@apackdev/sdk/fe';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 import type { ShellClient } from '../../../fe/client.ts';
@@ -51,39 +51,34 @@ export function createPackFrontendLoaderState(client: ShellClient, packFrontends
     states: {
       idle: {},
       loading: {
-        run: async ({ data, signal, report }) => {
+        run: async ({ data, outside, report }) => {
           const failedPacks: { packId: string; error: string }[] = [];
           let loadedPacks;
           try {
-            loadedPacks = await client.loadedPacks();
+            loadedPacks = await outside(() => client.loadedPacks());
           } catch (err: unknown) {
-            if (signal.aborted) return;
+            if (err instanceof Cancelled) throw err;
             report({ type: 'PACK_FRONTENDS_SETTLED', loadedPacksError: errorMessage(err), failedPacks });
             return { at: 'idle' };
           }
-          if (signal.aborted) return;
 
           const present = new Set(loadedPacks.map((pack) => pack.id));
           for (const packId of Object.keys(data.acceptedPackRuntimes)) {
-            if (signal.aborted) return;
             if (!present.has(packId)) report({ type: 'PACK_SURFACES_UNLOADED', packId });
           }
 
           for (const pack of loadedPacks) {
-            if (signal.aborted) return;
             if (!data.refresh && data.acceptedPackRuntimes[pack.id] === pack.registrationId) continue;
             try {
               // null: the pack has no frontend code, so there's nothing to merge or ask startup data for
-              const surfaces = await packFrontends.load(pack, signal);
-              if (signal.aborted) return;
+              const surfaces = await outside((signal) => packFrontends.load(pack, signal));
               report({ type: 'PACK_FRONTEND_LOADED', packId: pack.id, registrationId: pack.registrationId, surfaces });
             } catch (err: unknown) {
-              if (signal.aborted) return;
+              if (err instanceof Cancelled) throw err;
               failedPacks.push({ packId: pack.id, error: errorMessage(err) });
             }
           }
 
-          if (signal.aborted) return;
           report({ type: 'PACK_FRONTENDS_SETTLED', failedPacks });
           return { at: 'idle' };
         },

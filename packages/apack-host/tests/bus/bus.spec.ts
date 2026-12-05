@@ -376,8 +376,8 @@ describe('native @apackdev/state backend bus', () => {
       },
     });
     const gammaWatcher = cascadeState<{ internal: { type: 'EXTERNAL_FIRED' } }, never>()({
-      listen: ({ send }) => {
-        const listener = () => send({ type: 'EXTERNAL_FIRED' });
+      setup: ({ raise }) => {
+        const listener = () => raise({ type: 'EXTERNAL_FIRED' });
         externalListeners.add(listener);
         return () => { externalListeners.delete(listener); };
       },

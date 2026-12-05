@@ -6,6 +6,7 @@
 
 import type { AnyExtension } from '@tiptap/vue-3';
 import type { AnyState } from '@apackdev/state';
+import type { BeforeCommit } from '@elmdb/ears';
 import type { CallReport } from '@elmdb/ears';
 import type { Component } from 'vue';
 import type { DeepPartial } from 'ai';
@@ -134,7 +135,7 @@ export interface HostRuntimeServices {
 }
 
 // @internal
-export function _installProjections(engine: EarsEngine): ProjectionRunner;
+export function _installProjections(engine: EarsEngine, beforeCommit?: BeforeCommit): ProjectionRunner;
 
 // @internal
 export function _isFeHostBound(): boolean;

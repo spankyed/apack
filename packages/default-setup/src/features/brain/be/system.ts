@@ -467,12 +467,12 @@ export const brainSystem = state<
                 ],
               },
             }),
-            RESUME_BRAIN: (_ev, { data, tell, child, send, broadcast }) => {
+            RESUME_BRAIN: (_ev, { data, tell, child, raise, broadcast }) => {
               for (const flowRunNodeId of Object.keys(data.flows)) {
                 tell(child('flow', flowRunNodeId), { type: 'SET_PAUSED', paused: false });
               }
               for (const queued of data.eventQueue) {
-                send({
+                raise({
                   type: 'HANDLE_BRAIN_EVENT',
                   eventType: queued.eventType,
                   payload: queued.payload,

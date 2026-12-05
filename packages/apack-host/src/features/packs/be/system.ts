@@ -651,7 +651,7 @@ export function createPacksSystem(registry: PackRegistry) {
         });
       },
 
-      TOGGLE_PACK_ENABLED: (ev, { broadcast, tell, send }) => {
+      TOGGLE_PACK_ENABLED: (ev, { broadcast, tell, raise }) => {
         const bus = busTarget(tell);
         const packId = ev.packId;
 
@@ -662,7 +662,7 @@ export function createPacksSystem(registry: PackRegistry) {
           // The pack's own disable is still tearing down: turning it back on is what was asked, once that ends
           const teardown = teardowns.get(packId);
           if (teardown) {
-            void teardown.then(() => send(ev));
+            void teardown.then(() => raise(ev));
             return;
           }
           // Refused as every operation on a busy pack is, and said so: each window shows the state that holds

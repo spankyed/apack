@@ -1,4 +1,4 @@
-import type { AllStarts, AnyEvent, AnyState, AsksOf, Each, EventsOf, ShapeOf } from '@apackdev/state';
+import type { AnyEvent, Matches } from '@apackdev/state';
 import { ASK_ANSWER_TYPES, ASK_CANCELLED, type AskAnswered, type AskDeclaration, type AskFailed, type AskProgressed, type AskEventsOf, type ContractAsks, type IncomingOnlyEventsOf, type NormalizeAsks } from '../events/index.ts';
 import type { ArrayChanges } from '../utils/change-detection.ts';
 import { eventTypes } from '../events/event-types.ts';
@@ -115,35 +115,14 @@ export type ContractContext<C> = C extends { context: infer Context } ? Context 
  *   `Shape['reports']`). Private self-sent events belong in `Shape['internal']`, never in `E`.
  * - Asks: the state's asks must match `NormalizeAsks<ContractAsks<C>>` in both directions.
  */
-export type StateMatchesContract<T, C extends SystemContract> =
-  [T] extends [AnyState]
-    ? [
-        IncomingOnlyEventsOf<C>,
-        Exclude<
-          EventsOf<T>,
-          | HostLifecycleEvents
-          | ContractInternal<C>
-          | (AllStarts<ShapeOf<T>> extends infer Starts
-              ? [keyof Starts] extends [never]
-                ? never
-                : {
-                    [K in keyof Starts]:
-                      Starts[K] extends Each<infer Inner>
-                        ? Inner extends AnyState
-                          ? ShapeOf<Inner> extends { reports: infer R extends AnyEvent } ? R : never
-                          : never
-                        : Starts[K] extends AnyState
-                          ? ShapeOf<Starts[K]> extends { reports: infer R extends AnyEvent } ? R : never
-                          : never;
-                  }[keyof Starts]
-              : never)
-        >
-      ] extends [EventsOf<T>, IncomingOnlyEventsOf<C>]
-      ? [AsksOf<T>, NormalizeAsks<ContractAsks<C>>] extends [NormalizeAsks<ContractAsks<C>>, AsksOf<T>]
-        ? true
-        : 'this system\'s @apackdev/state asks do not match the contract apack.json names for its feature'
-      : 'this system\'s @apackdev/state events do not match the contract apack.json names for its feature'
-    : 'this system\'s default export is not a @apackdev/state State';
+export type StateMatchesContract<T, C extends SystemContract> = Matches<
+  T,
+  {
+    events: Extract<IncomingOnlyEventsOf<C>, AnyEvent>;
+    asks: NormalizeAsks<ContractAsks<C>>;
+    allow: HostLifecycleEvents | Extract<ContractInternal<C>, AnyEvent>;
+  }
+>;
 
 /**
  * Whether a feature's backend system matches the contract `apack.json` names for its feature: `true`,

@@ -143,8 +143,8 @@ export const settingsSystem = hostState<
   data: { applied: {} },
   initial: 'idle',
   run: () => ({ data: { applied: appliedFeatureSettings() } }),
-  listen: ({ send }) => {
-    const announce = (kind: 'written' | 'replacing' | 'replaced') => send({
+  setup: ({ raise }) => {
+    const announce = (kind: 'written' | 'replacing' | 'replaced') => raise({
       type: kind === 'written' ? 'SETTINGS_WRITTEN' : kind === 'replacing' ? 'DATA_REPLACING' : 'DATA_REPLACED',
     });
     return preferences().onChange(announce);
