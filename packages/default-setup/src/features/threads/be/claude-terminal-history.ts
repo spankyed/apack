@@ -210,7 +210,7 @@ export function projectClaudeTerminalHistory(entry: ClaudeNativeJournalEntry): {
   const media = content.filter(block => !['text','thinking','tool_use','tool_result'].includes(String(block.type)))
   if (!text && !thinkingText && !tools.length && !media.length) return
   const timestamp = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : Number.NaN
-  const visibleText = command ? command.text : summary ? '' : text
+  const visibleText = command ? command.text : summary ? '' : entry.skillInvocation ?? text
   const sender = command?.kind === 'output' ? 'assistant' : row.type
   return { uuid: row.uuid, sessionId: entry.sessionId, ...(Number.isFinite(timestamp) ? {timestamp} : {}), sender, text: visibleText, blocks, ...(images.length ? { references: { images } } : {}),
     context: { cliUuid: row.uuid, ...(command ? { claudeNativeCommand: command } : {}), ...(planContinuation ? { claudePlanContinuation: true } : {}), ...(row.type === 'user' && !planContinuation && !command ? { claudeNativeUserMessage: { uuid: row.uuid, sessionId: entry.sessionId, text: visibleText, origin: { kind: origin?.kind === 'human' ? 'composer' : 'unclassified' } } } : {}), claudeTerminalMessage: { uuid: row.uuid, sessionId: entry.sessionId, ...(row.origin ? { origin: row.origin } : {}), ...(media.length ? { media } : {}) },

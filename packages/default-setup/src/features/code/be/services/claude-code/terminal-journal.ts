@@ -1,15 +1,18 @@
 import { open } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
+import { isClaudeSkillCompanion, readClaudeSkillInvocation } from './command-history.ts'
 export interface ClaudeNativeTranscript { sessionId: string; path: string }
-export interface ClaudeNativeJournalEntry { sessionId: string; row: Record<string, unknown> }
+export interface ClaudeNativeJournalEntry { sessionId: string; row: Record<string, unknown>; skillInvocation?: string }
 export interface ClaudeNativeJournalBatch {
   entries: ClaudeNativeJournalEntry[]
   pending: boolean
   problems: string[]
 }
+type SkillCandidate = { entry: ClaudeNativeJournalEntry; invocation: string }
+
 /** Bounded batches retain complete rows around damaged data and expose unread bytes for final draining. */
 export function createClaudeNativeJournalReader() {
-  const cursors = new Map<string, { identity: string; offset: number; pending: Buffer[]; bytes: number; dropping: boolean; problems: Set<string>; checkpoint: Buffer }>()
+  const cursors = new Map<string, { identity: string; offset: number; pending: Buffer[]; bytes: number; dropping: boolean; problems: Set<string>; checkpoint: Buffer; skillCandidate?: SkillCandidate }>()
   return async (transcripts: readonly ClaudeNativeTranscript[], options: { final?: boolean } = {}): Promise<ClaudeNativeJournalBatch> => {
     const batch: ClaudeNativeJournalBatch = { entries: [], pending: false, problems: [] }
     for (const transcript of transcripts) {
@@ -31,7 +34,8 @@ export function createClaudeNativeJournalReader() {
         if (!cursor || cursor.identity !== identity || stat.size < cursor.offset || !await matches(cursor.offset, cursor.checkpoint)) {
           cursor = fresh(); cursors.set(transcript.path, cursor)
         }
-        const startOffset = cursor.offset, startCheckpoint = cursor.checkpoint, entryStart = batch.entries.length
+        const startOffset = cursor.offset, startCheckpoint = cursor.checkpoint
+        const entries: ClaudeNativeJournalEntry[] = []
         let damaged = false
         const append = (part: Buffer) => {
           if (cursor.dropping) return
@@ -59,14 +63,28 @@ export function createClaudeNativeJournalReader() {
             try { row = JSON.parse(line) } catch { damaged = true; cursor.problems.add('Native transcript contains invalid JSON'); continue }
             if (!row || typeof row !== 'object' || Array.isArray(row)) { damaged = true; cursor.problems.add('Native transcript row is not an object'); continue }
             const value = row as Record<string, unknown>
-            if (value.sessionId === transcript.sessionId) batch.entries.push({ sessionId: transcript.sessionId, row: value })
+            if (value.sessionId === transcript.sessionId) entries.push({ sessionId: transcript.sessionId, row: value })
           }
           if (start < bytesRead) append(buffer.subarray(start, bytesRead))
         }
         // Do not publish a mixed read if a rewrite crossed an awaited file read.
         // Stable malformed rows still retain the existing explicit damage warnings.
         if (cursor.offset !== startOffset && (!await matches(startOffset, startCheckpoint) || !await matches(cursor.offset, cursor.checkpoint) || damaged && (await transcriptFile.stat()).mtimeMs !== stat.mtimeMs)) {
-          cursors.set(transcript.path, fresh()); batch.entries.length = entryStart; batch.pending = true; continue
+          cursors.set(transcript.path, fresh()); batch.pending = true; continue
+        }
+        // A companion can arrive in a later read. Amend the existing human UUID so the mirror
+        // can update the same bubble. When both rows arrive together, publish it once in order.
+        let previousIndex: number | undefined
+        for (const entry of entries) {
+          const previous = cursor.skillCandidate
+          if (previous && isClaudeSkillCompanion(previous.entry.row, entry.row)) {
+            const invocation = { ...previous.entry, skillInvocation: previous.invocation }
+            if (previousIndex === undefined) batch.entries.push(invocation)
+            else batch.entries[previousIndex] = invocation
+          }
+          const invocation = readClaudeSkillInvocation(entry.row)
+          cursor.skillCandidate = invocation === undefined ? undefined : { entry, invocation }
+          previousIndex = batch.entries.push(entry) - 1
         }
         const unread = cursor.offset < stat.size
         batch.pending ||= unread

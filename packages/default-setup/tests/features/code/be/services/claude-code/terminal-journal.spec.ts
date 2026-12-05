@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile, appendFile, rm } from 'node:fs/promises'
+import { projectClaudeTerminalHistory } from '#features/threads/be/claude-terminal-history.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClaudeNativeJournalReader, type ClaudeNativeJournalEntry, type ClaudeNativeJournalBatch } from '#features/code/be/services/claude-code/terminal-journal.ts'
@@ -82,4 +83,39 @@ it('drops partial UTF-8 bytes from a replaced native transcript before reading i
   await writeFile(path, JSON.stringify({ sessionId: session, text }) + '\n')
   const batch = await read(scope)
   expect(batch.problems).toEqual([]); expect(batch.entries.map(entry => entry.row.text)).toEqual([text])
+})
+
+it('projects a linked skill invocation once per UUID and preserves human markup without its companion', async () => {
+  const path = join(directory, session + '.jsonl'), read = createClaudeNativeJournalReader(), scope = [{ sessionId: session, path }]
+  const uuid = '22222222-2222-2222-2222-222222222222'
+  const promptId = '33333333-3333-3333-3333-333333333333'
+  const content = '<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>Use &lt; literally\nwith <tags></command-args>'
+  const human = { sessionId: session, uuid, promptId, type: 'user', entrypoint: 'cli', isSidechain: false,
+    origin: { kind: 'human' }, turnOrigin: 'human', message: { role: 'user', content } }
+  const companion = { sessionId: session, uuid: '44444444-4444-4444-4444-444444444444', promptId, parentUuid: uuid,
+    type: 'user', entrypoint: 'cli', isSidechain: false, isMeta: true, turnCompanion: true,
+    message: { role: 'user', content: [{ type: 'text', text: 'Base directory for this skill: /project/.claude/skills/review\n\nModel instructions' }] } }
+  const line = (row: typeof companion | typeof human) => JSON.stringify(row) + '\n'
+
+  await writeFile(path, line(human))
+  const [literal] = (await read(scope)).entries
+  expect(projectClaudeTerminalHistory(literal!)).toMatchObject({ uuid, text: content, sender: 'user' })
+
+  await appendFile(path, line(companion))
+  const amended = (await read(scope)).entries.flatMap(entry => projectClaudeTerminalHistory(entry) ?? [])
+  const text = '/review Use &lt; literally\nwith <tags>'
+  expect(amended).toEqual([expect.objectContaining({ uuid, text, sender: 'user', context: expect.objectContaining({
+    claudeNativeUserMessage: { uuid, sessionId: session, text, origin: { kind: 'composer' } },
+  }) })])
+  expect((await read(scope)).entries).toEqual([])
+
+  const reopened = createClaudeNativeJournalReader()
+  expect((await reopened(scope)).entries.flatMap(entry => projectClaudeTerminalHistory(entry) ?? [])).toEqual(amended)
+
+  for (const mismatch of [{ parentUuid: companion.uuid }, { promptId: uuid }, { isSidechain: true }, { turnCompanion: false }]) {
+    await writeFile(path, line(human) + line({ ...companion, ...mismatch }))
+    const replay = createClaudeNativeJournalReader()
+    expect((await replay(scope)).entries.flatMap(entry => projectClaudeTerminalHistory(entry) ?? []))
+      .toEqual([expect.objectContaining({ uuid, text: content })])
+  }
 })
