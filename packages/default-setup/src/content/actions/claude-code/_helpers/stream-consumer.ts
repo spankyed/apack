@@ -657,9 +657,9 @@ export async function consumeStream(
           continue;
         }
 
-        // Read permission state once for all auto-approve checks below.
+        // The saved mode comes from a native acknowledgement. An unset mode cannot authorize an edit.
         const ccState = getClaudeState(services, threadId as string);
-        const permMode = ccState?.permissionMode ?? 'acceptEdits';
+        const permMode = ccState?.permissionMode;
 
         // Auto-approve tool requests when bypass mode is active (mid-turn aware).
         // Exclude interaction-point tools that aren't permission prompts.

@@ -15,6 +15,54 @@ vi.mock('../../../../src/content/actions/claude-code/_helpers/context-usage.ts',
 const newMessage = (threadId: EntityId) => repository.chatCommands.addMessage({ threadId, sender: 'assistant', text: '' }).id as EntityId;
 
 describe('background continuation action consumer', () => {
+  it.each([undefined, 'acceptEdits'] as const)('handles a Write request with permission mode %s', async permissionMode => {
+    const { id } = repository.threadCommands.create({ topic: 'Print Write permission', instructions: '', tags: [] });
+    repository.threadCommands.update(id, { context: { claudeCode: { permissionMode } } });
+    const approvalMessageId = newMessage(id);
+    const sendBlockMessage = vi.fn(() => ({ messageId: approvalMessageId }));
+    mockService<Services, 'chat'>('chat', {
+      sendBlockMessage,
+      streamMessageText: vi.fn(),
+      updateMessageState: vi.fn(),
+    });
+    mockService<Services, 'logger'>('logger', { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    mockService<Services, 'emitter'>('emitter', { tell: vi.fn(), broadcast: vi.fn() });
+
+    const input = { file_path: '/fixture/draft.md', content: 'Draft' };
+    let pending: unknown;
+    const handle = {
+      events: (async function* () {
+        yield { type: 'control_request', request_id: 'write', request: { subtype: 'can_use_tool', tool_name: 'Write', input } };
+        pending = repository.threadQueries.byId(id)?.context?.claudeCode?.pendingControlRequest;
+        yield { type: 'result', subtype: 'success', session_id: 'fixture', result: 'Done' };
+      })(),
+      respond: vi.fn(),
+      hasPendingBackgroundTasks: () => false,
+      close: vi.fn(async () => {}),
+    };
+    mockService<Services, 'cli'>('cli', { claudeCode: { getHandle: vi.fn(() => handle), clearHandle: vi.fn() } as never });
+    const messageId = newMessage(id);
+    await consumeStream(handle, { services, threadId: id, text: 'Host prompt', activity: createClaudeNestedActivity() }, {
+      messageId,
+      writer: createStreamWriter(services, messageId),
+      thinking: createThinkingWriter(services, messageId),
+      toolActivity: createToolActivityWriter(services, messageId, {}),
+    });
+
+    if (permissionMode === 'acceptEdits') {
+      expect(handle.respond).toHaveBeenCalledExactlyOnceWith('write', { behavior: 'allow', updatedInput: input });
+      expect(sendBlockMessage).not.toHaveBeenCalled();
+    } else {
+      expect(handle.respond).not.toHaveBeenCalled();
+      expect(sendBlockMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        threadId: id,
+        text: 'Claude Code wants to run Write',
+      }));
+      expect(pending).toMatchObject({ requestId: 'write', approvalMessageId, toolName: 'Write', originalInput: input });
+    }
+  });
+
+
   it('maps only the input replay UUID when tool-result user events arrive first', async () => {
     const { id } = repository.threadCommands.create({ topic: 'Replay identity', instructions: '', tags: [] });
     const update = vi.fn();
