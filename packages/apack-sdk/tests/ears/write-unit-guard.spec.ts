@@ -182,6 +182,58 @@ describe('_guardBareWrites', () => {
 
       expect(engine.query.ids(outerId).pickOne()?.title).toBe('committed-savepoint');
       expect(flushed).toEqual(['outer', 'committed-inner']);
+
+      // Multi-level nested savepoint: inner abort rolls back only inner writes, outer savepoint survives
+      engine.transact(() => {
+        savepoint(() => {
+          engine.write(outerId).set('title', 'level-1');
+          expect(() => {
+            savepoint(() => {
+              engine.write(outerId).set('title', 'level-2-aborted');
+              throw new Error('level-2 boom');
+            });
+          }).toThrow('level-2 boom');
+        });
+      });
+      expect(engine.query.ids(outerId).pickOne()?.title).toBe('level-1');
+
+      // Calling savepoint() inside afterCommit() must throw because the enclosing unit has already closed
+      let afterCommitError: unknown;
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        engine.transact(() => {
+          afterCommit(() => {
+            try {
+              savepoint(() => 'too-late');
+            } catch (err) {
+              afterCommitError = err;
+            }
+          });
+        });
+      } finally {
+        consoleError.mockRestore();
+      }
+      expect(afterCommitError).toBeInstanceOf(WriteOutsideUnitError);
+
+      // Unguarded raw EarsEngine: throws outside transact(), works inside transact() and rolls back on throw
+      const rawEngine = _createTestEngine({
+        entityTypes: ['Note'],
+        relationKinds: ['links'],
+        roles: ['pinned'],
+      });
+      _bindEars(rawEngine);
+      expect(() => savepoint(() => 'raw-outside')).toThrow(WriteOutsideUnitError);
+      const rawId = rawEngine.transact(() => {
+        const id = rawEngine.create('Note', { title: 'raw-outer' }).id() as EARS.EntityId;
+        expect(() => {
+          savepoint(() => {
+            rawEngine.write(id).set('title', 'raw-aborted');
+            throw new Error('raw-boom');
+          });
+        }).toThrow('raw-boom');
+        return id;
+      });
+      expect(rawEngine.query.ids(rawId).pickOne()?.title).toBe('raw-outer');
     } finally {
       _bindEars(prev);
     }

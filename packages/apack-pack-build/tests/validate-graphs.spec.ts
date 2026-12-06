@@ -1004,7 +1004,7 @@ describe('validatePackGraphs', () => {
     }));
   });
 
-  it('catches handler-discipline defects across extracted handler modules that do not import @apackdev/state', () => {
+  it('catches handler-discipline defects across extracted handler modules, shorthands, spreads, calls, and failed', () => {
     const root = makePack({
       'src/features/notes/be/events.ts': `
         export function tell(_to: string, _event: unknown) {}
@@ -1014,30 +1014,61 @@ describe('validatePackGraphs', () => {
         export function transact<T>(fn: () => T): T { return fn(); }
       `,
       'src/features/notes/be/handlers/extracted.ts': `
+        import * as ev from '../events.ts';
         import { tell } from '../events.ts';
-        import { transact } from '../ears.ts';
+        import { transact as tx } from '../ears.ts';
 
-        export function handleSave() {
+        const send = tell;
+
+        export function SAVE() {
           const ts = Date.now();
-          transact(() => ts);
-          tell('notes', { type: 'SAVED', ts });
+          const str = Date(ts);
+          tx(() => str);
+          send('notes', { type: 'SAVED', ts });
         }
 
-        export const extraHandlers = {
-          CONFIRM_DELETE: () => {
-            if (window.confirm('delete?')) return;
+        export function onJobDone() {
+          ev['tell']('notes', { type: 'JOB_DONE' });
+        }
+
+        export function onFailed() {
+          const t = new Date();
+          return t;
+        }
+
+        export const extraStates = {
+          active: {
+            on: {
+              CONFIRM_DELETE: () => {
+                if (window.confirm('delete?')) return;
+              },
+              UPDATE_STATE: () => {},
+            },
           },
-          UPDATE_STATE: () => {},
         };
       `,
       'src/features/notes/be/system.ts': `
         import { state } from '@apackdev/state';
-        import { extraHandlers, handleSave } from './handlers/extracted.ts';
+        import { extraStates, onFailed, onJobDone, SAVE } from './handlers/extracted.ts';
+        type Shape = {
+          states: { idle: {}; active: {} };
+          calls: { job: { single: {} } };
+        };
         type Ev = { type: 'SAVE' } | { type: 'CONFIRM_DELETE' } | { type: 'UPDATE_STATE' };
-        export default state<{}, Ev>()({
-          on: {
-            SAVE: handleSave,
-            ...extraHandlers,
+        export default state<Shape, Ev>()({
+          initial: 'idle',
+          on: { SAVE },
+          failed: onFailed,
+          calls: ({ single }) => ({
+            job: single({
+              args: () => ({}),
+              work: async () => 1,
+              done: onJobDone,
+            }),
+          }),
+          states: {
+            idle: {},
+            ...extraStates,
           },
         });
       `,
@@ -1052,15 +1083,24 @@ describe('validatePackGraphs', () => {
       },
     });
     expect(result.status).toBe('invalid');
-    const messages = result.diagnostics.map(d => d.message);
-    expect(messages.some(m => m.includes('extracted.ts') && m.includes('Date.now()'))).toBe(true);
-    expect(messages.some(m => m.includes('extracted.ts') && m.includes('transact()'))).toBe(true);
-    expect(messages.some(m => m.includes('extracted.ts') && m.includes('module-level tell()'))).toBe(true);
-    expect(messages.some(m => m.includes('extracted.ts') && m.includes('window.confirm()'))).toBe(true);
-    expect(messages.some(m => m.includes('UPDATE_STATE'))).toBe(true);
+    const extracted = result.diagnostics.filter(
+      d => d.code === 'state-graph.defect' && d.source?.startsWith('src/features/notes/be/handlers/extracted.ts:'),
+    );
+    expect(extracted.length).toBeGreaterThanOrEqual(7);
+    for (const diag of extracted) {
+      expect(diag.path).toEqual(['features', 'notes', 'system', 'entry']);
+    }
+    const messages = extracted.map(d => d.message);
+    expect(messages.some(m => m.includes('Date.now()'))).toBe(true);
+    expect(messages.some(m => m.includes('Date()'))).toBe(true);
+    expect(messages.some(m => m.includes('new Date()'))).toBe(true);
+    expect(messages.some(m => m.includes('transact() (tx())'))).toBe(true);
+    expect(messages.filter(m => m.includes('module-level tell()')).length).toBeGreaterThanOrEqual(2);
+    expect(messages.some(m => m.includes('window.confirm()'))).toBe(true);
+    expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('UPDATE_STATE'))).toBe(true);
   });
 
-  it('allows scoped tell/broadcast, savepoint, new Date(now), and service calls that own transact/Date.now', () => {
+  it('allows scoped tell/broadcast, savepoint, new Date(now), non-EARS transact(), and service calls that own transact/Date.now', () => {
     const root = makePack({
       'src/features/notes/be/ears.ts': `
         export function transact<T>(fn: () => T): T { return fn(); }
@@ -1071,17 +1111,23 @@ describe('validatePackGraphs', () => {
         export function saveNote(title: string) {
           return transact(() => ({ title, createdAt: Date.now() }));
         }
+        export const ledger = {
+          transact(amount: number) { return amount * 2; },
+        };
       `,
       'src/features/notes/be/system.ts': `
         import { forNet } from '@apackdev/state';
         import { savepoint } from './ears.ts';
-        import { saveNote } from './services/repo.ts';
+        import { ledger, saveNote } from './services/repo.ts';
         type Net = { systems: {}; surfaces: { notes: { type: 'SAVED'; iso: string } }; views: {} };
         const netState = forNet<Net>();
+        function transact(x: number) { return x + 1; }
         export default netState<{}, { type: 'SAVE'; title: string }>()({
           on: {
             SAVE: (ev, { broadcast, now }) => {
               const iso = new Date(now).toISOString();
+              const n = transact(ledger.transact(1));
+              void n;
               savepoint(() => saveNote(ev.title));
               broadcast('notes', { type: 'SAVED', iso });
             },

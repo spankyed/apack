@@ -210,7 +210,7 @@ export function findReservedEventKeys(dirs: readonly string[] = PACK_CODE_DIRS, 
   return packRule('reserved-event-keys', dirs, root);
 }
 
-/** `file:line: what` for each `transact()` import or call in a backend state module (`features/*\/be/*system.ts`, `features/*\/be/features/*.ts`). */
+/** `file:line: what` for each `transact()` import or call in a `@apackdev/state` machine module. */
 export function findStateTransact(dirs: readonly string[] = packageSourceDirs(), root = repoRoot): string[] {
   return packRule('state-transact', dirs, root);
 }
@@ -225,7 +225,7 @@ export function findStateWallClock(dirs: readonly string[] = PACK_SRC_ROOTS, roo
   return packRule('state-wall-clock', dirs, root);
 }
 
-/** `file:line: what` for each `UPDATE_STATE` backdoor or blocking browser dialog in a state machine or FE contract. */
+/** `file:line: what` for each `UPDATE_STATE` backdoor in `src/` or blocking browser dialog in a state machine module. */
 export function findStateUpdateBackdoor(dirs: readonly string[] = PACK_SRC_ROOTS, root = repoRoot): string[] {
   return packRule('state-update-backdoor', dirs, root);
 }

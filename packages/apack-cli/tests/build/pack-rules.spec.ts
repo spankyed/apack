@@ -395,11 +395,27 @@ describe('every rule', () => {
         "import { tell } from '#generated/events.ts';",
         'export const ok = (x: Read<number>) => [x, tell, Date.now()];',
       ].join('\n') + '\n',
+      'src/features/memos/be/custom-fornet.ts': [
+        "import { forNet } from '@apackdev/state';",
+        'export const t = [forNet, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/namespace-builder.ts': [
+        "import * as St from '@apackdev/state';",
+        'const { state } = St;',
+        'export const t = [state, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/namespace-non-builder.ts': [
+        "import * as s from '@apackdev/state';",
+        '// comment mentioning s.state should not trigger; neither should this.state',
+        'export const ok = (props: { state: number }) => [s.within, props.state, Date.now()];',
+      ].join('\n') + '\n',
     });
     expect(problems(dir, 'state-module-sends')).toEqual([
       'src/features/memos/fe/deep/any-name.ts:2: tell from #generated/events.ts',
     ]);
     expect(problems(dir, 'state-wall-clock')).toEqual([
+      'src/features/memos/be/custom-fornet.ts:2: Date.now()',
+      'src/features/memos/be/namespace-builder.ts:3: Date.now()',
       'src/features/memos/fe/deep/any-name.ts:3: Date.now()',
     ]);
     expect(problems(dir, 'state-transact')).toEqual([

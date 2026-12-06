@@ -12,7 +12,7 @@
  * @packageDocumentation
  */
 import type { CallSiteNaming, Create, Ears, Query, Upsert, Write } from '@elmdb/ears';
-import { _afterUnitCommit, _runSavepoint } from './write-unit-guard.ts';
+import { _afterUnitCommit, _ensureUnitTracking, _runSavepoint } from './write-unit-guard.ts';
 
 // All of EARS, so that a pack names apack's SDK alone and loads the EARS that SDK was built with. A pack's facade
 // writes any EARS type it infers from here (`THROUGH_SDK`, `@apackdev/host/build/shared-deps`), which holds only
@@ -41,6 +41,7 @@ export const NO_ENGINE_BOUND =
  */
 export function _bindEars(engine: Ears | undefined): Ears | undefined {
   const previous = bound;
+  if (engine) _ensureUnitTracking(engine);
   bound = engine;
   return previous;
 }

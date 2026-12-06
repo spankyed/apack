@@ -394,12 +394,9 @@ export function createPacksSystem(registry: PackRegistry) {
       },
 
       EMIT_ENABLED: ({ packId, enabled, settle }, { broadcast }) => {
-        try {
+        afterCommittedOperation(settle, undefined, 'emitEnabledNotify', () => {
           broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled });
-          afterCommit(() => settle({ ok: true, value: undefined }));
-        } catch (error) {
-          settle({ ok: false, error });
-        }
+        });
       },
 
       EMIT_LIST: ({ settle }, { broadcast }) => {

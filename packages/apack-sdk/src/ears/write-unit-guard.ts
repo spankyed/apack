@@ -283,6 +283,21 @@ export function _afterUnitCommit(
 }
 
 /**
+ * Ensures `engine` tracks open write units (`unitDepth`, `afterCommit`, `savepoint`) without
+ * altering `enforced` on an already-guarded engine or enabling bare-write refusal on raw engines.
+ *
+ * @internal
+ */
+export function _ensureUnitTracking(engine: Ears): void {
+  const target = engine as GuardedEngine;
+  if (target[GUARD_CONTROL]) return;
+  const candidate = engine as Partial<EarsEngine>;
+  if (candidate.admin && typeof candidate.admin.transactWithoutHook === 'function') {
+    _guardBareWrites(engine as EarsEngine, { enforced: false });
+  }
+}
+
+/**
  * Runs `fn` inside a nested savepoint of the currently open `transact()` unit on `engine`.
  * Always throws `WriteOutsideUnitError` (`WROTE_OUTSIDE_A_STEP`) if no write unit is open — even when
  * bare-write enforcement is disabled — so `savepoint()` can never start a top-level transaction or
