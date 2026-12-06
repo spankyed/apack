@@ -53,7 +53,7 @@
       <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
     <p v-if="rewindDraft && replyComposing && !hasRequest" role="status" class="background-session__detail">
-      Run /rewind in the terminal. Your draft stays here.
+      Run the Rewind command in the terminal. Your draft stays here.
     </p>
   </section>
 </template>
@@ -77,8 +77,10 @@ const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; co
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean]; 'open-agent': [taskId: string]; 'list-agents': [] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
+// The pinned Rewind descriptor also registers checkpoint and undo.
+const rewindCommands = new Set(['/rewind', '/checkpoint', '/undo'])
+function isRewindCommand(text: string) { return rewindCommands.has(text.trim()) }
 const rewindDraft = computed(() => isRewindCommand(draft.value))
-function isRewindCommand(text: string) { return text.trim() === '/rewind' }
 const replyAttachmentRefused = ref(false)
 const slots = useSlots()
 const viewingAgent = computed(() => !!props.agentState?.selection)

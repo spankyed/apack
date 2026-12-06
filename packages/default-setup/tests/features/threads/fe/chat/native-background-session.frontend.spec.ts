@@ -25,7 +25,9 @@ it('keeps composing ownership and its bounded layout when active session changes
  }finally{app.unmount();root.remove()}
 })
 
-it.each(['plain', 'rich'] as const)('opens the addressed terminal for /rewind in the %s reply', async kind => {
+const rewindReplyCases = (['plain', 'rich'] as const).flatMap(kind =>
+  ['/rewind', '/checkpoint', '/undo'].map(command => ({kind, command})))
+it.each(rewindReplyCases)('opens the addressed terminal for $command in the $kind reply', async ({kind, command}) => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const jobId = '11111111'
   const state: ClaudeBackgroundSessionState = {
@@ -58,7 +60,7 @@ it.each(['plain', 'rich'] as const)('opens the addressed terminal for /rewind in
       return nextTick()
     }
 
-    await type(' /rewind ')
+    await type(` ${command} `)
     expect(submit.textContent).toBe('Open terminal')
     expect(root.textContent).toContain('Your draft stays here.')
     submit.click()
@@ -71,13 +73,13 @@ it.each(['plain', 'rich'] as const)('opens the addressed terminal for /rewind in
     expect(root.textContent).not.toContain('Your draft stays here.')
     attached.value = false
     await nextTick()
-    expect(field.value).toBe(' /rewind ')
+    expect(field.value).toBe(` ${command} `)
 
-    await type('Please explain /rewind')
+    await type(`Please explain ${command}`)
     expect(submit.textContent).toBe('Send message')
     submit.click()
     expect(onOperate).toHaveBeenCalledExactlyOnceWith(continuation, {
-      operation: 'reply', id: jobId, pid: 119, text: 'Please explain /rewind',
+      operation: 'reply', id: jobId, pid: 119, text: `Please explain ${command}`,
     })
   } finally {
     app.unmount()
