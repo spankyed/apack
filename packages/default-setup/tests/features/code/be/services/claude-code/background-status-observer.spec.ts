@@ -305,7 +305,20 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect((await post('/native-status',{...startupMain,generation:restrictedMainGeneration,startedAt:'15',stdout:cachedMainStatus},token)).code).toBe(409)
   expect((await post('/background-status',helperSnapshot(6))).code).toBe(200)
   expect(observer.value?.statusLine).toBe(cachedMainStatus)
-  if (!missedCurrentHelper) {
+  if (missedCurrentHelper) {
+   const report=await post('/background-status',helperSnapshot(7))
+   const prefix=report.value.shellPrefix
+   const formatterConfig=JSON.parse(Buffer.from(prefix.slice(prefix.lastIndexOf(' -')+2),'base64url').toString())
+   await post('/background-formatter',{...formatterConfig,startedAt:'31',totalCostUsd:0.00042,code:0,stdout:'Personal formatter before fallback'})
+   expect(observer.value?.statusLine).toBe('Personal formatter before fallback')
+   directBackgroundSnapshot={sessionId:child,metadata:{model:'sonnet',turns:3},usage:{startedAt:1,cost:{usd:0.00042}},
+    pluginSuppressed:false,statusCommand:'main-caption',helpers:{command:'caption-helper',policyKey:'[false,false,false]',
+     agents:[{id:'reviewer',type:'general-purpose',status:'running'}]}}
+   await observer.releaseParent()
+   await vi.waitFor(()=>expect(observer.value?.turns).toBe(3),{timeout:5000})
+   expect(observer.value?.statusLine).toBe('Personal formatter before fallback')
+   directBackgroundSnapshot=null
+  } else {
    helperPolicy.allowManagedHooksOnly=true
    directBackgroundSnapshot={sessionId:child,metadata:{model:'sonnet',turns:3},usage:{startedAt:1,cost:{usd:0.00055}},
     statusCommand:'main-caption',helpers:{command:'caption-helper',policyKey:'[true,false,false]',

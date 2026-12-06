@@ -269,12 +269,14 @@ export async function createClaudeBackgroundStatusObserver(options: {
       const observed = await held.transport.request({subtype: 'apack_background_status_snapshot'}) as Record<string, unknown> | null
       if (!observed || !current() || observed.sessionId !== held.owner.identity.activeSessionId) return
       const helpers = observed.helpers
-      if (!helpers || typeof helpers !== 'object' || Array.isArray(helpers)) return
+      if (!helpers || typeof helpers !== 'object' || Array.isArray(helpers)
+        || observed.pluginSuppressed !== undefined && typeof observed.pluginSuppressed !== 'boolean') return
       if (observed.statusCommand !== null && (typeof observed.statusCommand !== 'string' || observed.statusCommand.length > 32768)) return
       if (!await configureHelperScope(held, {...observed, pid: held.owner.identity.pid}, helpers as Record<string, unknown>, current) || !current()) return
       held.main.configure(observed.statusCommand, (helpers as {policyKey: string}).policyKey)
-      // Once the plugin is suppressed it cannot authorize its old shell-prefix formatter.
-      formatterRegistration = -1
+      // Older workers only returned a snapshot when policy suppressed the plugin.
+      // An ordinary fallback read leaves the live plugin's formatter registration in place.
+      if (observed.pluginSuppressed !== false) formatterRegistration = -1
       if (status.observe(observed, registration, sequence)) await restoreMain(held, registration, sequence)
     } catch { /* The existing freshness deadline still withdraws unavailable status. */ }
     finally { statusUpdates--; changed() }
