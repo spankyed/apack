@@ -3,6 +3,7 @@ export const claudeTerminalRewindRuntime = String.raw`
 const nativeRewindSelectorHash='486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c';
 const nativeRewindChoiceHash='0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3';
 const nativeRewindFilePreviewHash='5fc9193a26820edff18f8568582d3d2966a2a3043a78f2b4df77fcc19cce057f';
+const nativeRewindNoticeHash='3afc606b945d902d4132bf278be6489d1a5533fcf64f4fabafe9c35dd0dca5db';
 const nativeRewindCloseScope=new AsyncLocalStorage();
 const nativeRewindRestoreLabels=new Map([
  ['conversation','Restore conversation'],['code','Restore code'],['both','Restore code and conversation'],
@@ -170,7 +171,9 @@ function nativeRewindFrame(n,entry){
   const files=nativeRewindFilePreview(body);
   snapshot={stage:'options',selectedId:message.uuid,text:nativeRewindMessageLabel(message),options,defaultChoice:control.defaultFocusValue,disabled:control.isDisabled===true,...(files?{files}:{})};
  }else{
-  const paragraphs=body.filter(fiber=>fiber.tag===6&&typeof fiber.memoizedProps==='string')
+  const notices=body.filter(fiber=>typeof fiber.memoizedProps?.error==='string'&&nativeModelFunctionHash(fiber.type)===nativeRewindNoticeHash)
+   .map(fiber=>fiber.memoizedProps.error.trim()).filter(Boolean);
+  const paragraphs=notices.length?notices:body.filter(fiber=>fiber.tag===6&&typeof fiber.memoizedProps==='string')
    .map(fiber=>fiber.memoizedProps.trim()).filter(Boolean);
   snapshot={stage:'notice',paragraphs:paragraphs.slice(0,32).map(text=>text.slice(0,2048))};
  }

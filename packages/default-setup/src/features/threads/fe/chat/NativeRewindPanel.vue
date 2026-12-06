@@ -56,7 +56,7 @@
         </template>
         <p v-if="hasTerminalOnlyChoices" class="mt-2 text-xs text-neutral-400">Open the expanded terminal for the other Rewind options.</p>
       </template>
-      <p v-else-if="snapshot?.stage === 'notice'" role="status" class="text-xs text-neutral-300">{{ snapshot.paragraphs.join(' ') }}</p>
+      <p v-else-if="snapshot?.stage === 'notice'" role="status" class="whitespace-pre-line text-xs text-neutral-300">{{ snapshot.paragraphs.join('\n') }}</p>
     </div>
   </section>
 </template>

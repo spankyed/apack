@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { claudeTerminalAgentInputRuntime } from '#features/code/be/services/claude-code/terminal-agent-input-runtime.ts'
 import { CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/be/services/claude-code/ui-text-limits.ts'
 
-type PickerFiber = { type?: unknown; memoizedProps?: unknown; children?: PickerFiber[] }
+type PickerFiber = { tag?: number; type?: unknown; memoizedProps?: unknown; children?: PickerFiber[] }
 function visitPickerFibers(root?: PickerFiber): PickerFiber[] {
   return root ? [root, ...(root.children ?? []).flatMap(visitPickerFibers)] : []
 }
@@ -15,10 +15,12 @@ function fixture(main = false, background = false) {
   const messageId = randomUUID(), rows: unknown[] = [], parentRows: unknown[] = [], notices: { current?: unknown } = {}
   const picker = () => {}
   const selector = () => {}
+  const rewindNotice = () => {}
   const choices = () => {}
   const filePreview = () => {}
   const hashes = new Map<unknown, string>([
     [picker, '92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708'],
+    [rewindNotice, '3afc606b945d902d4132bf278be6489d1a5533fcf64f4fabafe9c35dd0dca5db'],
     [choices, '0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3'],
     [filePreview, '5fc9193a26820edff18f8568582d3d2966a2a3043a78f2b4df77fcc19cce057f'],
     [selector, '486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c'],
@@ -69,7 +71,7 @@ function fixture(main = false, background = false) {
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;id?:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, picker, selector, choices, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, picker, selector, choices, rewindNotice, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -364,6 +366,20 @@ it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewi
   await expect(f.controller.panel(f.native,request)).resolves.toEqual(outcome)
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
+})
+
+it('renders the original Rewind notice without the terminal shortcut and title', async () => {
+  const f = fixture(false, true)
+  const {request,pickerProps}=await openRewindPicker(f)
+  const error='Failed to summarize:\nThe model refused the request.'
+  f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[
+      {tag:6,memoizedProps:'cancel to Esc'},
+      {type:f.rewindNotice,memoizedProps:{error},children:[{tag:6,memoizedProps:error}]},
+      {tag:6,memoizedProps:'Rewind'},
+    ]}]},
+  ]})
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'notice',paragraphs:[error]}})
 })
 
 it('addresses repeated native history rows by their mounted indexes after a summary', async () => {
