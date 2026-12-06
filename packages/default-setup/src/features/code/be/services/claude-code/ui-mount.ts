@@ -136,11 +136,12 @@ export function mountClaudeUi(options: {
     const panel = state.panel
     if (!current() || agentInput !== state || panel?.commandName !== 'rewind') return
     const prior = state.rewind
-    if (prior?.status === 'pending') return
+    if (prior?.status === 'pending' || action && action.revision !== prior?.snapshot?.revision) return
     const resumePrevious = action?.kind === 'row' && prior?.snapshot?.stage === 'history'
       && prior.snapshot.revision === action.revision
       && prior.snapshot.rows.some(row => row.id === action.id && row.kind === 'previous_session')
-    if (action) { state.rewind = {status:'pending',snapshot:prior?.snapshot}; publish(lastState) }
+    const snapshotWhilePending = resumePrevious ? undefined : prior?.snapshot
+    if (action) { state.rewind = {status:'pending',snapshot:snapshotWhilePending}; publish(lastState) }
     try {
       const identity = {client_id:client.client_id,panel_id:panel.id}
       const readResume = resumePrevious ? owner.readBackgroundAgentRewind : undefined
@@ -177,7 +178,7 @@ export function mountClaudeUi(options: {
       publish(lastState)
     } catch (error) {
       if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
-      state.rewind = {status:'error',snapshot:prior?.snapshot,problem:error instanceof Error ? error.message : 'Native Rewind is unavailable'}
+      state.rewind = {status:'error',snapshot:snapshotWhilePending,problem:error instanceof Error ? error.message : 'Native Rewind is unavailable'}
       publish(lastState)
     }
   }

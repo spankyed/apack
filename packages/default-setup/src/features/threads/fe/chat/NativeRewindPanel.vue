@@ -13,7 +13,7 @@
         <button type="button" class="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white enabled:hover:bg-white/10 disabled:opacity-50"
           :disabled="disabled" @click="emit('open-terminal')">{{ openingTerminal ? 'Opening terminal…' : 'Open terminal' }}</button>
       </div>
-      <p v-else-if="!snapshot && !state?.problem" role="status" class="text-xs text-neutral-400">Opening Claude’s history…</p>
+      <p v-else-if="!snapshot && !state?.problem" role="status" class="text-xs text-neutral-400">{{ state?.status === 'pending' ? 'Restoring the previous session…' : 'Opening Claude’s history…' }}</p>
       <template v-if="snapshot?.stage === 'history'">
         <p class="mb-2 text-xs text-neutral-400">Choose a point in the main conversation.</p>
         <ul class="space-y-1">

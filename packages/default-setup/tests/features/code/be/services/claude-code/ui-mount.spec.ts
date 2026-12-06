@@ -592,11 +592,11 @@ it('can cancel a registered Rewind picker while waiting for its native controls'
   await mount.dispose()
 })
 
-it('retires the previous-session Rewind controls when Claude reports a closed failure', async () => {
+it.each(['closed failure', 'unconfirmed timeout'] as const)('retires the previous-session Rewind rows through a %s', async outcome => {
   const f = fixture()
   const panelId = '12345678-1234-1234-1234-123456789abc'
   const problem = 'Claude did not confirm the previous session in time. Your draft was kept.'
-  const readBackgroundAgentRewind = vi.fn(async () => ({problem}))
+  const readBackgroundAgentRewind = vi.fn(async () => outcome === 'closed failure' ? {problem} : undefined)
   Object.assign(f.owner, { nativeView: { session_id: 'session', revision: 2, agent_id: 'agent' }, readBackgroundAgentRewind })
   f.ui.submitAgent.mockResolvedValueOnce({ kind: 'panel', id: panelId, commandName: 'rewind' })
   f.ui.agentPanel.mockResolvedValueOnce({ open: true, rewind: {
@@ -609,13 +609,24 @@ it('retires the previous-session Rewind controls when Claude reports a closed fa
     await mount.submitAgent(1, '/rewind')
     await vi.advanceTimersByTimeAsync(1000)
     const select = {kind:'row', revision:'history', id:'previous'} as const
-    await mount.agentPanel(1, panelId, undefined, select)
-    expect(readBackgroundAgentRewind).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String), panel_id:panelId})
-    expect(f.states.at(-1)?.agentInput).toEqual({revision:1,status:'error',problem})
+    const selection = mount.agentPanel(1, panelId, undefined, select)
+    await vi.advanceTimersByTimeAsync(0)
+    if (outcome === 'unconfirmed timeout') {
+      expect(f.states.at(-1)?.agentInput?.rewind).toEqual({status:'pending',snapshot:undefined})
+      await vi.advanceTimersByTimeAsync(30000)
+      await selection
+      expect(f.states.at(-1)?.agentInput?.rewind).toEqual({status:'error',snapshot:undefined,problem})
+    } else {
+      await selection
+      expect(readBackgroundAgentRewind).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String), panel_id:panelId})
+      expect(f.states.at(-1)?.agentInput).toEqual({revision:1,status:'error',problem})
+    }
     await mount.agentPanel(1, panelId, undefined, select)
     expect(f.ui.agentPanel).toHaveBeenCalledTimes(2)
-    await mount.submitAgent(2, '/rewind')
-    expect(f.ui.submitAgent).toHaveBeenCalledTimes(2)
+    if (outcome === 'closed failure') {
+      await mount.submitAgent(2, '/rewind')
+      expect(f.ui.submitAgent).toHaveBeenCalledTimes(2)
+    }
   } finally {
     await mount.dispose()
   }
