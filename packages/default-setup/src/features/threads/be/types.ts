@@ -160,7 +160,7 @@ export interface ToolActivityBlockProps {
    */
   label?: string;
   /** Group state — drives spinner visibility and label tense. */
-  state: 'streaming' | 'done' | 'error';
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error';
   /** Initial open/closed state. User toggles win after first interaction. */
   defaultOpen?: boolean;
   /** Optional pointer to a promoted artifact (Phase C). */

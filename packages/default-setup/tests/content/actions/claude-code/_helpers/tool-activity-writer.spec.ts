@@ -122,6 +122,24 @@ describe('what the tool-activity writer writes', () => {
     ], 'done')).toBe('Read 1 file · 1 tool interrupted');
   });
 
+  it('waits for the addressed tool and only interrupts on actual finalisation', () => {
+    const { services, writes } = recordTurnWrites();
+    const writer = createToolActivityWriter(services, MESSAGE, {});
+    writer.append(entry('write', { tool: 'Write', nativeCall: { uuid: 'assistant', sessionId: 'session' } }));
+    writer.append(entry('read'));
+    writer.waitForResponse('write');
+    writer.update('read', { status: 'ok' });
+    expect(blockWrites(writes).at(-1).props.state).toBe('awaiting-response');
+    expect(computeLabel([...writer.entries], 'awaiting-response')).toBe('Waiting for your response');
+    expect(writer.entries[0]?.status).toBe('running');
+    writer.update('write', { durationMs: 500 });
+    expect(blockWrites(writes).at(-1).props.state).toBe('streaming');
+    writer.waitForResponse('write');
+    writer.finalise('done');
+    expect(writer.entries[0]?.status).toBe('interrupted');
+    expect(blockWrites(writes).at(-1).props.state).toBe('done');
+  });
+
   it('uses completed tool counts and reports errors and denials separately', () => {
     const failed = entry('failed-write', { status: 'error', tool: 'Write' });
     const denied = entry('denied-write', { status: 'denied', tool: 'Write' });

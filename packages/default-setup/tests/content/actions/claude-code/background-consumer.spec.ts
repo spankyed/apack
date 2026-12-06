@@ -25,8 +25,12 @@ describe('background continuation action consumer', () => {
     repository.threadCommands.update(id, { context: { claudeCode: { permissionMode } } });
     const approvalMessageId = newMessage(id);
     const sendBlockMessage = vi.fn((_message: Parameters<Services['chat']['sendBlockMessage']>[0]) => ({ messageId: approvalMessageId }));
+    const updateMessageBlock = vi.fn((_id: EntityId, _block: unknown) => 'activity-block' as EntityId);
     mockService<Services, 'chat'>('chat', {
       sendBlockMessage,
+      updateMessageBlock,
+      updateMessageToolEntry: vi.fn(),
+      compactMessageBlock: vi.fn(),
       streamMessageText: vi.fn(),
       updateMessageState: vi.fn(),
     });
@@ -35,12 +39,17 @@ describe('background continuation action consumer', () => {
 
     const input = { file_path: '/fixture/draft.md', content: 'Draft' };
     let pending: unknown;
+    let waitingBlock: unknown, waitingStatus: unknown;
+    const messageId = newMessage(id);
+    const tools = createToolActivityWriter(services, messageId);
     const handle = {
       events: (async function* () {
+        yield { type: 'assistant', uuid: 'write-call', session_id: 'fixture',
+          message: { content: [{ type: 'tool_use', id: 'write-tool', name: 'Write', input }] } };
         yield {
           type: 'control_request', request_id: 'write',
           request: {
-            subtype: 'can_use_tool', tool_name: 'Write', input,
+            subtype: 'can_use_tool', tool_name: 'Write', tool_use_id: 'write-tool', input,
             ...(hookSource && {
               decision_reason_type: 'hook', decision_reason_hook_source: hookSource,
               decision_reason: '\u001b[31mReview the generated release notes.\u001b[0m',
@@ -48,6 +57,10 @@ describe('background continuation action consumer', () => {
           },
         };
         pending = repository.threadQueries.byId(id)?.context?.claudeCode?.pendingControlRequest;
+        waitingBlock = updateMessageBlock.mock.calls.at(-1)?.[1];
+        waitingStatus = tools.entries[0]?.status;
+        yield { type: 'user', uuid: 'write-result', session_id: 'fixture',
+          message: { content: [{ type: 'tool_result', tool_use_id: 'write-tool', content: 'File written' }] } };
         yield { type: 'result', subtype: 'success', session_id: 'fixture', result: 'Done' };
       })(),
       respond: vi.fn(),
@@ -55,18 +68,23 @@ describe('background continuation action consumer', () => {
       close: vi.fn(async () => {}),
     };
     mockService<Services, 'cli'>('cli', { claudeCode: { getHandle: vi.fn(() => handle), clearHandle: vi.fn() } as never });
-    const messageId = newMessage(id);
     await consumeStream(handle, { services, threadId: id, text: 'Host prompt', activity: createClaudeNestedActivity() }, {
       messageId,
       writer: createStreamWriter(services, messageId),
       thinking: createThinkingWriter(services, messageId),
-      toolActivity: createToolActivityWriter(services, messageId, {}),
+      toolActivity: tools,
     });
 
+    expect(waitingStatus).toBe('running');
+    expect(tools.entries[0]).toMatchObject({
+      status: 'ok', nativeResult: { uuid: 'write-result', sessionId: 'fixture', assistantUuid: 'write-call' },
+    });
     if (permissionMode === 'acceptEdits' && !hookSource) {
+      expect(waitingBlock).toMatchObject({ props: { state: 'streaming' } });
       expect(handle.respond).toHaveBeenCalledExactlyOnceWith('write', { behavior: 'allow', updatedInput: input });
       expect(sendBlockMessage).not.toHaveBeenCalled();
     } else {
+      expect(waitingBlock).toMatchObject({ props: { state: 'awaiting-response' } });
       expect(handle.respond).not.toHaveBeenCalled();
       expect(sendBlockMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         threadId: id,

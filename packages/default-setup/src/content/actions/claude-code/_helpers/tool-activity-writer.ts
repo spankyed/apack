@@ -54,6 +54,8 @@ export interface ToolActivityWriter {
   update(id: string, patch: Partial<ToolActivityEntry>): void;
   /** Flush any pending write immediately (e.g. before a permission prompt). */
   flush(): void;
+  waitForResponse(toolUseId?: string): void;
+  resumeAfterResponse(): void;
   /** Freeze the block to its final state. Writes immediately. */
   finalise(state: 'done' | 'error'): void;
   /**
@@ -81,7 +83,8 @@ export function createToolActivityWriter(
   const entries: ToolActivityEntry[] = [];
   const startedAt = Date.now();
 
-  let state: 'streaming' | 'done' | 'error' = 'streaming';
+  let state: ToolActivityBlockProps['state'] = 'streaming';
+  let awaitingToolUseId: string | undefined;
   /** Once true, we've pushed at least one block — finalise(0-entries) should clear. */
   let hasWrittenOnce = false;
   /** This block's own row, from the first write; every write after it is that row by id */
@@ -150,11 +153,7 @@ export function createToolActivityWriter(
   /**
    * Puts the folded entries back as rows, because the block turned out not to be finished.
    *
-   * **A fold is not only the end of a turn.** The permission flow finalises this writer mid-turn to stop the
-   * block saying "Working…", and then the tool the user approved runs and its result arrives on this same
-   * writer. Writing that entry into the props instead would lose its `details` — the entry rows are gone,
-   * nothing updates the block's `entryDetails`, and the props carry no details by design — so every tool the
-   * user explicitly approved had an empty hover.
+   * Late events still carry details that belong on entry rows.
    *
    * Every entry is in memory here, details and all, so unfolding is exact: the props stop carrying the list,
    * each entry becomes its own row again, and a read assembles them as it does for any growing block. The
@@ -182,6 +181,13 @@ export function createToolActivityWriter(
     if (row) rows.set(entry.id, row);
   };
 
+  function resumeAfterResponse(): void {
+    if (state !== 'awaiting-response') return;
+    state = 'streaming';
+    awaitingToolUseId = undefined;
+    if (entries.length > 0) writeNow();
+  }
+
   return {
     get entries() { return entries; },
     get hasEntries() { return entries.length > 0; },
@@ -204,12 +210,22 @@ export function createToolActivityWriter(
       entries[idx] = { ...entries[idx], ...patch, details: { ...entries[idx].details, ...patch.details } };
       writeEntry(entries[idx]);
       if (!blockId) writeNow();
+      if (id === awaitingToolUseId && (patch.status !== undefined || patch.durationMs !== undefined)) resumeAfterResponse();
     },
 
     flush(): void {
       if (entries.length === 0) return;
       writeNow();
     },
+
+    waitForResponse(toolUseId?: string): void {
+      if (state !== 'streaming' && state !== 'awaiting-response') return;
+      awaitingToolUseId = toolUseId;
+      state = 'awaiting-response';
+      if (entries.length > 0) writeNow();
+    },
+
+    resumeAfterResponse,
 
     setArtifactRef(ref: { artifactId: string; label: string }): void {
       artifactRef = ref;
@@ -225,6 +241,7 @@ export function createToolActivityWriter(
       // turn's writers finalises with what the entries say, which is `'done'` when no single tool failed. A
       // plain assignment let that backstop clear the state of exactly the turns that failed.
       state = finalState === 'error' || state === 'error' ? 'error' : finalState;
+      awaitingToolUseId = undefined;
       if (entries.length === 0) {
         // No tools actually ran. Preserve the thinking block if present;
         // otherwise clear the blocks array if we had written before.

@@ -29,7 +29,7 @@ export interface ToolActivityEntry {
 export interface ToolActivityBlockProps {
   entries: ToolActivityEntry[];
   label: string;
-  state: 'streaming' | 'done' | 'error';
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error';
   defaultOpen?: boolean;
   /**
    * Optional pointer to a thread artifact promoted from this turn's tool

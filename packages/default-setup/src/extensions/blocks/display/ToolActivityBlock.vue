@@ -63,7 +63,7 @@
           <NativeToolDrawing component="ToolUse" :tool-use-id="entry.id">
           <!-- Status icon -->
           <Check v-if="entry.status === 'ok'" class="w-3 h-3 text-emerald-500 flex-shrink-0" />
-          <Loader2 v-else-if="entry.status === 'running'" class="w-3 h-3 text-neutral-400 animate-spin flex-shrink-0" />
+          <Loader2 v-else-if="entry.status === 'running'" class="w-3 h-3 text-neutral-400 flex-shrink-0" :class="{ 'animate-spin': state === 'streaming' }" />
           <X v-else-if="entry.status === 'interrupted' || entry.status === 'denied'" class="w-3 h-3 text-neutral-500 flex-shrink-0" />
           <AlertCircle v-else-if="entry.status === 'error'" class="w-3 h-3 text-red-500 flex-shrink-0" />
 
@@ -92,7 +92,7 @@
             {{ formatDuration(entry.durationMs) }}
           </span>
           <span v-else-if="entry.status === 'running'" class="text-neutral-500 text-[10px] flex-shrink-0">
-            running
+            {{ state === 'awaiting-response' ? 'Pending' : 'running' }}
           </span>
         </div>
         <NativeToolDrawing component="ToolProgress" :tool-use-id="entry.id" />
@@ -155,7 +155,7 @@ interface Props {
   blockId?: string
   /** Derived from the entries, so the backend stores none and this component computes it below */
   label?: string
-  state: 'streaming' | 'done' | 'error'
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error'
   defaultOpen?: boolean
   skipNativeGroups?: boolean
   nativeGrouped?: boolean

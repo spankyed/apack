@@ -75,9 +75,10 @@ function formatDuration(ms: number): string {
 
 export function computeLabel(
   entries: ToolActivityEntry[],
-  state: 'streaming' | 'done' | 'error',
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error',
   phase?: string,
 ): string {
+  if (state === 'awaiting-response') return 'Waiting for your response'
   const streamingLabel = phase === 'Plan' ? 'Planning' : 'Working'
   if (entries.length === 0) {
     return state === 'streaming' ? streamingLabel : 'No activity'
@@ -123,10 +124,10 @@ export function computeLabel(
 
 export function computeBadge(
   entries: ToolActivityEntry[],
-  state: 'streaming' | 'done' | 'error',
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error',
   totalDurationMs?: number,
 ): string | null {
-  if (state === 'streaming') return null
+  if (state === 'streaming' || state === 'awaiting-response') return null
   if (entries.length === 0) return null
   const count = entries.length
   if (totalDurationMs != null && totalDurationMs > 0) {

@@ -683,10 +683,8 @@ export async function consumeStream(
           }
         }
 
-        // Freeze the tool-activity block so it stops showing "Working…".
         writer.flush();
         finaliseThinking();
-        toolActivity.finalise('done');
 
         // Send the appropriate interactive block.
         let approvalMessageId: string;
@@ -784,6 +782,8 @@ export async function consumeStream(
           approvalMessageId,
         });
 
+        toolActivity.waitForResponse(typeof req.tool_use_id === 'string' ? req.tool_use_id : undefined);
+
         // Critical state: must be set before user can respond.
         persistClaudeState(services, threadId, {
           pendingControlRequest: {
@@ -810,7 +810,7 @@ export async function consumeStream(
       if (line.type === 'control_cancel_request') {
         if (stillCurrent()) {
           cancelPendingElicitation(services, threadId, line.request_id);
-          cancelPendingControlRequest(services, threadId, line.request_id);
+          if (cancelPendingControlRequest(services, threadId, line.request_id)) toolActivity.resumeAfterResponse();
         }
         continue;
       }
