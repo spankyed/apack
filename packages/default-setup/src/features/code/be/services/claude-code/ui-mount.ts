@@ -138,7 +138,9 @@ export function mountClaudeUi(options: {
       const result = await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panel.id,
         ...(action ? {operation:'rewind-action' as const,action} : {operation:'rewind-read' as const})})
       if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
-      if (!result.open) agentInput = {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel'}
+      if (!result.open) agentInput = result.problem
+        ? {revision:state.revision,status:'error',problem:result.problem}
+        : {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel'}
       else {
         if (!action && prior?.status === 'ready' && prior.snapshot?.revision === result.rewind?.revision && !result.problem) return
         state.rewind = {status:result.problem ? 'error' : 'ready',snapshot:result.rewind,problem:result.problem}

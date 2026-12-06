@@ -20,7 +20,7 @@ function fixture(main = false, background = false) {
     [choices, '0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3'],
     [selector, '486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c'],
   ])
-  let pickerRoot: PickerFiber | undefined
+  let pickerRoot: PickerFiber | undefined, parentRowsReadable = true
   const cancel = vi.fn(() => finish()), confirm = vi.fn(() => finish())
   const localJsx = { show: vi.fn((_element: unknown, _options: unknown) => { panelShown = true; return { nodeId: 'native-node', closed: new Promise<void>(resolve => { finish = () => { panelShown = false; resolve() } }) } }) }
   const dismissPanel = vi.fn((_id: string) => finish()), stdin = { unshift: vi.fn(), emit: vi.fn() }
@@ -36,7 +36,7 @@ function fixture(main = false, background = false) {
   }
   const module = { call: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ type: 'text', value: '' })) }, commands = new Map<string, { name: string; type: string; load(): Promise<typeof module> }>()
   const command = (name: string) => { if (!commands.has(name)) commands.set(name, { type: ['context', 'ultraplan'].includes(name) ? 'local-jsx' : 'local', name, load: async () => module }); return commands.get(name)! }
-  const binding = { messages: () => parentRows, commands: () => [...commands.values()], composer, toolContext: () => context, savedAgentMessages: async () => [] }
+  const binding = { messages: () => parentRowsReadable ? parentRows : undefined, commands: () => [...commands.values()], composer, toolContext: () => context, savedAgentMessages: async () => [] }
   const parseCommand = (text: string) => {
     if (!text.startsWith('/')) return null
     const [name, ...args] = text.slice(1).split(' ')
@@ -65,7 +65,7 @@ function fixture(main = false, background = false) {
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, picker, selector, choices, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, picker, selector, choices, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -227,7 +227,7 @@ it('refuses to report a Clear that returned without changing the native conversa
   expect(f.confirm).toHaveBeenCalledOnce()
 })
 
-it('requires the original delayed Rewind picker and projects its mounted history and choices', async () => {
+it.each([true, false])('requires an authoritative history cut after the Rewind picker closes (cut: %s)', async (cutsHistory) => {
   const f = fixture(false, true)
   const mountPicker = Promise.withResolvers<void>()
   const onClose = () => f.closePanel()
@@ -271,9 +271,10 @@ it('requires the original delayed Rewind picker and projects its mounted history
   ]}})
   expect(await f.controller.panel(f.native,request)).toEqual(history)
   const selectedMessage = {memoizedProps:{userMessage:message,isCurrent:false}}
+  const pickerClosed = Promise.withResolvers<void>()
   const choices = {onChange:vi.fn(() => {
     mount({tag:6,memoizedProps:'Restoring conversation'} as PickerFiber)
-    setTimeout(() => { f.parentRows.length = 0; f.closePanel() }, 80)
+    setTimeout(() => { f.setParentRowsReadable(false); f.closePanel(); pickerClosed.resolve() }, 80)
   }),defaultFocusValue:'conversation',options:[
     {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
   ]}
@@ -287,10 +288,20 @@ it('requires the original delayed Rewind picker and projects its mounted history
   f.parentRows.push(message)
   await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:randomUUID()}}))
     .rejects.toThrow('controls changed')
+  const restore = f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:previous}})
+  await pickerClosed.promise
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',disabled:true}})
   await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:previous}}))
-    .resolves.toEqual({open:false,restored:true})
+    .rejects.toThrow('picker expired')
+  f.setParentRowsReadable(true)
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',disabled:true}})
+  if (cutsHistory) f.parentRows.length = 0
+  const outcome = cutsHistory
+    ? {open:false,restored:true}
+    : {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'}
+  await expect(restore).resolves.toEqual(outcome)
   expect(choices.onChange).toHaveBeenCalledExactlyOnceWith('conversation')
-  await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
+  await expect(f.controller.panel(f.native,request)).resolves.toEqual(outcome)
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
 })
