@@ -712,6 +712,7 @@ interface ClaudeBackgroundAgentState {
     worker: ClaudeBackgroundUiTarget;
     selection?: ClaudeBackgroundAgentView;
     roster?: ClaudeBackgroundAgentListItem[];
+    completedClearCommandId?: string;
     status: 'done' | 'error' | 'pending';
     problem?: string;
 }
@@ -2877,6 +2878,49 @@ interface ClaudeRateLimitInfo {
     overageDisabledReason?: string | null;
 }
 
+type ClaudeRewindAction = {
+    kind: 'row';
+    revision: string;
+    id: string;
+} | {
+    kind: 'cancel';
+    revision: string;
+} | {
+    kind: 'restore';
+    revision: string;
+};
+
+type ClaudeRewindSnapshot = {
+    stage: 'history';
+    revision: string;
+    disabled: boolean;
+    selectedIndex?: number;
+    rows: {
+        id: string;
+        text: string;
+        kind: 'current' | 'message' | 'previous_session';
+        index: number;
+        timestamp?: string;
+        filesChanged?: number | null;
+    }[];
+} | {
+    stage: 'options';
+    revision: string;
+    disabled: boolean;
+    selectedId: string;
+    text: string;
+    defaultChoice?: string;
+    options: {
+        value: string;
+        label: string;
+        input: boolean;
+    }[];
+} | {
+    stage: 'notice';
+    revision: string;
+    paragraphs: string[];
+};
+
 interface ClaudeSessionArtifactContent {
     /** Claude CLI session id (empty string until the first system/init event). */
     sessionId: string;
@@ -3862,6 +3906,11 @@ type ClaudeUiMountState = ({
             id: string;
             commandName: string;
         };
+        rewind?: {
+            status: 'error' | 'pending' | 'ready';
+            snapshot?: ClaudeRewindSnapshot;
+            problem?: string;
+        };
         backgroundReview?: ClaudeBackgroundReviewState;
         settings?: ClaudeSettingsView;
         output?: {
@@ -4499,6 +4548,7 @@ type ClaudeUiViewRequest = ({
     revision: number;
     panelId: string;
     text?: string;
+    rewind?: ClaudeRewindAction;
 } | {
     type: 'CLAUDE_UI_COMMAND_DECISION';
     threadId: string;
@@ -12018,15 +12068,69 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
     } | {
         operation: "input";
         text: string;
+    } | {
+        operation: "rewind-read";
+    } | {
+        operation: "rewind-action";
+        action: ClaudeRewindAction;
     })): Promise<{
         open: boolean;
+        rewind?: {
+            stage: "history";
+            revision: string;
+            disabled: boolean;
+            rows: {
+                id: string;
+                text: string;
+                kind: "current" | "message" | "previous_session";
+                index: number;
+                timestamp?: string | undefined;
+                filesChanged?: number | null | undefined;
+            }[];
+            selectedIndex?: number | undefined;
+        } | {
+            stage: "options";
+            revision: string;
+            disabled: boolean;
+            selectedId: string;
+            text: string;
+            options: {
+                value: string;
+                label: string;
+                input: boolean;
+            }[];
+            defaultChoice?: string | undefined;
+        } | {
+            stage: "notice";
+            revision: string;
+            paragraphs: string[];
+        } | undefined;
+        restored?: true | undefined;
+        problem?: string | undefined;
     }>;
     answerAgentCommand(options: {
         client_id: string;
         command_id: string;
+    } & ({
         decision: "cancel" | "confirm";
-    }): Promise<{
+    } | {
+        operation: "read";
+        source_session_id?: string;
+    })): Promise<{
         answered: true;
+        boundaryId?: string | undefined;
+    } | {
+        answered: true;
+        sessionId: string;
+        conversationId: string;
+        viewRevision: number;
+    } | {
+        pending: true;
+    } | {
+        panel: {
+            id: string;
+            commandName: "rewind";
+        };
     }>;
     clientEvent(options: {
         client_id: string;
