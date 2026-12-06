@@ -170,7 +170,7 @@ import NativeConsentDisclosure from './NativeConsentDisclosure.vue'
 import NativeBackgroundReview from './NativeBackgroundReview.vue'
 import NativeBackgroundSession from './NativeBackgroundSession.vue'
 import NativeAgentView from './NativeAgentView.vue'
-import { claudeWindowAgentDraftKey, claudeWindowAgentDrafts } from './native-window-draft.ts'
+import { claudeWindowAgentDraftKey, claudeWindowAgentDrafts, claudeWindowBackgroundAgentDraftKey } from './native-window-draft.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import NativeBackgroundComposer from './NativeBackgroundComposer.vue'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
@@ -339,14 +339,17 @@ const backgroundAgentTarget = computed(() => {
 const inlineAgentDrafts = ref(claudeWindowAgentDrafts)
 const inlineAgentDraft = computed(() => {
   const target = backgroundAgentTarget.value
-  return target && inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
+  return target && (inlineAgentDrafts.value[claudeWindowBackgroundAgentDraftKey(props.threadId, target)]
+    ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)])
 })
 function saveInlineAgentDraft(target: NonNullable<typeof backgroundAgentTarget.value>, text: string) {
-  const key = claudeWindowAgentDraftKey(target), snapshot = inlineAgentDrafts.value[key]?.snapshot
+  const key = claudeWindowBackgroundAgentDraftKey(props.threadId, target)
+  const snapshot = (inlineAgentDrafts.value[key] ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)])?.snapshot
   inlineAgentDrafts.value[key] = { text, ...(snapshot?.text === text && {snapshot}) }
 }
 function saveInlineAgentSnapshot(target: NonNullable<typeof backgroundAgentTarget.value>, snapshot: ClaudeAgentDraftSnapshot) {
-  const key = claudeWindowAgentDraftKey(target), draft = inlineAgentDrafts.value[key]
+  const key = claudeWindowBackgroundAgentDraftKey(props.threadId, target)
+  const draft = inlineAgentDrafts.value[key] ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
   if (draft?.text === snapshot.text) inlineAgentDrafts.value[key] = {...draft, snapshot}
 }
 const inlineBackgroundAgent = computed(() => !!backgroundAgentTarget.value && !view.value?.attachment && !active.value)

@@ -17,6 +17,10 @@ export const claudeWindowAgentDrafts = drafts.agents
 export const claudeWindowAgentDraftKey = (target: {ownerId: string; sessionId: string; taskId: string}) =>
   JSON.stringify([target.ownerId, target.sessionId, target.taskId])
 
+// A background Agent's journal identity survives reconnects that retire desktop actions.
+export const claudeWindowBackgroundAgentDraftKey = (threadId: string, target: {sessionId: string; taskId: string}) =>
+  JSON.stringify(['background', threadId, target.sessionId, target.taskId])
+
 interface BoundDraft {
   editor: Editor
   committed?: EditorState
