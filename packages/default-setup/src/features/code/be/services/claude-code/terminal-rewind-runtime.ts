@@ -1,6 +1,7 @@
 /** Read the original Rewind picker and its mounted controls within the pinned terminal host. */
 export const claudeTerminalRewindRuntime = String.raw`
 const nativeRewindSelectorHash='486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c';
+const nativeRewindChoiceHash='0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3';
 function nativeRewindMessageLabel(message){
  const input=message?.stackedOriginalInput??message?.message?.content;
  if(typeof input==='string')return input.trim().slice(0,2048)||'(no prompt)';
@@ -37,7 +38,7 @@ function nativeRewindFrame(n,entry){
  const body=nativeModelFibers(wrappers[0]);
  const lists=body.filter(fiber=>typeof fiber.memoizedProps?.onSelect==='function'&&Array.isArray(fiber.memoizedProps.children)
   &&fiber.memoizedProps.children.some(row=>row?.props?.children?.props?.isCurrent===true));
- const choices=body.filter(fiber=>typeof fiber.memoizedProps?.onChange==='function'&&Array.isArray(fiber.memoizedProps.options)
+ const choices=body.filter(fiber=>nativeModelFunctionHash(fiber.type)===nativeRewindChoiceHash&&typeof fiber.memoizedProps?.onChange==='function'&&Array.isArray(fiber.memoizedProps.options)
   &&fiber.memoizedProps.options.some(option=>option?.value==='conversation'&&option.label==='Restore conversation'));
  if(lists.length+choices.length>1)throw Error('Native Rewind controls are ambiguous');
  const control=(lists[0]??choices[0])?.memoizedProps;

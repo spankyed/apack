@@ -14,8 +14,10 @@ function fixture(main = false, background = false) {
   const messageId = randomUUID(), rows: unknown[] = [], parentRows: unknown[] = [], notices: { current?: unknown } = {}
   const picker = () => {}
   const selector = () => {}
+  const choices = () => {}
   const hashes = new Map<unknown, string>([
     [picker, '92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708'],
+    [choices, '0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3'],
     [selector, '486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c'],
   ])
   let pickerRoot: PickerFiber | undefined
@@ -63,7 +65,7 @@ function fixture(main = false, background = false) {
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, picker, selector, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, picker, selector, choices, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -268,11 +270,11 @@ it('requires the original delayed Rewind picker and projects its mounted history
     {id:currentId,text:'(current)',kind:'current'},
   ]}})
   expect(await f.controller.panel(f.native,request)).toEqual(history)
-  mount({memoizedProps:{userMessage:message,isCurrent:false}},{memoizedProps:{
-    onChange:vi.fn(),defaultFocusValue:'conversation',options:[
-      {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
-    ],
-  }})
+  const choices = {onChange:vi.fn(),defaultFocusValue:'conversation',options:[
+    {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
+  ]}
+  mount({memoizedProps:{userMessage:message,isCurrent:false}},
+    {type:f.choices,memoizedProps:choices,children:[{memoizedProps:{...choices}}]})
   await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',selectedId,options:[
     {value:'conversation',label:'Restore conversation',input:false},
     {value:'summarize',label:'Summarize from here',input:true},
