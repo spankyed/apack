@@ -5,6 +5,7 @@ const nativeRewindChoiceHash='e4dae558e89660907f9bba0c9481fcbc49b0b2efb6c32e5695
 const nativeRewindFilePreviewHash='11c4d20ee35e0d15576f6215bb91d34acb16054c09bde8dbe64a0113d6253a2a';
 const nativeRewindNoticeHash='3afc606b945d902d4132bf278be6489d1a5533fcf64f4fabafe9c35dd0dca5db';
 const nativeRewindCloseScope=new AsyncLocalStorage();
+const nativeRewindResumeUnconfirmed='Claude did not confirm the previous session in time. Your draft was kept.';
 const nativeRewindRestoreLabels=new Map([
  ['conversation','Restore conversation'],['code','Restore code'],['both','Restore code and conversation'],
 ]);
@@ -74,9 +75,14 @@ function observeNativeRewindController(n,controller,getEntry){
     try{
      if(attempt.started||sessionId!==attempt.sessionId||reason!=='rewind_pre_clear'||!record)
       throw Error('Claude’s previous session selection changed. Your draft was kept.');
+     function checkStart(){
+      if(Date.now()>=attempt.deadline)throw Error(nativeRewindResumeUnconfirmed);
+      entry.current();
+     }
+     checkStart();
      attempt.started=true;
      const persist=await prepareNativePreviousRewindPersistence(entry);
-     entry.current();
+     checkStart();
      const result=await Reflect.apply(value,owner,arguments);
      const resumed=()=>nativeViewFacts(n,entry.rewindBinding,new AbortController());
      const resumedView=resumed();
@@ -201,8 +207,12 @@ function nativeRewindTargetPresent(entry,target){
 }
 function readNativeRewindResume(n,entry,sourceSessionId){
  const attempt=entry.rewindResume;
- if(entry.commandName!=='rewind'||!attempt||sourceSessionId!==entry.sessionId||Date.now()>=attempt.deadline)
+ if(entry.commandName!=='rewind'||!attempt||sourceSessionId!==entry.sessionId)
   throw Error('Native previous-session Rewind receipt expired');
+ if(Date.now()>=attempt.deadline){
+  if(attempt.outcome)throw Error('Native previous-session Rewind receipt expired');
+  return {open:false,problem:nativeRewindResumeUnconfirmed};
+ }
  if(attempt.problem)return {open:false,problem:attempt.problem};
  const facts=nativeViewFacts(n,entry.rewindBinding,new AbortController());
  if(facts.sessionId!==entry.sessionId&&facts.sessionId!==attempt.sessionId)

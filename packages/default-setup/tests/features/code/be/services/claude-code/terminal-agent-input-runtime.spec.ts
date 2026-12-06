@@ -70,7 +70,7 @@ function fixture(main = false, background = false) {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
-    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;id?:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
+    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; source_session_id?: string; action?: {kind:string;revision:string;id?:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
   return { controller, native, rewindCommand, showRewindCommand, picker, selector, choices, rewindNotice, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
@@ -264,6 +264,7 @@ async function openRewindPicker(f: ReturnType<typeof fixture>, sessionController
     sessionController?:{
       handleSummarize:(message:object,context:string|undefined,direction:string)=>Promise<void>
       handleRestoreMessage:(message:object,source:string)=>Promise<void>
+      resume:(id:string,record:object,reason:string)=>Promise<void>
     }
   }}
   return { request: {client_id:'client', panel_id:panelId, operation:'rewind-read'}, pickerProps:mounted.props }
@@ -305,6 +306,48 @@ it('waits for a legacy direct Rewind to settle and for its active history to upd
   f.setParentRowsReadable(true)
   await expect(result).resolves.toEqual({open:false,restored:true})
   await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
+})
+
+it('reports a previous-session Rewind timeout and refuses a late native resume', async () => {
+  const f = fixture(false, true)
+  const parentSessionId = randomUUID()
+  const attempt = Promise.withResolvers<void>()
+  const result = Promise.withResolvers<unknown>()
+  const resume = vi.fn(async () => {})
+  const { request, pickerProps } = await openRewindPicker(f, {resume})
+  const previous = {uuid: randomUUID()}, current = {uuid: randomUUID()}
+  const onSelect = vi.fn(() => {
+    pickerProps.onClose()
+    void attempt.promise.then(() => pickerProps.sessionController!.resume(parentSessionId, {}, 'rewind_pre_clear'))
+      .then(result.resolve, result.reject)
+  })
+  f.setPickerRoot({type:f.picker, memoizedProps:pickerProps, children:[
+    {type:f.selector, children:[{memoizedProps:{title:'Rewind', onCancel:pickerProps.onClose}, children:[
+      {memoizedProps:{onSelect, children:[
+        {key:previous.uuid, props:{children:{props:{message:previous, isPreClear:true, parentSessionId}}}},
+        {key:current.uuid, props:{children:{props:{message:current, isCurrent:true}}}},
+      ]}},
+    ]}]},
+  ]})
+  const read = {...request, operation:'rewind-resume-result', source_session_id:'session'}
+  const clock = vi.spyOn(Date, 'now')
+  const now = Date.now()
+  clock.mockReturnValue(now)
+  try {
+    const history = await f.controller.panel(f.native, request)
+    await expect(f.controller.panel(f.native, {...request, operation:'rewind-action', action:{
+      kind:'row', revision:history.rewind!.revision, id:previous.uuid,
+    }})).resolves.toEqual({open:true})
+    await expect(f.controller.panel(f.native, read)).resolves.toEqual({open:true})
+    clock.mockReturnValue(now+30001)
+    const notice = 'Claude did not confirm the previous session in time. Your draft was kept.'
+    await expect(f.controller.panel(f.native, read)).resolves.toEqual({open:false, problem:notice})
+    await expect(f.controller.panel(f.native, {...read, source_session_id:'other'})).rejects.toThrow('receipt expired')
+    const refused = expect(result.promise).rejects.toThrow(notice)
+    attempt.resolve()
+    await refused
+    expect(resume).not.toHaveBeenCalled()
+  } finally { clock.mockRestore() }
 })
 
 it('uses Claude’s command labels in Rewind history and restore previews', async () => {
