@@ -40,18 +40,22 @@ function nativeRewindMessageLabel(message){
 }
 function nativeRewindRows(control){
  if(control.children.length>4096)throw Error('Native Rewind history exceeds the supported size');
- const ids=new Set();
- return control.children.map((item,index)=>{
+ const ids=new Set(),targets=[];
+ const rows=control.children.map((item,index)=>{
   const row=item?.props?.children?.props;
   const id=item?.key;
-  if(typeof id!=='string'||id.length>256||id!==row?.message?.uuid||ids.has(id))throw Error('Native Rewind history row changed');
-  ids.add(id);
+  if(typeof id!=='string'||!id.length||id.length>256||id!==row?.message?.uuid)throw Error('Native Rewind history row changed');
+  ids.add(id);targets.push(id);
   const kind=row.isCurrent?'current':row.isPreClear?'previous_session':'message';
   const text=kind==='current'?'(current)':kind==='previous_session'?'/resume '+row.parentSessionId+' (previous session)':nativeRewindMessageLabel(row.message);
   const metadata=row.metadata, filesChanged=metadata?.filesChanged?.length;
   return {id,text,kind,index,...(typeof row.message.timestamp==='string'&&kind==='message'?{timestamp:row.message.timestamp}:{}),
    ...(row.metadataLoaded?{filesChanged:Number.isSafeInteger(filesChanged)?filesChanged:null}:{})};
  });
+ // The fullscreen summary path can keep a prefix in both the current view and the summary result.
+ // The native list selects by index. Keep the original UUID separately for history evidence.
+ if(ids.size!==rows.length)for(const row of rows)row.id=String(row.index);
+ return {rows,targets};
 }
 function nativeRewindFilePreview(body){
  const previews=body.filter(fiber=>nativeModelFunctionHash(fiber.type)===nativeRewindFilePreviewHash);
@@ -83,9 +87,11 @@ function nativeRewindFrame(n,entry){
   &&fiber.memoizedProps.options.some(option=>option?.value==='conversation'&&option.label==='Restore conversation'));
  if(lists.length+choices.length>1)throw Error('Native Rewind controls are ambiguous');
  const control=(lists[0]??choices[0])?.memoizedProps;
- let snapshot;
+ let snapshot,targets;
  if(lists.length){
-  snapshot={stage:'history',rows:nativeRewindRows(control),selectedIndex:control.defaultFocusIndex,disabled:control.isDisabled===true};
+  const history=nativeRewindRows(control);
+  targets=history.targets;
+  snapshot={stage:'history',rows:history.rows,selectedIndex:control.defaultFocusIndex,disabled:control.isDisabled===true};
  }else if(choices.length){
   const selected=body.filter(fiber=>fiber.memoizedProps?.userMessage&&fiber.memoizedProps.isCurrent===false);
   if(selected.length!==1||control.options.length>8)throw Error('Native Rewind restore preview changed');
@@ -102,9 +108,9 @@ function nativeRewindFrame(n,entry){
    .map(fiber=>fiber.memoizedProps.trim()).filter(Boolean);
   snapshot={stage:'notice',paragraphs:paragraphs.slice(0,32).map(text=>text.slice(0,2048))};
  }
- const encoded=JSON.stringify(snapshot),cancel=wrappers[0].memoizedProps.onCancel,before=entry.rewindFrame;
+ const encoded=JSON.stringify([snapshot,targets]),cancel=wrappers[0].memoizedProps.onCancel,before=entry.rewindFrame;
  if(!before||before.encoded!==encoded||before.control!==control||before.cancel!==cancel){
-  entry.rewindFrame={encoded,control,cancel,snapshot:{...snapshot,revision:randomUUID()}};
+  entry.rewindFrame={encoded,control,cancel,targets,snapshot:{...snapshot,revision:randomUUID()}};
  }
  return entry.rewindFrame;
 }
@@ -161,7 +167,7 @@ async function nativeRewindPanel(n,entry,request){
  if(action.kind!=='cancel'&&!row&&!choice&&!summaryOption)throw Error('Native Rewind action is unavailable');
  if(choice&&choice.value!=='conversation'&&!snapshot.files)throw Error('Claude’s file restore preview is unavailable.');
  if(row?.kind==='previous_session')throw Error('Open the native terminal to resume the previous session.');
- const target=choice||summaryOption?snapshot.selectedId:row?.kind==='message'?row.id:undefined;
+ const target=choice||summaryOption?snapshot.selectedId:row?.kind==='message'?before.targets[row.index]:undefined;
  if(target&&nativeRewindTargetPresent(entry,target)!==true)throw Error('Native Rewind history changed; refresh before choosing.');
  entry.current();
  before.consumed=true;

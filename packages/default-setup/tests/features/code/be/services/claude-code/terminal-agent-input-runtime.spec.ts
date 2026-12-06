@@ -66,7 +66,7 @@ function fixture(main = false, background = false) {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
-    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
+    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;id?:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
   return { controller, native, picker, selector, choices, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
@@ -320,6 +320,31 @@ it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewi
   await expect(f.controller.panel(f.native,request)).resolves.toEqual(outcome)
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
+})
+
+it('addresses repeated native history rows by their mounted indexes after a summary', async () => {
+  const f = fixture(false, true)
+  const {request,pickerProps}=await openRewindPicker(f)
+  const original={uuid:randomUUID(),message:{content:'Retained prompt'}}
+  const recent={uuid:randomUUID(),message:{content:'Fresh prompt'}}
+  const current={uuid:randomUUID()}
+  f.parentRows.push(original,recent)
+  const mount=(child:PickerFiber)=>f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[child]}]},
+  ]})
+  const select=vi.fn(()=>mount({tag:6,memoizedProps:'Selected native row'} as PickerFiber))
+  const item=(message: {uuid:string},isCurrent=false)=>({key:message.uuid,props:{children:{props:{message,isCurrent}}}})
+  mount({memoizedProps:{onSelect:select,children:[item(original),item(original),item(recent),item(current,true)]}})
+  const frame=await f.controller.panel(f.native,request)
+  expect(frame).toMatchObject({rewind:{stage:'history',rows:[
+    {id:'0',index:0,text:'Retained prompt'},{id:'1',index:1,text:'Retained prompt'},
+    {id:'2',index:2,text:'Fresh prompt'},{id:'3',index:3,kind:'current'},
+  ]}})
+  await expect(f.controller.panel(f.native,request)).resolves.toEqual(frame)
+  await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',
+    action:{kind:'row',revision:frame.rewind!.revision,id:'1'},
+  })).resolves.toMatchObject({rewind:{stage:'notice',paragraphs:['Selected native row']}})
+  expect(select).toHaveBeenCalledExactlyOnceWith(1)
 })
 
 it.each([
