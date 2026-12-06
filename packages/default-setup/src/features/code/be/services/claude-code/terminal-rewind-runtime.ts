@@ -11,10 +11,13 @@ const nativeRewindSummaryChoices=new Map([
  ['from',{value:'summarize',label:'Summarize from here'}],['up_to',{value:'summarize_up_to',label:'Summarize up to here'}],
 ]);
 // Rewind changes the controller identity but does not change the daemon's restart target.
-async function prepareNativePreviousRewindPersistence(owner,sourceSessionId){
- const directory=process.env.CLAUDE_JOB_DIR, storage=owner.storageV5;
- if(process.env.CLAUDE_CODE_SESSION_KIND!=='bg'||!directory||!storage)
-  throw Error('Claude’s background Rewind storage is unavailable. Your draft was kept.');
+async function prepareNativePreviousRewindPersistence(entry){
+ const {a:env}=await import('/$bunfs/root/chunk-4p7z14hh.js');
+ const directory=env.CLAUDE_JOB_DIR, sourceSessionId=entry.sessionId;
+ if(env.CLAUDE_CODE_SESSION_KIND!=='bg'||typeof directory!=='string'||!directory)
+  throw Error('Claude’s background Rewind job environment is unavailable. Your draft was kept.');
+ const {storageV5:storage}=entry.rewindBinding.toolContext(new AbortController());
+ if(!storage)throw Error('Claude’s background Rewind journal storage is unavailable. Your draft was kept.');
  const jobs=await import('/$bunfs/root/chunk-tj6zgtfh.js');
  const journal=await import('/$bunfs/root/chunk-5mp833nq.js');
  if(nativeModelFunctionHash(jobs.nho)!=='63eb369d914db40fdf0cfd0f6409a7835044d21f313641c247014d6214a08213'
@@ -22,7 +25,7 @@ async function prepareNativePreviousRewindPersistence(owner,sourceSessionId){
   throw Error('Claude’s background Rewind storage contract changed. Your draft was kept.');
  const read=()=>{jobs.Kp(directory);return jobs.Zr(directory,storage);};
  const before=await read();
- if(!before?.sessionId||!before.daemonShort||jobs.io(before.daemonShort)!==directory||before.resumeSessionId!==sourceSessionId)
+ if(!before||before.sessionId!==config.jobSessionId||!before.daemonShort||jobs.io(before.daemonShort)!==directory||before.resumeSessionId!==sourceSessionId)
   throw Error('Claude’s background Rewind job changed. Your draft was kept.');
  return async sessionId=>{
   const current=await read(), path=journal.Hu();
@@ -59,7 +62,7 @@ function observeNativeRewindController(n,controller,getEntry){
      if(attempt.started||sessionId!==attempt.sessionId||reason!=='rewind_pre_clear'||!record)
       throw Error('Claude’s previous session selection changed. Your draft was kept.');
      attempt.started=true;
-     const persist=await prepareNativePreviousRewindPersistence(owner,entry.sessionId);
+     const persist=await prepareNativePreviousRewindPersistence(entry);
      entry.current();
      const result=await Reflect.apply(value,owner,arguments);
      const resumed=()=>nativeViewFacts(n,entry.rewindBinding,new AbortController());
