@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { answered, given, type Read } from '@apackdev/state';
+import { afterCommit } from '@apackdev/sdk/ears';
 import { EARS, newId } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
 import { services } from '#generated/services.ts';
@@ -23,6 +24,7 @@ import {
   shellFor,
   targetNamed,
   targetOf,
+  TerminalTargetError,
   type AcceptedGrid,
   type OpenedRewind,
   type TerminalClose,
@@ -213,6 +215,7 @@ type TerminalInternalEvent =
       type: 'COMMIT_CREATED';
       record: TerminalRecord;
       write: Extract<TerminalDbWrite, { kind: 'create' }>;
+      onCommit: () => void;
       done: (result: PersistResult) => void;
     }
   | { type: 'BEGIN_RESTART'; terminalId: string; done: (result: BeginRestartResult) => void }
@@ -868,20 +871,23 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       done(opening);
       return { data: { openings: opening } };
     },
-    COMMIT_CREATED: ({ record, write, done }, { data, broadcast }) => {
+    COMMIT_CREATED: ({ record, write, onCommit, done }, { data, broadcast }) => {
       try {
         applyTerminalDbWrite(write);
-        broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: record.info.id } });
-        done({ ok: true });
-        return {
-          data: {
-            terminals: { ...data.terminals, [record.info.id]: record },
-          },
-        };
       } catch (error) {
         done({ ok: false, error });
-        throw error;
+        return;
       }
+      broadcast(surfaceId, { type: 'terminal.CREATED', data: { terminalId: record.info.id } });
+      afterCommit(() => {
+        onCommit();
+        done({ ok: true });
+      });
+      return {
+        data: {
+          terminals: { ...data.terminals, [record.info.id]: record },
+        },
+      };
     },
     BEGIN_RESTART: ({ terminalId, done }, { data }) => {
       const terminal = data.terminals[terminalId];
@@ -936,34 +942,34 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       }
       try {
         applyTerminalDbWrite({ kind: 'recordSession', id: terminalId as EARS.EntityId, session: sessionId });
-        const { resumes: _prevResumes, status: _prevStatus, ...rest } = terminal as TerminalRecord;
-        const { recorded: _wasRecorded, target: _prevTarget, ...described } = terminal.info;
-        const nextInfo: Omit<TerminalInfo, 'active' | 'exited'> = {
-          ...described,
-          pid,
-          generation: terminal.info.generation + 1,
-          ...(target ? { target } : {}),
-          ...(recorded ? { recorded: true } : {}),
-          ...(resumedKept ? { kept: true } : {}),
-        };
-        const updated: TerminalRecord = {
-          ...rest,
-          info: nextInfo,
-          ...(resumes !== undefined ? { resumes } : {}),
-          ...(status !== undefined ? { status } : {}),
-        };
-        const published = publishedTerminal(updated);
-        broadcast(surfaceId, { type: 'terminal.RESTARTED', data: published });
-        done({ ok: true, published });
-        return {
-          data: {
-            terminals: { ...data.terminals, [terminalId]: updated },
-          },
-        };
       } catch (error) {
         done({ ok: false, error });
-        throw error;
+        return;
       }
+      const { resumes: _prevResumes, status: _prevStatus, ...rest } = terminal as TerminalRecord;
+      const { recorded: _wasRecorded, target: _prevTarget, ...described } = terminal.info;
+      const nextInfo: Omit<TerminalInfo, 'active' | 'exited'> = {
+        ...described,
+        pid,
+        generation: terminal.info.generation + 1,
+        ...(target ? { target } : {}),
+        ...(recorded ? { recorded: true } : {}),
+        ...(resumedKept ? { kept: true } : {}),
+      };
+      const updated: TerminalRecord = {
+        ...rest,
+        info: nextInfo,
+        ...(resumes !== undefined ? { resumes } : {}),
+        ...(status !== undefined ? { status } : {}),
+      };
+      const published = publishedTerminal(updated);
+      broadcast(surfaceId, { type: 'terminal.RESTARTED', data: published });
+      afterCommit(() => done({ ok: true, published }));
+      return {
+        data: {
+          terminals: { ...data.terminals, [terminalId]: updated },
+        },
+      };
     },
     BEGIN_CLOSE: ({ terminalId, done }, { data, broadcast }) => {
       const terminal = data.terminals[terminalId];
@@ -1008,6 +1014,11 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         }
         done({ outcome: 'closed' });
         return { data: { terminals: nextTerminals } };
+      }
+
+      if (terminal.state.kind === 'closing') {
+        done({ outcome: 'closed' });
+        return;
       }
 
       done({ outcome: 'ending', sessionId: terminal.state.sessionId });
@@ -1322,11 +1333,17 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
       const codeSettings = featureSettings.forFeature('code').get();
       const maxTerminals = codeSettings?.maxTerminals ?? 0;
       if (maxTerminals > 0 && Object.keys(scope.data.terminals).length >= maxTerminals) {
-        throw new Error(`Maximum number of terminals (${maxTerminals}) reached`);
+        throw scope.refuse('limit-reached', `Maximum number of terminals (${maxTerminals}) reached`);
       }
 
       const id = newId(EARS.Entity.Terminal);
-      const target = targetNamed(args.target, codeSettings);
+      let target: ReturnType<typeof targetNamed>;
+      try {
+        target = targetNamed(args.target, codeSettings);
+      } catch (error) {
+        if (error instanceof TerminalTargetError) throw scope.refuse('invalid', error.message);
+        throw error;
+      }
       const requestedCwd = args.cwd || scope.data.baseDirectory;
       const shell = target ? '' : shellFor(args.shell);
       const cwd = target ? '' : directoryFor(requestedCwd && requestedCwd.trim() ? requestedCwd : undefined);
@@ -1370,7 +1387,6 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         ...(target && { resumes: session.id }),
       };
 
-      runtime.sessions.set(session.id, session);
       const committed = await dispatchStep<PersistResult>(runtime, (done) => ({
         type: 'COMMIT_CREATED',
         record,
@@ -1378,6 +1394,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
           kind: 'create',
           args: { id, title, shell, cwd, cols, rows, session: session.id, ...(target && { target: target.id }) },
         },
+        onCommit: () => runtime.sessions.set(session.id, session),
         done,
       }));
       if (!committed || !committed.ok) {
@@ -1508,7 +1525,7 @@ export const terminalSystem = state<TerminalShape, Event, NormalizeAsks<Terminal
         throw scope.refuse('not-found', `No running terminal ${terminalId}`);
       }
       if (kept && !recordsTerminals()) {
-        throw new Error('A terminal can keep running only while terminals are restored at startup (the code settings)');
+        throw scope.refuse('invalid', 'A terminal can keep running only while terminals are restored at startup (the code settings)');
       }
       const session = runtime.sessions.get(terminal.state.sessionId);
       if (!session) throw scope.refuse('not-found', `No running terminal ${terminalId}`);

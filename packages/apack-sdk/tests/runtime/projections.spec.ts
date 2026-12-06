@@ -378,3 +378,36 @@ it('runs a composed beforeCommit guard before projections and rolls back on refu
     database.close();
   }
 });
+
+it('clears projection own-set only after commit when a nested inWrite transaction rolls back', async () => {
+  const { database, engine: isolated } = _openTestDatabase({
+    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+  });
+  try {
+    _installProjections(isolated);
+    // Create a row via transactWithoutHook so catch-up records its own unit in `own`
+    isolated.admin.transactWithoutHook(() => {
+      isolated.create('Collection', { id: 'Collection-seed' as never, name: 'seed' });
+    });
+    applied.length = 0;
+
+    // A normal write that rolls back before commit must not leave projections out of sync
+    expect(() => {
+      isolated.transact(() => {
+        isolated.create('Collection', { id: 'Collection-rb' as never, name: 'rolled-back' });
+        throw new Error('outer rollback');
+      });
+    }).toThrow('outer rollback');
+    expect(isolated.getRow('Collection-rb' as never)).toBeUndefined();
+    expect(everyApplied()).not.toContain('Collection-rb');
+
+    // A subsequent committed write applies cleanly
+    isolated.transact(() => {
+      isolated.create('Collection', { id: 'Collection-ok2' as never, name: 'committed' });
+    });
+    expect(isolated.getRow('Collection-ok2' as never)).toBeDefined();
+    expect(everyApplied()).toContain('Collection-ok2');
+  } finally {
+    database.close();
+  }
+});

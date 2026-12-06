@@ -185,3 +185,16 @@ it('checks out an open pull request once at a time, and keeps what the checkout 
   expect(selectedData(h).lastCheckout).toBeNull();
   expect(openData(h).prError).toBe('Cannot switch branches');
 });
+
+it('re-checks prAuth on pr.REFRESH_STATUS when auth is stuck in unknown', async () => {
+  const h = started();
+  await refuse(h, 'pr.CHECK_GITHUB_ACCESS', 'Temporary network error');
+  expect(authSnap(h).at).toBe('unknown');
+
+  const checksBefore = asked(h, 'pr.CHECK_GITHUB_ACCESS').length;
+  h.send({ type: 'pr.REFRESH_STATUS' });
+  expect(asked(h, 'pr.CHECK_GITHUB_ACCESS').length).toBe(checksBefore + 1);
+
+  await answer(h, 'pr.CHECK_GITHUB_ACCESS', { access: 'ok' });
+  expect(authSnap(h).at).toBe('ok');
+});

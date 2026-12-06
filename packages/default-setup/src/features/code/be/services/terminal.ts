@@ -3,7 +3,7 @@ import * as path from 'path';
 import { randomBytes } from 'node:crypto';
 import type { Read } from '@apackdev/state';
 import type { CodeSettings, TerminalInfo, TerminalStatus } from '../types.ts';
-import { EARS } from '#generated/ears.ts';
+import { EARS, transact } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
 import { createLogger } from '@apackdev/sdk/logger';
 import { services } from '#generated/services.ts';
@@ -111,10 +111,10 @@ export type TerminalDbWrite =
 export function applyTerminalDbWrite(write: TerminalDbWrite): void {
   switch (write.kind) {
     case 'create':
-      repository.terminalCommands.create(write.args);
+      transact(() => repository.terminalCommands.create(write.args));
       break;
     case 'recordSession':
-      repository.terminalCommands.recordSession(write.id, write.session);
+      transact(() => repository.terminalCommands.recordSession(write.id, write.session));
       break;
     case 'markClosed':
       try {
@@ -199,13 +199,20 @@ export function drawnOptions(id: string, settings = featureSettings.forFeature('
   return { images: true, record: recordingFor(id), restore };
 }
 
+export class TerminalTargetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TerminalTargetError';
+  }
+}
+
 /** The target a terminal was asked to run on, from the settings, or `undefined` for this machine. */
 export function targetNamed(id: string | undefined, settings = featureSettings.forFeature('code').get()) {
   if (id === undefined) return undefined;
   const found = settings?.terminalTargets?.find((target) => target.id === id);
-  if (!found) throw new Error(`No terminal target ${JSON.stringify(id)} in the code settings`);
+  if (!found) throw new TerminalTargetError(`No terminal target ${JSON.stringify(id)} in the code settings`);
   const command = commandArguments(found.command);
-  if (command.length === 0) throw new Error(`The terminal target ${found.label} has no command to reach it with`);
+  if (command.length === 0) throw new TerminalTargetError(`The terminal target ${found.label} has no command to reach it with`);
   return { id: found.id, label: found.label, command };
 }
 

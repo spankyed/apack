@@ -205,7 +205,10 @@ export async function openTarget(target: DbTarget, { changes, command, allowRunn
       io.err('  A query may name them here, and so may a write — but no installed pack checks what it writes, '
         + 'so name their pack with --schema-from before changing them.');
     }
-    if (lock) return { ...db, close: () => { try { db.close(); } finally { lock.release(); } } };
+    if (lock) {
+      const close = () => { try { db.close(); } finally { lock.release(); } };
+      return { ...db, close, [Symbol.dispose]: close };
+    }
     return db;
   } catch (error) {
     lock?.release();

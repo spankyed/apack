@@ -31,15 +31,18 @@ import {
 import type { PackRegistry } from '@apackdev/host/packs';
 import { SETTINGS_MUTATIONS } from '@apackdev/host/settings';
 import {
+  attachMessageOrigin,
   BUS_CLAIM_ASK,
   BUS_LINK_TARGET,
   BUS_SEND_ASK,
+  carryMessageOrigin,
   decodeBusEnvelope,
   decodeBusSendPayload,
   decodeDiagnosticCause,
   encodeBusEnvelope,
   encodeDiagnosticSending,
   LINK_CLAIM_CONFLICT,
+  messageOrigin,
 } from '@apackdev/host/transport/link-protocol';
 import type { ViewHost } from '@apackdev/host/views';
 import type { Message } from '@apackdev/sdk/events';
@@ -100,7 +103,9 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
       };
     }
     try {
-      const deliver = () => receiveClientEvent(packs, { ...message, client: connectionId });
+      const forwarded: Message = { ...message, client: connectionId };
+      carryMessageOrigin(message, forwarded);
+      const deliver = () => receiveClientEvent(packs, forwarded);
       _withPerformanceCarrier(message.diagnostics, deliver);
       return { ok: true };
     } catch (error) {
@@ -122,6 +127,7 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
           logger.warn('Dropped malformed link tell frame', { to, connectionId });
           return;
         }
+        attachMessageOrigin(message, how?.origin);
         const outcome = validateAndDispatch(connectionId, message);
         if (!outcome.ok) {
           logger.warn(`Refused link tell "${message.event.type}" to "${message.to}": ${outcome.message}`, {
@@ -142,6 +148,7 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
             endedCb({ ok: false, failure: { kind: 'BAD_REQUEST', message: 'Invalid bus send payload' } });
             return () => {};
           }
+          attachMessageOrigin(message, how?.origin);
           const outcome = validateAndDispatch(connectionId, message);
           if (outcome.ok) {
             endedCb({ ok: true, value: undefined });
@@ -240,7 +247,7 @@ export function createLinkBus(deps: LinkBusDeps): Accepting<string> {
         remotePort.tell(
           message.to,
           encodeBusEnvelope(message),
-          encodeDiagnosticSending(message.diagnostics),
+          encodeDiagnosticSending(message.diagnostics, messageOrigin(message)),
         );
       } catch (error) {
         logger.error('Failed to send outgoing bus message over link', {

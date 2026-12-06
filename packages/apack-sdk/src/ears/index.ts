@@ -12,12 +12,20 @@
  * @packageDocumentation
  */
 import type { CallSiteNaming, Create, Ears, Query, Upsert, Write } from '@elmdb/ears';
+import { _afterUnitCommit } from './write-unit-guard.ts';
 
 // All of EARS, so that a pack names apack's SDK alone and loads the EARS that SDK was built with. A pack's facade
 // writes any EARS type it infers from here (`THROUGH_SDK`, `@apackdev/host/build/shared-deps`), which holds only
 // while this is `export *`: a name EARS exports and this entry doesn't would be a facade naming nothing
 export * from '@elmdb/ears';
-export { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from './write-unit-guard.ts';
+export {
+  _afterUnitCommit,
+  _isFlushingUnitCommit,
+  _registerEnforcedWriteUnitReader,
+  _withEnforcedWriteUnits,
+  WROTE_OUTSIDE_A_STEP,
+  WriteOutsideUnitError,
+} from './write-unit-guard.ts';
 
 let bound: Ears | undefined;
 
@@ -92,6 +100,19 @@ export const untypedUpsert: Upsert = onBound('upsert');
 export const untypedWrite: Write = onBound('write');
 
 export const transact = onBound('transact');
+
+/**
+ * Schedules `fn` to run once the outermost enclosing `transact()` unit on the bound engine commits.
+ * Discarded if the enclosing transaction or savepoint rolls back; runs immediately when no transaction
+ * is open or no engine is bound.
+ */
+export function afterCommit(fn: () => void): void {
+  if (!bound) {
+    fn();
+    return;
+  }
+  _afterUnitCommit(bound, fn);
+}
 /** The bound engine's current wall-clock time in milliseconds (`clock.now()` when given, otherwise `Date.now()`) */
 export const now = onBound('now');
 export const isEntityType = onBound('isEntityType');

@@ -1,4 +1,5 @@
 import type { Read } from '@apackdev/state';
+import { _isFlushingUnitCommit } from '@apackdev/sdk/ears';
 import type { Contract } from './contract.ts';
 import type { SettingsInternalEvents } from './types.ts';
 import type { ApplicationHotkeys } from '@apackdev/sdk/types';
@@ -167,10 +168,25 @@ export const settingsSystem = hostState<
   initial: 'idle',
   run: () => ({ data: { applied: appliedFeatureSettings() } }),
   setup: ({ raise }) => {
-    const announce = (kind: 'written' | 'replacing' | 'replaced') => raise({
-      type: kind === 'written' ? 'SETTINGS_WRITTEN' : kind === 'replacing' ? 'DATA_REPLACING' : 'DATA_REPLACED',
-    });
-    return preferences().onChange(announce);
+    let active = true;
+    const announce = (kind: 'written' | 'replacing' | 'replaced') => {
+      const event = {
+        type: kind === 'written' ? 'SETTINGS_WRITTEN' : kind === 'replacing' ? 'DATA_REPLACING' : 'DATA_REPLACED',
+      } as const;
+      if (_isFlushingUnitCommit()) {
+        // Post-commit flush runs inside host.transact() before @apackdev/state clears `stepping`.
+        queueMicrotask(() => {
+          if (active) raise(event);
+        });
+      } else {
+        raise(event);
+      }
+    };
+    const unsubscribe = preferences().onChange(announce);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   },
   answers: {
     // A read is served while busy too, since it only reports what is stored, and the settings page waits for it to render

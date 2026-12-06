@@ -13,6 +13,7 @@ import {
   type System,
   type Value,
   type ViewHost,
+  type WireOrigin,
 } from '@apackdev/state';
 import {
   hostClock,
@@ -39,6 +40,7 @@ import { surfaceNavigationItems } from '../../../fe/surface-navigation.ts';
 import { notifySurfaceActor, sendToSurfaceActor } from '../../../fe/surface-delivery.ts';
 import { HOST } from '../../../refs.ts';
 import { hostState } from '../../../state.ts';
+import { attachMessageOrigin, messageOrigin } from '../../../transport/link-protocol.ts';
 import {
   checkEntityOpening,
   createEntityOpeningState,
@@ -1294,7 +1296,8 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
     call?: Pick<Message, 'call' | 'answering' | 'diagnostics'>,
   ): void => {
     if (!hasSurface(ref)) return;
-    const target = { send: (delivered: SurfaceEvent) => sendToSurfaceRaw(ref, delivered) };
+    const origin = call ? messageOrigin(call as Message) : undefined;
+    const target = { send: (delivered: SurfaceEvent) => sendToSurfaceRaw(ref, delivered, origin) };
     if (asker) sendToSurfaceActor(target, ref, event, asker, call);
     else notifySurfaceActor(target, ref, event, call);
   };
@@ -1357,10 +1360,10 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
     flushPostCommit();
   }) as System['send'];
 
-  const sendToSurfaceRaw = (ref: string, event: SurfaceEvent): void => {
+  const sendToSurfaceRaw = (ref: string, event: SurfaceEvent, origin?: WireOrigin): void => {
     if (stopped || !sys.read({ ref })) return;
     emitObservedEvent(ref, event);
-    sys.port.tell(ref, stripCallKey(event));
+    sys.port.tell(ref, stripCallKey(event), origin ? { origin } : undefined);
   };
 
   const sendToSurface = (ref: string, event: SurfaceEvent): void => {
@@ -1372,12 +1375,14 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
 
   // Wire upstream client transport (`tell`, `ask`, `follow`) to the frontend `System`
   cleanups.push(sys.attach({
-    tell: (to, event) => inFlush(() => {
-      client.send({
+    tell: (to, event, how) => inFlush(() => {
+      const message: Message = {
         to,
         event: event as SurfaceEvent,
         call: newCall(),
-      });
+      };
+      attachMessageOrigin(message, how?.origin);
+      client.send(message);
     }),
     ask: (to, name, args, progress, done) => inFlush(() => {
       const controller = new AbortController();
@@ -1420,10 +1425,12 @@ export function createShell(options: ShellOptions, params: ShellParams = {}): Sh
   for (const peer of ROLE_PEERS) {
     const role = peer.slice('role:'.length);
     cleanups.push(sys.peer(peer, {
-      tell: (_name, event) => inFlush(() => {
+      tell: (_name, event, how) => inFlush(() => {
         const targetRef = packs.designation(role);
         if (!targetRef) return;
-        client.send({ to: targetRef, event: event as SurfaceEvent, call: newCall() });
+        const message: Message = { to: targetRef, event: event as SurfaceEvent, call: newCall() };
+        attachMessageOrigin(message, how?.origin);
+        client.send(message);
       }),
     }));
   }

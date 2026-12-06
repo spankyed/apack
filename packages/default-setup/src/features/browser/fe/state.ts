@@ -338,16 +338,27 @@ const browserState = state<BrowserShape, BrowserEvents>()({
             persistedId: saved.id,
           }),
         ));
-        if (signal.aborted) return;
+        if (signal.aborted) return { createdCount: 0, requestedCount: tabs.length };
+        const createdCount = created.filter(tab => tab != null).length;
         const firstRestored = created.find(tab => tab != null);
         if (firstRestored) {
           window.electronAPI?.browser.selectTab(firstRestored.id);
         }
+        return { createdCount, requestedCount: tabs.length };
       },
-      done: (outcome) => {
+      done: (outcome, { data }) => {
         if (!outcome.ok) {
           console.error('[Browser] Failed to restore saved tabs', outcome.failure.message);
-          return { data: { restoreTabsRemaining: 0 } };
+          return { data: { restoreTabsRemaining: 0, pendingGroupAssignments: {} } };
+        }
+        const missing = outcome.value.requestedCount - outcome.value.createdCount;
+        if (missing > 0) {
+          return {
+            data: {
+              restoreTabsRemaining: Math.max(0, data.restoreTabsRemaining - missing),
+              ...(outcome.value.createdCount === 0 ? { pendingGroupAssignments: {} } : {}),
+            },
+          };
         }
       },
     }),

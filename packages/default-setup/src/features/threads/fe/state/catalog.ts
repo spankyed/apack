@@ -57,7 +57,7 @@ export interface ThreadsCatalogData {
 
 export type ThreadsCatalogReport =
   | { type: 'CATALOG_WRITES_LOCKED'; locked: boolean; refused?: boolean }
-  | { type: 'THREAD_DROP_TAB'; threadId: string; quiet?: boolean }
+  | { type: 'THREAD_DROP_TAB'; threadId: string }
   | { type: 'CATALOG_THREAD_FIELD_OPTIMISTIC'; threadId: string; key: string; value: unknown }
   | { type: 'CATALOG_SHOW_LIST' }
   | { type: 'CATALOG_LINK_SETTLED'; key: string; ok: boolean; error?: string };
@@ -472,7 +472,7 @@ export const threadsCatalogState = state<ThreadsCatalogShape, ThreadsCatalogEven
     ARCHIVE_THREAD: (event, { data, call, report }) => {
       const write = freshKey();
       call('fieldWrite', write, { threadId: event.threadId, key: 'archived', value: true });
-      report({ type: 'THREAD_DROP_TAB', threadId: event.threadId, quiet: true });
+      report({ type: 'THREAD_DROP_TAB', threadId: event.threadId });
       return {
         data: {
           writes: beginWrite(data, write, report),

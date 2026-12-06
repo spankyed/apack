@@ -212,4 +212,40 @@ describe('code/be Category A step transactions & disconnect-safe commits', () =>
       unregisterRepository(repoHandle);
     }
   });
+
+  it('refuses terminal limit/invalid target/keep with typed refusals and rolls back COMMIT_CREATED without defects', async () => {
+    const broker = recordingBroker({ pidBase: 5400 });
+    featureSettings.forFeature('code').set({ path: ['restoreTerminals'], value: false });
+    featureSettings.forFeature('code').set({ path: ['maxTerminals'], value: 1 });
+    const term = startInstrumentedSystem('default-setup/code/terminal', terminalSystem, { baseDirectory: '/tmp' });
+    try {
+      const badTarget = await term.ask('terminal.CREATE_TERMINAL', { target: 'missing-target' });
+      expect(badTarget).toMatchObject({ ok: false, failure: { kind: 'invalid' } });
+
+      // DB failure inside COMMIT_CREATED must roll back without tripping a kernel defect or broadcasting CREATED
+      const createSpy = vi.spyOn(repository.terminalCommands, 'create').mockImplementationOnce(() => {
+        throw new Error('terminal DB write failed');
+      });
+      const failedCreate = await term.ask('terminal.CREATE_TERMINAL', { cwd: '/tmp' });
+      expect(failedCreate).toMatchObject({ ok: false, failure: { kind: 'failed', message: 'terminal DB write failed' } });
+      expect(term.broadcasts.some((b) => b.event.type === 'terminal.CREATED')).toBe(false);
+      expect(term.defects).toEqual([]);
+      createSpy.mockRestore();
+
+      const first = await term.ask('terminal.CREATE_TERMINAL', { cwd: '/tmp' });
+      expect(first.ok).toBe(true);
+      const terminalId = (first as { ok: true; value: { id: string } }).value.id;
+
+      const overLimit = await term.ask('terminal.CREATE_TERMINAL', { cwd: '/tmp' });
+      expect(overLimit).toMatchObject({ ok: false, failure: { kind: 'limit-reached' } });
+
+      const keepDenied = await term.ask('terminal.KEEP_TERMINAL', { terminalId, kept: true });
+      expect(keepDenied).toMatchObject({ ok: false, failure: { kind: 'invalid' } });
+
+      expect(term.defects).toEqual([]);
+      expect(broker.opened.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      term.stop();
+    }
+  });
 });

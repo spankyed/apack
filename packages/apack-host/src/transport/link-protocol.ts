@@ -8,6 +8,7 @@
  */
 import type { Message } from '@apackdev/sdk/events';
 import type { PerformanceCarrier } from '@apackdev/sdk/runtime';
+import type { WireOrigin } from '@apackdev/state';
 
 export const BUS_LINK_TARGET = 'host/bus';
 export const BUS_SEND_ASK = 'SEND';
@@ -152,10 +153,37 @@ export function encodeDiagnosticCause(carrier?: PerformanceCarrier): string | un
   return undefined;
 }
 
-/** Returns `{ cause }` for `@apackdev/link`'s `Sending` parameter when a carrier is active, else `undefined`. */
-export function encodeDiagnosticSending(carrier?: PerformanceCarrier): { readonly cause: string } | undefined {
+const messageOrigins = new WeakMap<Message, WireOrigin>();
+
+/** Associates an ephemeral `@apackdev/link` wire `origin` correlation object with a `Message` without exposing it on the wire envelope. */
+export function attachMessageOrigin(message: Message, origin: WireOrigin | undefined): void {
+  if (origin !== undefined) {
+    messageOrigins.set(message, origin);
+  }
+}
+
+/** Reads any ephemeral `@apackdev/link` wire `origin` attached to `message`. */
+export function messageOrigin(message: Message): WireOrigin | undefined {
+  return messageOrigins.get(message);
+}
+
+/** Copies an attached wire `origin` when cloning a `Message` (e.g. stamping `client` on ingress). */
+export function carryMessageOrigin(from: Message, to: Message): void {
+  const origin = messageOrigins.get(from);
+  if (origin !== undefined) messageOrigins.set(to, origin);
+}
+
+/** Returns `{ cause, origin }` for `@apackdev/link`'s `Sending` parameter when either is active, else `undefined`. */
+export function encodeDiagnosticSending(
+  carrier?: PerformanceCarrier,
+  origin?: WireOrigin,
+): { readonly cause?: string; readonly origin?: WireOrigin } | undefined {
   const cause = encodeDiagnosticCause(carrier);
-  return cause === undefined ? undefined : { cause };
+  if (cause === undefined && origin === undefined) return undefined;
+  return {
+    ...(cause !== undefined ? { cause } : {}),
+    ...(origin !== undefined ? { origin } : {}),
+  };
 }
 
 /**

@@ -69,11 +69,19 @@ export async function dbRepl(args: string[], io: DbIo, input: NodeJS.ReadableStr
 
   const open = () => openTarget(target, { changes: write ? 'rows' : 'nothing', command: 'repl', allowRunningApp }, io);
   let db = await open();
+  let dbClosed = false;
   let scope = consoleScope(db);
   const run = write ? runTransactionCode : runQueryCode;
   const lines = readline.createInterface({ input, terminal: false });
   io.err(`${write ? 'Transaction' : 'Query'} code, one line at a time; .exit to quit`);
-  const session: AppDatabase = { ...db, close: () => db.close() };
+  const session: AppDatabase = {
+    ...db,
+    close: () => {
+      if (dbClosed) return;
+      dbClosed = true;
+      db.close();
+    },
+  };
   await withDatabase(session, async () => {
     try {
       for await (const line of lines) {
@@ -90,8 +98,15 @@ export async function dbRepl(args: string[], io: DbIo, input: NodeJS.ReadableStr
             const replaced = [error, (error as { cause?: unknown }).cause].some((each) => (each as { code?: unknown } | undefined)?.code === 'DATA_REPLACED');
             const stale = (error as Error).message.includes(SCHEMA_CHANGED_MESSAGE) || replaced;
             if (!stale) throw error;
+            dbClosed = true;
             db.close();
-            db = await open();
+            try {
+              db = await open();
+              dbClosed = false;
+            } catch (reopenError) {
+              io.err(`Error: ${(reopenError as Error).message}`);
+              break;
+            }
             scope = consoleScope(db);
             answer = await run(code, scope);
           }

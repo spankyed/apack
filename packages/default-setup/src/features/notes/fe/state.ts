@@ -195,9 +195,11 @@ function applyServerTree(data: Read<NotesData>, notes: readonly Read<NoteSummary
       },
     };
   }
+  const taskGone = data.selectedTaskId !== null && !list.some(n => n.id === data.selectedTaskId);
   return {
     data: {
       ...followed(data, list),
+      ...(taskGone ? { selectedTaskId: null, selectedTask: null } : {}),
       serverTree: list,
       heldTree: false,
     },

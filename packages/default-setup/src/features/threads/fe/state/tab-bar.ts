@@ -25,7 +25,7 @@ export type ThreadsTabBarReport =
 export type ThreadsTabBarEvent =
   | { type: 'RESTORE_TABS'; tabs: Tab[]; activeTabId: string; tabGroups: ThreadTabGroup[] }
   | { type: 'ENSURE_TAB'; threadId: string }
-  | { type: 'DROP_TAB'; threadId: string; quiet?: boolean }
+  | { type: 'DROP_TAB'; threadId: string }
   | { type: 'SET_WRITES_LOCKED'; locked: boolean; refused?: boolean }
   | { type: 'OPTIMISTIC_FIELD'; threadId: string; key: string; value: unknown }
   | { type: 'SELECT_TAB'; tabId: string }
@@ -195,20 +195,7 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
         data: syncTabs(tabs, threadId, data.tabsRead, data.serverTabs),
       };
     },
-    DROP_TAB: ({ threadId, quiet }, { data, report }) => {
-      if (quiet) {
-        const tabs = data.tabs.filter(t => t.id !== threadId);
-        const activeTabId = data.activeTabId === threadId
-          ? (tabs[tabs.length - 1]?.id ?? '')
-          : data.activeTabId;
-        const tabGroups = cleanupAndPersistGroups(tabs, data.tabGroups);
-        return {
-          data: {
-            ...syncTabs(tabs, activeTabId, data.tabsRead, data.serverTabs),
-            tabGroups,
-          },
-        };
-      }
+    DROP_TAB: ({ threadId }, { data, report }) => {
       const dropped = dropTab(data, threadId, report);
       return dropped ? { data: dropped } : undefined;
     },
@@ -295,13 +282,12 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
       if (!tab || tab.pinned) return;
       const idx = data.tabs.findIndex(t => t.id === event.tabId);
       const newTabs = data.tabs.filter(t => t.id !== event.tabId);
+      const wasActive = data.activeTabId === event.tabId;
       let newActiveTabId = data.activeTabId;
-      if (data.activeTabId === event.tabId) {
+      if (wasActive) {
         const nextTab = data.tabs[idx + 1] ?? data.tabs[idx - 1];
         newActiveTabId = nextTab?.id ?? '';
-      }
-      if (data.activeTabId === event.tabId && newActiveTabId) {
-        report({ type: 'TAB_OPEN_CHAT', threadId: newActiveTabId });
+        report({ type: 'TAB_DROPPED', threadId: event.tabId, wasActive: true, nextActiveTabId: newActiveTabId });
       }
       const tabGroups = cleanupAndPersistGroups(newTabs, data.tabGroups);
       return {
@@ -320,9 +306,7 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
       const newTabs = data.tabs.filter(t => t.id !== tabId);
       const nextTab = data.tabs[idx + 1] ?? data.tabs[idx - 1];
       const newActiveTabId = nextTab?.id ?? '';
-      if (newActiveTabId) {
-        report({ type: 'TAB_OPEN_CHAT', threadId: newActiveTabId });
-      }
+      report({ type: 'TAB_DROPPED', threadId: tabId, wasActive: true, nextActiveTabId: newActiveTabId });
       const tabGroups = cleanupAndPersistGroups(newTabs, data.tabGroups);
       return {
         data: {
@@ -441,8 +425,8 @@ export const threadsTabBarState = state<ThreadsTabBarShape, ThreadsTabBarEvent>(
         ? (remainingTabs[remainingTabs.length - 1]?.id ?? '')
         : data.activeTabId;
       const tabGroups = data.tabGroups.filter(g => g.id !== event.groupId) as ThreadTabGroup[];
-      if (needNewActive && newActiveTabId) {
-        report({ type: 'TAB_OPEN_CHAT', threadId: newActiveTabId });
+      if (needNewActive) {
+        report({ type: 'TAB_DROPPED', threadId: data.activeTabId, wasActive: true, nextActiveTabId: newActiveTabId });
       }
       saveThreadTabGroups(tabGroups);
       return {

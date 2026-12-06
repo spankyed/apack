@@ -290,12 +290,14 @@ export const threadsSystem = state<
         payload: { threadId, status, userInduced: true },
       });
     },
-    SET_THREAD_PARENT: ({ childIds, parentId }) => reported((error) => {
-      logger.warn('Failed to set thread parent', { childIds, parentId, error });
-      reportThreadOperationError('parent', error, parentId);
-    }, () => {
-      repository.threadCommands.setParent(parentId as EARS.EntityId, childIds.map(id => id as EARS.EntityId));
-    }),
+    SET_THREAD_PARENT: ({ childIds, parentId }) => {
+      reported((error) => {
+        logger.warn('Failed to set thread parent', { childIds, parentId, error });
+        reportThreadOperationError('parent', error, parentId);
+      }, () => {
+        repository.threadCommands.setParent(parentId as EARS.EntityId, childIds.map(id => id as EARS.EntityId));
+      });
+    },
     DELETE_THREAD: ({ threadId }) => {
       // Stop active processes before hard-deleting the thread.
       stopActiveThreadTurns(threadId);

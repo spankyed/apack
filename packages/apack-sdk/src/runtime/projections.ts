@@ -5,6 +5,7 @@
 // the same unit as what it derives, so a crash can't leave the two apart.
 import type { BeforeCommit, ChangedEntities, ChangedPosition, EarsEngine, PendingChanges } from '@elmdb/ears';
 import type { ProjectionDefinition } from '../framework/projections.ts';
+import { _afterUnitCommit } from '../ears/write-unit-guard.ts';
 import { _isHostBound, boundHost } from './host-runtime.ts';
 import { createLogger } from '../logger/index.ts';
 
@@ -36,7 +37,7 @@ type OwnUnits = Set<number>;
  * committed. Counted before, a unit refused as it commits would leave its sequence to the next commit, whose writes the
  * projection would then pass over as its own
  */
-interface Step { more: boolean; wrote?: number }
+interface Step { more: boolean; wrote?: number; cleared?: true }
 /**
  * Where a projection has read to. During a full pass, `pass` is the sequence the pass began from: the pass walks every
  * entity of its types in change order from the start, and once through, the cursor goes back to that sequence, so what
@@ -93,7 +94,7 @@ function inWrite(engine: EarsEngine, { name, projection }: Declared, own: OwnUni
   }
   projection.apply([...new Set([...notOwn(changed, own), ...changed.destroyed, ...mine])]);
   writeCursor(engine, name, projection, { sequence: thisUnit(engine) });
-  own.clear();
+  _afterUnitCommit(engine, () => own.clear());
   return false;
 }
 
@@ -110,18 +111,16 @@ function chunk(engine: EarsEngine, { name, projection }: Declared, own: OwnUnits
   if (!changed?.complete) {
     // A first run, a new version, or what changed can't all be known: everything again, a chunk at a time from the start
     projection.reset?.();
-    own.clear();
     writeCursor(engine, name, projection, START, here);
-    return { more: true, wrote: here };
+    return { more: true, wrote: here, cleared: true };
   }
   const ids = [...notOwn(changed, own), ...changed.destroyed];
   if (ids.length > 0) projection.apply(ids);
   if (changed.done) {
     if (ids.length === 0) return { more: false };
     writeCursor(engine, name, projection, { sequence: here });
-    // Past every unit of its own: none can be read again
-    own.clear();
-    return { more: false };
+    // Past every unit of its own: none can be read again once this unit commits
+    return { more: false, cleared: true };
   }
   writeCursor(engine, name, projection, changed.next);
   return { more: true, wrote: here };
@@ -196,7 +195,8 @@ export function _installProjections(engine: EarsEngine, beforeCommit?: BeforeCom
           break;
         }
         conflictRetries = 0;
-        // Committed: what this unit wrote is the projection's own
+        // Committed: clear/record own-unit tracking only after transactWithoutHook commits
+        if (step.cleared) own.clear();
         if (step.wrote !== undefined) own.add(step.wrote);
         if (!step.more) break;
         await new Promise((resolve) => setTimeout(resolve, 0));

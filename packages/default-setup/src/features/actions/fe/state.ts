@@ -70,12 +70,22 @@ type ActionsShape = {
 
 export type ActionsEvents = OpenEntity | UIEvent | TrailClickEvent;
 
+const EMPTY_FORM_DATA = {
+  label: '',
+  description: '',
+  category: '',
+  input: {},
+  actionFn: '',
+  output: undefined,
+};
+
 // The list shows no action, so reopening one fills its form afresh from what its view reads then
 const CLEAR_SELECTED = {
   selectedActionId: undefined,
   selectedAction: undefined,
   selectedLabel: undefined,
   formFor: undefined,
+  formData: EMPTY_FORM_DATA,
 } as const;
 
 const CREATE_FORM_DATA = {
@@ -89,7 +99,13 @@ const CREATE_FORM_DATA = {
 
 function selectActionData(currentId: EARS.EntityId | undefined, actionId: EARS.EntityId) {
   if (currentId === actionId) return undefined;
-  return { selectedActionId: actionId, selectedAction: undefined, selectedLabel: undefined, formFor: undefined };
+  return {
+    selectedActionId: actionId,
+    selectedAction: undefined,
+    selectedLabel: undefined,
+    formFor: undefined,
+    formData: EMPTY_FORM_DATA,
+  };
 }
 
 const formUpdateHandlers = {
@@ -214,10 +230,13 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
     TOGGLE_METADATA_SECTION: (event, { data }) => ({
       data: { formData: { ...data.formData, metadataExpanded: event.show } },
     }),
-    'ACTIONS.LOAD_MORE': (_event, { data }) => ({
-      data: { listLimit: data.listLimit + ACTIONS_PAGE_SIZE, listLoading: true },
+    'ACTIONS.LOAD_MORE': (_event, { data, snapshot }) => ({
+      data: {
+        listLimit: data.listLimit + ACTIONS_PAGE_SIZE,
+        ...(snapshot.at === 'list' ? { listLoading: true } : {}),
+      },
     }),
-    'FILTER.TOGGLE_CATEGORY': (event, { data }) => {
+    'FILTER.TOGGLE_CATEGORY': (event, { data, snapshot }) => {
       const categoryName = event.categoryName;
       const isSelected = data.selectedCategories.includes(categoryName);
       return {
@@ -225,11 +244,19 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
           selectedCategories: isSelected
             ? data.selectedCategories.filter(c => c !== categoryName)
             : [...data.selectedCategories, categoryName],
-          listLoading: true,
+          ...(snapshot.at === 'list' ? { listLoading: true } : {}),
         },
       };
     },
-    'FILTER.CLEAR': () => ({ data: { selectedCategories: [], listLoading: true } }),
+    'FILTER.CLEAR': (_event, { data, snapshot }) => {
+      if (data.selectedCategories.length === 0) return;
+      return {
+        data: {
+          selectedCategories: [],
+          ...(snapshot.at === 'list' ? { listLoading: true } : {}),
+        },
+      };
+    },
     'ACTION.UPDATE_INPUT': (event, { call }) => {
       call('updateAction', { actionId: event.actionId, input: event.input });
     },
@@ -263,8 +290,8 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
         'ACTION.CREATE': () => ({
           at: 'create',
           data: {
-            formData: CREATE_FORM_DATA,
             ...CLEAR_SELECTED,
+            formData: CREATE_FORM_DATA,
           },
         }),
         'ACTION.DELETE': (event, { call }) => {
@@ -288,7 +315,7 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
           from: ['selectedActionId'],
           args: ({ selectedActionId }) => (selectedActionId ? { id: selectedActionId } : null),
           updated: (update, { data }) => {
-            if (!update.ok) return;
+            if (!update.ok) return { data: { writeError: update.failure.message } };
             const action = update.value;
             // The open action deleted, here or in another window: there is nothing left to show
             if (action === null) return { at: 'list', data: CLEAR_SELECTED };
@@ -318,8 +345,8 @@ const actionsState = state<ActionsShape, ActionsEvents>()({
       on: {
         ...formUpdateHandlers,
         'ACTION.SAVE': (_event, { data, call }) => {
-          if (!data.selectedActionId) call('createAction', data.formData);
-          else call('updateAction', { actionId: data.selectedActionId, ...data.formData });
+          if (!data.selectedActionId || data.formFor !== data.selectedActionId) return;
+          call('updateAction', { actionId: data.selectedActionId, ...data.formData });
           return { at: 'list', data: CLEAR_SELECTED };
         },
         'ACTION.DELETE': (event, { call }) => {

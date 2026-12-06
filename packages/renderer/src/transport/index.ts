@@ -19,12 +19,14 @@ import {
   type HostControlContract,
 } from '@apackdev/host/transport/control-contract';
 import {
+  attachMessageOrigin,
   BUS_LINK_TARGET,
   BUS_SEND_ASK,
   decodeBusEnvelope,
   decodeDiagnosticCause,
   encodeBusSendPayload,
   encodeDiagnosticSending,
+  messageOrigin,
 } from '@apackdev/host/transport/link-protocol';
 import {
   ControlRpcError,
@@ -149,6 +151,7 @@ export function createWindowTransport(
         const diagnostics = decodeDiagnosticCause(how?.cause);
         const message = decodeBusEnvelope(to, payload, diagnostics);
         if (!message) return;
+        attachMessageOrigin(message, how?.origin);
         for (const sub of Array.from(subscribers)) {
           try { sub.onMessage(message); } catch (error) { console.error('[transport] onMessage failed:', error); }
         }
@@ -368,7 +371,7 @@ export function createWindowTransport(
           encodeBusSendPayload(message),
           () => {},
           resolve,
-          encodeDiagnosticSending(message.diagnostics),
+          encodeDiagnosticSending(message.diagnostics, messageOrigin(message)),
         );
       });
       if (!outcome.ok) {

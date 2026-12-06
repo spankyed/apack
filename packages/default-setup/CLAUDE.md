@@ -448,11 +448,11 @@ whole point of an artifact: a new type is a definition and a component, never a 
   any `eventType` to the brain and a flow listens for it, so the decision travels without threads knowing what
   a todo is.
 
-**A viewer addresses a surface by its ref, and that is the whole of its reach.** It is rendered by the host in
-no `SurfaceScope`, and by no single surface — the same viewer can be shown by several — so `useSurface()` has no
-answer for it. `useSurfaceState` reads by ref and `sendToSurface` sends by ref; both are sanctioned here
-(`apack-sdk/src/fe/surface-state.ts` states the rule). This is why the `component-sends` pack rule refuses
-`sendToSurface` from a *feature's* component and not from a viewer: a feature's component has `useSurface()` and
+**A viewer addresses a surface by its ref, and that is the whole of its reach.** It is rendered by the host outside
+any single feature component tree — the same viewer can be shown by several surfaces — so feature-scoped `useState('<feature>')`
+has no single owning surface for it. `useSurfaceState` reads by ref and `sendToSurface` sends by ref; both are sanctioned here
+(`apack-sdk/src/fe/surface-data.ts` states the rule). This is why the `component-sends` pack rule refuses
+`sendToSurface` from a *feature's* component and not from a viewer: a feature's component has `useState('<feature>')` and
 somewhere better to send, and a viewer does not. What a by-ref send lacks is a return address, so the surface it
 reaches cannot answer it — fine for the notification these are, and the thing to solve first if one ever needs
 an answer.

@@ -370,10 +370,39 @@ describe('every rule', () => {
     ]);
   });
 
+  it('covers nested fe/state/*.ts and backend child/actor state modules in state-module-sends, state-wall-clock, and state-transact', () => {
+    const dir = completePack({
+      'src/features/threads/fe/state/chat.ts': [
+        "import { tell } from '#generated/events.ts';",
+        'const t = Date.now();',
+        'void tell; void t;',
+      ].join('\n') + '\n',
+      'src/features/code/be/git-watcher-actor.ts': [
+        "import { transact } from '#generated/ears.ts';",
+        'transact(() => {});',
+      ].join('\n') + '\n',
+      'src/features/brain/be/children/run.ts': [
+        "import { tell } from '#generated/events.ts';",
+        'void tell;',
+      ].join('\n') + '\n',
+    });
+    expect(problems(dir, 'state-module-sends')).toEqual([
+      'src/features/brain/be/children/run.ts:1: tell from #generated/events.ts',
+      'src/features/threads/fe/state/chat.ts:1: tell from #generated/events.ts',
+    ]);
+    expect(problems(dir, 'state-wall-clock')).toEqual([
+      'src/features/threads/fe/state/chat.ts:2: Date.now()',
+    ]);
+    expect(problems(dir, 'state-transact')).toEqual([
+      'src/features/code/be/git-watcher-actor.ts:1: transact from #generated/ears.ts',
+      'src/features/code/be/git-watcher-actor.ts:2: transact(...)',
+    ]);
+  });
+
   /**
    * The exclusion is half the rule, so it is half the case.
    *
-   * A feature's component has `useSurface()` and so has somewhere else to send; an extension's does not —
+   * A feature's component has `useState('<feature>')` and so has somewhere else to send; an extension's does not —
    * `#generated/fe` gives it no actor type and `cross-feature-imports` refuses it the feature's own — so
    * `sendToSurface` is the only route it has. Flagging it would leave an author told to do something the
    * pack contract does not let them do.

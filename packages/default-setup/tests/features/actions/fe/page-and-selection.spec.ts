@@ -18,6 +18,7 @@ interface FollowSub {
   view: string;
   args: unknown;
   updated: (value: unknown) => void;
+  failed: (failure: { readonly kind: string; readonly message: string }) => void;
   stopped: boolean;
 }
 
@@ -34,8 +35,8 @@ function start(nextOutcome?: () => Outcome<unknown> | undefined) {
       if (immediate) queueMicrotask(() => done(immediate));
       return () => {};
     },
-    follow: (feature, view, args, updated) => {
-      const sub: FollowSub = { feature, view, args, updated, stopped: false };
+    follow: (feature, view, args, updated, failed) => {
+      const sub: FollowSub = { feature, view, args, updated, failed, stopped: false };
       follows.push(sub);
       return { stop: () => { sub.stopped = true; } };
     },
@@ -262,6 +263,49 @@ it('tracks import/export pending state and exposes declarative chrome for each v
     ctx.send({ type: 'TRAIL_CLICK', target: 'list' });
     expect(ctx.read().at).toBe('list');
     expect(ctx.read().data.selectedActionId).toBeUndefined();
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('resets formData on selection switch and ignores ACTION.SAVE until the selected action loads', () => {
+  const ctx = start();
+  try {
+    ctx.send({ type: 'ACTION.SELECT', actionId: id('Action-a') });
+    ctx.pushById('Action-a', aAction('Action-a', 'Item A'));
+    expect(ctx.read().data.formData.label).toBe('Item A');
+
+    // Switch to Action-b before its byId view resolves
+    ctx.send({ type: 'ACTION.SELECT', actionId: id('Action-b') });
+    expect(ctx.read().data.formData.label).toBe('');
+    expect(ctx.read().data.formFor).toBeUndefined();
+
+    // Pressing save before Action-b loads must NOT overwrite Action-b with Action-a's data
+    ctx.send({ type: 'ACTION.SAVE' });
+    expect(ctx.asks).toHaveLength(0);
+    expect(ctx.read().at).toBe('detail');
+
+    // Failed byId update surfaces writeError instead of silently dropping
+    const openSub = ctx.follows.filter((f) => f.view === 'byId').at(-1)!;
+    openSub.updated({ ok: false, failure: { kind: 'failed', message: 'Load failed' } });
+    expect(ctx.read().data.writeError).toBe('Load failed');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('does not stick listLoading on empty FILTER.CLEAR or filter events outside list state', () => {
+  const ctx = start();
+  try {
+    ctx.pushList([aAction('Action-p1', 'first')], 1);
+    expect(ctx.read().data.listLoading).toBe(false);
+
+    ctx.send({ type: 'FILTER.CLEAR' });
+    expect(ctx.read().data.listLoading).toBe(false);
+
+    ctx.send({ type: 'ACTION.CREATE' });
+    ctx.send({ type: 'FILTER.TOGGLE_CATEGORY', categoryName: 'ops' });
+    expect(ctx.read().data.listLoading).toBe(false);
   } finally {
     ctx.cleanup();
   }

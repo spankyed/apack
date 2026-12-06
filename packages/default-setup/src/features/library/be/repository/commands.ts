@@ -1,4 +1,4 @@
-import { create, write, query } from '#generated/ears.ts';
+import { create, write, query, transact } from '#generated/ears.ts';
 import * as path from 'path'
 import { EARS } from '#generated/ears.ts'
 import type { DocumentDTO, CollectionDTO, LibraryItem } from '../types.ts'
@@ -209,42 +209,46 @@ export const libraryCommands = {
   },
 
   deleteItems(ids: EARS.EntityId[]): void {
-    for (const id of ids) {
-      // Check entity type from ID prefix
-      if (id.startsWith('Document-')) {
-        libraryCommands.deleteDocument(id as EARS.EntityId)
-      } else if (id.startsWith('Collection-')) {
-        libraryCommands.deleteCollection(id)
+    transact(() => {
+      for (const id of ids) {
+        // Check entity type from ID prefix
+        if (id.startsWith('Document-')) {
+          libraryCommands.deleteDocument(id as EARS.EntityId)
+        } else if (id.startsWith('Collection-')) {
+          libraryCommands.deleteCollection(id)
+        }
       }
-    }
+    })
   },
 
   moveItems(ids: EARS.EntityId[], targetFolderId: EARS.EntityId | null): void {
-    for (const id of ids) {
-      if (id.startsWith('Document-')) {
-        libraryCommands.moveDocument(id, targetFolderId || undefined)
-      } else if (id.startsWith('Collection-')) {
-        // Move collection to new parent, unless that would put the folder inside itself
-        const collectionId = id
-        if (targetFolderId && wouldCreateCycle(targetFolderId, collectionId, [EARS.RelKind.PARENT_OF])) continue
+    transact(() => {
+      for (const id of ids) {
+        if (id.startsWith('Document-')) {
+          libraryCommands.moveDocument(id, targetFolderId || undefined)
+        } else if (id.startsWith('Collection-')) {
+          // Move collection to new parent, unless that would put the folder inside itself
+          const collectionId = id
+          if (targetFolderId && wouldCreateCycle(targetFolderId, collectionId, [EARS.RelKind.PARENT_OF])) continue
 
-        const currentParent = parentCollectionOf(collectionId)
-        
-        // Remove from current parent if exists
-        if (currentParent) {
-          write(currentParent).unlink(EARS.RelKind.PARENT_OF, collectionId)
+          const currentParent = parentCollectionOf(collectionId)
+          
+          // Remove from current parent if exists
+          if (currentParent) {
+            write(currentParent).unlink(EARS.RelKind.PARENT_OF, collectionId)
+          }
+          
+          // Add to new parent if specified
+          if (targetFolderId) {
+            write(targetFolderId).link(EARS.RelKind.PARENT_OF, collectionId)
+          }
+          
+          // Update display order
+          const displayOrder = nextDisplayOrder(targetFolderId)
+          write(collectionId).set('displayOrder', displayOrder)
         }
-        
-        // Add to new parent if specified
-        if (targetFolderId) {
-          write(targetFolderId).link(EARS.RelKind.PARENT_OF, collectionId)
-        }
-        
-        // Update display order
-        const displayOrder = nextDisplayOrder(targetFolderId)
-        write(collectionId).set('displayOrder', displayOrder)
       }
-    }
+    })
   },
 
   createSymlinkCollection(

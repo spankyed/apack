@@ -194,8 +194,8 @@ Your code names features: your own by id (`'bookmarks'`), and every other as `<p
 |---|---|
 | send to a surface from a system | `scope.broadcast(name, event)` in machine handlers (or `broadcast(name, event)` from `#generated/events` in non-machine services/callbacks) — every window |
 | send to a surface from the frontend | `sendToSurface(name, event)` (`#generated/events`) — this window |
-| send to a system, from a surface or from another system | `tell(name, event)` (`#generated/events`), typed with the events that system declares |
-| send to whichever system plays a role | `tell({ role }, event)`: `tell({ role: 'brain' }, { type: 'TRIGGER_BRAIN_EVENT', eventType })` fires a flow event |
+| send to a system, from a surface or from another system | `scope.tell(name, event)` in machine handlers (or `tell(name, event)` from `#generated/events` in non-machine services/callbacks), typed with the events that system declares |
+| send to whichever system plays a role | `scope.tell({ role }, event)` in machine handlers (or `tell({ role }, event)` in non-machine code): `tell({ role: 'brain' }, { type: 'TRIGGER_BRAIN_EVENT', eventType })` fires a flow event |
 | read and send to your surface (or its children) from Vue components | `useState('<feature>')` from `#generated/state-fe` (built on `@apackdev/state/vue`): returns `{ state, send, child }`. For a child started via `starts`, bind directly with `useState(() => child('detail'))` and send to the child directly (see [Direct child addressing in Vue](#direct-child-addressing-in-vue)) |
 | read another surface's state | `useState('<feature>')` from `#generated/state-fe` for your own pack's surfaces in Vue components; `useSurfaceState(name, selector)` / `readSurfaceState(name, selector)` from `#generated/fe` for cross-pack published contracts or detached effect scopes. Your own pack's surfaces are always running, so the value is never `undefined`; a dependency's frontend may still be loading, so reading one of its surfaces gives `undefined` until it arrives, and fills in when it does |
 | declare what other surfaces may send yours | the `inbox` half of your surface's `Contract`, a declared type in a leaf module `apack.json` names at `features.<id>.surface.contract`: `export type Contract = { state: MyContext; inbox: SurfaceInbox<{ public: MyInbox }> }`. Your own feature's system needs no declaration — its outgoing events are already your surface's. The `public` half is what a pack that depends on yours may send, and what types `sendToSurface` and `openSurface`. The leaf imports no machine, so codegen can read the contract without resolving one |
@@ -203,7 +203,10 @@ Your code names features: your own by id (`'bookmarks'`), and every other as `<p
 | open a surface, optionally handing it events | `openSurface(name, event?)` (`#generated/fe`), which takes only the names your pack can write: its own features' and its dependencies'. The events are that surface's inbox, the same `sendToSurface` takes — this hands them to its actor too |
 | open a surface a piece of data names (a link's target) | `untypedOpenSurface(ref, event?)` (`@apackdev/sdk/fe`). It throws for a string that isn't a `<packId>/<featureId>`; otherwise the app opens the surface, waiting while the pack that provides it is still loading, and tells the user if no installed pack provides it |
 
+Inside `@apackdev/state` machine handlers (`be/system.ts`, `fe/state.ts`, and child machines), use step-atomic `scope.tell(...)` and `scope.broadcast(...)` (importing module-level `tell`/`broadcast` from `#generated/events` in machine files is rejected by `state-module-sends`). In non-machine services, callbacks, and Vue components, import `tell` / `broadcast` from `#generated/events`:
+
 ```typescript
+// In non-machine backend services or callbacks:
 import { broadcast, tell } from '#generated/events.ts';
 
 // System -> Surface (via bus)
@@ -213,7 +216,7 @@ broadcast('bookmarks', { type: 'BOOKMARK_CREATED', bookmark });
 tell('tags', { type: 'SOME_EVENT' });
 ```
 
-Frontend code (and backend code) sends events to systems with `tell` from `#generated/events`:
+Non-machine frontend code (such as actions or helpers outside state machines) sends events to systems with `tell` from `#generated/events`:
 
 ```typescript
 import { tell } from '#generated/events.ts';

@@ -1,4 +1,5 @@
-import { Cancelled, given, isRefusal, state as standaloneState, type Read } from '@apackdev/state';
+import { answered, Cancelled, given, isRefusal, state as standaloneState, type Read } from '@apackdev/state';
+import { afterCommit } from '@apackdev/sdk/ears';
 import type { CommitAsks, GitFailure } from '../contract.ts';
 import { featureSettings } from '#generated/settings.ts';
 import { state } from '#generated/state.ts';
@@ -556,14 +557,14 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     COMMIT_TRUST: ({ repository, gitRepository, settle }, { tell, child, report }) => {
       try {
         trustRepository(repository);
-        // Its watches were not opened while it was refused, and the status was never read
-        tell(child('statusRefresh'), { type: 'REFRESH', repository: gitRepository });
-        report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
-        settle({ ok: true });
       } catch (error) {
         settle({ ok: false, error });
-        throw error;
+        return;
       }
+      // Its watches were not opened while it was refused, and the status was never read
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: gitRepository });
+      report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+      afterCommit(() => settle({ ok: true }));
     },
   },
   on: {
@@ -610,10 +611,10 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
   answers: {
     'commit.GET_GIT_STATUS': async (_args, { data, tell, child, refuse }) => {
       const handle = data.gitRepository;
-      const repository = repositoryIn(handle);
-      // Somebody is looking: whatever was put off while nobody was is checked now
-      tell(child('statusRefresh'), { type: 'ASKED', repository: handle });
       try {
+        const repository = repositoryIn(handle);
+        // Somebody is looking: whatever was put off while nobody was is checked now
+        tell(child('statusRefresh'), { type: 'ASKED', repository: handle });
         if (!(await repository.isGitRepository())) throw new Error('Not a git repository');
         const snapshot = await repository.readSnapshot();
         // Each file's count, git's own: two more processes, so not past what a person reads down a list of
@@ -802,8 +803,8 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         return { path };
       }),
 
-    'commit.RESOLVE_ALL_CONFLICTS': ({ strategy }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
+    'commit.RESOLVE_ALL_CONFLICTS': async ({ strategy }, { data, tell, child, refuse }) => {
+      await git(refuse, async () => {
         const handle = data.gitRepository;
         const repository = repositoryIn(handle);
         const status = await repository.readStatus();
@@ -811,7 +812,8 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
           await repository.resolveConflict(f.path, strategy);
         }
         tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
-      }),
+      });
+    },
 
     /**
      * Carries on with what git is in the middle of, leaves out the commit a rebase stopped at, or gives it up.
@@ -829,8 +831,8 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         return { move };
       }),
 
-    'commit.AMEND': ({ message, evenIfPublished }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
+    'commit.AMEND': async ({ message, evenIfPublished }, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
         const handle = data.gitRepository;
         const repository = repositoryIn(handle);
         const committed = message === undefined ? undefined : await asCommitted(repository, message);
@@ -839,7 +841,9 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         });
         tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
     'commit.GET_COMMIT_MESSAGE': ({ hash }, { data, refuse }) =>
       git(refuse, async () => ({ hash, message: await repositoryIn(data.gitRepository).commitMessage(hash) })),
@@ -1013,9 +1017,9 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * window what it made, or why it made nothing: a flow run has no return address, so the ask carries the window's
      * connection for the action to answer
      */
-    'commit.GENERATE_MESSAGE': (_args, { data, tell, refuse }) => {
+    'commit.GENERATE_MESSAGE': async (_args, { data, tell, refuse }) => {
       const client = currentClient();
-      return git(refuse, async () => {
+      await git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         const stagedFiles = await repository.readStagedFiles();
         const diff = await repository.readDiff(undefined, stagedFiles.length > 0);
@@ -1169,8 +1173,9 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       // once git can sign in, and what they held of it may have been cleared while this ran
       const during = asked === 'push' || asked === 'pull' ? { during: asked } : {};
       const handle = data.gitRepository;
-      const repository = repositoryIn(handle);
-      if (!isHostName(host)) throw new Error(`Not a host name: ${JSON.stringify(host)}`);
+      const repository = repositoryOf(handle);
+      if (!repository) throw refuse('git', 'No directory selected. Please select a directory first.', during);
+      if (!isHostName(host)) throw refuse('git', `Not a host name: ${JSON.stringify(host)}`, during);
       if (host !== 'github.com') throw refuse('git', `The app signs git in to GitHub, not to ${host}.`, during);
       // Still the sign-in that is missing, so the offer stays
       if (!storedSignIn(data.githubRuntime)) {
@@ -1281,23 +1286,27 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     'commit.GET_BLAME': ({ path: file }, { data, signal, refuse }) =>
       git(refuse, async () => ({ path: file, lines: await repositoryIn(data.gitRepository).blame(file, { signal }) })),
 
-    'commit.STASH_DROP': ({ index }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
+    'commit.STASH_DROP': async ({ index }, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
         const handle = data.gitRepository;
         const repository = repositoryIn(handle);
         await repository.stashDrop(index);
         tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
-    'commit.STASH_CLEAR': (_args, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
+    'commit.STASH_CLEAR': async (_args, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
         const handle = data.gitRepository;
         const repository = repositoryIn(handle);
         await repository.stashClear();
         tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
     /**
      * A page of history. `signal` aborts when whoever asked stops waiting, as a panel does that asks for the log again,

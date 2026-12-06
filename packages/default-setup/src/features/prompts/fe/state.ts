@@ -71,12 +71,22 @@ type PromptsShape = {
 
 export type PromptsEvents = OpenEntity | UIEvent | TrailClickEvent;
 
+const EMPTY_FORM_DATA = {
+  label: '',
+  description: '',
+  category: '',
+  inputs: {},
+  templateFn: '',
+  outputSchema: undefined,
+};
+
 // The list shows no prompt, so reopening one fills its form afresh from what its view reads then
 const CLEAR_SELECTED = {
   selectedPromptId: undefined,
   selectedPrompt: undefined,
   selectedLabel: undefined,
   formFor: undefined,
+  formData: EMPTY_FORM_DATA,
 } as const;
 
 const CREATE_FORM_DATA = {
@@ -90,7 +100,13 @@ const CREATE_FORM_DATA = {
 
 function selectPromptData(currentId: EARS.EntityId | undefined, promptId: EARS.EntityId) {
   if (currentId === promptId) return undefined;
-  return { selectedPromptId: promptId, selectedPrompt: undefined, selectedLabel: undefined, formFor: undefined };
+  return {
+    selectedPromptId: promptId,
+    selectedPrompt: undefined,
+    selectedLabel: undefined,
+    formFor: undefined,
+    formData: EMPTY_FORM_DATA,
+  };
 }
 
 const formUpdateHandlers = {
@@ -215,10 +231,13 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
     TOGGLE_METADATA_SECTION: (event, { data }) => ({
       data: { formData: { ...data.formData, metadataExpanded: event.show } },
     }),
-    'PROMPTS.LOAD_MORE': (_event, { data }) => ({
-      data: { listLimit: data.listLimit + PROMPTS_PAGE_SIZE, listLoading: true },
+    'PROMPTS.LOAD_MORE': (_event, { data, snapshot }) => ({
+      data: {
+        listLimit: data.listLimit + PROMPTS_PAGE_SIZE,
+        ...(snapshot.at === 'list' ? { listLoading: true } : {}),
+      },
     }),
-    'FILTER.TOGGLE_CATEGORY': (event, { data }) => {
+    'FILTER.TOGGLE_CATEGORY': (event, { data, snapshot }) => {
       const categoryName = event.categoryName;
       const isSelected = data.selectedCategories.includes(categoryName);
       return {
@@ -226,11 +245,19 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
           selectedCategories: isSelected
             ? data.selectedCategories.filter(c => c !== categoryName)
             : [...data.selectedCategories, categoryName],
-          listLoading: true,
+          ...(snapshot.at === 'list' ? { listLoading: true } : {}),
         },
       };
     },
-    'FILTER.CLEAR': () => ({ data: { selectedCategories: [], listLoading: true } }),
+    'FILTER.CLEAR': (_event, { data, snapshot }) => {
+      if (data.selectedCategories.length === 0) return;
+      return {
+        data: {
+          selectedCategories: [],
+          ...(snapshot.at === 'list' ? { listLoading: true } : {}),
+        },
+      };
+    },
     'PROMPT.UPDATE_INPUTS': (event, { call }) => {
       call('updatePrompt', { promptId: event.promptId, inputs: event.inputs });
     },
@@ -264,8 +291,8 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
         'PROMPT.CREATE': () => ({
           at: 'create',
           data: {
-            formData: CREATE_FORM_DATA,
             ...CLEAR_SELECTED,
+            formData: CREATE_FORM_DATA,
           },
         }),
         'PROMPT.DELETE': (event, { call }) => {
@@ -289,7 +316,7 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
           from: ['selectedPromptId'],
           args: ({ selectedPromptId }) => (selectedPromptId ? { id: selectedPromptId } : null),
           updated: (update, { data }) => {
-            if (!update.ok) return;
+            if (!update.ok) return { data: { writeError: update.failure.message } };
             const prompt = update.value;
             // The open prompt deleted, here or in another window: there is nothing left to show
             if (prompt === null) return { at: 'list', data: CLEAR_SELECTED };
@@ -319,8 +346,8 @@ const promptsState = state<PromptsShape, PromptsEvents>()({
       on: {
         ...formUpdateHandlers,
         'PROMPT.SAVE': (_event, { data, call }) => {
-          if (!data.selectedPromptId) call('createPrompt', data.formData);
-          else call('updatePrompt', { promptId: data.selectedPromptId, ...data.formData });
+          if (!data.selectedPromptId || data.formFor !== data.selectedPromptId) return;
+          call('updatePrompt', { promptId: data.selectedPromptId, ...data.formData });
           return { at: 'list', data: CLEAR_SELECTED };
         },
         'PROMPT.DELETE': (event, { call }) => {

@@ -461,7 +461,13 @@ const flowsState = state<FlowsShape, FlowsEvents>()({
       from: ['pendingFlow'],
       args: ({ pendingFlow }) => (pendingFlow ? { flowId: pendingFlow.flowId } : null),
       updated: (update, { data, call, cancel }) => {
-        if (!update.ok || !data.pendingFlow) return;
+        if (!data.pendingFlow) return;
+        if (!update.ok) {
+          return {
+            ...(data.pendingFlowFromList || !data.selectedFlowId ? { at: 'list' as const } : {}),
+            data: { pendingFlow: undefined, pendingFlowFromList: false, canvasError: update.failure.message },
+          };
+        }
         const request = data.pendingFlow;
         const flowId = request.flowId;
         const graphData = update.value;

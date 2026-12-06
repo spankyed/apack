@@ -31,8 +31,8 @@ export const searchSystem = state<SearchShape, Event, NormalizeAsks<SearchAsks>>
      * Answered with every match once the search ends, and told as it goes to whoever asked: how far it is, and each
      * file's matches as they are found. `signal` aborts when they stop waiting, which stops the search
      */
-    'search.SEARCH_FILES': async (args, { data, signal, progress }) => {
-      if (!data.baseDirectory) throw new Error('No directory selected. Please select a directory first.');
+    'search.SEARCH_FILES': async (args, { data, signal, progress, refuse }) => {
+      if (!data.baseDirectory) throw refuse('not-ready', 'No directory selected. Please select a directory first.');
       const repository = new FileSystemRepository(data.baseDirectory);
 
       const options: SearchOptions = {

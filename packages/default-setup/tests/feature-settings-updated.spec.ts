@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { state } from '@apackdev/state';
 import { getTestSettings, mockService, registerPack, startApp, takeSystemErrors, unregisterPack } from '@apackdev/testing/harness';
-import { untypedCreate, untypedUpsert } from '@apackdev/sdk/ears';
+import { transact, untypedCreate, untypedUpsert } from '@apackdev/sdk/ears';
 import type { EARS } from '@apackdev/sdk';
 
 
@@ -142,8 +142,10 @@ describe('a feature whose settings change', () => {
         // Before the import's first await, and after it: the writes tell nothing whenever they happen
         getTestSettings().set({ kind: 'feature', featureRef: 'memo-pack/memos' }, ['tags'], [{ name: 'early' }]);
         await Promise.resolve();
-        untypedUpsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { features: { 'memo-pack/memos': { tags: [{ name: 'imported' }] } } } });
-        getTestSettings().set({ kind: 'feature', featureRef: 'memo-pack/memos' }, ['tags'], [{ name: 'migrated' }]);
+        transact(() => {
+          untypedUpsert('Settings', { id: 'Settings-app' as EARS.EntityId, data: { features: { 'memo-pack/memos': { tags: [{ name: 'imported' }] } } } });
+          getTestSettings().set({ kind: 'feature', featureRef: 'memo-pack/memos' }, ['tags'], [{ name: 'migrated' }]);
+        });
         if (outcome === 'fails') throw new Error('backup unreadable');
         return { databases: ['lmdb'], missingDatabases: [], unknownEntityTypes: [] };
       }),

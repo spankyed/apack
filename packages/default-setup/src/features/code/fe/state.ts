@@ -658,11 +658,13 @@ const codeState = state<CodeShape, CodeEvent>()({
       tell(child('terminal'), { type: 'SYNC_SETTINGS', settings });
       return { data: { settings, hotkeys } };
     },
-    SURFACE_ACTIVATED: (_event, { tell, child }) => {
+    SURFACE_ACTIVATED: (_event, { data, tell, child }) => {
       tell(child('terminal'), { type: 'terminal.REFRESH_LIST' });
-      tell(child('commit'), { type: 'commit.SHOWN' });
+      tell(child('pr'), { type: 'SYNC_PANEL_SHOWN', isPanelShown: data.selectedPanel === 'pr' });
+      tell(child('commit'), { type: data.selectedPanel === 'commit' ? 'commit.SHOWN' : 'commit.HIDDEN' });
     },
     SURFACE_DEACTIVATED: (_event, { tell, child }) => {
+      tell(child('pr'), { type: 'SYNC_PANEL_SHOWN', isPanelShown: false });
       tell(child('commit'), { type: 'commit.HIDDEN' });
     },
 
@@ -720,13 +722,7 @@ const codeState = state<CodeShape, CodeEvent>()({
     'commit.REPOSITORY_CHANGED': (event, { tell, child }) => {
       tell(child('commit'), event);
     },
-    'commit.GENERATING_MESSAGE': (event, { tell, child }) => {
-      tell(child('commit'), event);
-    },
-    'commit.MESSAGE_GENERATED': (event, { tell, child }) => {
-      tell(child('commit'), event);
-    },
-    'commit.MESSAGE_NOT_GENERATED': (event, { tell, child }) => {
+    'commit.MESSAGE_GENERATION': (event, { tell, child }) => {
       tell(child('commit'), event);
     },
     'pr.GIT_STATUS_REFRESHED': (event, { tell, child }) => {

@@ -296,3 +296,30 @@ it('rolls back refused optional-field writes (pinned absent from server snapshot
     ctx.cleanup();
   }
 });
+
+it('closes activeChat when the last tab is closed or when the active tab is archived', () => {
+  const ctx = startThreads();
+  try {
+    ctx.send({ type: 'SURFACE_STARTED', ownsAppLayout: true });
+    ctx.latest('list').push({ ok: true, value: [{ id: 'Thread-only', topic: 'Only', status: 'open' }] });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-only' });
+    ctx.latest('chat').push({ ok: true, value: { id: 'Thread-only', topic: 'Only', messageIds: [], hasMore: false } });
+    expect(within(ctx.readChat(), 'open')).toBe(true);
+
+    // Closing the last remaining tab must close activeChat
+    ctx.sys.send(ctx.tabBar, { type: 'CLOSE_TAB', tabId: 'Thread-only' });
+    expect(ctx.readTabBar().data.tabs).toEqual([]);
+    expect(ctx.readChat().at).toBe('empty');
+
+    // Re-open two tabs and archive the active one: activeChat must switch to the next tab (or close when none)
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-only' });
+    ctx.latest('chat').push({ ok: true, value: { id: 'Thread-only', topic: 'Only', messageIds: [], hasMore: false } });
+    expect(within(ctx.readChat(), 'open')).toBe(true);
+
+    ctx.sendCatalog({ type: 'ARCHIVE_THREAD', threadId: 'Thread-only' });
+    expect(ctx.readTabBar().data.tabs).toEqual([]);
+    expect(ctx.readChat().at).toBe('empty');
+  } finally {
+    ctx.cleanup();
+  }
+});

@@ -167,4 +167,49 @@ describe('librarySystem step transactions & disconnect-safe commits', () => {
       lib.stop();
     }
   });
+
+  it('rolls back COMMIT_DELETE_ITEMS cleanly without kernel defects on DB failure and refuses missing UPDATE_DOCUMENT with not-found', async () => {
+    const folder = makeTempDir('lib-sym-rb-');
+    const diskFile = path.join(folder, 'item.md');
+    fs.writeFileSync(diskFile, '# Item');
+
+    const lib = startInstrumentedLibrary();
+    try {
+      const symCol = await lib.ask('CREATE_SYMLINK_COLLECTION', { name: 'Linked', symlinkPath: folder });
+      expect(symCol.ok).toBe(true);
+      const collectionId = (symCol as { ok: true; value: { collection: { id: string } } }).value.collection.id;
+
+      const docA = repository.libraryCommands.createDocument('Doc A', [{ type: 'markdown', text: 'a' }], []);
+      const docB = repository.libraryCommands.createDocument('Doc B', [{ type: 'markdown', text: 'b' }], []);
+
+      // Fail on the second document inside deleteItems; savepoint inside deleteItems must roll back docA too
+      const origDeleteDocument = repository.libraryCommands.deleteDocument.bind(repository.libraryCommands);
+      let callCount = 0;
+      vi.spyOn(repository.libraryCommands, 'deleteDocument').mockImplementation((docId) => {
+        callCount += 1;
+        if (callCount === 2) throw new Error('disk full on second delete');
+        return origDeleteDocument(docId);
+      });
+
+      lib.broadcasts.length = 0;
+      const symlinkItemId = buildSymlinkId(collectionId, 'item.md');
+      const failed = await lib.ask('DELETE_ITEMS', { ids: [symlinkItemId, docA.id, docB.id] });
+      expect(failed).toMatchObject({ ok: false, failure: { kind: 'failed', message: 'disk full on second delete' } });
+      expect(repository.libraryQueries.findDocument(docA.id)).not.toBeNull();
+      expect(repository.libraryQueries.findDocument(docB.id)).not.toBeNull();
+      expect(lib.broadcasts).toEqual([]);
+      expect(lib.defects).toEqual([]);
+
+      const missingUpdate = await lib.ask('UPDATE_DOCUMENT', {
+        id: 'Document-missing',
+        name: 'Nope',
+        content: [{ type: 'markdown', text: 'x' }],
+        tags: [],
+      });
+      expect(missingUpdate).toMatchObject({ ok: false, failure: { kind: 'not-found' } });
+      expect(lib.defects).toEqual([]);
+    } finally {
+      lib.stop();
+    }
+  });
 });

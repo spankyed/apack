@@ -1,5 +1,6 @@
 // The backend bus: runs every registered `@apackdev/state` backend system in one shared `System`, routes client
 // and peer events to them, validates outgoing surface sends, and manages pack activation, reload, and teardown.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   system,
   type Clock,
@@ -33,11 +34,13 @@ import {
 } from '@apackdev/sdk/events';
 import { isState, SYSTEM_EVENT_TYPES, type PackSystemLogic } from '@apackdev/sdk/framework';
 import { reportError } from '@apackdev/sdk/logger';
+import { _registerEnforcedWriteUnitReader } from '@apackdev/sdk/ears';
 import { _withPerformanceCarrier } from '@apackdev/sdk/runtime';
 import { isPlainObject } from '@apackdev/sdk/utils/pure';
 import { carrySettingsRequest } from '../features/settings/be/access.ts';
 import type { PackRegistry } from '../packs/registry.ts';
 import { HOST } from '../refs.ts';
+import { attachMessageOrigin, messageOrigin } from '../transport/link-protocol.ts';
 import { answerUnavailable, deliverAs } from './delivery.ts';
 
 type StateEvent = { type: string; [key: string]: unknown };
@@ -328,6 +331,7 @@ function dispatchIncomingAsk(
   const { type: asked, [_CALL_KEY]: _ignoredCall, ...args } = incoming;
   carrySettingsRequest(incoming, args);
   const observer = incomingAskObservers.get(incoming);
+  if (observer && !observer.active) return;
 
   let reply: ReturnType<typeof _replyTo> | undefined;
   dispatchStateAsk(sys, ref, asked, args, {
@@ -480,6 +484,9 @@ export function createBus(options: BusOptions): BackendBus {
     }
   };
 
+  const busWriteUnitScope = new AsyncLocalStorage<boolean>();
+  const runBusWork = <T>(fn: () => T): T => (options.transact ? busWriteUnitScope.run(true, fn) : fn());
+
   const withDrain = (fn: () => void) => {
     if (draining) {
       fn();
@@ -487,11 +494,13 @@ export function createBus(options: BusOptions): BackendBus {
     }
     draining = true;
     try {
-      fn();
-      while (queue.length > 0 && !isStopped()) {
-        const next = queue.shift()!;
-        processEvent(next);
-      }
+      runBusWork(() => {
+        fn();
+        while (queue.length > 0 && !isStopped()) {
+          const next = queue.shift()!;
+          processEvent(next);
+        }
+      });
     } catch (error) {
       notifyError(error);
       throw error;
@@ -505,10 +514,12 @@ export function createBus(options: BusOptions): BackendBus {
     if (draining || isStopped()) return;
     draining = true;
     try {
-      while (queue.length > 0 && !isStopped()) {
-        const next = queue.shift()!;
-        processEvent(next);
-      }
+      runBusWork(() => {
+        while (queue.length > 0 && !isStopped()) {
+          const next = queue.shift()!;
+          processEvent(next);
+        }
+      });
     } catch (error) {
       notifyError(error);
       throw error;
@@ -704,8 +715,9 @@ export function createBus(options: BusOptions): BackendBus {
         ? Object.fromEntries(Object.entries(incoming).filter(([key]) => key !== _CALL_KEY)) as StateEvent
         : incoming;
       if (delivered !== incoming) carrySettingsRequest(incoming, delivered);
+      const origin = messageOrigin(message);
       deliverAs({ to, sender, client, call, diagnostics }, delivered, () => {
-        sys.port.tell(to, delivered);
+        sys.port.tell(to, delivered, origin ? { origin } : undefined);
       });
     } else if (kinds !== undefined || _isPendingAsk(call)) {
       answerUnavailable(message, `No "${to}" system is running to answer "${incoming.type}"`);
@@ -950,15 +962,17 @@ export function createBus(options: BusOptions): BackendBus {
       // Attach down-port for surface broadcasts and named peers for bus/role routing
       detaches.push(
         sys.attach({
-          tell: (to, event) => {
+          tell: (to, event, how) => {
             if (isStopped()) return;
+            const message: Message = {
+              to,
+              event: event as StateEvent,
+              call: newCall(),
+            };
+            attachMessageOrigin(message, how?.origin);
             deliverOutgoingFromFlush({
               type: 'OUTGOING',
-              message: {
-                to,
-                event: event as StateEvent,
-                call: newCall(),
-              },
+              message,
             });
           },
           ask: (_to, _name, _args, _progress, done) => {
@@ -977,18 +991,19 @@ export function createBus(options: BusOptions): BackendBus {
           },
         }),
         sys.peer('feature', {
-          tell: (_peer, raw) => {
+          tell: (_peer, raw, how) => {
             if (isStopped()) return;
             const envelope = raw as {
               type: 'TELL' | 'BROADCAST';
               to: string;
               event: StateEvent;
             };
-            const message = {
+            const message: Message = {
               to: envelope.to,
               event: envelope.event,
               call: newCall(),
             };
+            attachMessageOrigin(message, how?.origin);
             if (envelope.type === 'BROADCAST') {
               deliverOutgoingFromFlush({ type: 'OUTGOING', message });
             } else {
@@ -998,18 +1013,20 @@ export function createBus(options: BusOptions): BackendBus {
         }),
         ...ROLE_PEERS.map((peer) =>
           sys.peer(peer, {
-            tell: (name, event) => {
+            tell: (name, event, how) => {
               if (status === 'stopped') return;
               const role = name.slice('role:'.length);
               const target = registry.designation?.(role);
               if (!target) return;
+              const message: Message = {
+                to: target,
+                event: event as StateEvent,
+                call: newCall(),
+              };
+              attachMessageOrigin(message, how?.origin);
               enqueueFromFlush({
                 type: 'INCOMING',
-                message: {
-                  to: target,
-                  event: event as StateEvent,
-                  call: newCall(),
-                },
+                message,
               });
             },
           }),
@@ -1017,6 +1034,9 @@ export function createBus(options: BusOptions): BackendBus {
       );
 
       // Listen before starting systems so sends made during startup are captured
+      if (options.transact) {
+        detaches.push(_registerEnforcedWriteUnitReader(() => busWriteUnitScope.getStore() === true));
+      }
       stopListening = options.listen((event) => send(event));
 
       const machines = systems();

@@ -194,12 +194,12 @@ it('takes one commit at a time: Commit is off from the click until its answer', 
 
 it('keeps the message box closed to typing while a message is being generated', async () => {
   const commit = await panel({ files: [staged] });
-  commit.send({ type: 'commit.GENERATING_MESSAGE' });
+  commit.send({ type: 'commit.MESSAGE_GENERATION', status: 'generating' });
   await settle();
 
   expect((byTestId('commit-message') as HTMLTextAreaElement).readOnly).toBe(true);
 
-  commit.send({ type: 'commit.MESSAGE_GENERATED', data: { message: 'Generated' } });
+  commit.send({ type: 'commit.MESSAGE_GENERATION', status: 'generated', data: { message: 'Generated' } });
   await settle();
   expect((byTestId('commit-message') as HTMLTextAreaElement).readOnly).toBe(false);
 });

@@ -130,10 +130,10 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 
 /** A pack's backend: where `createLogger` replaces `console`, by the layout every pack has */
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
-/** A backend `@apackdev/state` system module or feature sub-handler, whose steps already run inside `host.transact`. */
-const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/((?:[^/]+-)?system\.ts|features\/[^/]+\.ts)$/;
-/** Any `@apackdev/state` backend or frontend machine module (systems, feature sub-handlers, FE state machines). */
-const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts)|fe\/(?:(?:features\/[^/]+\/)?(?:state|machine)\.ts|(?:entity-opening|pack-frontends)\.ts)|state\.ts)$/;
+/** A backend `@apackdev/state` system module, feature sub-handler, or child actor, whose steps already run inside `host.transact`. */
+const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts|services\/open-file-watcher\.ts)$/;
+/** Any `@apackdev/state` backend or frontend machine module (systems, feature sub-handlers, decomposed child states, FE state machines). */
+const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts|services\/open-file-watcher\.ts)|fe\/(?:(?:features\/[^/]+\/)?(?:state|machine)\.ts|state\/[^/]+\.ts|(?:entity-opening|pack-frontends)\.ts)|state\.ts)$/;
 /** A feature's frontend contract module, where inbox events are declared. */
 const FE_CONTRACT_PATH = /^features\/[^/]+\/fe\/contract\.ts$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;

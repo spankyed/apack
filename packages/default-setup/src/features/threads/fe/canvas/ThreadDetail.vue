@@ -11,7 +11,7 @@
     >
       <template #actions>
         <Button
-          v-if="viewData"
+          v-if="isViewMode && viewData"
           @click="send({ type: 'OPEN_THREAD_CHAT', threadId: viewData.view.id })"
           variant="ghost"
           class="shrink-0"
@@ -134,7 +134,7 @@
                 Link Thread
               </button>
               <button
-                v-if="viewData"
+                v-if="isViewMode && viewData"
                 @click.stop="send({ type: 'SHOW_CREATE_FORM_AS_CHILD', parentThreadId: viewData.view.id })"
                 type="button"
                 class="flex items-center gap-2 px-3 py-1.5 text-sm font-medium transition-colors rounded-md text-neutral-300 bg-neutral-800 hover:bg-neutral-700 hover:text-neutral-100"
@@ -161,7 +161,7 @@
         </div>
 
         <!-- Metadata Section (view only) -->
-        <div v-if="viewData" class="border-t border-neutral-800">
+        <div v-if="isViewMode && viewData" class="border-t border-neutral-800">
           <CollapsibleSection :default-open="false" button-class="py-3">
             <template #label>Metadata</template>
             <div class="flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-neutral-500">
@@ -204,7 +204,7 @@ const createData = computed(() => (within(threads.value, 'create') ? threads.val
 const isViewMode = computed(() => within(threads.value, 'view'));
 
 // Unified context selectors
-const contextSlice = computed(() => viewData.value?.view ?? createData.value);
+const contextSlice = computed(() => (isViewMode.value ? viewData.value?.view : createData.value));
 const topic = computed(() => contextSlice.value?.topic || '');
 const instructions = computed(() => contextSlice.value?.instructions || '');
 const tags = computed(() => contextSlice.value?.tags || []);

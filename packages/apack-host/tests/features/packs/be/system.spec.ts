@@ -853,6 +853,7 @@ describe('live updates preserve availability and enablement', () => {
     const system = runPacksSystem();
     try {
       const pending = system.ask('UPDATE_PACK', { packId: PACK_ID });
+      await vi.waitFor(() => expect(respond).toBeTypeOf('function'));
       expect(registry.getPackRuntime(PACK_ID)).toEqual(previous);
       expect(system.sent.map(e => e.type)).not.toContain('TEARDOWN_PACK');
       respond(new Response('missing', { status: 404 }));

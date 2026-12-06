@@ -108,14 +108,18 @@ type OpenFileWatcherShape = {
   };
 };
 
+interface AppliedFileSignature {
+  readonly files: Record<string, OpenFile>;
+  readonly rearm: boolean;
+  readonly change?: FileChangeInfo;
+}
+
 function applyFileSignature(
   data: Read<{ instanceId: string; files: Record<string, OpenFile> }>,
   resolved: string,
   current: Signature,
   now: number,
-  arm: (name: 'quiet', key: string) => void,
-  report: (event: OpenFileWatcherReport) => void,
-): { data: { files: Record<string, OpenFile> } } | undefined {
+): AppliedFileSignature | undefined {
   const file = data.files[resolved];
   if (!file) return undefined;
   const before = file.signature;
@@ -125,29 +129,30 @@ function applyFileSignature(
   };
   // Not looked at before: this is what the file is, not a change to it
   if (before === undefined) {
-    return { data: { files } };
+    return { files, rearm: false };
   }
   if (before?.inode === current?.inode && before?.mtimeMs === current?.mtimeMs && before?.size === current?.size) {
-    return { data: { files } };
+    return { files, rearm: false };
   }
   // A save that replaced the file left the watch on the file it replaced, which nothing writes to again:
   // watch the path anew, so the next change is to the file that is there now
+  let rearm = false;
   if (current !== null && before?.inode !== current.inode) {
     const watcher = watcherRuntimes.get(data.instanceId)?.watcher;
     watcher?.unwatch(resolved);
     watcher?.add(resolved);
     // A change made before the new watch is armed has no event: look once more
-    arm('quiet', resolved);
+    rearm = true;
   }
-  report({
-    type: 'FILE_CHANGED',
+  return {
+    files,
+    rearm,
     change: {
       path: file.openedAs,
       modifiedAt: current ? new Date(current.mtimeMs) : new Date(now),
       changeType: current === null ? 'unlink' : before === null ? 'add' : 'change',
     },
-  });
-  return { data: { files } };
+  };
 }
 
 /**
@@ -221,7 +226,11 @@ export const openFileWatcherState = standaloneState<
       work: (resolved) => signatureOf(resolved),
       done: (outcome, { input: resolved, data, now, arm, report }) => {
         if (!outcome.ok) return;
-        return applyFileSignature(data, resolved, outcome.value, now, arm, report);
+        const applied = applyFileSignature(data, resolved, outcome.value, now);
+        if (!applied) return;
+        if (applied.rearm) arm('quiet', resolved);
+        if (applied.change) report({ type: 'FILE_CHANGED', change: applied.change });
+        return { data: { files: applied.files } };
       },
     }),
   }),
@@ -233,8 +242,13 @@ export const openFileWatcherState = standaloneState<
       if (!(resolved in data.files)) return;
       arm('quiet', resolved);
     },
-    APPLY_SIGNATURE: ({ resolved, signature }, { data, now, arm, report }) =>
-      applyFileSignature(data, resolved, signature, now, arm, report),
+    APPLY_SIGNATURE: ({ resolved, signature }, { data, now, arm, report }) => {
+      const applied = applyFileSignature(data, resolved, signature, now);
+      if (!applied) return;
+      if (applied.rearm) arm('quiet', resolved);
+      if (applied.change) report({ type: 'FILE_CHANGED', change: applied.change });
+      return { data: { files: applied.files } };
+    },
   },
   on: {
     OPEN: ({ path: filePath }, { data, call }) => {

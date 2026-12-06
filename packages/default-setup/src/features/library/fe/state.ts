@@ -727,7 +727,7 @@ export const librarySystem = state<LibraryShape, LibraryEvents>()({
           from: ['editingDocumentId'],
           args: ({ editingDocumentId }) => (editingDocumentId ? { id: editingDocumentId } : null),
           updated: (update, { data, snapshot }) => {
-            if (!update.ok) return;
+            if (!update.ok) return { data: { writeError: update.failure.message } };
             const doc = update.value;
             if (!doc.onDisk && doc.document === null) {
               return {

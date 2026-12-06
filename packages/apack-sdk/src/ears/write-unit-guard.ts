@@ -6,6 +6,18 @@ import type { Ears, EarsEngine, WriteBuilder } from '@elmdb/ears';
  */
 export const WROTE_OUTSIDE_A_STEP = 'WROTE_OUTSIDE_A_STEP';
 
+let enforcedScopeDepth = 0;
+let flushingUnitCommitDepth = 0;
+const enforcedScopeReaders = new Set<() => boolean>();
+
+function isScopeEnforced(): boolean {
+  if (enforcedScopeDepth > 0) return true;
+  for (const read of enforcedScopeReaders) {
+    if (read()) return true;
+  }
+  return false;
+}
+
 export class WriteOutsideUnitError extends Error {
   readonly code = WROTE_OUTSIDE_A_STEP;
 
@@ -20,6 +32,7 @@ export class WriteOutsideUnitError extends Error {
 interface GuardControl {
   setEnforced(enforced: boolean): void;
   isEnforced(): boolean;
+  afterCommit(commit: () => void, rollback?: () => void): void;
 }
 
 const GUARD_CONTROL = Symbol('apack.ears.writeUnitGuard');
@@ -87,9 +100,10 @@ export function _guardBareWrites(
 
   let unitDepth = 0;
   let enforced = options.enforced ?? true;
+  const postCommitLevels: Array<Array<{ readonly commit: () => void; readonly rollback?: () => void }>> = [];
 
   const assertInUnit = (operation: string): void => {
-    if (enforced && unitDepth === 0) {
+    if ((enforced || isScopeEnforced()) && unitDepth === 0) {
       throw new WriteOutsideUnitError(operation);
     }
   };
@@ -99,6 +113,11 @@ export function _guardBareWrites(
       enforced = next;
     },
     isEnforced: () => enforced,
+    afterCommit(commit: () => void, rollback?: () => void) {
+      const current = postCommitLevels.at(-1);
+      if (current) current.push({ commit, rollback });
+      else commit();
+    },
   };
 
   const origTransact = engine.transact.bind(engine);
@@ -111,26 +130,44 @@ export function _guardBareWrites(
   const origNextLabel = engine.nextLabel.bind(engine);
   const origEmbed = engine.embed.bind(engine);
 
-  const wrappedTransact = (<T>(fn: () => T, opts?: Parameters<typeof origTransact>[1]): T => {
+  const runUnit = <T>(exec: () => T): T => {
     unitDepth += 1;
+    postCommitLevels.push([]);
+    let committed = false;
     try {
-      return origTransact(fn, opts);
+      const result = exec();
+      committed = true;
+      return result;
     } finally {
       unitDepth -= 1;
+      const level = postCommitLevels.pop()!;
+      if (committed) {
+        const parent = postCommitLevels.at(-1);
+        if (parent) {
+          parent.push(...level);
+        } else {
+          flushingUnitCommitDepth += 1;
+          try {
+            for (const entry of level) entry.commit();
+          } finally {
+            flushingUnitCommitDepth -= 1;
+          }
+        }
+      } else {
+        for (let i = level.length - 1; i >= 0; i -= 1) {
+          level[i]!.rollback?.();
+        }
+      }
     }
-  }) as EarsEngine['transact'];
+  };
+
+  const wrappedTransact = (<T>(fn: () => T, opts?: Parameters<typeof origTransact>[1]): T =>
+    runUnit(() => origTransact(fn, opts))) as EarsEngine['transact'];
 
   const wrappedTransactWithoutHook = (<T>(
     fn: () => T,
     opts?: Parameters<typeof origTransactWithoutHook>[1],
-  ): T => {
-    unitDepth += 1;
-    try {
-      return origTransactWithoutHook(fn, opts);
-    } finally {
-      unitDepth -= 1;
-    }
-  }) as EarsEngine['admin']['transactWithoutHook'];
+  ): T => runUnit(() => origTransactWithoutHook(fn, opts))) as EarsEngine['admin']['transactWithoutHook'];
 
   const wrappedCreate = ((...args: Parameters<typeof origCreate>) => {
     assertInUnit('create');
@@ -193,4 +230,58 @@ export function _setWriteUnitEnforcement(engine: Ears, enforced: boolean): boole
   const previous = control.isEnforced();
   control.setEnforced(enforced);
   return previous;
+}
+
+/**
+ * Runs `fn` with bare-write refusal enforced even when the engine's global enforcement flag is off.
+ *
+ * @internal
+ */
+export function _withEnforcedWriteUnits<T>(fn: () => T): T {
+  enforcedScopeDepth += 1;
+  try {
+    return fn();
+  } finally {
+    enforcedScopeDepth -= 1;
+  }
+}
+
+/**
+ * Registers an external async-context reader (such as Node's `AsyncLocalStorage` in `apack-host`)
+ * without introducing a `node:async_hooks` import into browser-bundled `@apackdev/sdk/ears`.
+ *
+ * @internal
+ */
+export function _registerEnforcedWriteUnitReader(read: () => boolean): () => void {
+  enforcedScopeReaders.add(read);
+  return () => {
+    enforcedScopeReaders.delete(read);
+  };
+}
+
+/**
+ * Returns `true` while outermost `transact()` post-commit callbacks are flushing.
+ * Allows `@apackdev/state` actors notified synchronously on commit to defer `raise()` until
+ * `host.transact()` returns and the kernel clears `stepping`.
+ *
+ * @internal
+ */
+export function _isFlushingUnitCommit(): boolean {
+  return flushingUnitCommitDepth > 0;
+}
+
+/**
+ * Defers `fn` until the enclosing outermost `transact()` commits cleanly; invokes optional `onRollback`
+ * in LIFO order if the current unit or savepoint rolls back, and invokes `fn` immediately when no unit is open.
+ *
+ * @internal
+ */
+export function _afterUnitCommit(
+  engine: Pick<Ears, 'query' | 'upsert'>,
+  fn: () => void,
+  onRollback?: () => void,
+): void {
+  const control = (engine as GuardedEngine)[GUARD_CONTROL];
+  if (control) control.afterCommit(fn, onRollback);
+  else fn();
 }

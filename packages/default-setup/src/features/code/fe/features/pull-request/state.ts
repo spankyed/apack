@@ -894,7 +894,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { missingFileDiff: null } };
             },
-            'pr.REFRESH_STATUS': (_event, { cancel }) => {
+            'pr.REFRESH_STATUS': (_event, { cancel, tell, child, read }) => {
+              if (read(child('auth'))?.at === 'unknown') tell(child('auth'), { type: 'CHECK' });
               cancel('branchPR');
               return { at: 'open.branchCheck.checking', data: { prError: null } };
             },
@@ -939,7 +940,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
             },
             empty: {
               on: {
-                'pr.REFRESH_STATUS': (_event, { data, call, cancel }) => {
+                'pr.REFRESH_STATUS': (_event, { data, call, cancel, tell, child, read }) => {
+                  if (read(child('auth'))?.at === 'unknown') tell(child('auth'), { type: 'CHECK' });
                   if (data.diffsByRef[refKey(data.prBaseBranch)]) {
                     call('branchPR');
                     return { data: { prError: null } };
@@ -1054,7 +1056,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
                 data: { prError: null, missingFileDiff: null },
               };
             },
-            'pr.REFRESH_STATUS': (_event, { call }) => {
+            'pr.REFRESH_STATUS': (_event, { call, tell, child, read }) => {
+              if (read(child('auth'))?.at === 'unknown') tell(child('auth'), { type: 'CHECK' });
               call('branchPR');
               return { data: { prError: null } };
             },
@@ -1332,7 +1335,8 @@ export const pullRequestState = state<CodePullRequestShape, CodePullRequestEvent
               });
               return { data: { missingFileDiff: null } };
             },
-            'pr.REFRESH_STATUS': (_event, { call }) => {
+            'pr.REFRESH_STATUS': (_event, { call, tell, child, read }) => {
+              if (read(child('auth'))?.at === 'unknown') tell(child('auth'), { type: 'CHECK' });
               call('branchPR');
               return { data: { prError: null } };
             },

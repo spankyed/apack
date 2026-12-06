@@ -937,6 +937,7 @@ type CodeSystemAsks = {
         answer: {
             path: string;
         };
+        refuses: GitFails;
     };
 };
 
@@ -1176,7 +1177,7 @@ type CommitAsks = {
     };
     /**
      * Hands the changes to the flow that writes a commit message, answered once it has them: the flow tells the asking
-     * window what it made (`commit.MESSAGE_GENERATED`) or why it made none
+     * window what it made (`commit.MESSAGE_GENERATION`) or why it made none
      */
     'commit.GENERATE_MESSAGE': {
         refuses: GitFails;
@@ -3903,18 +3904,16 @@ type OutgoingCommitEvents =
     type: 'commit.REPOSITORY_CHANGED';
     changed: RepositoryChange;
 }
-/** The commit message a flow wrote for the window that asked for one (`commit.GENERATE_MESSAGE`) has begun */
+/**
+ * Lifecycle update for a commit-message generation flow (`commit.GENERATE_MESSAGE`):
+ * `'generating'` once it starts, `'generated'` with the generated message, or `'failed'` with the reason.
+ */
  | {
-    type: 'commit.GENERATING_MESSAGE';
+    type: 'commit.MESSAGE_GENERATION';
+    status: 'generating';
 } | {
-    type: 'commit.MESSAGE_GENERATED';
-    data: {
-        message: string;
-    };
-}
-/** The flow writing a commit message for the window that asked made none, and this says why */
- | {
-    type: 'commit.MESSAGE_NOT_GENERATED';
+    type: 'commit.MESSAGE_GENERATION';
+    status: 'failed' | 'generated';
     data: {
         message: string;
     };
@@ -5270,6 +5269,9 @@ type SearchAsks = {
             results: SearchResult[];
             totalMatches: number;
         };
+        refuses: {
+            'not-ready': {};
+        };
     };
 };
 
@@ -5505,6 +5507,8 @@ type TerminalAsks = {
         answer: TerminalInfo;
         refuses: {
             'not-ready': {};
+            'limit-reached': {};
+            invalid: {};
         };
     };
     'terminal.CLOSE_TERMINAL': {
@@ -5579,6 +5583,7 @@ type TerminalAsks = {
         };
         refuses: {
             'not-found': {};
+            invalid: {};
         };
     };
     /**

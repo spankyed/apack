@@ -116,16 +116,16 @@ async function shown<T extends { body: string; rawBody?: string }>(github: GitHu
 }
 
 /** A pull request's details once GitHub has worked out whether it can merge, with the images in it loadable */
-async function settledDetails(github: GitHubApi, number: number, now: number): Promise<PRDetails> {
+async function settledDetails(github: GitHubApi, number: number, readNow: () => number): Promise<PRDetails> {
   const { comments = [], ...pr } = await github.fetchPRDetailsSettled(number);
   await shown(github, pr);
   for (const comment of comments) await shown(github, comment);
-  return { pr, comments, fetchedAt: now };
+  return { pr, comments, fetchedAt: readNow() };
 }
 
 /** Those details where GitHub gives them: a write that succeeded is not refused for a read after it that did not */
-const detailsIfRead = (github: GitHubApi, number: number, now: number): Promise<PRDetails | undefined> =>
-  settledDetails(github, number, now).catch(() => undefined);
+const detailsIfRead = (github: GitHubApi, number: number, readNow: () => number): Promise<PRDetails | undefined> =>
+  settledDetails(github, number, readNow).catch(() => undefined);
 
 /**
  * The remotes a comparison fetches from: the head's, and the base's, which is where GitHub keeps a pull request's
@@ -399,8 +399,10 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       return { number, branch, checkout };
     },
 
-    'pr.SELECT_PR': ({ number }, { data, refuse, now }) =>
-      onGitHub(data.gitRepository, data.githubRuntime, refuse, (github) => settledDetails(github, number, now)),
+    'pr.SELECT_PR': ({ number }, scope) =>
+      onGitHub(scope.data.gitRepository, scope.data.githubRuntime, scope.refuse, (github) =>
+        settledDetails(github, number, () => scope.now),
+      ),
 
     'pr.CREATE_PR': (args, { data, refuse }) =>
       onGitHub(
@@ -437,7 +439,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         await github.mergePR(number, method, sha);
       } catch (error) {
         if (!(error instanceof GitHubApiError)) throw error;
-        const details = await detailsIfRead(github, number, scope.now);
+        const details = await detailsIfRead(github, number, () => scope.now);
         throw scope.refuse('github', error.message, { reason: error.reason, ...(details && { details }) });
       }
       // GitHub moved the base: it is fetched, and every window shown what moved (unless the repo switched mid-ask)
@@ -452,8 +454,8 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       return { number };
     },
 
-    'pr.TOGGLE_DRAFT': ({ number, isDraft }, { data, refuse, now }) =>
-      onGitHub(data.gitRepository, data.githubRuntime, refuse, async (github) => {
+    'pr.TOGGLE_DRAFT': ({ number, isDraft }, scope) =>
+      onGitHub(scope.data.gitRepository, scope.data.githubRuntime, scope.refuse, async (github) => {
         // `isDraft` is what it is now, so true = draft → ready, false = ready → draft.
         if (!isDraft) {
           await github.markDraft(number);
@@ -462,7 +464,7 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
         await github.markReady(number);
         // Marking a draft ready is GitHub's trigger to start computing mergeability: its details are read once
         // settled, so the Merge button lands on the real state instead of stuck on UNKNOWN
-        const details = await detailsIfRead(github, number, now);
+        const details = await detailsIfRead(github, number, () => scope.now);
         return { number, isDraft: false, ...(details && { details }) };
       }),
 
@@ -492,12 +494,12 @@ export const pullRequestSystem = state<PullRequestShape, Event, NormalizeAsks<Pu
       }
     },
 
-    'pr.UPDATE_PR': ({ number, title, body, base }, { data, refuse, now }) =>
-      onGitHub(data.gitRepository, data.githubRuntime, refuse, async (github) => {
+    'pr.UPDATE_PR': ({ number, title, body, base }, scope) =>
+      onGitHub(scope.data.gitRepository, scope.data.githubRuntime, scope.refuse, async (github) => {
         await github.updatePR(number, { title, body, base });
         // Base changes cause GitHub to recompute mergeability asynchronously — its details are read once settled so the
         // Merge button settles correctly. Title / body edits don't affect mergeability, so skip the extra round-trip
-        const details = base ? await detailsIfRead(github, number, now) : undefined;
+        const details = base ? await detailsIfRead(github, number, () => scope.now) : undefined;
         return { number, title, body, base, ...(details && { details }) };
       }),
 

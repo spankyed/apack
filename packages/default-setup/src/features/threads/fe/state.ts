@@ -449,8 +449,8 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
       tell(child('activeChat'), { type: 'SET_WRITES_LOCKED', locked, refused });
       tell(child('detail'), { type: 'SET_WRITES_LOCKED', locked, refused });
     },
-    THREAD_DROP_TAB: ({ threadId, quiet }, { tell, child }) => {
-      tell(child('tabBar'), { type: 'DROP_TAB', threadId, quiet });
+    THREAD_DROP_TAB: ({ threadId }, { tell, child }) => {
+      tell(child('tabBar'), { type: 'DROP_TAB', threadId });
     },
     CATALOG_THREAD_FIELD_OPTIMISTIC: ({ threadId, key, value }, { tell, child }) => {
       tell(child('tabBar'), { type: 'OPTIMISTIC_FIELD', threadId, key, value });
