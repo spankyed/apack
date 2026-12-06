@@ -67,7 +67,11 @@ function nativeRewindFrame(n,entry){
  return entry.rewindFrame;
 }
 async function nativeRewindPanel(n,entry,request){
- if(entry.closed)return {open:false,...(entry.rewindRestored?{restored:true}:{})};
+ if(entry.closed){
+  if(entry.rewindTarget&&!entry.rewindBinding.messages?.().some(message=>message.uuid===entry.rewindTarget))
+   return {open:false,restored:true};
+  return {open:false};
+ }
  const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
  if(request.operation==='rewind-read')return {open:true,rewind:snapshot};
  if(!action||action.revision!==snapshot.revision||snapshot.disabled||before.consumed)throw Error('Native Rewind controls changed; refresh before choosing.');
@@ -81,22 +85,24 @@ async function nativeRewindPanel(n,entry,request){
  entry.current();
  before.consumed=true;
  if(row)await before.control.onSelect(row.index);
- else if(choice)await before.control.onChange(choice.value);
- else await before.cancel();
+ else if(choice){
+  entry.rewindTarget=target;
+  await before.control.onChange(choice.value);
+ }else await before.cancel();
  const deadline=Date.now()+2500;
  while(Date.now()<deadline){
   entry.current();
   if(entry.closed){
    if(!target)return {open:false};
-   if(!containsTarget()){entry.rewindRestored=true;return {open:false,restored:true};}
-  }else{
+   if(!containsTarget()){entry.rewindTarget=target;return {open:false,restored:true};}
+  }else if(!choice){
    const after=nativeRewindFrame(n,entry);
-   // Restore briefly changes the mounted controls before the deferred native cut closes the picker.
-   if(after!==before&&(!choice||after.snapshot.stage==='notice'))return {open:true,rewind:after.snapshot};
+   if(after!==before)return {open:true,rewind:after.snapshot};
   }
   await new Promise(resolve=>setTimeout(resolve,50));
  }
  if(entry.closed)throw Error('Claude did not confirm the rewind. Your draft was kept.');
- return {open:true,rewind:before.snapshot,problem:'Claude has not updated the Rewind picker yet.'};
+ const after=nativeRewindFrame(n,entry);
+ return {open:true,rewind:after.snapshot,problem:'Claude has not updated the Rewind picker yet.'};
 }
 `

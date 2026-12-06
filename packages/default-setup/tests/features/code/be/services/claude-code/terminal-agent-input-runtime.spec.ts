@@ -272,7 +272,7 @@ it('requires the original delayed Rewind picker and projects its mounted history
   expect(await f.controller.panel(f.native,request)).toEqual(history)
   const selectedMessage = {memoizedProps:{userMessage:message,isCurrent:false}}
   const choices = {onChange:vi.fn(() => {
-    mount(selectedMessage,{type:f.choices,memoizedProps:{...choices,isDisabled:true}})
+    mount({tag:6,memoizedProps:'Restoring conversation'} as PickerFiber)
     setTimeout(() => { f.parentRows.length = 0; f.closePanel() }, 80)
   }),defaultFocusValue:'conversation',options:[
     {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
@@ -290,6 +290,7 @@ it('requires the original delayed Rewind picker and projects its mounted history
   await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:previous}}))
     .resolves.toEqual({open:false,restored:true})
   expect(choices.onChange).toHaveBeenCalledExactlyOnceWith('conversation')
+  await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
 })
