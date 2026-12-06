@@ -1,4 +1,6 @@
 import { ref, computed } from 'vue'
+import { readDurableClaudeWindowAttachments, saveDurableClaudeWindowAttachments } from '../native-window-draft-storage.ts'
+import { claudeWindowStorageKey } from '../native-window-storage.ts'
 import type { FileReference, ImageReference, MessageReferences } from '#generated/types.ts'
 
 export interface PendingImage {
@@ -37,8 +39,45 @@ function isImageFile(fileName: string): boolean {
   return IMAGE_EXTENSIONS.has(ext)
 }
 
-function attachmentDraft() {
-  return { images: ref<PendingImage[]>([]), files: ref<PendingFile[]>([]) }
+function attachmentDraft(storageKey: string | undefined) {
+  const images = ref<PendingImage[]>([])
+  const files = ref<PendingFile[]>([])
+  const loading = ref(!!storageKey)
+
+  function persist() {
+    if (!storageKey || loading.value) return
+    // IndexedDB needs plain data, while Vue wraps array entries in proxies.
+    saveDurableClaudeWindowAttachments(storageKey, {
+      images: images.value.map(image => ({ ...image })),
+      files: files.value.map(file => ({ ...file })),
+    })
+  }
+
+  if (storageKey) {
+    void readDurableClaudeWindowAttachments(storageKey).then(saved => {
+      const addedWhileLoading = images.value.length > 0 || files.value.length > 0
+      if (saved) {
+        images.value = [...saved.images, ...images.value]
+        files.value = [...saved.files, ...files.value]
+      }
+      loading.value = false
+      if (addedWhileLoading) persist()
+    }, () => {
+      loading.value = false
+      if (images.value.length || files.value.length) persist()
+    })
+  }
+
+  return {
+    images, files, loading,
+    setImages(next: PendingImage[]) { images.value = next; persist() },
+    setFiles(next: PendingFile[]) { files.value = next; persist() },
+    setBoth(nextImages: PendingImage[], nextFiles: PendingFile[]) {
+      images.value = nextImages
+      files.value = nextFiles
+      persist()
+    },
+  }
 }
 
 export function useAttachments(threadId: () => string | undefined) {
@@ -48,18 +87,24 @@ export function useAttachments(threadId: () => string | undefined) {
   const activeDraft = () => {
     const owner = threadId()
     let draft = drafts.get(owner)
-    if (!draft) { draft = attachmentDraft(); drafts.set(owner, draft) }
+    if (!draft) {
+      const storageKey = owner && typeof indexedDB !== 'undefined'
+        ? claudeWindowStorageKey('parent-attachments', owner) : undefined
+      draft = attachmentDraft(storageKey)
+      drafts.set(owner, draft)
+    }
     return draft
   }
   const pendingImages = computed({
     get: () => activeDraft().images.value,
-    set: images => { activeDraft().images.value = images },
+    set: images => activeDraft().setImages(images),
   })
   const pendingFiles = computed({
     get: () => activeDraft().files.value,
-    set: files => { activeDraft().files.value = files },
+    set: files => activeDraft().setFiles(files),
   })
 
+  const attachmentsLoading = computed(() => activeDraft().loading.value)
   const hasAttachments = computed(() => pendingImages.value.length > 0 || pendingFiles.value.length > 0)
 
   const getUniqueName = (proposed: string, existing: Set<string>): string => {
@@ -77,7 +122,7 @@ export function useAttachments(threadId: () => string | undefined) {
     reader.onload = () => {
       const names = new Set(draft.images.value.map(image => image.name))
       const name = getUniqueName(fileName || `image.${ext}`, names)
-      draft.images.value = [...draft.images.value, { dataUrl: reader.result as string, name }]
+      draft.setImages([...draft.images.value, { dataUrl: reader.result as string, name }])
     }
     reader.readAsDataURL(blob)
   }
@@ -148,7 +193,7 @@ export function useAttachments(threadId: () => string | undefined) {
       return { name, path: p, typeLabel: getFileTypeLabel(name), isImage: isImg, previewUrl }
     }))
     const valid: PendingFile[] = newFiles.filter((f) => f !== null)
-    if (valid.length) draft.files.value = [...draft.files.value, ...valid]
+    if (valid.length) draft.setFiles([...draft.files.value, ...valid])
   }
 
   const openFilePicker = async () => {
@@ -173,7 +218,7 @@ export function useAttachments(threadId: () => string | undefined) {
       }
       return { name, path: p, typeLabel: getFileTypeLabel(name), isImage: isImg, previewUrl }
     }))
-    draft.files.value = [...draft.files.value, ...newFiles]
+    draft.setFiles([...draft.files.value, ...newFiles])
   }
 
   const removeFile = (i: number) => {
@@ -201,8 +246,10 @@ export function useAttachments(threadId: () => string | undefined) {
       },
       clear() {
         const imageItems = new Set(images.map(image => image.item)), fileItems = new Set(capturedFiles)
-        draft.images.value = draft.images.value.filter(image => !imageItems.has(image))
-        draft.files.value = draft.files.value.filter(file => !fileItems.has(file))
+        draft.setBoth(
+          draft.images.value.filter(image => !imageItems.has(image)),
+          draft.files.value.filter(file => !fileItems.has(file)),
+        )
       },
     }
   }
@@ -221,7 +268,7 @@ export function useAttachments(threadId: () => string | undefined) {
           const mime = blob.type || 'image/png'
           const reader = new FileReader()
           reader.onload = () => {
-            draft.images.value = [...draft.images.value, { dataUrl: reader.result as string, name: img.name }]
+            draft.setImages([...draft.images.value, { dataUrl: reader.result as string, name: img.name }])
           }
           reader.readAsDataURL(blob.type ? blob : new Blob([blob], { type: mime }))
         } catch { /* image no longer accessible */ }
@@ -242,7 +289,7 @@ export function useAttachments(threadId: () => string | undefined) {
         }
         return { name: f.name, path: f.path, typeLabel: f.typeLabel, isImage: f.isImage, previewUrl }
       }))
-      draft.files.value = [...draft.files.value, ...restored]
+      draft.setFiles([...draft.files.value, ...restored])
     }
   }
 
@@ -250,6 +297,7 @@ export function useAttachments(threadId: () => string | undefined) {
     pendingImages,
     pendingFiles,
     hasAttachments,
+    attachmentsLoading,
     handlePaste,
     handleFileDrop,
     addImageFromUrl,

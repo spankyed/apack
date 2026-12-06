@@ -10,6 +10,7 @@ import type { ClaudeNativePromptQueue } from '#features/code/common/native-termi
 import type { useAttachments } from '#features/threads/fe/chat/composables/useAttachments.ts'
 import { referenceSuggestionKey } from '#extensions/tiptap/reference-suggestion.ts'
 import ChatInput from '#features/threads/fe/chat/input.vue'
+import * as durableDraft from '#features/threads/fe/chat/native-window-draft-storage.ts'
 import { ClaudeSendUnconfirmedError } from '#features/threads/fe/chat/native-submit.ts'
 
 const surface = { id: 'default-setup/threads', sessionId: 'composer-fixture', getSnapshot: () => ({ context: { commands: [{ name: 'cc-model', placeholder: 'Model' }] } }) }
@@ -62,6 +63,34 @@ function mount(upload: (...args: unknown[]) => Promise<string | undefined>) {
 }
 const image = (name: string) => ({ name, dataUrl: 'data:image/png;base64,YQ==' })
 const file = (name: string) => ({ name, path: '/private/' + name, typeLabel: 'Text', isImage: false })
+
+it('restores a saved attachment before allowing Send and clears its saved copy after submission', async () => {
+  vi.stubGlobal('indexedDB', {})
+  const saved = { images: [image('saved.png')], files: [file('saved.txt')] }
+  const load = deferred<typeof saved>()
+  const read = vi.spyOn(durableDraft, 'readDurableClaudeWindowAttachments').mockReturnValue(load.promise)
+  const save = vi.spyOn(durableDraft, 'saveDurableClaudeWindowAttachments').mockImplementation(() => {})
+  const upload = vi.fn(async () => 'media://saved.png')
+  const fixture = mount(upload)
+  expect(read).toHaveBeenCalledExactlyOnceWith('claude-parent-attachments:[["main"],"thread-one"]')
+  fixture.submit()
+  expect(fixture.send).not.toHaveBeenCalled()
+  expect(upload).not.toHaveBeenCalled()
+
+  const laterImage = image('pasted-while-loading.png')
+  attachments.pendingImages.value = [laterImage]
+  load.resolve(saved)
+  await vi.waitFor(() => expect(attachments.pendingImages.value).toEqual([...saved.images, laterImage]))
+  expect(attachments.pendingFiles.value).toEqual(saved.files)
+
+  fixture.submit()
+  await vi.waitFor(() => expect(fixture.send).toHaveBeenCalledOnce())
+  expect(fixture.send).toHaveBeenCalledWith('first', {
+    images: [...saved.images, laterImage].map(({ name }) => ({ name, url: 'media://saved.png' })),
+    files: saved.files,
+  })
+  expect(save).toHaveBeenLastCalledWith('claude-parent-attachments:[["main"],"thread-one"]', { images: [], files: [] })
+})
 
 it('ignores IME-coded Escape outside the editor while a native turn is busy', async () => {
   const {root, state, pause} = mount(async () => undefined)

@@ -256,7 +256,7 @@
               <Button
                 type="submit"
                 aria-label="Send"
-                :disabled="nativeBackgrounded || nativeDecisionPending || nativeSendWaiting || nativeDraftTooLong || submitting || (!hasTextContent && !hasAttachments) || disabled"
+                :disabled="nativeBackgrounded || nativeDecisionPending || nativeSendWaiting || nativeDraftTooLong || submitting || attachmentsLoading || (!hasTextContent && !hasAttachments) || disabled"
                 class="h-8 gap-2 rounded-lg px-3 text-xs font-medium shadow-sm @lg:px-3.5"
               >
                 <span class="hidden @lg:inline">Send</span>
@@ -770,13 +770,13 @@ const commandHighlight = computed(() => {
 })
 
 const {
-  pendingImages, pendingFiles, hasAttachments,
+  pendingImages, pendingFiles, hasAttachments, attachmentsLoading,
   handlePaste, handleFileDrop, addImageFromUrl, removeImage, restoreQueuedImages, openFilePicker, removeFile,
   captureAttachments, restoreFromReferences,
 } = useAttachments(() => props.currentThread?.id)
 function canPresentIdleComposerNotice() {
   const editor = tiptapRef.value?.editor
-  return !!editor && !hasTextContent.value && editor.isEmpty && !composerComposing.value && !hasAttachments.value && !hostPopupActive.value && !submitting.value
+  return !!editor && !hasTextContent.value && editor.isEmpty && !composerComposing.value && !attachmentsLoading.value && !hasAttachments.value && !hostPopupActive.value && !submitting.value
 }
 function captureHistoryPrefillTarget(): () => boolean {
   const editor = tiptapRef.value?.editor
@@ -1130,7 +1130,7 @@ async function openNativePanel(command: '/config' | '/model' | '/tasks' | '/mcp'
 watch(() => props.nativeBackgrounded, (value, previous) => { if (value && !previous) composerEpoch.value++ })
 
 const handleSubmit = async () => {
-  if (props.disabled || props.nativeDecisionPending || props.nativeBackgrounded || props.nativeSendWaiting || nativeDraftTooLong.value || submitting.value) return
+  if (props.disabled || props.nativeDecisionPending || props.nativeBackgrounded || props.nativeSendWaiting || nativeDraftTooLong.value || submitting.value || attachmentsLoading.value) return
   const editor = tiptapRef.value?.editor
   if (!editor) return
   const epoch = composerEpoch.value, bridge = promptEditor
