@@ -76,6 +76,27 @@ it('shows a compact summary after its original boundary even if Claude created i
  expect(latest.messageIds).toEqual([rows[1].id]);expect(latest.hasMore).toBe(true);
 })
 
+it('uses the automatic boundary’s exact summary UUID when the native journal inserts attachments', () => {
+ const sessionId='11111111-1111-4111-8111-111111111111';
+ const thread=repository.threadCommands.create({topic:'Automatically compacted history',instructions:'',tags:['imported']});
+ repository.threadCommands.update(thread.id,{context:{claudeCode:{sessionId}}});
+ const boundaryUuid='22222222-2222-4222-8222-222222222222';
+ const attachmentUuid='33333333-3333-4333-8333-333333333333';
+ const summaryUuid='44444444-4444-4444-8444-444444444444';
+ const timestamp='2026-11-21T06:41:55.407Z';
+ const transcript=[
+  {sessionId,uuid:boundaryUuid,type:'system',subtype:'compact_boundary',timestamp,content:'Conversation compacted',
+   compactMetadata:{trigger:'auto',preservedSegment:{anchorUuid:summaryUuid},preservedMessages:{anchorUuid:summaryUuid}}},
+  {sessionId,uuid:attachmentUuid,parentUuid:boundaryUuid,type:'attachment',attachment:{type:'hidden-context'},timestamp},
+  {sessionId,uuid:summaryUuid,parentUuid:attachmentUuid,type:'user',isCompactSummary:true,
+   timestamp:'2026-11-21T06:41:55.380Z',message:{content:'Recovered native context'}},
+ ];
+ expect(importClaudeSessionMessages({threadId:thread.id,sessionId,transcript})).toBe(2);
+ const rows=repository.chatQueries.threadData(thread.id)!.messages!;
+ expect(rows.map(row=>row.context?.cliUuid)).toEqual([boundaryUuid,summaryUuid]);
+ expect(repository.chatQueries.chatPage(thread.id,1)!.messageIds).toEqual([rows[1].id]);
+});
+
 it('imports a drained prompt once and prefers an original direct user row with the same UUID', () => {
  const sessionId = '11111111-1111-4111-8111-111111111111'
  const uuid = '22222222-2222-4222-8222-222222222222'

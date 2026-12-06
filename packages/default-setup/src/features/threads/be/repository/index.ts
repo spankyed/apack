@@ -854,21 +854,30 @@ function orderClaudeSessionMessages(messages: Partial<MessageEntity>[], restored
   if (!restored) return messages;
   const native = (message: Partial<MessageEntity>) => message.context?.claudeTerminalMessage as { sessionId?: string; timestamp?: number; order?: number } | undefined;
   const boundaries = new Map<string, Partial<MessageEntity>>();
+  const boundariesBySummary = new Map<string, Partial<MessageEntity> | null>();
   for (const message of messages) {
     if (message.context?.claudeNativeCompaction !== 'boundary') continue;
     const session = native(message)?.sessionId, uuid = message.context.cliUuid;
-    if (session && typeof uuid === 'string') boundaries.set(JSON.stringify([session, uuid]), message);
+    if (!session || typeof uuid !== 'string') continue;
+    boundaries.set(JSON.stringify([session, uuid]), message);
+    const summaryUuid = message.context.claudeNativeCompactionSummaryUuid;
+    if (typeof summaryUuid === 'string') {
+      const key = JSON.stringify([session, summaryUuid]);
+      boundariesBySummary.set(key, boundariesBySummary.has(key) ? null : message);
+    }
   }
   const adjusted = new Map<Partial<MessageEntity>, { time: number; order: number }>();
   for (const message of messages) {
     const anchor = message.context?.claudeNativeCompactionAnchor;
-    const session = native(message)?.sessionId;
-    if (message.context?.claudeNativeCompaction !== 'summary' || !session || typeof anchor !== 'string') continue;
-    const boundary = boundaries.get(JSON.stringify([session, anchor]));
+    const uuid = message.context?.cliUuid, session = native(message)?.sessionId;
+    if (message.context?.claudeNativeCompaction !== 'summary' || !session) continue;
+    // Automatic compaction can journal attachments between the boundary and its summary.
+    const boundary = (typeof anchor === 'string' ? boundaries.get(JSON.stringify([session, anchor])) : undefined)
+      ?? (typeof uuid === 'string' ? boundariesBySummary.get(JSON.stringify([session, uuid])) : undefined);
     if (!boundary) continue;
     const time = native(boundary)?.timestamp ?? boundary.timestamp ?? 0;
     if ((native(message)?.timestamp ?? message.timestamp ?? 0) <= time) {
-      // Claude constructs the summary before the boundary, then journals it as the boundary's child.
+      // Claude timestamps the summary before the boundary that presents it.
       adjusted.set(message, { time, order: native(boundary)?.order ?? 0 });
     }
   }
