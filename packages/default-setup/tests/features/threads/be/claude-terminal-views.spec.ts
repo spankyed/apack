@@ -1928,7 +1928,7 @@ describe('Claude Desktop MCP import', () => {
       f.views.requestDesktopMcpImport('one', 'thread', 'project')
       f.ready()
       await vi.waitFor(() => expect(f.current()?.status).toBe('live'))
-      f.exit('\r\nNo servers were imported.\x1b[?25h')
+      f.exit('\r\nNo servers were imported.\x1b[?25h\x1b[>4m\x1b[<u\x1b(B\x0f')
       expect(f.current()).toMatchObject({ status: 'exited', message: 'No servers were imported.' })
     } finally { f.views.clear() }
   })

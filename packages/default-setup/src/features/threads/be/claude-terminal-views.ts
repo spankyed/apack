@@ -305,7 +305,8 @@ export function createClaudeTerminalViews(dependencies: {
         // The exit code distinguishes failure from normal closure. Only Claude's own final text
         // distinguishes a successful write from a completed picker that imported nothing.
         const lines = stripVTControlCharacters(tail).split(/[\r\n]+/).map(line => line.trim())
-        const message = lines.findLast(line => /^(?:Successfully imported \d+ MCP servers? to |No servers were imported\.$)/.test(line))
+        const report = /^(Successfully imported \d+ MCP servers? to (?:local|project|user) config\.|No servers were imported\.|No MCP servers found in Claude Desktop configuration or configuration file does not exist\.)/
+        const message = lines.findLast(line => report.test(line))?.match(report)?.[1]
         if (code === 0) finish({ ...identity, status: 'exited', message: message ?? 'Claude closed the import picker. Check the saved configuration with /cc-mcp list.' })
         else finish({ ...identity, status: 'error', message: signal ? 'The Claude Desktop import was interrupted.' : 'The Claude Desktop import process could not finish.' })
       },
