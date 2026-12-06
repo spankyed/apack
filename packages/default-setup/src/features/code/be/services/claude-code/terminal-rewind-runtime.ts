@@ -235,8 +235,41 @@ async function selectNativePreviousRewindSession(entry,frame,row){
  await nativeRewindCloseScope.run(attempt,()=>frame.control.onSelect(row.index));
  return {open:true};
 }
-function nativeRewindClosed(entry){
- if(entry.rewindRestored)return {open:false,restored:true};
+function nativeRewindRecallText(entry,target){
+ if(!entry.backgroundMainRewind||!target)return;
+ const message=entry.rewindBinding.messages?.()?.find(row=>row.uuid===target&&row.type==='user');
+ const content=message?.message?.content;
+ // Preserve native-only media and structured drafts. There is no byte-equivalent text upload for them.
+ if(message?.imagePasteIds?.length||Array.isArray(content)&&(content.length!==1||content[0]?.type!=='text'))return;
+ const text=message?.stackedOriginalInput??(Array.isArray(content)?content[0]?.text:content);
+ if(typeof text==='string'&&text.trim()&&text.length<=32768)return text;
+}
+async function readNativeRewindRecall(entry,expected){
+ entry.current();
+ const composer=entry.rewindBinding.composer;
+ const draft=await composer.read();
+ entry.current();
+ if(draft.text!==expected)return;
+ return {text:expected,expiresAt:Date.now()+8000};
+}
+async function acknowledgeNativeRewindDraft(entry){
+ const recall=entry.rewindRecall;
+ if(!entry.closed||!recall||recall.expiresAt<=Date.now())return {open:false};
+ entry.rewindRecall=undefined;
+ const composer=entry.rewindBinding.composer;
+ const draft=await composer.read();
+ entry.current();
+ if(draft.text===recall.text){
+  const clear=()=>composer.write('','replace');
+  await (composer.attribute?composer.attribute({kind:'composer'},clear):clear());
+ }
+ return {open:false};
+}
+async function nativeRewindClosed(entry){
+ if(entry.rewindRestored){
+  await entry.rewindRecallReading;
+  return {open:false,restored:true,...(entry.rewindRecall&&entry.rewindRecall.expiresAt>Date.now()?{recalledDraft:entry.rewindRecall.text}:{})};
+ }
  const attempt=entry.rewindAttempt;
  if(!attempt)return {open:false};
  const targetPresent=nativeRewindTargetPresent(entry,attempt.target);
@@ -244,7 +277,13 @@ function nativeRewindClosed(entry){
  const correctHistory=attempt.summary
   ?nativeComplete&&nativeRewindSummaryApplied(entry,attempt,targetPresent)
   :targetPresent===(attempt.choice==='code')&&(!attempt.direct&&attempt.choice==='conversation'||nativeComplete);
- if(correctHistory){entry.rewindRestored=true;return {open:false,restored:true};}
+ if(correctHistory){
+  entry.rewindRestored=true;
+  if(attempt.recallText){
+   entry.rewindRecallReading=readNativeRewindRecall(entry,attempt.recallText).then(recall=>{entry.rewindRecall=recall;},()=>{});
+  }
+  return nativeRewindClosed(entry);
+ }
  if(!nativeRewindActionPending(attempt))return {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'};
  return {open:true,rewind:attempt.waiting};
 }
@@ -298,13 +337,15 @@ async function nativeRewindPanel(n,entry,request){
  if(row){
   if(target){
    const attempt={target,direct:true,choice:'conversation',deadline:Date.now()+30000,
-    waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+    recallText:nativeRewindRecallText(entry,target),waiting:{...snapshot,revision:randomUUID(),disabled:true}};
    entry.rewindAttempt=attempt;
    try{await nativeRewindCloseScope.run(attempt,()=>before.control.onSelect(row.index));}
    finally{if(!attempt.started)entry.rewindAttempt=undefined;}
   }else await before.control.onSelect(row.index);
  }else if(choice||summaryOption){
-  const attempt={target,deadline,choice:choice?.value??summaryOption.value,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+  const recall=choice?.value==='conversation'||choice?.value==='both'||action.kind==='summarize'&&action.direction==='from';
+  const attempt={target,deadline,choice:choice?.value??summaryOption.value,
+   recallText:recall?nativeRewindRecallText(entry,target):undefined,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
   entry.rewindAttempt=attempt;
   try{
    let controls=before.control;
@@ -329,7 +370,7 @@ async function nativeRewindPanel(n,entry,request){
   entry.current();
   if(entry.closed){
    if(entry.rewindAttempt){
-    const result=nativeRewindClosed(entry);
+    const result=await nativeRewindClosed(entry);
     if(!result.open)return result;
    }else if(!target)return {open:false};
   }else if(!choice&&!summaryOption){

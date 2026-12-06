@@ -170,7 +170,8 @@ export function mountClaudeUi(options: {
       if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
       if (!result.open) agentInput = result.problem
         ? {revision:state.revision,status:'error',problem:result.problem}
-        : {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel'}
+        : {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel',
+          ...(result.restored && result.recalledDraft ? {recalledRewindDraft:{panelId:panel.id,text:result.recalledDraft}} : {})}
       else {
         if (!action && prior?.status === 'ready' && prior.snapshot?.revision === result.rewind?.revision && !result.problem) return
         state.rewind = {status:result.problem ? 'error' : 'ready',snapshot:result.rewind,problem:result.problem}
@@ -580,6 +581,14 @@ export function mountClaudeUi(options: {
         if (cancelling) cancellingSettingsPanels.delete(panelState)
         if (agentInput === panelState && panelState.settings?.requestId === requestId && policyAtStart !== managedModelRefresh) refreshManagedModel()
       }
+    },
+    async acknowledgeRewindDraft(revision: number, panelId: string) {
+      const input = agentInput
+      if (!current() || input?.status !== 'command_done' || input.revision !== revision || input.recalledRewindDraft?.panelId !== panelId) return
+      delete input.recalledRewindDraft
+      try {
+        await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panelId,operation:'rewind-draft-adopted'})
+      } catch { /* The desktop already has the draft. Leave the native copy if the worker changed. */ }
     },
     agentPanel(revision: number, panelId: string, text?: string, rewind?: ClaudeRewindAction) {
       const operation = panelQueue.then(async () => {

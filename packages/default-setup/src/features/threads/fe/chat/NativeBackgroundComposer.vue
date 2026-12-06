@@ -20,7 +20,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, provide, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch} from 'vue'
 import {useState, useSurface} from '@apackdev/sdk/fe'
 import NativeBackgroundApproval from './NativeBackgroundApproval.vue'
 import type {ClaudeUiApprovalAnswer} from '#features/code/common/native-approval.ts'
@@ -56,7 +56,7 @@ const rewindPanel = computed(() => {
 const openingRewind = ref<number>()
 const terminalHandoff = ref<{revision: number; panelId: string}>()
 const rewindProblem = ref<string>()
-let commandRevision = 0
+let commandRevision = 0, commandDraft: string | undefined
 const selection = provideClaudeUiSelection(() => root.value ?? null)
 watch(() => attachment.value?.attachmentId, selection.clear)
 provideClaudeHoverGroups(() => mountId.value && attachment.value?.attachmentId && ['live', 'rendering'].includes(state.value?.status ?? '')
@@ -73,6 +73,7 @@ async function submit(text: string): Promise<ClaudeAgentComposerSubmitResult> {
     throw Error('Background input changed. Refresh and try again.')
   const revision = Math.max(commandRevision, rewindInput.value?.revision ?? 0) + 1
   commandRevision = revision
+  commandDraft = props.draft
   openingRewind.value = revision
   rewindProblem.value = undefined
   sendToThreads({type:'CLAUDE_UI_BACKGROUND_REWIND',...identity(),attachmentId,revision})
@@ -96,8 +97,20 @@ function handoffRewind() {
   terminalHandoff.value = {revision:panel.revision,panelId:panel.panel.id}
   sendRewindPanel(history ? {kind:'cancel',revision:history.revision} : undefined)
 }
+async function adoptRecalledDraft(input: NonNullable<typeof rewindInput.value>) {
+  const recalled = input.recalledRewindDraft, mounted = mountId.value
+  const previous = commandDraft
+  commandDraft = undefined
+  if (!recalled || !mounted || props.active === false || props.draft !== previous) return
+  emit('draft', recalled.text)
+  await nextTick()
+  if (mountId.value === mounted && props.draft === recalled.text) sendToThreads({
+    type:'CLAUDE_UI_COMMAND_PANEL',...identity(),revision:input.revision,panelId:recalled.panelId,rewindDraftAdopted:true,
+  })
+}
 watch(rewindInput, input => {
   if (input && input.revision === commandRevision) {
+    if (input.status === 'command_done' && input.decision === 'confirm') void adoptRecalledDraft(input)
     if (input.status !== 'pending') openingRewind.value = undefined
     if (input.status === 'error') rewindProblem.value = input.problem
   }
@@ -126,6 +139,7 @@ function detach() {
     unmountView('CLAUDE_UI_UNMOUNT', identity())
   }
   mountId.value = undefined
+  commandDraft = undefined
   openingRewind.value = undefined
   terminalHandoff.value = undefined
   rewindProblem.value = undefined

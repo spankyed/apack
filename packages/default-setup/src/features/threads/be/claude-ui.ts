@@ -353,6 +353,11 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     if (rewind && (!rewind.success || event.text !== undefined)) return
     bind(view)
     const source = view.backgroundView
+    if (event.rewindDraftAdopted !== undefined) {
+      if (event.rewindDraftAdopted === true && source && !source.agent && !rewind && event.text === undefined)
+        void view.mount?.acknowledgeRewindDraft(event.revision, event.panelId)
+      return
+    }
     void view.mount?.agentPanel(event.revision, event.panelId, event.text, rewind?.data).then(transfer => {
       if (transfer && source) completeBackgroundSessionTransfer?.(client, event.threadId, source, {kind:'rewind', id:event.panelId}, transfer)
     })

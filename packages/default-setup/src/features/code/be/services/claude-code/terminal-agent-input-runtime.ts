@@ -42,6 +42,7 @@ function installAgentCommandObserver(context){
    if(rewindPicker){
     rewindEntry=entry;
     entry.rewindBinding=request.binding;
+    entry.backgroundMainRewind=request.backgroundMainRewind;
     if(confirmedRewind){request.successor=entry;entry.restore=async()=>{};}
     else request.dialog=entry;
    }else request.dialog=entry;
@@ -149,6 +150,7 @@ async function nativeAgentPanel(n,request){
  entry.current();
  if(request.operation==='read')return {open:!entry.closed};
  if(request.operation==='rewind-read'||request.operation==='rewind-action')return nativeRewindPanel(n,entry,request);
+ if(request.operation==='rewind-draft-adopted')return acknowledgeNativeRewindDraft(entry);
  if(entry.closed||entry.answered)throw Error('Native command panel expired');
  const shown=entry.store.getState().open.some(item=>item.id===entry.dialogId&&item.kind==='local_jsx'&&item.payload?.nodeId===entry.nodeId);
  if(!shown)throw Error('Native command panel is no longer shown');

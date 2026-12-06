@@ -1,4 +1,4 @@
-import {createApp, h, nextTick, reactive, type App} from 'vue'
+import {createApp, h, nextTick, reactive, ref, type App} from 'vue'
 import NativeBackgroundSession from '#features/threads/fe/chat/NativeBackgroundSession.vue'
 import NativeBackgroundComposer from '#features/threads/fe/chat/NativeBackgroundComposer.vue'
 import type {ClaudeUiMountState, ClaudeUiQuestionFrame} from '#features/code/be/services/claude-code/ui-presentation.ts'
@@ -96,4 +96,23 @@ it.each(['/rewind', '/checkpoint', '/undo'])('routes %s through the rich Reply m
  view.state.agentInput={status:'command_done',revision:1,decision:'cancel'};await nextTick()
  expect(openNative).toHaveBeenCalledOnce()
  expect(root.querySelector('textarea')?.value).toBe(draft)
+})
+
+it.each([false, true])('adopts recalled text only while the original Reply draft is current (edited: %s)', async edited => {
+ const target:ClaudeBackgroundUiTarget={ownerId:'child',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'}
+ const root=document.createElement('div');document.body.append(root)
+ const draft=ref('/rewind')
+ app=createApp({render:()=>h(NativeBackgroundComposer,{threadId:'thread',target,draft:draft.value,active:true,disabled:false,
+   send:async()=>{},onDraft:text=>{draft.value=text}})});app.mount(root)
+ const mount=send.mock.calls.find(([event])=>event.type==='CLAUDE_UI_MOUNT')![0]
+ context.nativeUiViews[mount.mountId]={threadId:'thread',attachmentId:'attachment',state:{status:'live'}};await nextTick()
+ ;[...root.querySelectorAll('button')].find(item=>item.textContent?.trim()==='Review Rewind')!.click()
+ if (edited) { draft.value='Newer draft'; await nextTick() }
+ context.nativeUiViews[mount.mountId]!.state.agentInput={status:'command_done',decision:'confirm',revision:1,
+   recalledRewindDraft:{panelId:'rewind',text:'Original historical prompt'}}
+ await nextTick();await nextTick()
+ expect(draft.value).toBe(edited?'Newer draft':'Original historical prompt')
+ const acknowledgements=send.mock.calls.filter(([event])=>event.rewindDraftAdopted)
+ expect(acknowledgements).toEqual(edited?[]:[[{type:'CLAUDE_UI_COMMAND_PANEL',threadId:'thread',mountId:mount.mountId,
+   revision:1,panelId:'rewind',rewindDraftAdopted:true}]])
 })
