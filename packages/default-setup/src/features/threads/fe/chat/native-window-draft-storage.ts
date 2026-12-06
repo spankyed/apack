@@ -3,7 +3,7 @@ import type { PendingFile, PendingImage } from './composables/useAttachments.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 
 type Attachments = { images: PendingImage[]; files: PendingFile[] }
-type StoredDraft = ClaudeAgentDraftSnapshot | Attachments | null
+type StoredDraft = ClaudeAgentDraftSnapshot | Attachments | string | null
 
 const store = 'drafts'
 let database: Promise<IDBDatabase> | undefined
@@ -86,4 +86,12 @@ export function saveDurableClaudeWindowDraft(key: string, draft: ClaudeAgentDraf
 
 export function saveDurableClaudeWindowAttachments(key: string, attachments: Attachments) {
   saveDraft(key, attachments.images.length || attachments.files.length ? attachments : null)
+}
+
+export function readDurableClaudeReplyText(key: string) {
+  return readDraft<string | null>(key)
+}
+
+export function saveDurableClaudeReplyText(key: string, text: string) {
+  saveDraft(key, text || null)
 }

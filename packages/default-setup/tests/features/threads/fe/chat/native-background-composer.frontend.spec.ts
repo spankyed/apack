@@ -4,11 +4,63 @@ import NativeBackgroundComposer from '#features/threads/fe/chat/NativeBackground
 import type {ClaudeUiMountState, ClaudeUiQuestionFrame} from '#features/code/be/services/claude-code/ui-presentation.ts'
 import type {ClaudeBackgroundUiTarget} from '#features/code/common/native-background.ts'
 const send=vi.fn()
+const replyStorage = vi.hoisted(() => ({read:vi.fn(), write:vi.fn(), legacy:vi.fn()}))
+vi.mock('#features/threads/fe/chat/native-window-draft-storage.ts', async importOriginal => ({
+ ...await importOriginal<typeof import('#features/threads/fe/chat/native-window-draft-storage.ts')>(),
+ readDurableClaudeReplyText:replyStorage.read, saveDurableClaudeReplyText:replyStorage.write,
+}))
 let context:{nativeUiViews:Record<string,{threadId:string;attachmentId?:string;state:{status:string; question?: ClaudeUiQuestionFrame; agentInput?: ClaudeUiMountState['agentInput']}}>} , app:App|undefined
-vi.mock('@apackdev/sdk/fe',async()=>{const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }), surfaceStorage:()=>({get:()=>null,set:()=>{},remove:()=>{}}),useSurface:()=>({send,getSnapshot:()=>({context,status:'active'})})}) })
+vi.mock('@apackdev/sdk/fe',async()=>{const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }), surfaceStorage:()=>({get:replyStorage.legacy,set:()=>{},remove:()=>{}}),useSurface:()=>({send,getSnapshot:()=>({context,status:'active'})})}) })
 vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue',()=>({default:{props:['disabled','draft','audience','submit','send','submitLabel'],emits:['field','host','draft','leave'],template:`<section><textarea aria-label="Draft" :value="draft" :disabled="disabled" @input="$emit('draft',$event.target.value)"/><button @click="$emit('field',{actionId:'action',text:'child value'})">Field</button><button @click="$emit('host',{requestId:'request',kind:'read',text:'draft',cursor:5})">Host</button><button @click="$emit('leave')">Close</button><button v-if="submitLabel" @click="send(draft)">{{ submitLabel }}</button></section>`}}))
-beforeEach(()=>{send.mockClear();context=reactive({nativeUiViews:{}})})
-afterEach(()=>{app?.unmount();app=undefined;document.body.replaceChildren()})
+beforeEach(()=>{send.mockClear();replyStorage.read.mockReset();replyStorage.write.mockReset();replyStorage.legacy.mockReset().mockReturnValue(null);context=reactive({nativeUiViews:{}})})
+afterEach(()=>{app?.unmount();app=undefined;document.body.replaceChildren();vi.unstubAllGlobals()})
+function mountSavedReply() {
+ vi.stubGlobal('indexedDB', {})
+ const root=document.createElement('div')
+ document.body.append(root)
+ const continuation={sessionId:'parent',continuedInSessionId:'child',timestamp:'now'}
+ const state={...continuation,revision:1,operation:'refresh' as const,status:'done' as const,
+   session:{id:'11111111',sessionId:'child',cwd:'/owned',pid:119,state:'working' as const}}
+ app=createApp({render:()=>h(NativeBackgroundSession,{continuation,state,canReply:true})})
+ app.mount(root)
+ return {
+   root,
+   editor:()=>root.querySelector('textarea')!,
+   submit:()=>root.querySelector<HTMLButtonElement>('button[type="submit"]')!,
+ }
+}
+
+it('restores the durable Reply and stores a cleared reply as an empty draft', async () => {
+ const stored = Promise.withResolvers<string | null>()
+ replyStorage.read.mockReturnValue(stored.promise)
+ replyStorage.legacy.mockReturnValue('Earlier saved text')
+ const f=mountSavedReply()
+ expect(f.editor().value).toBe('Earlier saved text')
+ expect(f.submit().disabled).toBe(true)
+ stored.resolve('Crash-safe reply')
+ await stored.promise
+ await nextTick()
+ expect(f.editor().value).toBe('Crash-safe reply')
+ expect(replyStorage.write).not.toHaveBeenCalled()
+ f.editor().value=''
+ f.editor().dispatchEvent(new Event('input'))
+ expect(replyStorage.write).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('claude-background-reply:'),'')
+})
+
+it.each([null,'Older durable reply'])('keeps a new Reply edit when storage resolves late (%s)', async saved => {
+ const stored = Promise.withResolvers<string | null>()
+ replyStorage.read.mockReturnValue(stored.promise)
+ replyStorage.legacy.mockReturnValue('Earlier saved text')
+ const f=mountSavedReply()
+ f.editor().value='New edit'
+ f.editor().dispatchEvent(new Event('input'))
+ stored.resolve(saved)
+ await stored.promise
+ await nextTick()
+ expect(f.editor().value).toBe('New edit')
+ expect(replyStorage.write).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('claude-background-reply:'),'New edit')
+})
+
 it('routes controls through its child mount and retires that mount on worker replacement and collapse',async()=>{
  const target=reactive<ClaudeBackgroundUiTarget>({ownerId:'child-one',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'})
  const root=document.createElement('div');document.body.append(root);const leave=vi.fn(),draft=vi.fn()

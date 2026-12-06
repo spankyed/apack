@@ -42,7 +42,7 @@
     <p v-if="panel.problem" role="alert" class="background-session__problem">{{ panel.problem }}</p>
     <div v-if="canReply && !viewingAgent && agentState?.status !== 'pending' && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"
-      :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending"
+      :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending || draftLoading"
       :capture-media-caption="(text: string) => captureMediaCaption(panel.target, text)" :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
     </div>
     <form v-else-if="plainReplyAvailable && panel.session && !viewingAgent" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
@@ -52,7 +52,7 @@
         <span v-if="!draft && state?.operation === 'reply' && state.status === 'done'" role="status">Message queued</span>
       </div>
       <textarea :id="replyInputId" ref="plainReplyInputs" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @focus="plainReplyVim?.refresh()" @keydown.capture="plainReplyVim?.key($event)" @input="plainReplyInput" />
-      <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : rewindDraft ? 'Open terminal' : 'Send message' }}</button></div>
+      <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || draftLoading || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : rewindDraft ? 'Open terminal' : 'Send message' }}</button></div>
       <p v-if="replyVimProblem" role="status" class="background-session__reply-hint">{{ replyVimProblem }}</p>
       <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
@@ -72,6 +72,7 @@ import { applyPlainReplyVim, readPlainReplySelection } from './native-plain-repl
 import { ref as featureRef } from '#generated/ref.ts'
 import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
+import { readDurableClaudeReplyText, saveDurableClaudeReplyText } from './native-window-draft-storage.ts'
 import { isClaudeRewindCommand } from '#features/code/common/native-rewind.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
@@ -200,15 +201,41 @@ function updateDraft(target: ClaudeNativeContinuation, text: string) { if (draft
 function saveSnapshot(target: ClaudeNativeContinuation, snapshot: ClaudeAgentDraftSnapshot) { if (draftCurrent(target) && snapshot.text === draft.value) draftSnapshot.value = snapshot }
 onBeforeUnmount(() => { retireSubmission(); emit('composing', false) })
 const draftKey = () => claudeWindowStorageKey('background-reply', JSON.stringify([props.continuation.sessionId, props.continuation.continuedInSessionId]))
-watch([() => props.continuation.sessionId, () => props.continuation.continuedInSessionId], () => {
-  retireSubmission(); draftSnapshot.value = undefined; replyAttachmentRefused.value = false; let text = ''
-  try { const key = draftKey(); if (key) text = surfaceStorage(featureRef('threads')).get(key) ?? '' } catch { /* Storage cannot prevent composing. */ }
-  draft.value = text.length <= 32768 ? text : ''; replyOpen.value = !!draft.value
-}, {immediate:true,flush:'sync'})
 let draftRevision = 0
+let readingDraft = false
+const draftLoading = ref(false)
+function restoreDraft(text: string) {
+  readingDraft = true
+  draft.value = text.length <= 32768 ? text : ''
+  readingDraft = false
+}
+watch([() => props.continuation.sessionId, () => props.continuation.continuedInSessionId], (_identity, _prior, cleanup) => {
+  retireSubmission()
+  draftSnapshot.value = undefined
+  replyAttachmentRefused.value = false
+  const key = draftKey()
+  let text = ''
+  try { if (key) text = surfaceStorage(featureRef('threads')).get(key) ?? '' } catch { /* Storage cannot prevent composing. */ }
+  restoreDraft(text)
+  replyOpen.value = !!draft.value
+  draftLoading.value = !!key && typeof indexedDB !== 'undefined'
+  if (!key || !draftLoading.value) return
+  const revision = draftRevision
+  let current = true
+  cleanup(() => { current = false })
+  void readDurableClaudeReplyText(key).then(saved => {
+    if (!current || revision !== draftRevision || saved === undefined) return
+    restoreDraft(typeof saved === 'string' ? saved : '')
+    if (draft.value) replyOpen.value = true
+  }).catch(() => { /* Retain the legacy draft if durable storage is unavailable. */ })
+    .finally(() => { if (current) draftLoading.value = false })
+}, {immediate:true,flush:'sync'})
 watch(draft, text => {
   draftRevision++
-  try { const key = draftKey(); if (key) { const storage = surfaceStorage(featureRef('threads')); if (text) storage.set(key,text); else storage.remove(key) } } catch { /* Keep the live draft when storage is unavailable. */ }
+  const key = draftKey()
+  if (readingDraft || !key) return
+  if (typeof indexedDB !== 'undefined') saveDurableClaudeReplyText(key, text)
+  try { const storage = surfaceStorage(featureRef('threads')); if (text) storage.set(key,text); else storage.remove(key) } catch { /* Keep the live draft when storage is unavailable. */ }
 }, {flush:'sync'})
 watch(() => {
   const state = props.state
@@ -243,7 +270,7 @@ async function reply(target: ClaudeNativeContinuation, session: ClaudeBackground
 }
 function sendReply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSession, text: string, rich: boolean): Promise<ClaudeAgentComposerSubmitResult> {
   const current = props.state, pid = session.pid
-  if (!props.canReply || props.attached || submitted || current?.status === 'pending' || !pid || !text.trim() || text.length > 32768
+  if (!props.canReply || props.attached || draftLoading.value || submitted || current?.status === 'pending' || !pid || !text.trim() || text.length > 32768
     || !draftCurrent(target) || current?.sessionId !== target.sessionId || current.continuedInSessionId !== target.continuedInSessionId
     || current.session?.id !== session.id || current.session.pid !== pid || !['working','blocked'].includes(session.state)) return Promise.reject(Error('Background input changed. Refresh and send again.'))
   // Claude’s background reply queue skips slash parsing. Use the addressed native terminal.
