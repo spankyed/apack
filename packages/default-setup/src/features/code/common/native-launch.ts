@@ -10,6 +10,7 @@ export interface ClaudeNativeLaunch {
   allowedTools?: string[]
   disallowedTools?: string[]
   appendSystemPrompt?: string
+  systemPromptSnapshot?: boolean
   addDir?: string[]
   pluginDir?: string[]
   channels?: string[]

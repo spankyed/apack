@@ -488,6 +488,8 @@ export interface QueryOptions {
   // System prompt
   systemPrompt?: string
   appendSystemPrompt?: string
+  /** Let Claude record and reuse this conversation’s system prompt. Omit for the native default. */
+  systemPromptSnapshot?: boolean
   systemPromptFile?: string
   appendSystemPromptFile?: string
 

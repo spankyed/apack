@@ -38,6 +38,7 @@ export type ChatState = 'idle' | 'working' | 'paused' | 'error' | 'success';
 
 export interface QueuedMessage {
   jsonSchema?: unknown;
+  systemPromptSnapshot?: boolean;
   channels?: string[];
   text: string;
   mode?: string;
@@ -142,6 +143,7 @@ export interface ClaudeCodeThreadState {
     channels?: string[];
     systemPrompt?: string;
     jsonSchema?: unknown;
+    systemPromptSnapshot?: boolean;
     messageId?: string;
     references?: any;
   };

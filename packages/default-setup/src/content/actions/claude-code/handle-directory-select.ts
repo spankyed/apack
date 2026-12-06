@@ -28,6 +28,7 @@ export async function action(
     response: any;
     pendingDirectorySelect: {
       jsonSchema?: unknown;
+      systemPromptSnapshot?: boolean;
       pickerMessageId: string;
       text: string;
       mode?: string;
@@ -81,6 +82,7 @@ export async function action(
     channels: pendingDirectorySelect.channels,
     systemPrompt: pendingDirectorySelect.systemPrompt,
     jsonSchema: pendingDirectorySelect.jsonSchema,
+    systemPromptSnapshot: pendingDirectorySelect.systemPromptSnapshot,
     messageId: pendingDirectorySelect.messageId,
     references: pendingDirectorySelect.references,
   });

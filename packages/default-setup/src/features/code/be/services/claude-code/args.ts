@@ -68,6 +68,7 @@ export function argsFromOptions(opts: QueryOptions): string[] {
   // ─── System prompt ────────────────────────────────────────────────────────
   if (opts.systemPrompt) args.push('--system-prompt', opts.systemPrompt)
   if (opts.appendSystemPrompt) args.push('--append-system-prompt', opts.appendSystemPrompt)
+  if (opts.systemPromptSnapshot !== undefined) args.push('--system-prompt-snapshot', opts.systemPromptSnapshot ? 'on' : 'off')
   if (opts.systemPromptFile) args.push('--system-prompt-file', opts.systemPromptFile)
   if (opts.appendSystemPromptFile) args.push('--append-system-prompt-file', opts.appendSystemPromptFile)
 

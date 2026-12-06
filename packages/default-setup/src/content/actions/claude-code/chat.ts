@@ -42,6 +42,7 @@ export const meta: ActionMeta = {
     disallowedTools: { type: 'array', description: 'Tools always denied', required: false },
     jsonSchema: { type: 'object', description: 'Native JSON Schema for this conversation. Changing or omitting it starts a new Claude process in the same saved session.', required: false },
     systemPrompt: { type: 'string', description: 'Extra system prompt to append', required: false },
+    systemPromptSnapshot: { type: 'boolean', description: 'Whether Claude records and reuses the system prompt. Omit to keep the session choice or use Claude’s default.', required: false },
     messageId: { type: 'string', description: 'User message entity ID (for queued-state UI)', required: false },
   },
 };
@@ -91,6 +92,7 @@ export async function action(
     disallowedTools,
     channels: requestedChannels,
     systemPrompt,
+    systemPromptSnapshot: requestedSnapshot,
     messageId: userMessageId,
     references,
   } = params as {
@@ -103,6 +105,7 @@ export async function action(
     disallowedTools?: string[];
     channels?: string[];
     systemPrompt?: string;
+    systemPromptSnapshot?: boolean;
     messageId?: string;
     references?: any;
   };
@@ -125,6 +128,13 @@ export async function action(
 
   // Resume any prior conversation parked on this thread.
   const prior = getClaudeState(services, threadId);
+  if (requestedSnapshot !== undefined && typeof requestedSnapshot !== 'boolean') {
+    return { success: false, error: 'systemPromptSnapshot must be true or false' };
+  }
+  if (requestedSnapshot !== undefined && requestedSnapshot !== prior?.nativeLaunch?.systemPromptSnapshot
+    && services.cli.claudeCode.getNativeTerminal(threadId)) {
+    return { success: false, error: 'Close the native session before changing system prompt snapshot mode' };
+  }
   let channels: string[] | undefined;
   try { channels = requestedChannels === undefined ? (prior?.channelSelection ?? prior?.nativeLaunch?.channels)?.slice() : copyClaudeChannelSelection(requestedChannels); }
   catch (error) { return {success: false, error: error instanceof Error ? error.message : String(error)}; }
@@ -155,7 +165,7 @@ export async function action(
   // Queue the message until CC: Handle Fork finishes persisting state.
   if (prior?.forkPending) {
     log.debug('fork in progress — queuing message', { threadId });
-    enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema });
+    enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema, systemPromptSnapshot: requestedSnapshot });
     if (userMessageId) {
       services.chat.updateMessageState(userMessageId as any, { status: 'queued' } as any);
     }
@@ -171,7 +181,7 @@ export async function action(
   });
 
   if (services.cli.claudeCode.isConversationBusy(threadId) && !prior?.pendingControlRequest && !prior?.pendingElicitation && !prior?.isRunning) {
-    enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema });
+    enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema, systemPromptSnapshot: requestedSnapshot });
     if (userMessageId) services.chat.updateMessageState(userMessageId as any, { status: 'queued' } as any);
     return { success: true, queued: true };
   }
@@ -181,7 +191,7 @@ export async function action(
     const handleExists = services.cli.claudeCode.isConversationBusy(threadId);
     if (handleExists) {
       log.debug('action already running — queuing message', { threadId });
-      enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema });
+      enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema, systemPromptSnapshot: requestedSnapshot });
       if (userMessageId) {
         services.chat.updateMessageState(userMessageId as any, { status: 'queued' } as any);
       }
@@ -268,6 +278,7 @@ export async function action(
         channels,
         systemPrompt,
         jsonSchema,
+        systemPromptSnapshot: requestedSnapshot,
         messageId: userMessageId,
         references,
       },
@@ -459,6 +470,10 @@ export async function action(
       }
     }
 
+    const savedSnapshot = resumeSessionId && prior?.nativeLaunch?.sessionId === resumeSessionId
+      ? prior.nativeLaunch.systemPromptSnapshot
+      : undefined;
+    const systemPromptSnapshot = requestedSnapshot ?? savedSnapshot;
     const options = {
       ...(sessionCwd && { cwd: sessionCwd }),
       resume: resumeSessionId,
@@ -473,6 +488,7 @@ export async function action(
       channels,
       jsonSchema,
       appendSystemPrompt: composedSystemPrompt,
+      systemPromptSnapshot,
       surfaceControlRequests: true,
       ...(useWorktree && { worktree: true as const }),
       ...(addDirs.length > 0 && { addDir: addDirs }),
@@ -483,7 +499,7 @@ export async function action(
       ...(forkFrom?.cliUuid && { resumeSessionAt: forkFrom.cliUuid }),
     };
     const launchKey = JSON.stringify({ profile:sessionProfile, cwd: sessionCwd, model, allowedTools: options.allowedTools,
-      disallowedTools, channels, jsonSchema, appendSystemPrompt: composedSystemPrompt, worktree: useWorktree, addDir: addDirs });
+      disallowedTools, channels, jsonSchema, appendSystemPrompt: composedSystemPrompt, systemPromptSnapshot, worktree: useWorktree, addDir: addDirs });
     let conversation = services.cli.claudeCode.getConversation(threadId);
     const previousLaunch = conversation ? JSON.parse(conversation.launchKey) : undefined;
     const existingKey = previousLaunch ? JSON.stringify({
@@ -492,7 +508,7 @@ export async function action(
       model: conversation!.owner.modelSelection ?? previousLaunch.model,
       allowedTools: previousLaunch.allowedTools, disallowedTools: previousLaunch.disallowedTools, channels: previousLaunch.channels,
       jsonSchema: previousLaunch.jsonSchema,
-      appendSystemPrompt: previousLaunch.appendSystemPrompt, worktree: previousLaunch.worktree,
+      appendSystemPrompt: previousLaunch.appendSystemPrompt, systemPromptSnapshot: previousLaunch.systemPromptSnapshot, worktree: previousLaunch.worktree,
       addDir: previousLaunch.addDir,
     }) : undefined;
     if (conversation && (existingKey !== launchKey || forkFrom || revertTo
@@ -518,7 +534,7 @@ export async function action(
     if (services.cli.claudeCode.getConversation(threadId)?.owner !== owner || owner.closing) throw new Error('Claude conversation changed while applying composer phase');
     persistClaudeState(services, threadId, { permissionMode: acknowledgedMode, prePlanMode: acknowledgedMode === 'plan' ? prePlanMode : undefined });
     if (owner.busy) {
-      enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema });
+      enqueueMessage(services, threadId, { text, mode: params.mode as string, phase, messageId: userMessageId, references, channels, jsonSchema, systemPromptSnapshot: requestedSnapshot });
       if (userMessageId) services.chat.updateMessageState(userMessageId as any, { status: 'queued' } as any);
       thinking.finalise();
       toolActivity.finalise('done');

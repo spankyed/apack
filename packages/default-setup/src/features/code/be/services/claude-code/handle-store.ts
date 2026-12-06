@@ -247,7 +247,7 @@ export async function openNativeTerminal(key: string, options: ClaudeNativeTermi
       // Pass explicit model choices only. Claude resolves the current default during resume.
       // Print-only flags (notably worktree) do not belong to a resumed native launch.
       launch = { ...claudeProfileOptions(prior as {profile?: import('../../../common/native-profile.ts').ClaudeNativeProfile}), ...overrides, cwd: previous.owner.sessionCwd ?? prior.cwd, sessionId: previous.owner.sessionId!, model: previous.owner.modelSelection ?? prior.model, permissionMode,
-        allowedTools: prior.allowedTools, disallowedTools: prior.disallowedTools, appendSystemPrompt: prior.appendSystemPrompt, addDir: resume?.addDir === undefined ? prior.addDir : [...new Set([...(prior.addDir ?? []), ...resume.addDir])], pluginDir: prior.pluginDir, channels: resume?.channels === undefined ? prior.channels : resume.channels }
+        allowedTools: prior.allowedTools, disallowedTools: prior.disallowedTools, appendSystemPrompt: prior.appendSystemPrompt, systemPromptSnapshot: prior.systemPromptSnapshot, addDir: resume?.addDir === undefined ? prior.addDir : [...new Set([...(prior.addDir ?? []), ...resume.addDir])], pluginDir: prior.pluginDir, channels: resume?.channels === undefined ? prior.channels : resume.channels }
     } else {
       const intent = { ...resume!, ...overrides }
       // Original native settings/policy are read again; no cached helpers run after Stop.

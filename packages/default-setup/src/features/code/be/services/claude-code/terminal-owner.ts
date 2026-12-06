@@ -128,6 +128,7 @@ export interface ClaudeNativeTerminalOptions {
   allowedTools?: string[]
   disallowedTools?: string[]
   appendSystemPrompt?: string
+  systemPromptSnapshot?: boolean
   addDir?: string[]
   pluginDir?: string[]
   channels?: string[]
@@ -290,6 +291,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       if (options.allowedTools?.length) args.push('--allowed-tools', ...options.allowedTools)
       if (options.disallowedTools?.length) args.push('--disallowed-tools', ...options.disallowedTools)
       if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt)
+      if (options.systemPromptSnapshot !== undefined) args.push('--system-prompt-snapshot', options.systemPromptSnapshot ? 'on' : 'off')
       for (const directory of options.addDir ?? []) args.push('--add-dir', directory)
       if (options.signal?.aborted) throw new Error('Native terminal startup was cancelled')
       // **The listeners arrive with the open**, which the contract requires: there is no window in which

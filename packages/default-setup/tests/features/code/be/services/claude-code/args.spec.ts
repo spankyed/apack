@@ -143,6 +143,12 @@ describe('argsFromOptions', () => {
   })
 
   describe('system prompt', () => {
+    it('leaves the default to Claude and sends either explicit snapshot choice', () => {
+      expect(argsFromOptions({})).not.toContain('--system-prompt-snapshot')
+      expectContains(argsFromOptions({ systemPromptSnapshot: true }), ['--system-prompt-snapshot', 'on'])
+      expectContains(argsFromOptions({ systemPromptSnapshot: false }), ['--system-prompt-snapshot', 'off'])
+    })
+
     it('maps each system prompt variant', () => {
       const args = argsFromOptions({
         systemPrompt: 'sp',

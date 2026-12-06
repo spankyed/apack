@@ -88,6 +88,24 @@ it('reuses an identical schema and restarts the saved session when it changes or
   expect(fixture.writers[1].handle.close).toHaveBeenCalledOnce();
 });
 
+it('keeps the saved snapshot choice and changes it in the same conversation when queued', async () => {
+  const fixture = setup();
+  fixture.execute.mockImplementation((_label, params) => chat(params, services));
+  const input = {threadId: fixture.id, text: 'Review the fixture'};
+  expect(await chat({...input, systemPromptSnapshot: false}, services)).toMatchObject({streaming: true});
+  fixture.result();
+  await fixture.idle();
+  expect(getClaudeState(services, fixture.id)?.nativeLaunch?.systemPromptSnapshot).toBe(false);
+  expect(await chat(input, services)).toMatchObject({streaming: true});
+  expect(fixture.opened).toHaveBeenCalledOnce();
+  expect(await chat({...input, systemPromptSnapshot: true}, services)).toMatchObject({queued: true});
+  fixture.result();
+  await vi.waitFor(() => expect(fixture.opened).toHaveBeenCalledTimes(2));
+  expect(fixture.opened.mock.calls[1][2]).toMatchObject({resume:'fixture-session',systemPromptSnapshot:true});
+  fixture.result();
+  await fixture.idle();
+});
+
 it('snapshots a queued schema and forwards it when replayed', async () => {
   const fixture = setup({ cwd: '/fixture', forkPending: true });
   const requested = structuredClone(schema);

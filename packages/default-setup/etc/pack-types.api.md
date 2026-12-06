@@ -772,7 +772,7 @@ interface ClaudeBackgroundAttachmentView {
         taskId: string;
         recoveryId?: string;
     };
-    status: 'error' | 'opening' | 'ready';
+    status: 'closing' | 'error' | 'opening' | 'ready';
     state?: ClaudeBackgroundAttachmentSnapshot;
     problem?: string;
 }
@@ -822,7 +822,6 @@ interface ClaudeBackgroundDesktopOwner {
     readonly id: string;
     readonly parentSessionId: string;
     readonly identity: Readonly<ClaudeBackgroundStatusIdentity>;
-    readonly registration: number;
     readonly transport: ClaudeTerminalUiTransport;
     readonly controls: ReturnType<typeof createClaudeBackgroundControls>;
     readonly done: Promise<void>;
@@ -1514,6 +1513,7 @@ interface ClaudeNativeLaunch {
     allowedTools?: string[];
     disallowedTools?: string[];
     appendSystemPrompt?: string;
+    systemPromptSnapshot?: boolean;
     addDir?: string[];
     pluginDir?: string[];
     channels?: string[];
@@ -2158,6 +2158,7 @@ interface ClaudeNativeTerminalOptions {
     allowedTools?: string[];
     disallowedTools?: string[];
     appendSystemPrompt?: string;
+    systemPromptSnapshot?: boolean;
     addDir?: string[];
     pluginDir?: string[];
     channels?: string[];
@@ -3497,6 +3498,7 @@ type ClaudeTerminalViewRequest = {
     revision: number;
     reopenRequestId?: string;
     expectedQuestion?: ClaudeBackgroundQuestionTarget;
+    expectedDesktopOwnerId?: string;
 } | ({
     type: 'CLAUDE_BACKGROUND_AGENT';
     worker: ClaudeBackgroundUiTarget;
@@ -9277,6 +9279,8 @@ interface QueryOptions {
     tools?: string[] | 'default';
     systemPrompt?: string;
     appendSystemPrompt?: string;
+    /** Let Claude record and reuse this conversation’s system prompt. Omit for the native default. */
+    systemPromptSnapshot?: boolean;
     systemPromptFile?: string;
     appendSystemPromptFile?: string;
     mcpConfig?: string[];

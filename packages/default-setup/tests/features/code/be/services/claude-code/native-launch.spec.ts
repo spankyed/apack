@@ -1,4 +1,4 @@
-import {readSavedClaudeNativeLaunch} from '#features/code/be/services/claude-code/native-launch.ts'
+import {readSavedClaudeNativeLaunch,snapshotClaudeNativeLaunch} from '#features/code/be/services/claude-code/native-launch.ts'
 const sessionId='11111111-1111-4111-8111-111111111111'
 const launch={sessionId,cwd:'/saved',model:'old-model',permissionMode:'acceptEdits',allowedTools:['Read'],disallowedTools:['Bash'],appendSystemPrompt:'Keep review instructions'}
 it('preserves launch restrictions while using the latest staged model and permission choices',()=>{
@@ -33,8 +33,7 @@ it('keeps the acknowledged pre-Plan mode with Plan and clears it after an explic
  expect(saved.prePlanMode).toBe('acceptEdits')
 })
 
-it('retains explicit channel selection on saved resume without sharing its mutable array',async()=>{
- const {snapshotClaudeNativeLaunch}=await import('#features/code/be/services/claude-code/native-launch.ts')
+it('retains explicit channel selection on saved resume without sharing its mutable array',()=>{
  const channels=['plugin:review@owned'],saved=snapshotClaudeNativeLaunch({...launch,permissionMode: 'acceptEdits',channels})
  channels.push('plugin:other@owned')
  expect(saved.channels).toEqual(['plugin:review@owned'])
@@ -47,4 +46,11 @@ it('applies an explicit stopped-session channel selection including clearing on 
  expect(readSavedClaudeNativeLaunch({sessionId,cwd:'/saved',nativeLaunch,channelSelection:['plugin:new@owned']})?.channels).toEqual(['plugin:new@owned'])
  expect(readSavedClaudeNativeLaunch({sessionId,cwd:'/saved',nativeLaunch,channelSelection:[]})?.channels).toEqual([])
  expect(nativeLaunch.channels).toEqual(['plugin:old@owned'])
+})
+
+it('preserves explicit snapshot Off in a native launch and leaves older launches at the default',()=>{
+ const saved=snapshotClaudeNativeLaunch({...launch,permissionMode:'acceptEdits',systemPromptSnapshot:false})
+ expect(readSavedClaudeNativeLaunch({sessionId,cwd:'/saved',nativeLaunch:saved})?.systemPromptSnapshot).toBe(false)
+ expect(readSavedClaudeNativeLaunch({sessionId,cwd:'/saved',nativeLaunch:launch})?.systemPromptSnapshot).toBeUndefined()
+ expect(()=>readSavedClaudeNativeLaunch({sessionId,cwd:'/saved',nativeLaunch:{...launch,systemPromptSnapshot:'off'}})).toThrow()
 })
