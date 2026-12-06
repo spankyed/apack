@@ -316,20 +316,6 @@ const isTaskList = computed(() => notesMachine.value.data.currentNote?.noteType 
 const editingNote = computed(() => notesMachine.value.data.selectedTask ?? notesMachine.value.data.currentNote!)
 const editingContent = computed(() => (editingNote.value ? notesMachine.value.data.contents[editingNote.value.id] ?? '' : ''))
 
-// The tree, and the text of the open note and of the selected task: each its view's result, which the machine applies,
-// or holds behind this window's own writes until they're answered. It reads them again when the machine asks.
-const tree = useView('notes', 'tree')
-const openNote = useView('notes', 'note', () => (notesMachine.value.data.currentNoteId ? { id: notesMachine.value.data.currentNoteId as never } : null))
-const openTask = useView('notes', 'note', () => (notesMachine.value.data.selectedTaskId ? { id: notesMachine.value.data.selectedTaskId as never } : null))
-watch(() => tree.data, (notes) => { if (notes) send({ type: 'NOTES.READ', notes }) }, { immediate: true })
-for (const [view, id] of [[openNote, () => notesMachine.value.data.currentNoteId], [openTask, () => notesMachine.value.data.selectedTaskId]] as const) {
-  watch(() => [view.status, view.data] as const, ([status, note]) => {
-    const noteId = id()
-    if (status === 'ready' && noteId) send({ type: 'NOTE.READ', noteId, note: note ?? null })
-  })
-}
-watch(() => notesMachine.value.data.writes.refreshes, () => { tree.refresh(); openNote.refresh(); openTask.refresh() })
-
 const localTitle = ref(editingNote.value?.title ?? '')
 
 const scrollContainerRef = useNoteScroll(() => editingNote.value?.id)
@@ -383,10 +369,8 @@ function formatRelativeTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// What the welcome page lists, read only while it shows: its view reads when each note changed, which typing moves
-const recent = useView('notes', 'recent', () => (notesMachine.value.at === 'welcome' ? { limit: 20 } : null))
-const recentNotes = computed(() => recent.data?.recent ?? [])
-const favoriteNotes = computed(() => recent.data?.favorites ?? [])
+const recentNotes = computed(() => notesMachine.value.data.recentNotes)
+const favoriteNotes = computed(() => notesMachine.value.data.favoriteNotes)
 
 const SEARCH_DEBOUNCE_MS = 50
 const { debounced: debouncedSearch } = useDebounce((query: string) => {

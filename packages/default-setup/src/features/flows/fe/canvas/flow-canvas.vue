@@ -134,12 +134,10 @@ const { state: flowsMachine, send } = useState('flows')
 const inListState = computed(() => flowsMachine.value.at === 'list')
 const inViewState = computed(() => flowsMachine.value.at === 'view')
 const settings = useSettings('flows')
-// The flows this window lists, the root one first: the list view, kept current by the backend
-const flowList = useView('flows', 'list')
 // Listed with the fields a list and a subflow step's form read (id, label, type, creation), which is what the forms'
 // `FlowEntity` resource is given
-const allFlows = computed(() => (flowList.data?.flows ?? []) as FlowEntity[])
-const rootFlowId = computed(() => flowList.data?.rootFlowId)
+const allFlows = computed(() => flowsMachine.value.data.flows as FlowEntity[])
+const rootFlowId = computed(() => flowsMachine.value.data.rootFlowId)
 const flows = computed(() => {
   const rootId = rootFlowId.value
   if (!rootId) return allFlows.value
@@ -147,11 +145,6 @@ const flows = computed(() => {
   const rest = allFlows.value.filter(f => f.id !== rootId)
   return root ? [root, ...rest] : rest
 })
-// What the breadcrumb and the history read of the list
-watch(() => flowList.data, (list) => {
-  if (!list) return
-  send({ type: 'FLOWS.READ', rootFlowId: list.rootFlowId, labels: Object.fromEntries(list.flows.flatMap(f => (f.id ? [[f.id, f.label ?? '']] : []))) })
-}, { immediate: true })
 const selected = computed(() =>
   flowsMachine.value.data.graph.nodes.find(node => node.id === flowsMachine.value.data.selectedNodeId)
 )
@@ -164,16 +157,6 @@ const actions = computed(() => actionList.data?.actions ?? [])
 // Every prompt, for a prompt node's form: the prompts feature's list, kept current by the backend
 const promptList = useView('prompts', 'list', { limit: null, categories: [] })
 const prompts = computed(() => promptList.data?.prompts ?? [])
-
-// The open flow's graph — or the one being opened — as its view reads it, which the machine applies, or holds behind
-// the editor's own writes until they're answered. It reads the view again when the machine asks (`writes.refreshes`).
-const graphFlowId = computed(() => flowsMachine.value.data.pendingFlow?.flowId ?? flowsMachine.value.data.selectedFlowId)
-const graph = useView('flows', 'graph', () => (graphFlowId.value ? { flowId: graphFlowId.value } : null))
-watch(() => [graph.status, graph.data] as const, ([status, data]) => {
-  if (status !== 'ready' || !graphFlowId.value) return
-  send({ type: 'FLOW.GRAPH_READ', flowId: graphFlowId.value, data: data ?? null })
-})
-watch(() => flowsMachine.value.data.writes.refreshes, () => graph.refresh())
 
 const canvasToast = ref<InstanceType<typeof ToastNotification>>()
 

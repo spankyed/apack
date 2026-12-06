@@ -200,7 +200,32 @@ it('reads the details of several nodes at once, each its own', async () => {
     await ctx.answer(ctx.asked('GET_NODE_DETAILS', 1), { nodeId: 'n2', details: { id: 'n2' } });
     await ctx.answer(ctx.asked('GET_NODE_DETAILS', 0), { nodeId: 'n1', details: { id: 'n1' } });
 
-    expect([...ctx.read().data.nodeDetails.keys()].sort()).toEqual(['n1', 'n2']);
+    expect(Object.keys(ctx.read().data.nodeDetails).sort()).toEqual(['n1', 'n2']);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('cancels flowRuns without firing a new request when toggling away from runs', () => {
+  const ctx = viewing();
+  try {
+    // viewing() already toggled once from database -> runs
+    expect(ctx.read().data.viewMode).toBe('runs');
+    expect(ctx.asks.filter((ask) => ask.name === 'GET_FLOW_RUNS')).toHaveLength(1);
+    const first = ctx.asked('GET_FLOW_RUNS', 0);
+    expect(first.stopped).toBe(false);
+
+    ctx.send({ type: 'VIEW_MODE.TOGGLE' });
+    expect(ctx.read().data.viewMode).toBe('database');
+    expect(first.stopped, 'leaving runs cancels any in-flight flowRuns request').toBe(true);
+    expect(
+      ctx.asks.filter((ask) => ask.name === 'GET_FLOW_RUNS'),
+      'toggling away from runs must not start a new flowRuns fetch',
+    ).toHaveLength(1);
+
+    ctx.send({ type: 'VIEW_MODE.TOGGLE' });
+    expect(ctx.read().data.viewMode).toBe('runs');
+    expect(ctx.asks.filter((ask) => ask.name === 'GET_FLOW_RUNS')).toHaveLength(2);
   } finally {
     ctx.cleanup();
   }

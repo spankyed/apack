@@ -164,7 +164,7 @@ export type LibraryAsks = {
   UPDATE_SYMLINK_PATH: { args: { collectionId: EARS.EntityId; newPath: string }; refuses: { 'not-found': {} } }
   EXPORT_LIBRARY: { args: { directory: string; format: 'markdown' | 'json' }; answer: { filePath: string; itemCount: number } }
   /** Imported with what could not be, unless nothing could, which fails */
-  IMPORT_LIBRARY: { args: { directory: string }; answer: { count: number; errors?: string[] } }
+  IMPORT_LIBRARY: { args: { directory: string }; answer: { count: number; errors?: string[] }; refuses: { invalid: {} } }
 }
 
 /**

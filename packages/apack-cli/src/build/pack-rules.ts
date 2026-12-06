@@ -118,21 +118,356 @@ export interface PackRule {
 const EVENT_SENDS = ['untypedBroadcast', 'untypedTell', '_sendToLocalSurface'];
 
 /**
- * A feature's own component, which is where `useSurface()` is available and so where a cross-surface send has an
- * alternative.
+ * A feature's own component, which uses `useState` from `#generated/state-fe` directly and so has a typed send to its
+ * own surface rather than a cross-surface `sendToSurface`.
  *
  * **Extensions are outside it because they address a surface differently.** A viewer, block or step form is
- * rendered by the host wherever it belongs, in no `SurfaceScope` and by no single surface — the same viewer can
- * be shown by several — so `useSurface()` has no answer for it and is not the verb it is missing. Such a
- * component reaches a surface by its ref, which is the sanctioned route (`apack-sdk/src/fe/surface-state.ts`
- * states it), and `sendToSurface` is that route's send. What a by-ref send does lack is a return address, so
- * the surface it reaches cannot answer it — which costs nothing while every one of them is a notification.
+ * rendered by the host wherever it belongs and by no single surface — the same viewer can be shown by several — so
+ * it reaches a surface by ref via `sendToSurface` / `#generated/fe`. What a by-ref send does lack is a return
+ * address, so the surface it reaches cannot answer it — which costs nothing while every one of them is a notification.
  */
 const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 
 /** A pack's backend: where `createLogger` replaces `console`, by the layout every pack has */
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
+const STATE_BUILDER_MODULE = /^(?:@apackdev\/state|#generated\/state(?:\.[cm]?[jt]s)?)$/;
+const STATE_BUILDER_NAMES: ReadonlySet<string> = new Set(['state', 'forNet']);
+const HOST_STATE_NAMES: ReadonlySet<string> = new Set(['hostState']);
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
+
+/** True when `source` reads any member in `members` from namespace identifier `ns` (dot, bracket, or destructuring). */
+function readsNamespaceMember(source: ts.SourceFile, ns: string, members: ReadonlySet<string>): boolean {
+  let found = false;
+  const walk = (node: ts.Node): void => {
+    if (found) return;
+    if (
+      ts.isPropertyAccessExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === ns
+      && members.has(node.name.text)
+    ) {
+      found = true;
+      return;
+    }
+    if (
+      ts.isElementAccessExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === ns
+      && ts.isStringLiteralLike(node.argumentExpression)
+      && members.has(node.argumentExpression.text)
+    ) {
+      found = true;
+      return;
+    }
+    if (
+      ts.isVariableDeclaration(node)
+      && node.initializer
+      && ts.isIdentifier(node.initializer)
+      && node.initializer.text === ns
+      && ts.isObjectBindingPattern(node.name)
+    ) {
+      for (const el of node.name.elements) {
+        const key = propertyNameText(el.propertyName ?? el.name);
+        if (key !== undefined && members.has(key)) {
+          found = true;
+          return;
+        }
+      }
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return found;
+}
+
+/**
+ * Semantic predicate: true when `view` defines `@apackdev/state` machine(s) by value-importing a state
+ * builder (`state` / `forNet` from `@apackdev/state` or `#generated/state.ts`, or `hostState` from a host
+ * state module/barrel — static, namespace-accessed, or dynamic `import()`). Replaces fragile filename
+ * regexes so state-machine rules apply uniformly regardless of layout and never falsely trigger on
+ * type-only helpers or non-builder `@apackdev/state` imports (such as `within` or `Cancelled`).
+ */
+function isStateMachineModule(view: SourceView): boolean {
+  for (const { source } of view.blocks) {
+    const stateNamespaces: string[] = [];
+    const hostNamespaces: string[] = [];
+    for (const stmt of source.statements) {
+      if (!ts.isImportDeclaration(stmt) || !stmt.importClause || stmt.importClause.isTypeOnly) continue;
+      const mod = moduleOf(stmt);
+      if (mod === undefined) continue;
+      const bindings = stmt.importClause.namedBindings;
+      if (!bindings) continue;
+      const isStatePkg = STATE_BUILDER_MODULE.test(mod);
+      if (ts.isNamespaceImport(bindings)) {
+        if (isStatePkg) stateNamespaces.push(bindings.name.text);
+        else hostNamespaces.push(bindings.name.text);
+        continue;
+      }
+      if (!ts.isNamedImports(bindings)) continue;
+      for (const el of bindings.elements) {
+        if (el.isTypeOnly) continue;
+        const importedName = (el.propertyName ?? el.name).text;
+        if (isStatePkg && STATE_BUILDER_NAMES.has(importedName)) return true;
+        if (HOST_STATE_NAMES.has(importedName)) return true;
+      }
+    }
+    for (const ns of stateNamespaces) {
+      if (readsNamespaceMember(source, ns, STATE_BUILDER_NAMES)) return true;
+    }
+    for (const ns of hostNamespaces) {
+      if (readsNamespaceMember(source, ns, HOST_STATE_NAMES)) return true;
+    }
+    // Check dynamic `await import(...)` bindings for `state`/`forNet` (from state modules) or `hostState`.
+    let dynamicFound = false;
+    const walkDynamic = (node: ts.Node): void => {
+      if (dynamicFound) return;
+      if (ts.isVariableDeclaration(node) && node.initializer) {
+        const call = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
+        const mod = moduleOf(call);
+        if (mod !== undefined) {
+          const names = STATE_BUILDER_MODULE.test(mod) ? STATE_BUILDER_NAMES : HOST_STATE_NAMES;
+          if (ts.isObjectBindingPattern(node.name)) {
+            for (const el of node.name.elements) {
+              const key = propertyNameText(el.propertyName ?? el.name);
+              if (key !== undefined && names.has(key)) {
+                dynamicFound = true;
+                return;
+              }
+            }
+          } else if (ts.isIdentifier(node.name) && readsNamespaceMember(source, node.name.text, names)) {
+            dynamicFound = true;
+            return;
+          }
+        }
+      }
+      ts.forEachChild(node, walkDynamic);
+    };
+    walkDynamic(source);
+    if (dynamicFound) return true;
+  }
+  return false;
+}
+
+/** Flags direct `transact()` imports or calls inside `@apackdev/state` machine modules. */
+function stateTransactUse(node: ts.Node): string[] | undefined {
+  if (ts.isCallExpression(node)) {
+    const callee = ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression;
+    if (ts.isIdentifier(callee) && callee.text === 'transact') return ['transact(...)'];
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'transact') return [`${callee.getText()}(...)`];
+    if (
+      ts.isElementAccessExpression(callee)
+      && ts.isStringLiteralLike(callee.argumentExpression)
+      && callee.argumentExpression.text === 'transact'
+    ) {
+      return [`${callee.getText()}(...)`];
+    }
+    return undefined;
+  }
+  const imported = importedFrom(node);
+  if (
+    imported
+    && (imported.module === '@apackdev/sdk/ears'
+      || imported.module === '@elmdb/ears'
+      || /^#generated\/ears(?:\.ts)?$/.test(imported.module))
+    && imported.names.includes('transact')
+  ) {
+    return [`transact from ${imported.module}`];
+  }
+  return undefined;
+}
+
+const EVENTS_MODULE = /^(?:#generated\/events(?:\.ts)?|.*\/events(?:\.ts)?)$/;
+const DIALOG_GLOBALS: ReadonlySet<string> = new Set(['confirm', 'alert', 'prompt']);
+
+/** Property name text from an identifier or string literal (strips quotes from string-keyed bindings). */
+const propertyNameText = (name: ts.PropertyName | ts.BindingName): string | undefined => {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  return undefined;
+};
+
+/** Flags value imports/re-exports of module-level `tell` / `broadcast` from an `events` facade inside state machine modules. */
+function stateModuleSends(node: ts.Node): string[] | undefined {
+  if (ts.isImportDeclaration(node)) {
+    if (node.importClause?.isTypeOnly) return undefined;
+    const module = moduleOf(node);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    const bindings = node.importClause?.namedBindings;
+    if (!bindings) return undefined;
+    if (ts.isNamespaceImport(bindings)) {
+      return [`* as ${bindings.name.text} from ${module}`];
+    }
+    if (!ts.isNamedImports(bindings)) return undefined;
+    const found: string[] = [];
+    for (const el of bindings.elements) {
+      if (el.isTypeOnly) continue;
+      const importedName = (el.propertyName ?? el.name).text;
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  if (ts.isExportDeclaration(node)) {
+    if (node.isTypeOnly) return undefined;
+    const module = moduleOf(node);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    if (!node.exportClause) return [`* from ${module}`];
+    if (ts.isNamespaceExport(node.exportClause)) {
+      return [`* as ${node.exportClause.name.text} from ${module}`];
+    }
+    const found: string[] = [];
+    for (const el of node.exportClause.elements) {
+      if (el.isTypeOnly) continue;
+      const importedName = (el.propertyName ?? el.name).text;
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  if (ts.isVariableDeclaration(node) && node.initializer) {
+    const call = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
+    const module = moduleOf(call);
+    if (module === undefined || !EVENTS_MODULE.test(module)) return undefined;
+    if (ts.isIdentifier(node.name)) {
+      return [`${node.name.text} from ${module}`];
+    }
+    if (!ts.isObjectBindingPattern(node.name)) return undefined;
+    const found: string[] = [];
+    for (const el of node.name.elements) {
+      const importedName = propertyNameText(el.propertyName ?? el.name);
+      if (importedName === 'tell' || importedName === 'broadcast') {
+        found.push(importedName);
+      }
+    }
+    return found.length > 0 ? [`${found.join(', ')} from ${module}`] : undefined;
+  }
+  return undefined;
+}
+
+const unwrapExpr = (expr: ts.Expression): ts.Expression => {
+  let cur = expr;
+  while (ts.isParenthesizedExpression(cur) || ts.isNonNullExpression(cur)) {
+    cur = cur.expression;
+  }
+  return cur;
+};
+
+/** True for `window`, `globalThis`, `self`, or chains of them like `globalThis.window`. */
+const isWindowGlobalChain = (expr: ts.Expression): boolean => {
+  const inner = unwrapExpr(expr);
+  if (ts.isIdentifier(inner)) return WINDOW_GLOBALS.has(inner.text);
+  if (ts.isPropertyAccessExpression(inner) && WINDOW_GLOBALS.has(inner.name.text)) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  if (
+    ts.isElementAccessExpression(inner)
+    && ts.isStringLiteralLike(inner.argumentExpression)
+    && WINDOW_GLOBALS.has(inner.argumentExpression.text)
+  ) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  return false;
+};
+
+const isDateGlobal = (expr: ts.Expression): boolean => {
+  const inner = unwrapExpr(expr);
+  if (ts.isIdentifier(inner) && inner.text === 'Date') return true;
+  if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'Date') {
+    return isWindowGlobalChain(inner.expression);
+  }
+  if (
+    ts.isElementAccessExpression(inner)
+    && ts.isStringLiteralLike(inner.argumentExpression)
+    && inner.argumentExpression.text === 'Date'
+  ) {
+    return isWindowGlobalChain(inner.expression);
+  }
+  return false;
+};
+
+/** Flags `Date.now()`, `Date()`, and zero-argument `new Date()` inside state machine modules (use `scope.now`). */
+function stateWallClock(node: ts.Node): string[] | undefined {
+  if (ts.isCallExpression(node)) {
+    const callee = unwrapExpr(node.expression);
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'now' && isDateGlobal(callee.expression)) {
+      return ['Date.now()'];
+    }
+    if (
+      ts.isElementAccessExpression(callee)
+      && ts.isStringLiteralLike(callee.argumentExpression)
+      && callee.argumentExpression.text === 'now'
+      && isDateGlobal(callee.expression)
+    ) {
+      return ["Date['now']()"];
+    }
+    // Calling Date(...) without `new` ignores all arguments and always reads the wall clock (ECMA-262 §21.4.2.1).
+    if (isDateGlobal(callee)) {
+      return ['Date()'];
+    }
+    return undefined;
+  }
+  if (ts.isNewExpression(node) && (node.arguments === undefined || node.arguments.length === 0)) {
+    if (isDateGlobal(node.expression)) return ['new Date()'];
+  }
+  return undefined;
+}
+
+/** Flags `UPDATE_STATE` partial-context backdoors in state machines and FE contracts. */
+function stateUpdateBackdoor(node: ts.Node): string[] | undefined {
+  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
+    const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined;
+    if (name === 'UPDATE_STATE') return ['UPDATE_STATE:'];
+    if (
+      ts.isPropertyAssignment(node)
+      && name === 'type'
+      && ts.isStringLiteralLike(node.initializer)
+      && node.initializer.text === 'UPDATE_STATE'
+    ) {
+      return ["type: 'UPDATE_STATE'"];
+    }
+    return undefined;
+  }
+  if (ts.isPropertySignature(node)) {
+    const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined;
+    if (name === 'UPDATE_STATE') return ['UPDATE_STATE:'];
+    if (
+      name === 'type'
+      && node.type
+      && ts.isLiteralTypeNode(node.type)
+      && ts.isStringLiteralLike(node.type.literal)
+      && node.type.literal.text === 'UPDATE_STATE'
+    ) {
+      return ["type: 'UPDATE_STATE'"];
+    }
+  }
+  return undefined;
+}
+
+/** Flags blocking browser dialogs (`confirm`, `alert`, `prompt`) inside state machine modules. */
+function blockingBrowserDialog(node: ts.Node): string[] | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = unwrapExpr(node.expression);
+  if (ts.isIdentifier(callee) && DIALOG_GLOBALS.has(callee.text)) {
+    return [`${callee.text}(...)`];
+  }
+  if (
+    ts.isPropertyAccessExpression(callee)
+    && DIALOG_GLOBALS.has(callee.name.text)
+    && isWindowGlobalChain(callee.expression)
+  ) {
+    return [`${callee.getText()}(...)`];
+  }
+  if (
+    ts.isElementAccessExpression(callee)
+    && ts.isStringLiteralLike(callee.argumentExpression)
+    && DIALOG_GLOBALS.has(callee.argumentExpression.text)
+    && isWindowGlobalChain(callee.expression)
+  ) {
+    return [`${callee.getText()}(...)`];
+  }
+  return undefined;
+}
 
 /** The names one node imports from an `@apackdev` package, by their imported rather than local name */
 function importedFrom(node: ts.Node): { module: string; names: string[] } | undefined {
@@ -349,7 +684,7 @@ const RULE_LIST = [
   },
   {
     key: 'component-sends',
-    rule: "A feature's component emits to its own surface with useSurface() rather than sending to another "
+    rule: "A feature's component emits to its own surface with useState() from #generated/state-fe rather than sending to another "
       + 'surface: a component runs in no delivery, so sendToSurface from one carries no Message.sender and the '
       + 'surface it reaches cannot answer it',
     check(view, place) {
@@ -394,7 +729,7 @@ const RULE_LIST = [
   },
   {
     key: 'window-storage',
-    rule: 'A surface reaches its own window storage through surfaceStorage or useSurfaceStorage from '
+    rule: 'A surface reaches its own window storage through surfaceStorage from '
       + '@apackdev/sdk/fe, whose prefix is the surface\'s ref. `localStorage` and `sessionStorage` are one flat '
       + 'namespace per window, so a hand-written key is a name two packs can pick, and one a rename cannot '
       + 'reach: the key outlives whatever vocabulary its author typed, because changing it orphans the data',
@@ -456,6 +791,50 @@ const RULE_LIST = [
       // started to would be as wrong as a hand-written one, and is told so
       void place;
       return view.visit(reservedEventKey);
+    },
+  },
+  {
+    key: 'state-transact',
+    rule: 'State machine modules already run every synchronous step inside `host.transact`: use `savepoint()` for '
+      + 'a nested rollback boundary inside a synchronous step, do not call `transact()` inside a state module, and '
+      + 'never wrap post-`await` DB writes with `transact()` instead of raising an internal commit event',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
+      return view.visit(stateTransactUse);
+    },
+  },
+  {
+    key: 'state-module-sends',
+    rule: 'State machine modules send to peers and broadcast through `scope.tell` and `scope.broadcast`, never '
+      + 'module-level `tell` / `broadcast` imported from `#generated/events.ts`: scoped sends stay traceable '
+      + 'through the step, carry the sender and work in isolated machine tests without ambient host globals',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
+      return view.visit(stateModuleSends);
+    },
+  },
+  {
+    key: 'state-wall-clock',
+    rule: 'State machine modules read time from `scope.now` rather than `Date.now()` or zero-argument `new Date()`: '
+      + 'the engine owns the clock so steps remain deterministic and testable under fake clocks',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
+      return view.visit(stateWallClock);
+    },
+  },
+  {
+    key: 'state-update-backdoor',
+    rule: 'Pack sources must not expose `UPDATE_STATE` partial-context backdoors, and state machines must not call '
+      + 'blocking browser dialogs (`confirm`, `alert`, `prompt`) inside transitions: model explicit domain events '
+      + 'and confirmation state instead',
+    check(view, place) {
+      if (place.generated || place.packRelative.startsWith('tests/')) return [];
+      const isMachine = isStateMachineModule(view);
+      return view.visit((node) => {
+        const backdoor = stateUpdateBackdoor(node);
+        if (backdoor) return backdoor;
+        return isMachine ? blockingBrowserDialog(node) : undefined;
+      });
     },
   },
 ] as const satisfies readonly Omit<PackRule, 'switchable'>[];

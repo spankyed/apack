@@ -7,23 +7,14 @@
 import type { AnyExtension } from '@tiptap/vue-3';
 import type { AnyState } from '@apackdev/state';
 import type { Component } from 'vue';
-import { ComponentOptionsMixin } from 'vue';
-import { ComponentProvideOptions } from 'vue';
 import { ComputedRef } from 'vue';
-import { DefineComponent } from 'vue';
 import { EARS as EARS_2 } from '@elmdb/ears';
 import type { Editor } from '@tiptap/vue-3';
 import type { EditorState } from '@tiptap/pm/state';
 import { entityTypeOf } from '@elmdb/ears';
-import { ExtractPropTypes } from 'vue';
 import type { InjectionKey } from 'vue';
 import { MaybeRefOrGetter } from 'vue';
-import { PublicProps } from 'vue';
 import { Ref } from 'vue';
-import { RendererElement } from 'vue';
-import { RendererNode } from 'vue';
-import type { System } from '@apackdev/state';
-import { VNode } from 'vue';
 
 // @public
 export const ALL_COLORS: readonly ["blue", "orange", "purple", "green", "red", "teal", "yellow", "pink", "gray"];
@@ -451,20 +442,6 @@ export interface _HostBridge {
 export function hostClock(): FeClock | undefined;
 
 // @public
-export interface HostShell {
-    // (undocumented)
-    getSnapshot(): HostShellSnapshot;
-    // (undocumented)
-    send(event: HostShellEvent): void;
-    // (undocumented)
-    subscribe(observer: (snapshot: HostShellSnapshot) => void): {
-        unsubscribe(): void;
-    };
-    surface(ref: string): HostShellSurfaceRef | undefined;
-    readonly system: System;
-}
-
-// @public
 export type HostShellEvent = OpenEntity
 | {
     type: 'OPEN_SURFACE';
@@ -475,17 +452,6 @@ export type HostShellEvent = OpenEntity
 * Hands a surface's actor `events` without opening it. The same wait as `OPEN_SURFACE` — a surface whose pack's
 * frontend is still loading is waited for, and one no pack provides is reported once loading settles — but the
 * surface the user has open doesn't change: a send is not a navigation.
-*
-* `asker` is where an answer goes, so an answer to this send reaches whoever asked. `from`/`via` are labels a refusal names and deliberately not an address; this is the address.
-*
-* It is the address rather than a ref because the **channel** is known here and nowhere later: this send stays
-* inside the window, so what answers it answers an actor beside it. The shell carries the value whole from
-* here to the delivery, through the queue a surface whose pack is still loading waits in — where a ref would
-* have had to be read back as a channel someone had to remember was a window's.
-*
-* `answering` says this send is an answer to a question rather than something a person asked for, which is
-* what decides how the shell reports a surface that isn't there — a toast tells a user their command failed,
-* and there is no user behind an answer. Only an answer sets it.
 */
 | {
     type: 'SEND_TO_SURFACE';
@@ -516,48 +482,13 @@ export type HostShellEvent = OpenEntity
 };
 
 // @public
-export interface HostShellSnapshot {
-    // (undocumented)
-    context: HostShellState;
-    hasTag(tag: string): boolean;
-    // (undocumented)
-    readonly value?: string;
-}
-
-// @public
 export interface HostShellState {
-    activeSurface: Surface;
+    activeSurfaceId: string;
     commands: readonly PackCommand[];
     // (undocumented)
     panelSizes: ShellPanelSizes;
-    surfaces: readonly Surface[];
+    surfaceIds: readonly string[];
     surfaceVisibility: Readonly<Record<string, boolean>>;
-}
-
-// @public
-export interface HostShellSurfaceRef {
-    // (undocumented)
-    getSnapshot(): HostShellSurfaceSnapshot;
-    // (undocumented)
-    readonly id: string;
-    // (undocumented)
-    send(event: SurfaceEvent): void;
-    // (undocumented)
-    readonly sessionId: string;
-    // (undocumented)
-    subscribe(observer: (snapshot: HostShellSurfaceSnapshot) => void): {
-        unsubscribe(): void;
-    };
-}
-
-// @public
-export interface HostShellSurfaceSnapshot {
-    // (undocumented)
-    readonly context: Record<string, unknown>;
-    // (undocumented)
-    readonly status: 'active' | 'stopped';
-    // (undocumented)
-    readonly value: string;
 }
 
 // @public (undocumented)
@@ -686,8 +617,8 @@ export interface ReadonlyFeSettingsHandle<T> {
     value: Readonly<Ref<T | undefined>>;
 }
 
-// @public
-export function readUntypedSurfaceState<TSnapshot, TSelected>(ref: string, selector: (snapshot: TSnapshot) => TSelected): TSelected | undefined;
+// @internal
+export function _readSurfaceData<TData, TSelected>(ref: string, selector: (data: TData) => TSelected): TSelected | undefined;
 
 // @public (undocumented)
 export type RouteComponents = Record<RouteName, Component>;
@@ -927,9 +858,6 @@ export interface SurfaceInboxAudiences {
 }
 
 // @public
-export function surfaceIsRunning(ref: string): boolean;
-
-// @public
 export type SurfaceLifecycleEvent = {
     type: 'SURFACE_STARTED';
     ownsAppLayout: boolean;
@@ -939,20 +867,8 @@ export type SurfaceLifecycleEvent = {
     type: 'SURFACE_DEACTIVATED';
 };
 
-// @public
-export const SurfaceScope: DefineComponent<ExtractPropTypes<    {
-surface: {
-type: StringConstructor;
-required: true;
-};
-}>, () => VNode<RendererNode, RendererElement, {
-[key: string]: any;
-}> | null, {}, {}, {}, ComponentOptionsMixin, ComponentOptionsMixin, {}, string, PublicProps, Readonly<ExtractPropTypes<    {
-surface: {
-type: StringConstructor;
-required: true;
-};
-}>> & Readonly<{}>, {}, {}, {}, {}, string, ComponentProvideOptions, true, {}, any>;
+// @internal
+export function _surfaceRunning(ref: string): boolean;
 
 // @public
 export interface SurfaceStateChrome<V extends SurfaceStateValue = SurfaceStateValue> {
@@ -1097,20 +1013,16 @@ export function useShell(): Shell;
 // @public
 export function useStepDeclarations(): ComputedRef<readonly StepCatalogEntry[]>;
 
-// @public
-export function useSurface<T>(): T;
+// @internal
+export function _useSurfaceData<TData, TSelected>(ref: string, selector: (data: TData) => TSelected, options?: {
+    readonly retainOnStop?: boolean;
+}): Readonly<Ref<TSelected | undefined>>;
 
 // @public
-export function useSurfaceDraft<T>(name: string, initial: T): Ref<T>;
-
-// @public
-export function useSurfaceStorage(): SurfaceStorage;
+export function useSurfaceDraft<T>(surface: FeatureRef, name: string, initial: T): Ref<T>;
 
 // @public (undocumented)
 export function useTrackedMenuOpen(menuOpen: Ref<boolean>): void;
-
-// @public
-export function useUntypedSurfaceState<TSnapshot, TSelected>(ref: string, selector: (snapshot: TSnapshot) => TSelected): Readonly<Ref<TSelected | undefined>>;
 
 // @public
 export interface UseViewOptions {
@@ -1126,12 +1038,6 @@ export interface ViewDiagnostics {
     // (undocumented)
     subscription: string;
 }
-
-// @public
-export function viewRead(writes: ViewWrites): {
-    writes: ViewWrites;
-    apply: boolean;
-};
 
 // @public
 export interface ViewRequest {
@@ -1162,25 +1068,6 @@ export type ViewUpdate<Result = unknown> = {
     commit: number;
     diagnostics?: ViewDiagnostics;
 };
-
-// @public
-export interface ViewWrites {
-    readonly pending: Readonly<Record<string, true>>;
-    readonly refreshes: number;
-    readonly stale: boolean;
-}
-
-// @public
-export const viewWrites: () => ViewWrites;
-
-// @public
-export function writeEnded(writes: ViewWrites, write: string, refused?: boolean): ViewWrites;
-
-// @public
-export const writeSent: (writes: ViewWrites, write: string) => ViewWrites;
-
-// @public
-export const writing: (writes: ViewWrites) => boolean;
 
 // (No @packageDocumentation comment for this package)
 

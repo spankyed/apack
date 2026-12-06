@@ -94,11 +94,37 @@
         </button>
       </div>
     </div>
+    <Dialog
+      :model-value="Boolean(code.data.pendingTerminalClose)"
+      title="Close terminal"
+      :description="code.data.pendingTerminalClose ? `Close terminal &quot;${code.data.pendingTerminalClose.name}&quot;?` : ''"
+      @update:model-value="(open: boolean) => { if (!open) cancelCloseTerminal() }"
+      @cancel="cancelCloseTerminal"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="px-4 py-2 text-sm font-medium text-neutral-300 bg-transparent border border-neutral-600 rounded-lg hover:bg-neutral-800 hover:border-neutral-500 transition-colors"
+          @click="cancelCloseTerminal"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-red-600 rounded-lg hover:bg-red-700 transition-colors"
+          @click="confirmCloseTerminal"
+        >
+          Close
+        </button>
+      </template>
+    </Dialog>
     <ToastNotification ref="toast" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { within } from '@apackdev/state'
+import Dialog from '@apackdev/ui/design/dialog'
 import ToastNotification from '@apackdev/ui/design/ToastNotification'
 
 import { useExternalFileDrag } from '@apackdev/ui/composables/useExternalFileDrag'
@@ -107,7 +133,6 @@ import { GitCompare, FileCode, Terminal } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchPostEffect } from 'vue'
 import FileEditor from '#features/code/fe/canvas/FileEditor.vue'
 import QuickOpenPalette from '#features/code/fe/canvas/QuickOpenPalette.vue'
-import { reorderTabs } from '../utils/tab-management.ts'
 import { useState } from '#generated/state-fe.ts'
 
 const { state: code, send, child } = useState('code')
@@ -127,7 +152,7 @@ watchPostEffect(() => {
 })
 
 const { state: git, send: sendCommit } = useState(() => child('commit'))
-const isApplyingHunk = computed(() => git.value?.at === 'open' && git.value.pending.hunk)
+const isApplyingHunk = computed(() => Boolean(git.value && within(git.value, 'open') && git.value.pending.hunk))
 // The pieces staged from the diff on screen: the commit panel keeps them per diff tab
 const appliedHunks = computed(() => git.value?.data.appliedHunks[code.value.data.activeFilePath ?? ''] ?? [])
 const applyHunk = (path: string, staged: boolean, hunk: string) => sendCommit({ type: 'commit.APPLY_HUNK', path, staged, hunk })
@@ -155,7 +180,7 @@ const tryRevealLine = async () => {
     monacoEditor.revealLineInCenter(reveal.line)
     monacoEditor.setPosition({ lineNumber: reveal.line, column: reveal.column })
     monacoEditor.focus()
-    send({ type: 'UPDATE_STATE', updates: { pendingRevealLine: null } })
+    send({ type: 'CLEAR_REVEAL_LINE' })
     return
   }
 
@@ -175,7 +200,7 @@ const tryRevealLine = async () => {
         tiptapEditor.chain().setTextSelection(targetPos).focus().scrollIntoView().run()
       }
     }
-    send({ type: 'UPDATE_STATE', updates: { pendingRevealLine: null } })
+    send({ type: 'CLEAR_REVEAL_LINE' })
     return
   }
 }
@@ -280,12 +305,9 @@ const showRefreshNotification = () => {
 }
 
 // Event handlers
-const selectFile = (path: string) => {
-  send({
-    type: 'UPDATE_STATE',
-    updates: { activeFilePath: path }
-  })
-}
+const selectFile = (path: string) => send({ type: 'SELECT_TAB', path })
+const confirmCloseTerminal = () => send({ type: 'CONFIRM_CLOSE_TERMINAL' })
+const cancelCloseTerminal = () => send({ type: 'CANCEL_CLOSE_TERMINAL' })
 
 const killTerminal = (path: string) => send({ type: 'KILL_TERMINAL', path })
 const moveToPanel = (path: string) => send({ type: 'MOVE_TERMINAL_TO_PANEL', path })
@@ -309,36 +331,11 @@ const restartTerminal = (path: string) => {
 const closeFile = (path: string) => send({ type: 'CLOSE_TAB', path })
 const promotePreview = (path: string) => send({ type: 'PROMOTE_PREVIEW_TAB', path })
 
-const handleContentChange = (path: string, content: string) => {
-  const newOpenFiles = code.value.data.openFiles.map(f => {
-    if (f.path !== path) return f
-    if (!('originalContent' in f)) return { ...f, content, modified: true }
+const handleContentChange = (path: string, content: string) =>
+  send({ type: 'UPDATE_TAB_CONTENT', path, content })
 
-    const isModified = content !== f.originalContent
-
-    // Tiptap normalizes markdown on mount — update baseline once, skip promotion
-    if (!f.modified && f.isRichText && isModified && !f._richTextBaselineSet) {
-      return { ...f, content, originalContent: content, modified: false, _richTextBaselineSet: true }
-    }
-
-    if (f.isPreview && isModified) send({ type: 'PROMOTE_PREVIEW_TAB', path })
-    return { ...f, content, modified: isModified }
-  })
-
-  send({
-    type: 'UPDATE_STATE',
-    updates: { openFiles: newOpenFiles }
-  })
-}
-
-const handleReorder = (fromIndex: number, toIndex: number) => {
-  const reorderedFiles = reorderTabs(code.value.data.openFiles, fromIndex, toIndex)
-
-  send({
-    type: 'UPDATE_STATE',
-    updates: { openFiles: reorderedFiles }
-  })
-}
+const handleReorder = (fromIndex: number, toIndex: number) =>
+  send({ type: 'REORDER_TABS', fromIndex, toIndex })
 
 const saveFile = () => send({ type: 'SAVE_ACTIVE_FILE' })
 

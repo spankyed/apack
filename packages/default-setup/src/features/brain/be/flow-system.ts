@@ -1,5 +1,4 @@
 import { given, type Each, type Read } from '@apackdev/state';
-import { tell } from '#generated/events.ts';
 import { untypedQuery } from '@apackdev/sdk/ears';
 import { services as appServices, servicesForAction as ownServicesForAction } from '#generated/services.ts';
 import { repository } from '#generated/repository.ts';
@@ -9,6 +8,7 @@ import type { NodeEntity } from '#generated/types.ts';
 import { stepRegistry, type ExecutionContext, type RunNodeId, type RunTree, type StepInput } from '@apackdev/sdk/steps';
 import { createLogger, reportError } from '@apackdev/sdk/logger';
 import { isPersistentTriggerFlow, shouldCompleteFlow } from './flow-completion.ts';
+import { armDelayFor, nextScheduleAt } from './services/scheduler.ts';
 import { dedupeTriggerNodes, type FlowTriggerNode, type TriggerDedupeWarning } from './trigger-dedupe.ts';
 import { brainLogger } from './utils/brain-inspect.ts';
 import { stepState, type StepReport, type StepSpec } from './step-system.ts';
@@ -311,6 +311,11 @@ function completeFlow(
   });
 }
 
+interface ScheduledTrigger {
+  readonly cronExpression: string;
+  readonly targetAt: number;
+}
+
 type FlowData = {
   spec: BrainFlowSpec;
   paused: boolean;
@@ -322,12 +327,25 @@ type FlowData = {
   finalResult: unknown;
 };
 
+type FlowActiveData = {
+  schedules: Record<string, ScheduledTrigger>;
+};
+
+type FlowInternalEvent = {
+  type: 'REGISTER_SCHEDULE';
+  nodeId: string;
+  cronExpression: string;
+};
+
 type FlowShape = {
   data: FlowData;
+  internal: FlowInternalEvent;
   reports: FlowReport;
   states: {
     active: {
+      data: FlowActiveData;
       starts: { step: Each<typeof stepState> };
+      arms: { schedule: { readonly each: 'at arm' } };
     };
     completed: {};
   };
@@ -348,6 +366,7 @@ function handleChildCompletion(
   data: Read<FlowData>,
   broadcast: BrainBroadcast,
   report: FlowReporter,
+  now: number,
 ) {
   const flowRunNodeId = data.spec.flowRunNodeId;
   const nextSteps: Record<string, StepSpec> = { ...(data.steps as Record<string, StepSpec>) };
@@ -420,7 +439,7 @@ function handleChildCompletion(
     id: ev.runNodeId,
     label: ev.stepLabel || '',
     result: ev.result,
-    timestamp: Date.now(),
+    timestamp: now,
   };
 
   const updatedContext: TrackContextData = {
@@ -548,16 +567,53 @@ export const flowState = state<FlowShape, FlowEvent>()({
   initial: 'active',
   states: {
     active: {
+      data: {
+        schedules: {},
+      },
       starts: (start) => ({
         step: start(stepState, {
           each: 'steps',
           given: (key, data) => ({ spec: data.steps[key]! }),
         }),
       }),
-      run: ({ data, send, onExit }) => {
+      arms: ({ each }) => ({
+        schedule: each({
+          expired: ({ key: nodeId, data, now, arm, tell }) => {
+            const entry = data.schedules[nodeId];
+            if (!entry) return;
+            // Guard against Node's 32-bit setTimeout chunking (>24.8 days) or 1ms early wakeups.
+            if (now < entry.targetAt) {
+              arm('schedule', nodeId, armDelayFor(entry.targetAt, now));
+              return;
+            }
+            tell('brain', {
+              type: 'TRIGGER_BRAIN_EVENT',
+              eventType: `schedule.${nodeId}`,
+              targetFlowId: data.spec.flowRunNodeId,
+            });
+            const nextTarget = nextScheduleAt(entry.cronExpression, Math.max(now, entry.targetAt));
+            if (nextTarget === null) {
+              const nextSchedules = { ...data.schedules };
+              delete nextSchedules[nodeId];
+              return { data: { schedules: nextSchedules } };
+            }
+            arm('schedule', nodeId, armDelayFor(nextTarget, now));
+            return {
+              data: {
+                schedules: {
+                  ...data.schedules,
+                  [nodeId]: { cronExpression: entry.cronExpression, targetAt: nextTarget },
+                },
+              },
+            };
+          },
+        }),
+      }),
+      setup: ({ data, raise, tell, onExit }) => {
         const flowRunNodeId = data.spec.flowRunNodeId;
+        let exited = false;
         onExit(() => {
-          appServices.scheduler.unregisterByPrefix(flowRunNodeId);
+          exited = true;
         });
 
         // Register runtime hooks for registered trigger types (skip nodes with no downstream steps)
@@ -566,15 +622,66 @@ export const flowState = state<FlowShape, FlowEvent>()({
           if (!triggerFacet?.register) continue;
           const hasSteps = repository.brainQueries.eventAllSteps(sn.id as EARS.EntityId).length > 0;
           if (!hasSteps) continue;
-          triggerFacet.register(sn as any, { flowRunNodeId, tell });
+          const runDisposer = (fn: () => void) => {
+            try {
+              fn();
+            } catch (error) {
+              brainLogger.error(`Trigger disposer failed for ${sn.triggerType} (${sn.id})`, { error });
+            }
+          };
+          const disposer = triggerFacet.register(sn as any, {
+            flowRunNodeId,
+            tell: (target, event) => {
+              if (target.role !== 'brain') {
+                throw new Error(`Unsupported trigger tell target role "${target.role}" (expected "brain")`);
+              }
+              tell('brain', event as never);
+              return '';
+            },
+            schedule: (nodeId, cronExpression) => {
+              if (exited) return;
+              raise({ type: 'REGISTER_SCHEDULE', nodeId, cronExpression });
+            },
+          });
+          if (typeof disposer === 'function') {
+            onExit(() => runDisposer(disposer));
+          } else if (disposer && typeof (disposer as PromiseLike<unknown>).then === 'function') {
+            void Promise.resolve(disposer)
+              .then((resolved) => {
+                if (typeof resolved !== 'function') return;
+                if (exited) {
+                  runDisposer(resolved);
+                } else {
+                  onExit(() => runDisposer(resolved));
+                }
+              })
+              .catch((error) => {
+                brainLogger.error(`Trigger registration failed for ${sn.triggerType} (${sn.id})`, { error });
+              });
+          }
         }
 
         // Raise flow.entry track
-        send({
+        raise({
           type: 'TRACK_EVENT',
           eventType: 'flow.entry',
           ...(data.spec.entryData !== undefined ? { hasData: true, data: data.spec.entryData } : {}),
         });
+      },
+      internal: {
+        REGISTER_SCHEDULE: ({ nodeId, cronExpression }, { data, now, arm }) => {
+          const targetAt = nextScheduleAt(cronExpression, now);
+          if (targetAt === null) return;
+          arm('schedule', nodeId, armDelayFor(targetAt, now));
+          return {
+            data: {
+              schedules: {
+                ...data.schedules,
+                [nodeId]: { cronExpression, targetAt },
+              },
+            },
+          };
+        },
       },
       on: {
         KILL_FLOW: (ev, { data, broadcast, report }) => {
@@ -586,7 +693,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
           completeFlow(data.spec, data.finalResult, broadcast, report);
           return { at: 'completed', data: { steps: {} } };
         },
-        SET_PAUSED: ({ paused }, { data, send, broadcast, report }) => {
+        SET_PAUSED: ({ paused }, { data, raise, broadcast, report }) => {
           if (paused) {
             return { data: { paused: true } };
           }
@@ -628,7 +735,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
           }
 
           for (const pendingEvent of data.pendingEvents) {
-            send({
+            raise({
               type: 'TRACK_EVENT',
               eventType: pendingEvent.eventType,
               payload: pendingEvent.payload,
@@ -647,7 +754,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
             },
           };
         },
-        TRACK_EVENT: (ev, { data, broadcast, report }) => {
+        TRACK_EVENT: (ev, { data, broadcast, report, now }) => {
           const flowRunNodeId = data.spec.flowRunNodeId;
           const eventType = ev.eventType;
 
@@ -711,7 +818,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
               event: {
                 type: eventType,
                 data: eventData,
-                timestamp: Date.now(),
+                timestamp: now,
               },
               ...(eventType === 'flow.entry'
                 ? {
@@ -764,9 +871,9 @@ export const flowState = state<FlowShape, FlowEvent>()({
             },
           };
         },
-        STEP_COMPLETED: (ev, { data, broadcast, report }) =>
-          handleChildCompletion(ev, true, data, broadcast, report),
-        SUBFLOW_COMPLETED: (ev, { data, broadcast, report }) =>
+        STEP_COMPLETED: (ev, { data, broadcast, report, now }) =>
+          handleChildCompletion(ev, true, data, broadcast, report, now),
+        SUBFLOW_COMPLETED: (ev, { data, broadcast, report, now }) =>
           handleChildCompletion(
             {
               runNodeId: ev.subflowRunNodeId,
@@ -781,6 +888,7 @@ export const flowState = state<FlowShape, FlowEvent>()({
             data,
             broadcast,
             report,
+            now,
           ),
       },
     },

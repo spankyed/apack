@@ -197,6 +197,9 @@ export function registerContentRuntime(runtime: ContentRuntime): void;
 export function resetTestData(): void;
 
 // @public
+export function setTestWriteUnitEnforcement(enforced: boolean): boolean;
+
+// @public
 export function settles<T>(check: () => T | Promise<T>, input?: {
     interval?: number;
 }): Promise<T>;

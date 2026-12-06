@@ -456,18 +456,25 @@ when another caller wins the spawn race. `--with-secrets` refuses an existing pr
 
 #### `apack pack validate [--json]`
 
-Read-only authoring checks. Exit codes are `0` for valid, `1` for invalid and `2` for incomplete
-validation (for example, unresolved dependencies prevent codegen checks). An incomplete report names
-the skipped checks and never claims the pack is valid. Build and installation remain strict gates.
-`--json` prints one report with `status`, `diagnostics` and `skippedChecks`; diagnostics carry a stable
-code, severity, manifest path, message and owner/source/suggestion when available. Text output renders
-the same report.
+Read-only authoring checks, including static state-graph analysis and whole-pack composition across
+declared feature systems, surfaces, and their imported child states (`@apackdev/state/graph`). Proven
+graph defects (such as unreachable states, unhandled events, or cross-system ask reachability mismatches
+and cycles) invalidate the pack (`state-graph.defect`, severity `error`); structural advisories
+(`state-graph.advisory`) and statically uncertain readings (`state-graph.uncertain`) surface as warnings
+without failing validation. If `tsconfig.json` or imported `src/__generated__/state.ts` bindings are
+absent, `state-graph` is reported under `skippedChecks` (`incomplete`, exit 2) rather than silently passing.
+Exit codes are `0` for valid, `1` for invalid and `2` for incomplete validation (for example, unresolved
+dependencies prevent codegen checks). An incomplete report names the skipped checks and never claims the
+pack is valid. Build and installation remain strict gates. `--json` prints one report with `status`,
+`diagnostics` and `skippedChecks`; diagnostics carry a stable code, severity, manifest path, message and
+owner/source/suggestion when available. Text output renders the same report.
 
 Checks:
 - Manifest structure validation
 - Declared module files: feature types/contracts, systems, surfaces, references and forms; entity shapes; services, repositories, steps, blocks, artifacts, DSL modules, frontend extensions, lifecycle hooks, migrations and content writers/compilers/appliers. Paths stay within the pack, including symlinks. File checks run even when dependencies are unresolved.
 - Feature designation ownership: no two features claim the same role
 - Static export and contract checks through in-memory codegen when source files and dependencies are available; modules are not activated
+- Static state-graph analysis and whole-pack composition across declared feature systems, surfaces, and their transitively imported child states (`state-graph.defect` errors; `state-graph.advisory` and `state-graph.uncertain` warnings)
 - Dependency resolution (a warning when one can't be resolved)
 - **What your pack's code may say** — the same rules `apack pack build` refuses on, reported here without building:
 
@@ -484,12 +491,16 @@ Checks:
 | `untyped-sends` | `untypedBroadcast`, `untypedTell` — use the typed facades from `#generated/events` | yes |
 | `raw-transport` | `_rootEvents`, `trpc.bus`, `@apackdev/sdk/rpc` | yes |
 | `backend-console` | `console.*` under `features/*/be/`, `migrations/` or `extensions/` — use `createLogger` from `@apackdev/sdk/logger` | yes |
-| `component-sends` | `sendToSurface` from a feature's `.vue`. A component runs in no delivery, so the send carries no `Message.sender` and the surface it reaches cannot answer it — emit to your own surface with `useSurface()` and let its machine send. An extension's component is exempt: it is rendered in no surface scope and by no single surface, so it addresses a surface by ref and `sendToSurface` is that route's send | no |
+| `component-sends` | `sendToSurface` from a feature's `.vue`. A component runs in no delivery, so the send carries no `Message.sender` and the surface it reaches cannot answer it — emit to your own surface with `useState()` from `#generated/state-fe` and let its state send. An extension's component is exempt: it belongs to no single surface, so it addresses a surface by ref and `sendToSurface` is that route's send | no |
 | `cross-feature-imports` | a module of another feature's `fe/`, and a feature passing its own frontend on (`export … from './fe/state.ts'`). What a feature offers the rest is its surface's contract, read through `#generated/fe` and `#generated/events` | yes |
-| `window-storage` | `localStorage` or `sessionStorage` anywhere in a pack — reach your surface's own storage through `surfaceStorage`/`useSurfaceStorage` from `@apackdev/sdk/fe`, which prefixes every name with the surface's ref. A window's storage is one flat namespace, so a hand-written key is one another pack can pick — which is why this one is not switchable: allowing it takes the collision out on somebody else | no |
+| `window-storage` | `localStorage` or `sessionStorage` anywhere in a pack — reach your surface's own storage through `surfaceStorage` from `@apackdev/sdk/fe`, which prefixes every name with the surface's ref. A window's storage is one flat namespace, so a hand-written key is one another pack can pick — which is why this one is not switchable: allowing it takes the collision out on somebody else | no |
 | `repository-casts` | `repository as unknown as …`, reading a repository through a type its owner never declared. `repository` from `#generated/repository` is already typed with your own repositories and your dependencies' | yes |
 | `ask-answers` | an object in `src` whose `type` is `ASK_ANSWERED` or `ASK_FAILED`. A system answers its declared asks through its `@apackdev/state` `answers` handlers, which answer whoever asked however the handler ends: an answer written by hand is one a failure path can forget and a wrong ask can take. A spec driving an asking machine builds its answers with `askAnswered` and `askFailed` from `@apackdev/sdk/testing` | no |
 | `reserved-event-keys` | a property named `_call`, in `src` or `tests`. That key is the app's: a delivery door writes the call a message answers under it, so a field of yours by that name is overwritten on the way in and read as a correlation on the way out. Ask `answersCall(event, outstanding)` or `settleCall(pending, event)` from `@apackdev/sdk/events` instead of reading it, build an answer in a test with `answerTo` from `@apackdev/sdk/testing`, and rename a field of your own that collides | no |
+| `state-transact` | importing or calling `transact()` inside any `@apackdev/state` machine module (detected semantically from a value import of `state` / `hostState`, regardless of filename). Every synchronous step already runs inside `host.transact`, so use `savepoint()` for nested rollback inside a synchronous step and an internal commit event for post-`await` writes | no |
+| `state-module-sends` | importing module-level `tell` or `broadcast` from `#generated/events.ts` (or a local `events.ts`) inside a `@apackdev/state` machine module. Use `scope.tell` and `scope.broadcast` so sends stay step-scoped, traceable and testable without ambient host globals | no |
+| `state-wall-clock` | calling `Date.now()` or zero-argument `new Date()` inside a `@apackdev/state` machine module. Read `scope.now` so machine steps remain deterministic and testable under fake clocks | no |
+| `state-update-backdoor` | declaring or handling `UPDATE_STATE` anywhere in pack `src/`, or calling blocking browser dialogs (`confirm`, `alert`, `prompt`) inside a `@apackdev/state` machine module. Model explicit domain events and confirmation state instead | no |
 
 A rule marked switchable is a development convention a pack may allow in **`apack.json`**:
 
@@ -714,11 +725,11 @@ receipt and directory owner. `--schema-from` accepts a complete snapshot in the 
 matching declaration revision; a bare manifest or partial fragment is refused. These reads never load
 pack runtimes.
 
-**While the app runs.** The commands open the database files themselves (offline). An app counts as running on the data dir when the API it published is running or (on macOS and Linux) its single-instance lock is held by a live process; files left behind by a crash name processes that have exited, so they don't stand in the way. `exec`, `script` and `repl --write` work beside it, as below. `reset` works beside it too. `import` and `clear-settings` with `--force` refuse, so quit the app first. Reading commands work, with a warning that they miss what the app hasn't written yet, and so do the dry runs: they open the database without writing to it, so they also work against a copy you have no permission to change.
+**While the app runs.** To preserve the single-writer-process invariant (only the running app's process writes rows to the database files), `apack db exec` and `apack db repl --write` route their console transactions through the running app's local tool socket (`EXECUTE_TRANSACTION`) when an app is running on the data dir and exposes one. When no tool socket is exposed (for example a production build without `APACK_TOOL_SOCKET=1`, or while the API is starting), or for a writable `apack db script`, the command refuses unless you pass `--allow-running-app` (unsafe: direct concurrent writes can stop the running app on a write conflict). An app counts as running on the data dir when the API it published is running or (on macOS and Linux) its single-instance lock is held by a live process; files left behind by a crash name processes that have exited, so they don't stand in the way. `reset` works beside a running app via the `DATA_REPLACED` replace fence. `import`, `clear-settings` with `--force`, and `script --admin` refuse while an app runs, so quit the app first. Reading commands (`query`, `repl` without `--write`, `script --read-only`, `inspect`, `export`, `runs`) and dry runs work beside a running app, with a warning that they miss what the app hasn't written yet.
 
-`reset`, `import`, `clear-settings` and `script --admin` replace what others are using, so while one runs it holds a lock on the data dir (`db-write.lock`): a second one and any command changing rows are refused, and an apack started meanwhile refuses to open that database. A lock left behind by a command that was killed is ignored once its process is gone.
+When no app is running, `exec`, `repl --write`, `script` (without `--read-only`), `reset`, `import`, `clear-settings` and `script --admin` hold a lock on the data dir (`db-write.lock`) so a second writer or an app starting meanwhile refuses to open that database. A lock left behind by a command that was killed is ignored once its process is gone.
 
-**Beside a running app.** `exec`, `script` and `repl --write` work with the app open. Each writes from its own process, and every commit wakes the app. It runs every view again and has every system publish its state, once per burst of commits, and resumes any index work a tool left unfinished; a flow that is running keeps running, on the definition it started with, as it does after an edit in the app. What's derived from the rows follows, such as a note's links to other notes, with the app open or when it next starts. An invalid settings row is refused as it commits, so the command fails and nothing it wrote is kept, with the app open or closed. A wake that doesn't arrive is made good by the app's next commit. These commands hold no lock, so the app can start or restart while one runs, and two can run at once; a write holds up the app's own writes only for as long as it takes, so a script that keeps one transaction open makes the app wait. A script gets `db.ears` and not `db.admin` or `db.database` unless it asks with `--admin`, which needs the app closed. `reset` works with the app open: the app's writes are refused until it has heard, and it then starts over on its default data, as it does after Reset Database in its settings. `import` and `clear-settings` still ask you to quit the app first.
+**Direct writes with `--allow-running-app`.** Passing `--allow-running-app` to `exec`, `repl --write` or a non-`--admin` `script` bypasses the refusal and writes directly to the database files without holding `db-write.lock` (still checking `assertNoDatabaseWriter` against an active `reset`/`import`). Each direct commit wakes the app, which runs every view again, refreshes settings, and resumes projection catch-up; an invalid settings row is refused as it commits. Direct writes beside a running app can trigger `WRITE_CONFLICT` and stop a running system in the app, so prefer routing through the running app or quitting it first. A script gets `db.ears` and not `db.admin` or `db.database` unless it asks with `--admin`, which always needs the app closed. `reset` works with the app open: the app's writes are refused until it has heard, and it then starts over on its default data, as it does after Reset Database in its settings. `import` and `clear-settings` still ask you to quit the app first.
 
 #### `apack db exec <code> | --file <path> [-o pretty|json|csv] [--out <file>]` (names its data dir)
 

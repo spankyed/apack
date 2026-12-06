@@ -261,7 +261,7 @@
 import { computed, ref } from 'vue'
 import { Wrench, Copy, Check, Terminal } from 'lucide-vue-next'
 import type { ArtifactItem } from '@apackdev/sdk/artifacts'
-import { useSurfaceState } from '#generated/fe.ts'
+import { useState } from '#generated/state-fe.ts'
 import { openSurface } from '#generated/fe.ts'
 import { tell } from '#generated/events.ts'
 
@@ -319,7 +319,10 @@ const props = defineProps<{
   artifact: ArtifactItem<SessionContent>
 }>()
 
-const currentThread = useSurfaceState('threads', (s) => s.currentThread)
+const { child } = useState('threads')
+const { state: activeChat } = useState(() => child('activeChat'))
+const { state: catalog } = useState(() => child('catalog'))
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 const currentThreadId = computed(() => currentThread.value?.id as string | undefined)
 
 // The thread context is the source of truth for session data.
@@ -362,8 +365,8 @@ function fmt(n: number): string {
   return String(n)
 }
 
-const settings = useSurfaceState('threads', (s) => s.settings)
-const overrides = useSurfaceState('threads', (s) => s.chatStateOverrides)
+const settings = computed(() => catalog.value?.data.settings)
+const overrides = computed(() => catalog.value?.data.chatStateOverrides)
 const stateConfig = computed(() => {
   const configs = settings.value?.chatStates;
   const threadId = currentThreadId.value ?? '';

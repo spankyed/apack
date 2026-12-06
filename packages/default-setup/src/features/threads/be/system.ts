@@ -1,18 +1,17 @@
+import { isRefusal } from '@apackdev/state';
 import { featureSettings } from '#generated/settings.ts';
-import { tell } from '#generated/events.ts';
 import { services } from '#generated/services.ts';
 import { state } from '#generated/state.ts';
 import { currentClient, type ContractAsks, type IncomingOnlyEventsOf, type NormalizeAsks } from '@apackdev/sdk/events';
 import type { HostLifecycleEvents, StateMatchesContract } from '@apackdev/sdk/framework';
 
-import { write, transact, type EARS } from '#generated/ears.ts';
+import { write, type EARS } from '#generated/ears.ts';
 import { repository } from '#generated/repository.ts';
 import type { Contract } from './contract.ts';
 import type { ThreadLinkItem } from './types.ts';
 import { type ChangeBlock, toMap, toIdentifierSet, mapScalar, mapArray } from '@apackdev/sdk/utils';
 import { exportThreads } from './export-threads.ts';
 import { importThreads } from './import-threads.ts';
-import { runThreadTeardown } from './thread-teardown.ts';
 import { generateAsideText } from './services/chat.ts';
 import { createLogger, reportError } from '@apackdev/sdk/logger';
 import { RepositoryError, RepositoryErrorCode } from '@apackdev/sdk/repositories';
@@ -20,6 +19,12 @@ import { RepositoryError, RepositoryErrorCode } from '@apackdev/sdk/repositories
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 
 const logger = createLogger('threads');
+
+/** Synchronously stop any live Claude or Codex turn running for `threadId` before mutating/deleting its rows. */
+function stopActiveThreadTurns(threadId: string): void {
+  try { services.cli?.claudeCode?.endHandle?.(threadId); } catch { /* already gone */ }
+  try { services.codex?.endHandle?.(threadId); } catch { /* already gone */ }
+}
 
 function reportThreadOperationError(
   operation: 'create' | 'update' | 'delete' | 'archive' | 'unarchive' | 'pin' | 'unpin' | 'status' | 'parent',
@@ -85,29 +90,27 @@ export const threadsSystem = state<
       const tagNeedsWork = tRenames.size || tRemoved.size;
 
       if (statusNeedsWork || tagNeedsWork) {
-        transact(() => {
-          for (const th of repository.threadQueries.all()) {
-            const patch: { status?: string; tags?: string[] } = {};
+        for (const th of repository.threadQueries.all()) {
+          const patch: { status?: string; tags?: string[] } = {};
 
-            if (statusNeedsWork) {
-              const nextStatus = mapScalar(th.status, sRenames, sRemoved, statusFallback);
-              if (nextStatus !== th.status && nextStatus) {
-                patch.status = nextStatus;
-              }
-            }
-
-            if (tagNeedsWork) {
-              const { next: nextTags, changed } = mapArray(th.tags, tRenames, tRemoved);
-              if (changed) {
-                patch.tags = nextTags;
-              }
-            }
-
-            if (Object.keys(patch).length) {
-              repository.threadCommands.update(th.id, patch);
+          if (statusNeedsWork) {
+            const nextStatus = mapScalar(th.status, sRenames, sRemoved, statusFallback);
+            if (nextStatus !== th.status && nextStatus) {
+              patch.status = nextStatus;
             }
           }
-        });
+
+          if (tagNeedsWork) {
+            const { next: nextTags, changed } = mapArray(th.tags, tRenames, tRemoved);
+            if (changed) {
+              patch.tags = nextTags;
+            }
+          }
+
+          if (Object.keys(patch).length) {
+            repository.threadCommands.update(th.id, patch);
+          }
+        }
       }
     },
     THREAD_DELETED: () => {
@@ -117,7 +120,7 @@ export const threadsSystem = state<
     VIEW_THREAD: ({ threadId }) => {
       repository.threadCommands.markAsVisited(threadId as EARS.EntityId);
     },
-    INTERACTIVE_MSG_RESPONSE: ({ messageId, threadId, response }) => {
+    INTERACTIVE_MSG_RESPONSE: ({ messageId, threadId, response }, { tell }) => {
       try {
         if (!repository.chatQueries.messageById(messageId as EARS.EntityId)) return;
 
@@ -142,13 +145,13 @@ export const threadsSystem = state<
         logger.error('forwardInteractiveMessageResponse failed', { error: err });
       }
     },
-    REVERT_THREAD: ({ messageId, threadId, restoreFiles, userCliUuid }) => {
+    REVERT_THREAD: ({ messageId, threadId, restoreFiles, userCliUuid }, { tell }) => {
       try {
         const beforeMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
 
         // Stop active processes before soft-deleting so nothing races
         // against the deletion (e.g. a stream consumer writing to messages).
-        runThreadTeardown(threadId);
+        stopActiveThreadTurns(threadId);
 
         const deletion = repository.chatCommands.softDeleteMessagesAfter({
           threadId: threadId as EARS.EntityId,
@@ -192,12 +195,12 @@ export const threadsSystem = state<
         logger.error('revertThread failed', { error: err });
       }
     },
-    SUMMARIZE_THREAD: ({ messageId, threadId }) => {
+    SUMMARIZE_THREAD: ({ messageId, threadId }, { tell }) => {
       try {
         const beforeMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
 
         // Stop active processes before soft-deleting (same as revert).
-        runThreadTeardown(threadId);
+        stopActiveThreadTurns(threadId);
 
         // Matches Claude Code's native `direction: 'from'` — the pivot and
         // everything after it disappear from the visible transcript, then a
@@ -238,20 +241,20 @@ export const threadsSystem = state<
       if (!repository.chatQueries.messageById(messageId as EARS.EntityId)) return;
       write(messageId as EARS.EntityId).destroy();
     },
-    PAUSE_TURN: ({ threadId }) => {
+    PAUSE_TURN: ({ threadId }, { tell }) => {
       tell('brain', {
         type: 'TRIGGER_BRAIN_EVENT',
         eventType: 'user.thread.pause',
         payload: { threadId },
       });
     },
-    FORWARD_BRAIN_EVENT: ({ eventType, payload }) => {
+    FORWARD_BRAIN_EVENT: ({ eventType, payload }, { tell }) => {
       tell('brain', { type: 'TRIGGER_BRAIN_EVENT', eventType, payload });
     },
   },
   answers: {
-    // The thread and its parent's link are one unit, so a refused link leaves no thread behind
-    CREATE_THREAD: (thread) => reported((error) => reportThreadOperationError('create', error), () => transact(() => {
+    // The thread and its parent's link run in the step's transaction, so a refused link leaves no thread behind
+    CREATE_THREAD: (thread) => reported((error) => reportThreadOperationError('create', error), () => {
       const { id } = repository.threadCommands.create({
         topic: thread.topic,
         instructions: thread.instructions,
@@ -262,7 +265,7 @@ export const threadsSystem = state<
         repository.threadCommands.addLinks(thread.parentThreadId as EARS.EntityId, [{ id, relation: 'parent_of' }]);
       }
       return { id };
-    })),
+    }),
     UPDATE_THREAD_FIELD: ({ key, value, threadId }) => {
       const operation =
         key === 'archived' ? (value ? 'archive' : 'unarchive') :
@@ -275,7 +278,7 @@ export const threadsSystem = state<
         reportThreadOperationError(operation, error, threadId);
       }, () => { repository.threadCommands.update(threadId as EARS.EntityId, { [key]: value }); });
     },
-    UPDATE_THREAD_STATUS: ({ threadId, status }) => {
+    UPDATE_THREAD_STATUS: ({ threadId, status }, { tell }) => {
       reported((error) => {
         logger.warn('Failed to update thread status', { threadId, status, error });
         reportThreadOperationError('status', error, threadId);
@@ -287,24 +290,26 @@ export const threadsSystem = state<
         payload: { threadId, status, userInduced: true },
       });
     },
-    SET_THREAD_PARENT: ({ childIds, parentId }) => reported((error) => {
-      logger.warn('Failed to set thread parent', { childIds, parentId, error });
-      reportThreadOperationError('parent', error, parentId);
-    }, () => {
-      repository.threadCommands.setParent(parentId as EARS.EntityId, childIds.map(id => id as EARS.EntityId));
-    }),
+    SET_THREAD_PARENT: ({ childIds, parentId }) => {
+      reported((error) => {
+        logger.warn('Failed to set thread parent', { childIds, parentId, error });
+        reportThreadOperationError('parent', error, parentId);
+      }, () => {
+        repository.threadCommands.setParent(parentId as EARS.EntityId, childIds.map(id => id as EARS.EntityId));
+      });
+    },
     DELETE_THREAD: ({ threadId }) => {
       // Stop active processes before hard-deleting the thread.
-      runThreadTeardown(threadId);
+      stopActiveThreadTurns(threadId);
       reported((error) => {
         logger.warn('Failed to delete thread (may already be deleted)', { threadId, error });
         reportThreadOperationError('delete', error, threadId);
       }, () => { repository.threadCommands.delete(threadId as EARS.EntityId); });
     },
     EXPORT_THREADS: ({ directory }) => exportThreads(directory),
-    IMPORT_THREADS: ({ directory }) => {
+    IMPORT_THREADS: ({ directory }, { refuse }) => {
       const result = importThreads(directory);
-      if (result.created === 0 && result.errors.length > 0) throw new Error(result.errors.join('\n'));
+      if (result.created === 0 && result.errors.length > 0) throw refuse('invalid', result.errors.join('\n'));
       return { count: result.created, ...(result.errors.length > 0 ? { errors: result.errors } : {}) };
     },
     GET_CHAT_START: () => repository.chatQueries.chatStart(),
@@ -316,7 +321,7 @@ export const threadsSystem = state<
         throw refuse('not-found', errorMessage(err), { threadId });
       }
     },
-    USER_MSG: (args, { broadcast }) => {
+    USER_MSG: (args, { broadcast, tell }) => {
       try {
         const client = currentClient();
         const { text, mode, phase, threadId: providedThreadId, references, cwdOverride, forceDirectoryPicker } = args;
@@ -377,7 +382,7 @@ export const threadsSystem = state<
         throw err;
       }
     },
-    USER_COMMAND: (args, { broadcast }) => {
+    USER_COMMAND: (args, { broadcast, tell }) => {
       try {
         const client = currentClient();
         const { command, text, mode, phase, threadId: providedThreadId, references, cwdOverride } = args;
@@ -441,57 +446,52 @@ export const threadsSystem = state<
         throw err;
       }
     },
-    FORK_THREAD: (args, { broadcast }) => {
+    FORK_THREAD: (args, { broadcast, tell, refuse }) => {
       const client = currentClient();
       const { messageId, threadId, threadTopic } = args;
-      if (!threadId) throw new Error('There is no thread to fork from');
+      if (!threadId) throw refuse('invalid', 'There is no thread to fork from');
 
-      let result: { id: EARS.EntityId } | undefined;
       const forkContext: Record<string, any> = {};
 
       try {
-        const { created, sourceUserMessagesAfterFork } = transact(() => {
-          const sourceMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
-          const sourceIndex = sourceMessages.findIndex((m: any) => m.id === messageId);
-          const userMessagesAfterFork = sourceIndex >= 0
-            ? sourceMessages.slice(sourceIndex + 1).filter((m: any) => m.sender === 'user').length
-            : 0;
-          const originalTopic = threadTopic || 'Untitled';
+        const sourceMessages = repository.chatQueries.threadData(threadId as EARS.EntityId)?.messages ?? [];
+        const sourceIndex = sourceMessages.findIndex((m: any) => m.id === messageId);
+        const sourceUserMessagesAfterFork = sourceIndex >= 0
+          ? sourceMessages.slice(sourceIndex + 1).filter((m: any) => m.sender === 'user').length
+          : 0;
+        const originalTopic = threadTopic || 'Untitled';
 
-          const forkCount = repository.threadCommands.forkCount(threadId as EARS.EntityId);
-          const forkTopic = `Fork ${forkCount + 1} - ${originalTopic}`;
+        const forkCount = repository.threadCommands.forkCount(threadId as EARS.EntityId);
+        const forkTopic = `Fork ${forkCount + 1} - ${originalTopic}`;
 
-          const nextThread = services.chat.createThread({ topic: forkTopic, instructions: '' });
-          if (!nextThread) throw new Error('Failed to create thread');
+        const created = services.chat.createThread({ topic: forkTopic, instructions: '' });
+        if (!created) throw refuse('not-created', 'Failed to create thread');
 
-          repository.threadCommands.linkFork(threadId as EARS.EntityId, nextThread.id);
+        repository.threadCommands.linkFork(threadId as EARS.EntityId, created.id);
 
-          repository.chatCommands.copyMessagesUpTo({
-            sourceThreadId: threadId as EARS.EntityId,
-            targetThreadId: nextThread.id,
-            upToMessageId: messageId,
-          });
-
-          // Set forkPending on the NEW thread so chat actions queue messages
-          // until the async handle-fork actions finish persisting session state.
-          const sourceThread = repository.threadQueries.byId(threadId as EARS.EntityId);
-          const sourceContext = (sourceThread as any)?.context ?? {};
-          for (const [key, value] of Object.entries(sourceContext)) {
-            if (value && typeof value === 'object') {
-              forkContext[key] = { forkPending: true };
-            }
-          }
-          if (Object.keys(forkContext).length > 0) {
-            repository.threadCommands.update(nextThread.id, { context: forkContext });
-          }
-
-          services.chat.visitThread(nextThread.id);
-          return { created: nextThread, sourceUserMessagesAfterFork: userMessagesAfterFork };
+        repository.chatCommands.copyMessagesUpTo({
+          sourceThreadId: threadId as EARS.EntityId,
+          targetThreadId: created.id,
+          upToMessageId: messageId,
         });
 
-        result = created;
+        // Set forkPending on the NEW thread so chat actions queue messages
+        // until the async handle-fork actions finish persisting session state.
+        const sourceThread = repository.threadQueries.byId(threadId as EARS.EntityId);
+        const sourceContext = (sourceThread as any)?.context ?? {};
+        for (const [key, value] of Object.entries(sourceContext)) {
+          if (value && typeof value === 'object') {
+            forkContext[key] = { forkPending: true };
+          }
+        }
+        if (Object.keys(forkContext).length > 0) {
+          repository.threadCommands.update(created.id, { context: forkContext });
+        }
+
+        services.chat.visitThread(created.id);
+
         // A window that asked opens the fork from its answer. One no window asked for is shown to every window
-        if (!client) broadcast('threads', { type: 'SHOW_THREAD', threadId: result.id });
+        if (!client) broadcast('threads', { type: 'SHOW_THREAD', threadId: created.id });
 
         tell('brain', {
           type: 'TRIGGER_BRAIN_EVENT',
@@ -499,22 +499,16 @@ export const threadsSystem = state<
           payload: {
             sourceThreadId: threadId,
             sourceMessageId: messageId,
-            newThreadId: result.id,
+            newThreadId: created.id,
             sourceUserMessagesAfterFork,
           },
         });
+        return { threadId: created.id };
       } catch (err) {
+        if (isRefusal(err)) throw err;
         logger.error('forkThread failed', { error: err });
-        // Clear forkPending if the transaction already committed before a post-commit failure.
-        if (result && Object.keys(forkContext).length > 0) {
-          const clearContext = Object.fromEntries(
-            Object.keys(forkContext).map(key => [key, { forkPending: undefined }])
-          );
-          repository.threadCommands.update(result.id, { context: clearContext });
-        }
         throw err;
       }
-      return { threadId: result.id };
     },
   },
 });

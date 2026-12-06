@@ -41,7 +41,7 @@ export type EngineWindow = {
 
 /** The app's state value as the window exposes it, which is all these waits read */
 type AppWindow = {
-  applicationState?: { getSnapshot(): { value?: Record<string, unknown> | string } };
+  applicationState?: { read(): { at?: string } | undefined };
   __disableOnboardingUI?: () => void;
 };
 
@@ -49,16 +49,12 @@ async function reloadWindow(page: Page): Promise<void> {
   await page.reload();
   await page.waitForFunction(() => {
     const app = window as unknown as AppWindow;
-    const value = app.applicationState?.getSnapshot().value;
-    if (typeof value === 'string') {
-      if (value === 'onboarding' || value.startsWith('onboarding.')) app.__disableOnboardingUI?.();
-      return value === 'running.connected';
-    }
-    if (typeof value !== 'object' || value === null) return false;
+    const value = app.applicationState?.read()?.at;
+    if (typeof value !== 'string') return false;
     // The fixture dismisses onboarding once, as the app launches, so a reloaded window comes back sitting
     // in it. Dismissed from inside the poll because it can arrive at any point during the boot
-    if ('onboarding' in value) app.__disableOnboardingUI?.();
-    return value.running === 'connected';
+    if (value === 'onboarding' || value.startsWith('onboarding.')) app.__disableOnboardingUI?.();
+    return value === 'running.connected';
   }, null, { timeout: 60_000 });
 }
 

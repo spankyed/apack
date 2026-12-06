@@ -16,14 +16,14 @@ afterEach(() => {
 const sent = (h: CommitHarness) => h.made.map((ask) => ask.event);
 
 async function discarded(h: CommitHarness, paths: string[], kept: { id?: string; notKept: string[] }) {
-  h.send({ type: 'commit.REVERT_FILES', paths });
+  h.sendRecovery({ type: 'REVERT_FILES', paths });
   await h.latestAsk('commit.REVERT_FILES').answer({ paths, kept });
 }
 
 it('asks what cannot be brought back as the dialog for a file opens, and holds the answer with what it was asked of', async () => {
   const h = panel();
 
-  h.send({ type: 'commit.TOGGLE_REVERT_DIALOG', file: { path: 'big/', status: 'untracked', staged: false, isDirectory: true } });
+  h.sendRecovery({ type: 'TOGGLE_REVERT_DIALOG', file: { path: 'big/', status: 'untracked', staged: false, isDirectory: true } });
   expect(sent(h)).toContainEqual({ type: 'commit.PREVIEW_DISCARD', paths: ['big/'] });
 
   await h.latestAsk('commit.PREVIEW_DISCARD').answer({ paths: ['big/'], notKept: ['big/video.bin'] });
@@ -36,7 +36,7 @@ it('offers to undo a discard that kept something, and asks for it to be put back
   await discarded(h, ['a.txt', 'b.txt'], { id: 'abc123', notKept: ['huge.bin'] });
   expect(h.recovery().data.lastDiscard).toEqual({ id: 'abc123', paths: ['a.txt', 'b.txt'], notKept: ['huge.bin'] });
 
-  h.send({ type: 'commit.UNDO_DISCARD' });
+  h.sendRecovery({ type: 'UNDO_DISCARD' });
   expect(sent(h)).toContainEqual({ type: 'commit.RESTORE_DISCARDED', id: 'abc123' });
 });
 
@@ -53,18 +53,18 @@ it('drops the offer once undone, and says what was left alone until that is dism
   const h = panel();
   await discarded(h, ['a.txt', 'b.txt'], { id: 'abc123', notKept: [] });
 
-  h.send({ type: 'commit.UNDO_DISCARD' });
+  h.sendRecovery({ type: 'UNDO_DISCARD' });
   await h.latestAsk('commit.RESTORE_DISCARDED').answer({ id: 'abc123', restored: ['a.txt'], left: ['b.txt'] });
   expect(h.recovery().data).toMatchObject({ lastDiscard: null, discardLeft: ['b.txt'] });
 
-  h.send({ type: 'commit.DISMISS_DISCARD' });
+  h.sendRecovery({ type: 'DISMISS_DISCARD' });
   expect(h.recovery().data.discardLeft).toEqual([]);
 });
 
 it('leaves the offer for a newer discard when an older one is answered as put back', async () => {
   const h = panel();
   await discarded(h, ['a.txt'], { id: 'older', notKept: [] });
-  h.send({ type: 'commit.UNDO_DISCARD' });
+  h.sendRecovery({ type: 'UNDO_DISCARD' });
   await discarded(h, ['b.txt'], { id: 'newer', notKept: [] });
 
   await h.latestAsk('commit.RESTORE_DISCARDED').answer({ id: 'older', restored: ['a.txt'], left: [] });

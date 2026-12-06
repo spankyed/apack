@@ -1,5 +1,5 @@
 // A test app: the pack's registered systems under the app's bus core, with a client the test drives.
-import type { System } from '@apackdev/state';
+import type { Clock, StepLog, System } from '@apackdev/state';
 import { createBus, type BackendBus } from '@apackdev/host/bus';
 import { resolveName, resolveRegistered } from '@apackdev/sdk/ids';
 import type { PackLifecycleHooks, PackRegistration, PackSystemLogic, ViewRequest, ViewUpdate } from '@apackdev/sdk/framework';
@@ -32,6 +32,10 @@ export interface StartAppOptions {
    * dependency's as `<packId>/<featureId>` (full bus ids work too), or `'*'` for all.
    */
   systems: readonly string[] | '*';
+  /** Optional observer invoked after every committed `@apackdev/state` step on the backend bus. */
+  onStep?: (step: StepLog) => void;
+  /** Optional `@apackdev/state` clock (e.g. `manualClock(...)`) for deterministic timer/schedule tests. */
+  clock?: Clock;
 }
 
 /** A step a flow ran: its node in the run history (`services.runHistory`) */
@@ -270,7 +274,7 @@ const describeError = (error: unknown) => errorMessage(error);
 function startPacks(): void {
   for (const lifecycle of packs().getLifecycleHooks()) {
     try {
-      lifecycle.onInit?.();
+      if (lifecycle.onInit) boundEars().transact(() => lifecycle.onInit!());
     } catch (error) {
       // As a failed boot: no app runs, so shut the packs down again for the next start
       let shutdown = '';
@@ -400,6 +404,8 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
   const bus: BackendBus = createBus({
     registry: packs(),
     systems: () => systems,
+    ...(options.clock ? { clock: options.clock } : {}),
+    transact: (fn) => boundEars().transact(fn),
     onOutgoing: (event) => testRootEvents.emitOutgoing(event),
     listen: (send) => {
       const unsubscribes = [
@@ -410,8 +416,9 @@ export async function startApp(options: StartAppOptions): Promise<TestApp> {
       ];
       return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
     },
-    onStep: () => {
+    onStep: (step) => {
       activity++;
+      options.onStep?.(step);
     },
     onEvent: (event) => {
       activity++;

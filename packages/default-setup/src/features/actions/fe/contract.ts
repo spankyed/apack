@@ -4,9 +4,9 @@
 // codegen read the contract without resolving the machine, whose imports cycle back through `#generated/events`.
 // `apack.json` names it at `features[].surface.contract`.
 //
-// What the surface holds is what the user is doing: which action is open, how far down the list they've read, the
-// form they're filling. The actions themselves are the feature's views (`be/views.ts`), which a component reads with
-// `useView`, so nothing here is a copy of a row.
+// What the surface publishes is what the user is doing: which action is open, how far down the list they've read, the
+// form they're filling. The machine follows the feature's views (`be/views.ts`) directly via `follows`, keeping the
+// fetched rows in internal machine data rather than exposing copies on the public contract.
 import type { SurfaceInbox } from '@apackdev/sdk/fe'
 import type { ActionParameter } from '@apackdev/sdk'
 import type { EARS } from '#generated/ears.ts'

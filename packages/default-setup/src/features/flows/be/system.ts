@@ -114,7 +114,7 @@ export const flowsSystem = state<
       else if (previous) repository.flowsCommands.revokeRootFlowRole(previous);
     },
     // Refused, naming every reference it could not resolve, unless every one resolves against the actions and prompts
-    IMPORT_DSL: ({ dsl }) => {
+    IMPORT_DSL: ({ dsl }, { refuse }) => {
       logger.info('Importing DSL flows', { flowCount: Object.keys(dsl || {}).length });
 
       const actions = repository.actionQueries.all();
@@ -128,7 +128,7 @@ export const flowsSystem = state<
       if (!validation.valid) {
         const errors = formatValidationErrors(validation.errors, available);
         logger.warn('DSL validation failed', { errors });
-        throw new Error(errors.join('\n'));
+        throw refuse('invalid', errors.join('\n'));
       }
 
       const compiled = compileFlowDSL(dsl as FlowDSL, {

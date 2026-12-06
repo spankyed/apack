@@ -16,7 +16,7 @@ it.each([
 ] as const)('holds how far along a push is, as its ask says, and lets go of it once %s', async (_when, end) => {
   const h = startCommit();
   running.push(h);
-  h.send({ type: 'commit.PUSH_BRANCH' });
+  h.sendRemotes({ type: 'PUSH_BRANCH' });
 
   h.latestAsk('commit.PUBLISH_BRANCH').tell(WRITING);
   await vi.waitFor(() => expect(h.open().data.progress).toEqual(WRITING));

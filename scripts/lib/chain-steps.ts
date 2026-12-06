@@ -595,8 +595,19 @@ const PACK_SOURCES = fs.readdirSync(path.join(REPO_ROOT, PACK_DIR)).filter((name
  */
 const PACK_BUILD_MANIFEST = ['package.json'];
 
-const PACK_DERIVED_READS = [...ROOT, ...PACK_BUILD_MANIFEST, ...PACK_SOURCES, 'packages/default-setup/tsconfig.json',
-  'packages/default-setup/etc', ...PACKAGE_BUILD_READS];
+const PACK_DERIVED_READS = [...new Set([
+  ...ROOT,
+  ...TSCONFIG_PRESETS,
+  ...PACK_BUILD_MANIFEST,
+  ...PACK_SOURCES,
+  'packages/default-setup/tsconfig.json',
+  'packages/default-setup/etc',
+  // The pack compiler records raw workspace source hashes in `build-inputs.json`, including comments and types
+  // stripped by esbuild when bundling `@apackdev/cli`. Including compiler and pack workspace sources here keeps
+  // `build:default-setup` from staying cached with a stale `build-inputs.json` that fails `test:external-pack:fork`.
+  ...[...new Set(['apack-host', ...workspaceDeps('apack-host'), ...workspaceDeps('apack-cli'), ...workspaceDeps('default-setup')])].flatMap(dependencySource),
+  ...PACKAGE_BUILD_READS,
+])];
 
 /**
  * What building the fixture packs writes, derived from the fixtures themselves. These sit *inside*

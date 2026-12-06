@@ -1,7 +1,6 @@
-// The prompts surface holds what the user is doing — which prompt is open, how far down the list they've read, the
-// form — and the rows are its views' (`views.spec.ts`). What it hears of a view is `PROMPT.LOADED`, which the canvas
-// sends when the open prompt's view reads something: it fills the form once per opening, keeps the breadcrumb's
-// label, and leaves the detail view when the prompt is gone. Nothing it does asks the backend for a row.
+// The prompts surface follows its `list` and `byId` views directly in `@apackdev/state`: no Vue bounce events and no
+// asks to read rows. Opening a prompt follows `prompts/byId`, fills the form once per opening, keeps the breadcrumb
+// label up to date, and returns to the list when the prompt disappears.
 import { expect, it } from 'vitest';
 import { system, type EventsOf, type Outcome } from '@apackdev/state';
 import { defectGuard, waitFor } from '@apackdev/state/testing';
@@ -13,11 +12,18 @@ const id = (name: string) => name as EARS.EntityId;
 /** A prompt as its view reads it; only the fields these assertions touch are real */
 const aPrompt = (name: string, label = name) =>
   ({ id: id(name), label, description: '', category: '', inputs: {}, templateFn: `return "${label}"` }) as unknown as PromptEntity;
-const loaded = (name: string, prompt: PromptEntity | null) =>
-  ({ type: 'PROMPT.LOADED' as const, promptId: id(name), prompt });
+
+interface FollowSub {
+  feature: string;
+  view: string;
+  args: unknown;
+  updated: (value: unknown) => void;
+  stopped: boolean;
+}
 
 function start() {
   const asks: Array<{ to: string; name: string; args: unknown; done: (outcome: Outcome<unknown>) => void }> = [];
+  const follows: FollowSub[] = [];
   const guard = defectGuard();
   const sys = system({ side: 'window', onDefect: guard.onDefect });
   sys.attach({
@@ -26,16 +32,32 @@ function start() {
       asks.push({ to, name, args, done });
       return () => {};
     },
-    follow: (_feature, _view, _args, _updated, failed) => {
-      failed({ kind: 'unavailable', message: 'not used' });
-      return { stop: () => {} };
+    follow: (feature, view, args, updated) => {
+      const sub: FollowSub = { feature, view, args, updated, stopped: false };
+      follows.push(sub);
+      return { stop: () => { sub.stopped = true; } };
     },
   });
   const handle = sys.start('default-setup/prompts', promptsState);
+  const pushById = (promptId: string, prompt: PromptEntity | null) => {
+    const sub = [...follows].reverse().find(
+      (f) => f.view === 'byId' && (f.args as { id?: string } | undefined)?.id === promptId,
+    );
+    if (!sub) throw new Error(`No prompts/byId follow registered for ${promptId}`);
+    sub.updated({ ok: true, value: prompt });
+  };
+  const pushList = (prompts: PromptEntity[], totalCount = prompts.length) => {
+    const sub = [...follows].reverse().find((f) => f.view === 'list' && !f.stopped);
+    if (!sub) throw new Error('No active prompts/list follow');
+    sub.updated({ ok: true, value: { prompts, totalCount } });
+  };
   return {
     sys,
     handle,
     asks,
+    follows,
+    pushById,
+    pushList,
     read: () => sys.read(handle),
     send: (event: EventsOf<typeof promptsState>) => sys.send(handle, event),
     cleanup: () => {
@@ -53,13 +75,14 @@ it('opens a prompt without asking the backend for it, and fills the form from it
     expect(ctx.read().at).toBe('detail');
     expect(ctx.asks, 'the view reads the prompt; nothing is asked for').toHaveLength(0);
 
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'first')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'first'));
     ctx.send({ type: 'FORM.UPDATE_LABEL', label: 'typed' });
     // Another window renames it: the breadcrumb follows, the form the user is typing in doesn't
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'renamed elsewhere')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'renamed elsewhere'));
 
     const { data } = ctx.read();
     expect(data.selectedLabel).toBe('renamed elsewhere');
+    expect(data.selectedPrompt?.label).toBe('renamed elsewhere');
     expect(data.formData.label).toBe('typed');
     expect(data.formData.templateFn).toBe('return "first"');
   } finally {
@@ -71,10 +94,15 @@ it('ignores what a view read for a prompt the user has moved on from', () => {
   const ctx = start();
   try {
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p2') });
+    const firstSub = ctx.follows.find((f) => f.view === 'byId' && (f.args as { id?: string })?.id === 'Prompt-p1');
+    expect(firstSub).toBeDefined();
 
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1')));
-    ctx.send(loaded('Prompt-p1', null));
+    ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p2') });
+    expect(firstSub!.stopped).toBe(true);
+
+    // Late deliveries on the stopped subscription are ignored by the kernel.
+    firstSub!.updated({ ok: true, value: aPrompt('Prompt-p1') });
+    firstSub!.updated({ ok: true, value: null });
 
     expect(ctx.read().at).toBe('detail');
     expect(ctx.read().data).toMatchObject({ selectedPromptId: 'Prompt-p2', selectedLabel: undefined, formFor: undefined });
@@ -87,7 +115,7 @@ it('returns to the list when the open prompt is gone, deleted here or in another
   const ctx = start();
   try {
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1'));
     ctx.send({ type: 'PROMPT.DELETE', promptId: id('Prompt-p1') });
     expect(ctx.asks.at(-1)).toMatchObject({
       to: 'default-setup/prompts',
@@ -96,7 +124,7 @@ it('returns to the list when the open prompt is gone, deleted here or in another
     });
     expect(ctx.read().at, 'still open until its view says it is gone').toBe('detail');
 
-    ctx.send(loaded('Prompt-p1', null));
+    ctx.pushById('Prompt-p1', null);
     expect(ctx.read().at).toBe('list');
     expect(ctx.read().data.selectedPromptId).toBeUndefined();
   } finally {
@@ -108,12 +136,12 @@ it('fills the form afresh when a prompt is reopened from the list', () => {
   const ctx = start();
   try {
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'first')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'first'));
     ctx.send({ type: 'FORM.UPDATE_LABEL', label: 'abandoned' });
     ctx.send({ type: 'VIEW_LIST' });
 
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'as stored')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'as stored'));
     expect(ctx.read().data.formData.label).toBe('as stored');
   } finally {
     ctx.cleanup();
@@ -124,9 +152,18 @@ it('shows a page more each time the list is read to its end', () => {
   const ctx = start();
   try {
     expect(ctx.read().data.listLimit).toBe(PROMPTS_PAGE_SIZE);
+    ctx.pushList([aPrompt('Prompt-p1', 'first')], 50);
+    expect(ctx.read().data.listPrompts).toHaveLength(1);
+    expect(ctx.read().data.listTotalCount).toBe(50);
+    expect(ctx.read().data.listLoading).toBe(false);
+
     ctx.send({ type: 'PROMPTS.LOAD_MORE' });
     ctx.send({ type: 'PROMPTS.LOAD_MORE' });
     expect(ctx.read().data.listLimit).toBe(3 * PROMPTS_PAGE_SIZE);
+    expect(ctx.follows.filter((f) => f.view === 'list').at(-1)?.args).toEqual({
+      limit: 3 * PROMPTS_PAGE_SIZE,
+      categories: [],
+    });
     expect(ctx.asks).toHaveLength(0);
   } finally {
     ctx.cleanup();
@@ -137,7 +174,7 @@ it('saves the form it holds, as an update of the open prompt or a new one', () =
   const ctx = start();
   try {
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'first')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'first'));
     ctx.send({ type: 'FORM.UPDATE_LABEL', label: 'edited' });
     ctx.send({ type: 'PROMPT.SAVE' });
     expect(ctx.asks.at(-1)).toMatchObject({
@@ -214,7 +251,7 @@ it('tracks import/export pending state and exposes declarative chrome for each v
     expect(ctx.read().data.imported).toEqual({ ok: true, value: { count: 2 } });
 
     ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-p1') });
-    ctx.send(loaded('Prompt-p1', aPrompt('Prompt-p1', 'My Prompt')));
+    ctx.pushById('Prompt-p1', aPrompt('Prompt-p1', 'My Prompt'));
     const detailCrumb = typeof promptsChrome.states?.detail?.breadcrumb === 'function'
       ? promptsChrome.states.detail.breadcrumb(ctx.read())
       : promptsChrome.states?.detail?.breadcrumb;
@@ -223,6 +260,46 @@ it('tracks import/export pending state and exposes declarative chrome for each v
     ctx.send({ type: 'TRAIL_CLICK', target: 'list' });
     expect(ctx.read().at).toBe('list');
     expect(ctx.read().data.selectedPromptId).toBeUndefined();
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('resets formData on selection switch and ignores PROMPT.SAVE until the selected prompt loads', () => {
+  const ctx = start();
+  try {
+    ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-a') });
+    ctx.pushById('Prompt-a', aPrompt('Prompt-a', 'Prompt A'));
+    expect(ctx.read().data.formData.label).toBe('Prompt A');
+
+    ctx.send({ type: 'PROMPT.SELECT', promptId: id('Prompt-b') });
+    expect(ctx.read().data.formData.label).toBe('');
+    expect(ctx.read().data.formFor).toBeUndefined();
+
+    ctx.send({ type: 'PROMPT.SAVE' });
+    expect(ctx.asks).toHaveLength(0);
+    expect(ctx.read().at).toBe('detail');
+
+    const openSub = ctx.follows.filter((f) => f.view === 'byId').at(-1)!;
+    openSub.updated({ ok: false, failure: { kind: 'failed', message: 'Prompt load failed' } });
+    expect(ctx.read().data.writeError).toBe('Prompt load failed');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+it('does not stick listLoading on empty FILTER.CLEAR or filter events outside list state', () => {
+  const ctx = start();
+  try {
+    ctx.pushList([aPrompt('Prompt-p1', 'first')], 1);
+    expect(ctx.read().data.listLoading).toBe(false);
+
+    ctx.send({ type: 'FILTER.CLEAR' });
+    expect(ctx.read().data.listLoading).toBe(false);
+
+    ctx.send({ type: 'PROMPT.CREATE' });
+    ctx.send({ type: 'FILTER.TOGGLE_CATEGORY', categoryName: 'ops' });
+    expect(ctx.read().data.listLoading).toBe(false);
   } finally {
     ctx.cleanup();
   }

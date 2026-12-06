@@ -1,17 +1,16 @@
 import type { CodexTurnHandle } from './types.ts'
 import { createLogger } from '@apackdev/sdk/logger'
-import { registerThreadTeardown } from '#features/threads/be/thread-teardown.ts'
 
 const logger = createLogger('codex-handle-store')
 const activeHandles = new Map<string, CodexTurnHandle>()
 
-registerThreadTeardown((threadId: string) => {
-  const h = activeHandles.get(threadId)
-  if (h) {
-    try { h.abort()?.catch?.(() => {}) } catch { /* already gone */ }
-    activeHandles.delete(threadId)
-  }
-})
+/** Aborts and forgets any active Codex turn for `key` (typically a threadId). */
+export function endHandle(key: string): void {
+  const h = activeHandles.get(key)
+  if (!h) return
+  activeHandles.delete(key)
+  try { h.abort()?.catch?.(() => {}) } catch { /* already gone */ }
+}
 
 export function storeHandle(key: string, handle: CodexTurnHandle): void {
   const existing = activeHandles.get(key)

@@ -1,7 +1,7 @@
-import { given, state as standaloneState, type Read } from '@apackdev/state';
+import { answered, Cancelled, given, isRefusal, state as standaloneState, type Read } from '@apackdev/state';
+import { afterCommit } from '@apackdev/sdk/ears';
 import type { CommitAsks, GitFailure } from '../contract.ts';
 import { featureSettings } from '#generated/settings.ts';
-import { tell as busTell } from '#generated/events.ts';
 import { state } from '#generated/state.ts';
 import { currentClient, type NormalizeAsks } from '@apackdev/sdk/events';
 
@@ -16,10 +16,10 @@ import {
   changedAnything,
 } from '@apackdev/git';
 import type { HistoryCommit, HistoryPage, JournalEntry, RewriteStep } from '@apackdev/git';
-import { openGitRepository, trustRepository, type AppGitRepository } from '../services/app-git-repository.ts';
+import { openGitRepository, registerRepository, releaseRepository, repositoryOf, trustRepository, type AppGitRepository } from '../services/app-git-repository.ts';
 import { storedSignIn } from './github.ts';
 import { isHostName } from '../services/sign-in.ts';
-import type { CommitFailure, GitProgress, ProgressDuring, RepositoryChange, RewriteAction } from '../types.ts';
+import type { CommitFailure, GitProgress, ProgressDuring, RepositoryChange, RepositoryHandle, RewriteAction } from '../types.ts';
 
 /**
  * A message as the panel commits it: without the trailers the code settings name (`trailersRemovedOnCommit`), by
@@ -167,27 +167,19 @@ async function remoteFailureOf(error: unknown, during: 'push' | 'pull', reposito
 type GitRefusal = (kind: 'git', message: string, data?: GitFailure) => Error;
 type PublishedRefusal = GitRefusal & ((kind: 'published', message: string) => Error);
 
-/** Marks errors already built via `scope.refuse(...)` so `git(...)` re-throws them unchanged */
-const alreadyRefused = new WeakSet<Error>();
-
-function refuseWith<E extends Error>(error: E): E {
-  alreadyRefused.add(error);
-  return error;
-}
-
 /**
  * A rewrite or an undo a remote branch already holds commits of is the user's to go on with: refused as `published`,
  * which the window asks about
  */
 const published = (error: unknown, refuse: PublishedRefusal): Error | undefined =>
-  (error as { code?: string }).code === 'published' ? refuseWith(refuse('published', (error as Error).message)) : undefined;
+  (error as { code?: string }).code === 'published' ? refuse('published', (error as Error).message) : undefined;
 
 /** Runs a commit ask's work, refusing it with a `git` failure when it throws */
 async function git<T>(refuse: GitRefusal, work: () => Promise<T> | T): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof Error && alreadyRefused.has(error)) throw error;
+    if (error instanceof Cancelled || isRefusal(error)) throw error;
     const { message, ...data } = failureOf(error);
     throw refuse('git', message, data);
   }
@@ -205,27 +197,10 @@ async function remoteRefusal(
 }
 
 /** The repository this machine is over, for an ask that runs git: an ask made with none is refused */
-function repositoryIn(repository: Read<AppGitRepository> | null): AppGitRepository {
+function repositoryIn(handle: RepositoryHandle | null): AppGitRepository {
+  const repository = repositoryOf(handle);
   if (!repository) throw new Error('No directory selected. Please select a directory first.');
-  return repository as AppGitRepository;
-}
-
-/** Triggers the brain flow that generates a commit message (role-addressed so any pack providing brain handles it). */
-function triggerCommitGenerate(payload: {
-  diff: string;
-  branch: string;
-  repoName: string;
-  provider: string;
-  client?: string;
-}): void {
-  busTell(
-    { role: 'brain' },
-    {
-      type: 'TRIGGER_BRAIN_EVENT',
-      eventType: 'commit.generate',
-      payload,
-    },
-  );
+  return repository;
 }
 
 // ── Write debounce + serialized status refresh child machines ─────────────────────────────────────
@@ -235,7 +210,7 @@ function triggerCommitGenerate(payload: {
  * `refreshIndex` when this is a moment git's index may be written at
  */
 interface RefreshRequest {
-  repository: AppGitRepository | null;
+  repository: RepositoryHandle | null;
   written: boolean;
   everything: boolean;
   refreshIndex: boolean;
@@ -252,58 +227,20 @@ const mergeRequest = (one: Read<RefreshRequest>, other: Read<RefreshRequest> | n
       };
 
 /**
- * Coalesces bursts of local writes (150ms trailing edge) before asking `statusRefresh` to check the repository.
- * Self-target re-entry on `waiting` cancels the previous 150ms `sleep` and starts a fresh window; exiting cancels
- * any pending timer immediately.
- */
-const writeDebounceState = standaloneState<
-  {
-    reports: { type: 'WRITE_DUE'; repository: AppGitRepository | null };
-    states: {
-      idle: {};
-      waiting: { data: { repository: AppGitRepository | null } };
-    };
-  },
-  { type: 'REFRESH'; repository: AppGitRepository | null } | { type: 'CANCEL' }
->()({
-  initial: 'idle',
-  states: {
-    idle: {
-      on: {
-        REFRESH: ({ repository }) => ({ at: 'waiting', data: { repository } }),
-        CANCEL: () => {},
-      },
-    },
-    waiting: {
-      data: { repository: given },
-      run: async ({ data, sleep, report }) => {
-        await sleep(150);
-        report({ type: 'WRITE_DUE', repository: data.repository });
-        return { at: 'idle' };
-      },
-      failed: () => ({ at: 'idle' }),
-      on: {
-        REFRESH: ({ repository }) => ({ at: 'waiting', data: { repository } }),
-        CANCEL: () => ({ at: 'idle' }),
-      },
-    },
-  },
-});
-
-/**
  * Turns what may be a change into the one announcement of it, which says which parts of the repository changed.
  *
  * `CHECK` is a hint — a file event, a reconcile — so git is asked, and what differs from the last check is
  * announced, or nothing when nothing does. `REFRESH` is a write made here, checked once the writes that
- * arrive together have: its status is announced whatever the check finds, since the window that made it is
- * waiting to show it, and the other parts only when they differ — staging a file moves no commit, so it asks
- * nobody for the log or a pull request again. Checking is also what keeps the file event that write causes
- * from being announced a second time. One check runs at a time, and whatever arrives during it is one more.
+ * arrive together have (coalesced by the 150ms trailing-edge `writeDebounce` arm): its status is announced
+ * whatever the check finds, since the window that made it is waiting to show it, and the other parts only when
+ * they differ — staging a file moves no commit, so it asks nobody for the log or a pull request again. Checking
+ * is also what keeps the file event that write causes from being announced a second time. One check runs at a
+ * time, and whatever arrives during it is one more.
  */
 const statusRefreshState = standaloneState<
   {
     data: {
-      repository: AppGitRepository | null;
+      repository: RepositoryHandle | null;
       generation: number;
       next: RefreshRequest | null;
       /**
@@ -318,20 +255,19 @@ const statusRefreshState = standaloneState<
       type: 'CHECK_FINISHED';
       changed: RepositoryChange | null;
       generation: number;
-      repository: AppGitRepository | null;
+      repository: RepositoryHandle | null;
     };
     reports: { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange };
-    starts: { debounce: typeof writeDebounceState };
+    arms: { writeDebounce: 'single' };
     states: {
       idle: {};
       checking: { data: { current: RefreshRequest } };
     };
   },
-  | { type: 'RESET'; repository: AppGitRepository | null }
-  | { type: 'REFRESH'; repository: AppGitRepository | null }
-  | { type: 'CHECK'; repository: AppGitRepository | null; everything: boolean; refreshIndex: boolean; byWindow: boolean }
-  | { type: 'ASKED'; repository: AppGitRepository | null }
-  | { type: 'WRITE_DUE'; repository: AppGitRepository | null; from?: string }
+  | { type: 'RESET'; repository: RepositoryHandle | null }
+  | { type: 'REFRESH'; repository: RepositoryHandle | null }
+  | { type: 'CHECK'; repository: RepositoryHandle | null; everything: boolean; refreshIndex: boolean; byWindow: boolean }
+  | { type: 'ASKED'; repository: RepositoryHandle | null }
 >()({
   data: {
     repository: given,
@@ -341,10 +277,26 @@ const statusRefreshState = standaloneState<
     owed: null,
   },
   initial: 'idle',
-  starts: () => ({ debounce: writeDebounceState }),
+  arms: ({ single }) => ({
+    writeDebounce: single({
+      after: 150,
+      expired: ({ data, snapshot }) => {
+        const req: RefreshRequest = {
+          repository: data.repository,
+          written: true,
+          everything: true,
+          refreshIndex: false,
+        };
+        if (snapshot.at === 'checking') {
+          return { data: { next: mergeRequest(req, data.next) } };
+        }
+        return { at: 'checking', data: { current: req } };
+      },
+    }),
+  }),
   on: {
-    RESET: ({ repository }, { data, tell, child }) => {
-      tell(child('debounce'), { type: 'CANCEL' });
+    RESET: ({ repository }, { data, disarm }) => {
+      disarm('writeDebounce');
       return {
         at: 'idle',
         data: {
@@ -356,9 +308,9 @@ const statusRefreshState = standaloneState<
         },
       };
     },
-    REFRESH: ({ repository }, { data, tell, child }) => {
+    REFRESH: ({ repository }, { data, arm }) => {
       if (repository !== data.repository) return;
-      tell(child('debounce'), { type: 'REFRESH', repository });
+      arm('writeDebounce');
     },
   },
   states: {
@@ -388,25 +340,19 @@ const statusRefreshState = standaloneState<
           }
           return { at: 'checking', data: { current: asked } };
         },
-        WRITE_DUE: ({ repository }, { data }) => {
-          if (repository !== data.repository) return;
-          return {
-            at: 'checking',
-            data: { current: { repository, written: true, everything: true, refreshIndex: false } },
-          };
-        },
       },
     },
     checking: {
       data: { current: given },
-      run: async ({ data, send }) => {
+      run: async ({ data, outside, raise }) => {
         const req = data.current;
         const generation = data.generation;
-        const found = req.repository
-          ? await req.repository.refreshSnapshot(req.everything ? 'everything' : 'noted', { refreshIndex: req.refreshIndex })
+        const repo = repositoryOf(req.repository);
+        const found = repo
+          ? await outside(() => repo.refreshSnapshot(req.everything ? 'everything' : 'noted', { refreshIndex: req.refreshIndex }))
           : NOTHING_CHANGED;
         const changed = req.written ? { ...found, status: true } : found;
-        send({
+        raise({
           type: 'CHECK_FINISHED',
           changed: changedAnything(changed) ? changed : null,
           generation,
@@ -436,14 +382,6 @@ const statusRefreshState = standaloneState<
           }
           return { data: { next: mergeRequest(asked, data.next) } };
         },
-        WRITE_DUE: ({ repository }, { data }) => {
-          if (repository !== data.repository) return;
-          return {
-            data: {
-              next: mergeRequest({ repository, written: true, everything: true, refreshIndex: false }, data.next),
-            },
-          };
-        },
       },
       internal: {
         CHECK_FINISHED: ({ changed, generation, repository }, { data, report }) => {
@@ -467,115 +405,171 @@ const statusRefreshState = standaloneState<
   },
 });
 
-// ── Background fetch coordinator tied to commitSystem's lifetime ──────────────────────────────────
+// ── Background auto-fetch child machine tied to commitSystem's lifetime ───────────────────────────
 
 /**
  * Owns `whenFetchDue` subscription and background `fetchIfDue()` runs for the active repository, on the
  * commit system's lifetime so background fetches started during `GET_GIT_STATUS` or `reconcile` outlive
  * their ask and tear down cleanly when the repository changes or the commit system stops.
  */
-class FetchCoordinator {
-  private active = true;
-  private current: AppGitRepository | null = null;
-
-  constructor(private readonly notifyChanged: () => void) {}
-
-  bind(repository: AppGitRepository | null): void {
-    if (this.current === repository) return;
-    this.current?.whenFetchDue(undefined);
-    this.current = repository;
-    if (!this.active || !repository) return;
-    repository.whenFetchDue(() => {
-      if (this.active && this.current === repository) {
-        this.fetchInBackground(repository);
-      }
-    });
-  }
-
-  /**
-   * Fetches from the remote when a fetch is due, behind whoever asked, and has the repository checked once it has:
-   * what the fetch brought is then announced like any other change. Nobody waits on the network for an answer.
-   */
-  fetchInBackground(repository: AppGitRepository): void {
-    const suspended = repository.isAutoFetchSuspended;
-    void repository.fetchIfDue().then((fetched) => {
-      if (!this.active || this.current !== repository) return;
-      // What a fetch brought is one thing to announce. That fetching has stopped, or started again, is another
-      if (fetched || repository.isAutoFetchSuspended !== suspended) {
-        this.notifyChanged();
-      }
-    });
-  }
-
-  stop(): void {
-    this.active = false;
-    this.current?.whenFetchDue(undefined);
-    this.current = null;
-  }
-}
+const autoFetchState = standaloneState<
+  {
+    data: { initial: RepositoryHandle | null };
+    internal: { type: 'FETCH_DUE' };
+    reports: { type: 'AUTO_FETCH_CHANGED' };
+    calls: { fetchIfDue: { readonly single: RepositoryHandle } };
+    states: {
+      unbound: {};
+      bound: { data: { active: RepositoryHandle } };
+    };
+  },
+  | { type: 'BIND'; repository: RepositoryHandle | null }
+  | { type: 'FETCH_IF_DUE' }
+>()({
+  data: { initial: given },
+  initial: 'unbound',
+  run: ({ data }) => (data.initial ? { at: 'bound', data: { active: data.initial } } : undefined),
+  calls: ({ single }) => ({
+    fetchIfDue: single({
+      whenPending: 'ignore',
+      work: async (handle) => {
+        const repo = repositoryOf(handle);
+        if (!repo) return false;
+        const suspended = repo.isAutoFetchSuspended;
+        const fetched = await repo.fetchIfDue();
+        // What a fetch brought is one thing to announce. That fetching has stopped, or started again, is another
+        return fetched || repo.isAutoFetchSuspended !== suspended;
+      },
+      done: (outcome, { report }) => {
+        if (outcome.ok && outcome.value) {
+          report({ type: 'AUTO_FETCH_CHANGED' });
+        }
+      },
+    }),
+  }),
+  on: {
+    BIND: ({ repository }, { snapshot, cancel }) => {
+      if (snapshot.at === 'bound' && repository === snapshot.data.active) return;
+      if (snapshot.at === 'unbound' && !repository) return;
+      cancel('fetchIfDue');
+      return repository
+        ? { at: 'bound', data: { active: repository } }
+        : { at: 'unbound' };
+    },
+  },
+  states: {
+    unbound: {},
+    bound: {
+      data: { active: given },
+      setup: ({ data, raise }) => {
+        const repo = repositoryOf(data.active);
+        if (!repo) return;
+        repo.whenFetchDue(() => {
+          raise({ type: 'FETCH_DUE' });
+        });
+        return () => {
+          repo.whenFetchDue(undefined);
+        };
+      },
+      internal: {
+        FETCH_DUE: (_ev, { data, call }) => {
+          call('fetchIfDue', data.active);
+        },
+      },
+      on: {
+        FETCH_IF_DUE: (_ev, { data, call }) => {
+          call('fetchIfDue', data.active);
+        },
+      },
+    },
+  },
+});
 
 // ── Commit child system ───────────────────────────────────────────────────────────────────────────
 
 export interface CodeCommitSystemContext {
   baseDirectory: string | null;
-  gitRepository: AppGitRepository | null;
-  fetchCoordinator: FetchCoordinator | null;
+  gitRepository: RepositoryHandle | null;
+  githubRuntime: string | null;
 }
 
 export type CommitReport =
   | { type: 'GIT_STATUS_CHANGED' }
   | { type: 'CHECK_FOR_EXTERNAL_CHANGES' };
 
-/** What the commit child handles: the repository moving, its hints, and statusRefresh reports */
+/** What the commit child handles: the repository moving, its hints, and statusRefresh/autoFetch reports */
 export type Event =
-  | { type: 'commit.UPDATE_BASE_DIRECTORY'; path: string; gitRepository: AppGitRepository }
+  | { type: 'commit.UPDATE_BASE_DIRECTORY'; path: string; gitRepository: RepositoryHandle }
   | { type: 'commit.GIT_STATUS_CHANGED' }
   /** A hint that the repository changed. `reconcile` says it comes from someone who knows a change is likely, not from a file event */
   | { type: 'commit.REPOSITORY_MAY_HAVE_CHANGED'; reconcile?: boolean; byWindow?: boolean }
-  | { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange; from?: string };
+  | { type: 'REPOSITORY_CHANGED'; changed: RepositoryChange; from?: string }
+  | { type: 'AUTO_FETCH_CHANGED' };
+
+/** Settlement callback for `COMMIT_TRUST`, which records trusted repository settings inside a step transaction. */
+type CommitTrustSettlement = (result: { ok: true } | { ok: false; error: unknown }) => void;
 
 type CommitShape = {
   data: CodeCommitSystemContext;
   internal:
-    | { type: 'INIT'; gitRepository: AppGitRepository | null; fetchCoordinator: FetchCoordinator }
-    | { type: 'ANNOUNCE_REPOSITORY_CHANGED'; changed: RepositoryChange };
+    | { type: 'ANNOUNCE_REPOSITORY_CHANGED'; changed: RepositoryChange }
+    | { type: 'COMMIT_TRUST'; repository: string; gitRepository: RepositoryHandle; settle: CommitTrustSettlement };
   reports: CommitReport;
-  starts: { statusRefresh: typeof statusRefreshState };
+  starts: {
+    statusRefresh: typeof statusRefreshState;
+    autoFetch: typeof autoFetchState;
+  };
 };
 
 export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>()({
   data: {
     baseDirectory: given,
     gitRepository: given,
-    fetchCoordinator: null,
+    githubRuntime: given,
   },
   starts: (start) => ({
     statusRefresh: start(statusRefreshState, {
       given: (data) => ({ repository: data.gitRepository }),
     }),
+    autoFetch: start(autoFetchState, {
+      given: (data) => ({ initial: data.gitRepository }),
+    }),
   }),
-  listen: ({ data, send }) => {
-    const repo = (data.gitRepository as AppGitRepository | null) ?? (data.baseDirectory ? openGitRepository(data.baseDirectory) : null);
-    const coordinator = new FetchCoordinator(() => send({ type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' }));
-    coordinator.bind(repo);
-    send({ type: 'INIT', gitRepository: repo, fetchCoordinator: coordinator });
-    return () => coordinator.stop();
+  run: ({ data, tell, child, onExit }) => {
+    if (data.gitRepository || !data.baseDirectory) return;
+    const owned = registerRepository(
+      openGitRepository(data.baseDirectory, {
+        readGitHubToken: () => storedSignIn(data.githubRuntime)?.token,
+      }),
+    );
+    onExit(() => {
+      void releaseRepository(owned);
+    });
+    tell(child('statusRefresh'), { type: 'RESET', repository: owned });
+    tell(child('autoFetch'), { type: 'BIND', repository: owned });
+    return { data: { gitRepository: owned } };
   },
   internal: {
-    INIT: ({ gitRepository, fetchCoordinator }, { tell, child }) => {
-      tell(child('statusRefresh'), { type: 'RESET', repository: gitRepository });
-      return {
-        data: { gitRepository, fetchCoordinator },
-      };
-    },
     ANNOUNCE_REPOSITORY_CHANGED: ({ changed }, { broadcast, report }) => {
       broadcast('code', { type: 'commit.REPOSITORY_CHANGED', changed });
       if (changed.history || changed.refs) report({ type: 'GIT_STATUS_CHANGED' });
     },
+    COMMIT_TRUST: ({ repository, gitRepository, settle }, { tell, child, report }) => {
+      try {
+        trustRepository(repository);
+      } catch (error) {
+        settle({ ok: false, error });
+        return;
+      }
+      // Its watches were not opened while it was refused, and the status was never read
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: gitRepository });
+      report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+      afterCommit(() => settle({ ok: true }));
+    },
   },
   on: {
-    'commit.UPDATE_BASE_DIRECTORY': ({ path, gitRepository }, { data, tell, child }) => {
-      data.fetchCoordinator?.bind(gitRepository);
+    'commit.UPDATE_BASE_DIRECTORY': ({ path, gitRepository }, { tell, child }) => {
+      tell(child('autoFetch'), { type: 'BIND', repository: gitRepository });
       tell(child('statusRefresh'), { type: 'RESET', repository: gitRepository });
       return { data: { baseDirectory: path, gitRepository } };
     },
@@ -598,7 +592,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         byWindow,
       });
       // Someone has come back to the repository, which is when what the remote has is worth knowing
-      if (reconcile) data.fetchCoordinator?.fetchInBackground(repository as AppGitRepository);
+      if (reconcile) tell(child('autoFetch'), { type: 'FETCH_IF_DUE' });
     },
     /**
      * The repository changed (on disk, or by a write here; coalesced): news for every window, saying which parts
@@ -610,13 +604,17 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       // A pull request's head is a remote's branch, which a fetch moves as news of the refs alone
       if (changed.history || changed.refs) report({ type: 'GIT_STATUS_CHANGED' });
     },
+    AUTO_FETCH_CHANGED: (_event, { raise }) => {
+      raise({ type: 'commit.REPOSITORY_MAY_HAVE_CHANGED' });
+    },
   },
   answers: {
     'commit.GET_GIT_STATUS': async (_args, { data, tell, child, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
-      // Somebody is looking: whatever was put off while nobody was is checked now
-      tell(child('statusRefresh'), { type: 'ASKED', repository });
+      const handle = data.gitRepository;
       try {
+        const repository = repositoryIn(handle);
+        // Somebody is looking: whatever was put off while nobody was is checked now
+        tell(child('statusRefresh'), { type: 'ASKED', repository: handle });
         if (!(await repository.isGitRepository())) throw new Error('Not a git repository');
         const snapshot = await repository.readSnapshot();
         // Each file's count, git's own: two more processes, so not past what a person reads down a list of
@@ -625,7 +623,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         const pullPreview =
           snapshot.hasUpstream && snapshot.behind > 0 ? await repository.previewMerge('@{upstream}').catch(() => undefined) : undefined;
         // The window has its answer: what the remote has is fetched behind it, and announced if it differs
-        data.fetchCoordinator?.fetchInBackground(repository);
+        tell(child('autoFetch'), { type: 'FETCH_IF_DUE' });
         return {
           files: snapshot.files,
           ...(counts && { counts }),
@@ -734,15 +732,17 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
 
     'commit.STAGE_FILES': ({ paths }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.stageFiles(paths);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { paths };
       }),
 
     'commit.UNSTAGE_FILES': ({ paths }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const status = await repository.readStatus();
         const allPaths = new Set(paths);
         for (const p of paths) {
@@ -753,31 +753,33 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
           }
         }
         await repository.unstageFiles([...allPaths]);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { paths };
       }),
 
-    'commit.REVERT_FILE': ({ path }, { data, tell, child, broadcast, refuse }) =>
+    'commit.REVERT_FILE': ({ path }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const kept = await repository.revertFile(path);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         broadcast('code', {
           type: 'explorer.FILE_CHANGED_EXTERNALLY',
-          data: { path, changeType: 'change', modifiedAt: new Date() },
+          data: { path, changeType: 'change', modifiedAt: new Date(now) },
         });
         return { path, kept };
       }),
 
-    'commit.REVERT_FILES': ({ paths }, { data, tell, child, broadcast, refuse }) =>
+    'commit.REVERT_FILES': ({ paths }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const kept = await repository.revertFiles(paths);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         for (const path of paths) {
           broadcast('code', {
             type: 'explorer.FILE_CHANGED_EXTERNALLY',
-            data: { path, changeType: 'change', modifiedAt: new Date() },
+            data: { path, changeType: 'change', modifiedAt: new Date(now) },
           });
         }
         return { paths, kept };
@@ -785,29 +787,33 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
 
     'commit.RESOLVE_CONFLICT': ({ path, strategy }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.resolveConflict(path, strategy);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path };
       }),
 
     'commit.MARK_RESOLVED': ({ path }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.stageFiles([path]);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path };
       }),
 
-    'commit.RESOLVE_ALL_CONFLICTS': ({ strategy }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+    'commit.RESOLVE_ALL_CONFLICTS': async ({ strategy }, { data, tell, child, refuse }) => {
+      await git(refuse, async () => {
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const status = await repository.readStatus();
         for (const f of status.filter((item) => item.status === 'unmerged')) {
           await repository.resolveConflict(f.path, strategy);
         }
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
-      }),
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
+      });
+    },
 
     /**
      * Carries on with what git is in the middle of, leaves out the commit a rebase stopped at, or gives it up.
@@ -815,25 +821,29 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      */
     'commit.MOVE_OPERATION': ({ move }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         try {
           await repository.moveOperation(move);
         } finally {
-          tell(child('statusRefresh'), { type: 'REFRESH', repository });
+          tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         }
         return { move };
       }),
 
-    'commit.AMEND': ({ message, evenIfPublished }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+    'commit.AMEND': async ({ message, evenIfPublished }, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const committed = message === undefined ? undefined : await asCommitted(repository, message);
         await repository.amend({ message: committed, evenIfPublished }).catch((error: unknown) => {
           throw published(error, refuse) ?? error;
         });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
     'commit.GET_COMMIT_MESSAGE': ({ hash }, { data, refuse }) =>
       git(refuse, async () => ({ hash, message: await repositoryIn(data.gitRepository).commitMessage(hash) })),
@@ -852,17 +862,19 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
 
     'commit.REWRITE_COMMIT': ({ hash, action, message, evenIfPublished }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const { base, steps } = await rewriteOf(repository, hash, action, message);
         await repository.rewrite(base, steps, { evenIfPublished }).catch((error: unknown) => {
           throw published(error, refuse) ?? error;
         });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { hash, action, ...(await undoableAfter(repository)) };
       }),
 
     'commit.START_OPERATION': async ({ kind, target }, { data, tell, child, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
+      const handle = data.gitRepository;
+      const repository = repositoryIn(handle);
       try {
         return await git(refuse, async () => {
           const { operation } = await repository.readSnapshot();
@@ -886,7 +898,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
           return { kind, target, stopped, ...(stopped ? {} : await undoableAfter(repository)) };
         });
       } finally {
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       }
     },
 
@@ -894,13 +906,14 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       git(refuse, async () => ({ target, preview: await repositoryIn(data.gitRepository).previewMerge(target) })),
 
     'commit.COMMIT': async (args, { data, tell, child, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
+      const handle = data.gitRepository;
+      const repository = repositoryIn(handle);
       try {
         const stagedFiles = await repository.readStagedFiles();
         if (stagedFiles.length === 0) throw new Error('No files staged for commit. Please stage files before committing.');
         const message = await asCommitted(repository, args.message);
         await repository.commit(message);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { message, ...(await undoableAfter(repository)) };
       } catch (error) {
         // What failed and why, with what can be done about it (a trust to give, a hook's output); two of git's
@@ -937,21 +950,22 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * refused as the pull's failure, the checkout having happened
      */
     'commit.CHECKOUT_BRANCH': async ({ branchName, pull }, { data, tell, child, progress, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
+      const handle = data.gitRepository;
+      const repository = repositoryIn(handle);
       try {
         await repository.checkoutBranch(branchName, progressDuring(progress, 'checkout'));
       } catch (error) {
         const { message, ...details } = failureOf(error);
         throw refuse('git', message, details.code === 'unknown-ref' ? { ...details, missingBranch: branchName } : details);
       }
-      tell(child('statusRefresh'), { type: 'REFRESH', repository });
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       if (pull && (await git(refuse, () => repository.readSnapshot())).hasUpstream) {
         try {
           await repository.pullBranch(progressDuring(progress, 'pull'));
         } catch (error) {
           throw await remoteRefusal(refuse, error, 'pull', repository);
         }
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       }
       return { branchName };
     },
@@ -959,9 +973,10 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     /** Makes a branch at what is checked out and checks it out: answered as a checkout of it */
     'commit.CREATE_BRANCH': ({ branchName }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.createBranch(branchName);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { branchName };
       }),
 
@@ -970,28 +985,30 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * nothing has failed then, and nobody is answered
      */
     'commit.PUBLISH_BRANCH': async (_args, { data, tell, child, signal, progress, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
+      const handle = data.gitRepository;
+      const repository = repositoryIn(handle);
       const branchName = await git(refuse, () => repository.readCurrentBranch());
       try {
         await repository.pushBranch(progressDuring(progress, 'push'), signal);
       } catch (error) {
         // What the remote holds is not known from here: it has the push or it does not
-        if (signal.aborted) tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        if (signal.aborted) tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         throw await remoteRefusal(refuse, error, 'push', repository);
       }
-      tell(child('statusRefresh'), { type: 'REFRESH', repository });
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       return { branchName };
     },
 
     'commit.PULL_BRANCH': async (_args, { data, tell, child, progress, refuse }) => {
-      const repository = repositoryIn(data.gitRepository);
+      const handle = data.gitRepository;
+      const repository = repositoryIn(handle);
       const branchName = await git(refuse, () => repository.readCurrentBranch());
       try {
         await repository.pullBranch(progressDuring(progress, 'pull'));
       } catch (error) {
         throw await remoteRefusal(refuse, error, 'pull', repository);
       }
-      tell(child('statusRefresh'), { type: 'REFRESH', repository });
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       return { branchName };
     },
 
@@ -1000,9 +1017,9 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * window what it made, or why it made nothing: a flow run has no return address, so the ask carries the window's
      * connection for the action to answer
      */
-    'commit.GENERATE_MESSAGE': (_args, { data, refuse }) => {
+    'commit.GENERATE_MESSAGE': async (_args, { data, tell, refuse }) => {
       const client = currentClient();
-      return git(refuse, async () => {
+      await git(refuse, async () => {
         const repository = repositoryIn(data.gitRepository);
         const stagedFiles = await repository.readStagedFiles();
         const diff = await repository.readDiff(undefined, stagedFiles.length > 0);
@@ -1014,7 +1031,11 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         const threadsSettings = featureSettings.forFeature('threads').get();
         const provider = threadsSettings?.chat?.defaultMode || 'Claude Code';
 
-        triggerCommitGenerate({ diff: truncatedDiff, branch, repoName, provider, ...(client && { client }) });
+        tell('brain', {
+          type: 'TRIGGER_BRAIN_EVENT',
+          eventType: 'commit.generate',
+          payload: { diff: truncatedDiff, branch, repoName, provider, ...(client && { client }) },
+        });
       });
     },
 
@@ -1029,7 +1050,8 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      */
     'commit.TRUST_OWNERSHIP': (_args, { data, tell, child, report, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const directory = await repository.isGitRepository().then(
           () => {
             throw new Error('Git already reads this repository');
@@ -1041,7 +1063,7 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
           },
         );
         // Nothing was read while git refused it: its status, and its watches
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
         return { directory };
       }),
@@ -1050,42 +1072,71 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      * Remembers that the user trusts this repository, after which git runs there as it does anywhere. Only the
      * repository the panel is over: the path arrives from a window, and trust is not handed out by name
      */
-    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, tell, child, report, refuse }) =>
+    'commit.TRUST_REPOSITORY': ({ repository: named }, { data, raise, onExit, refuse }) =>
       git(refuse, async () => {
-        const repo = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repo = repositoryIn(handle);
         const { repository } = await repo.readTrust();
         if (!repository || repository !== named) throw new Error('That is not the repository this panel is showing');
-        trustRepository(repository);
-        // Its watches were not opened while it was refused, and the status was never read
-        tell(child('statusRefresh'), { type: 'REFRESH', repository: repo });
-        report({ type: 'CHECK_FOR_EXTERNAL_CHANGES' });
+        let settled = false;
+        let syncResult: { ok: true } | { ok: false; error: unknown } | undefined;
+        let resolveAsync: (() => void) | undefined;
+        let rejectAsync: ((error: unknown) => void) | undefined;
+        const settle: CommitTrustSettlement = (result) => {
+          if (settled) return;
+          settled = true;
+          const res = resolveAsync;
+          const rej = rejectAsync;
+          resolveAsync = undefined;
+          rejectAsync = undefined;
+          if (res || rej) {
+            if (result.ok) res?.();
+            else rej?.(result.error);
+          } else {
+            syncResult = result;
+          }
+        };
+        raise({ type: 'COMMIT_TRUST', repository, gitRepository: handle!, settle });
+        if (settled) {
+          const done = syncResult!;
+          syncResult = undefined;
+          if (!done.ok) throw done.error;
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            resolveAsync = resolve;
+            rejectAsync = reject;
+            onExit(() => settle({ ok: false, error: new Cancelled('commit system stopped') }));
+          });
+        }
         return { repository };
       }),
 
     /** Takes back the last write the engine made here, refused as `published` for a commit a remote branch already holds */
     'commit.UNDO_LAST': ({ evenIfPublished }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         // With none, the engine's own refusal of an id it does not hold, `nothing-to-undo`
         const { entry } = await repository.undo((await lastUndoable(repository))?.id ?? '', { evenIfPublished }).catch((error: unknown) => {
           throw published(error, refuse) ?? error;
         });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { id: entry.id, summary: entry.summary, ...(await undoableAfter(repository)) };
       }),
 
     /** Puts back what a discard kept: a write like the discard it undoes, announced the same way */
-    'commit.RESTORE_DISCARDED': ({ id }, { data, tell, child, broadcast, refuse }) =>
+    'commit.RESTORE_DISCARDED': ({ id }, { data, tell, child, broadcast, refuse, now }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         // A discard is in the engine's journal, and undoing it is what puts it back
         const { discard } = await repository.undo(id);
         const restored = discard ?? { restored: [], left: [] };
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         for (const path of restored.restored) {
           broadcast('code', {
             type: 'explorer.FILE_CHANGED_EXTERNALLY',
-            data: { path, changeType: 'change', modifiedAt: new Date() },
+            data: { path, changeType: 'change', modifiedAt: new Date(now) },
           });
         }
         return { id, ...restored };
@@ -1096,18 +1147,19 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       git(refuse, async () => ({ path: folder, ...(await repositoryIn(data.gitRepository).listUntracked(folder)) })),
 
     /** Stages one piece of a file's change, or takes one back out of what is staged: a write like staging the file */
-    'commit.APPLY_HUNK': ({ path: file, staged, hunk }, { data, tell, child, send, refuse }) =>
+    'commit.APPLY_HUNK': ({ path: file, staged, hunk }, { data, tell, child, raise, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         try {
           await repository.applyHunk(file, staged, hunk);
         } catch (error) {
           // A refusal means the file moved on under the window's diff, so that diff is read again. Its diff and
           // not the status: nothing was written, and a status answer would take the reason off the screen
-          send({ type: 'ANNOUNCE_REPOSITORY_CHANGED', changed: { ...NOTHING_CHANGED, diffs: true, files: [file] } });
+          raise({ type: 'ANNOUNCE_REPOSITORY_CHANGED', changed: { ...NOTHING_CHANGED, diffs: true, files: [file] } });
           throw error;
         }
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path: file, staged, hunk };
       }),
 
@@ -1120,11 +1172,13 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
       // The push or the pull that was refused, which the answer carries back: whoever asked runs it again
       // once git can sign in, and what they held of it may have been cleared while this ran
       const during = asked === 'push' || asked === 'pull' ? { during: asked } : {};
-      const repository = repositoryIn(data.gitRepository);
-      if (!isHostName(host)) throw new Error(`Not a host name: ${JSON.stringify(host)}`);
+      const handle = data.gitRepository;
+      const repository = repositoryOf(handle);
+      if (!repository) throw refuse('git', 'No directory selected. Please select a directory first.', during);
+      if (!isHostName(host)) throw refuse('git', `Not a host name: ${JSON.stringify(host)}`, during);
       if (host !== 'github.com') throw refuse('git', `The app signs git in to GitHub, not to ${host}.`, during);
       // Still the sign-in that is missing, so the offer stays
-      if (!storedSignIn()) {
+      if (!storedSignIn(data.githubRuntime)) {
         throw refuse('git', `Sign in to GitHub to give git a sign-in for ${host}.`, {
           ...during,
           code: 'authentication',
@@ -1132,15 +1186,16 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
         });
       }
       repository.resumeAutoFetch();
-      tell(child('statusRefresh'), { type: 'REFRESH', repository });
+      tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
       return { host, ...during };
     },
 
     'commit.STASH_PUSH': ({ message, stagedOnly, paths }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const result = await repository.stashPush(message, stagedOnly, paths);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { message: result };
       }),
 
@@ -1164,18 +1219,20 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
 
     'commit.RENAME_BRANCH': ({ name, to }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.renameBranch(name, to);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { name, to };
       }),
 
     /** Turns on git's own file monitor and untracked cache for the repository, on the user's click: it writes its config */
     'commit.SPEED_UP_STATUS': (_args, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         const turnedOn = await repository.speedUpStatus();
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return turnedOn;
       }),
 
@@ -1188,31 +1245,33 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      */
     'commit.STASH_APPLY': ({ index }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository
           .stashApply(index)
           .catch((error: unknown) => {
             if (error instanceof StashConflictError) {
-              tell(child('statusRefresh'), { type: 'REFRESH', repository });
+              tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
             }
             throw error;
           });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { index, popped: false };
       }),
 
     'commit.STASH_POP': ({ index }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository
           .stashPop(index)
           .catch((error: unknown) => {
             if (error instanceof StashConflictError) {
-              tell(child('statusRefresh'), { type: 'REFRESH', repository });
+              tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
             }
             throw error;
           });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { index, popped: true };
       }),
 
@@ -1227,21 +1286,27 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
     'commit.GET_BLAME': ({ path: file }, { data, signal, refuse }) =>
       git(refuse, async () => ({ path: file, lines: await repositoryIn(data.gitRepository).blame(file, { signal }) })),
 
-    'commit.STASH_DROP': ({ index }, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+    'commit.STASH_DROP': async ({ index }, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.stashDrop(index);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
-    'commit.STASH_CLEAR': (_args, { data, tell, child, refuse }) =>
-      git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+    'commit.STASH_CLEAR': async (_args, { data, tell, child, refuse }) => {
+      const after = await git(refuse, async () => {
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.stashClear();
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return undoableAfter(repository);
-      }),
+      });
+      return answered(after, { data: () => {} });
+    },
 
     /**
      * A page of history. `signal` aborts when whoever asked stops waiting, as a panel does that asks for the log again,
@@ -1283,27 +1348,30 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
      */
     'commit.UPDATE_SUBMODULE': ({ path: submodule }, { data, tell, child, progress, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.updateSubmodules([submodule], {
           onProgress: progressDuring(progress, 'submodule'),
         });
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path: submodule };
       }),
 
     'commit.REVERT_COMMIT': ({ hash }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.revertCommit(hash);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { hash };
       }),
 
     'commit.RESET_TO_COMMIT': ({ hash }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.resetToCommit(hash);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { hash, ...(await undoableAfter(repository)) };
       }),
 
@@ -1312,17 +1380,19 @@ export const commitSystem = state<CommitShape, Event, NormalizeAsks<CommitAsks>>
 
     'commit.WORKTREE_ADD': ({ path, branch, createBranch }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.worktreeAdd(path, branch, createBranch);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path, branch: branch || '' };
       }),
 
     'commit.WORKTREE_REMOVE': ({ path, force }, { data, tell, child, refuse }) =>
       git(refuse, async () => {
-        const repository = repositoryIn(data.gitRepository);
+        const handle = data.gitRepository;
+        const repository = repositoryIn(handle);
         await repository.worktreeRemove(path, force);
-        tell(child('statusRefresh'), { type: 'REFRESH', repository });
+        tell(child('statusRefresh'), { type: 'REFRESH', repository: handle });
         return { path };
       }),
   },

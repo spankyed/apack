@@ -1,7 +1,7 @@
 // Async step self-kill safety: when an async step calls ctx.runtime.killFlow(ctx.flowRunNodeId)
 // after an await and immediately sends COMPLETE, stepState defers the kill so the step's RunNode
 // finishes cleanly as 'completed' rather than being aborted mid-settlement.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { system } from '@apackdev/state'
 import { defectGuard } from '@apackdev/state/testing'
 import { testPacks } from '@apackdev/sdk/testing'
@@ -77,7 +77,9 @@ describe('stepState async self-kill safety', () => {
     try {
       sys.start('test/step-host', host)
       release()
-      await sys.idle()
+      await vi.waitFor(() => {
+        expect(sys.idle()).toBe(true)
+      })
 
       expect(services.runHistory.get(stepNode.id)).toMatchObject({
         status: 'completed',

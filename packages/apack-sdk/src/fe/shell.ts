@@ -1,13 +1,13 @@
-import type { PerformanceCarrier } from '../runtime/performance.ts';
 // The app shell as frontend code reaches it: what it may read and what it may ask. The shell is the host
-// `application` feature's surface, which lists the surfaces, holds which is open and lays out the panels. Pack code
-// uses `useShell()`; nothing outside the host holds the shell's actor.
-import { getCurrentScope, onScopeDispose, shallowReadonly, shallowRef, type Ref } from 'vue'
-import type { System } from '@apackdev/state'
-import type { Surface } from './surface.ts'
-import type { PackCommand } from '../commands/index.ts'
-import { boundFeHost } from '../runtime/fe-host.ts'
-import type { _Asker } from '../events/delivery.ts'
+// `application` feature's surface, running on the window's `@apackdev/state` `System` under `host/application`.
+import { getCurrentScope, onScopeDispose, shallowReadonly, shallowRef, type Ref } from 'vue';
+import type { PerformanceCarrier } from '../runtime/performance.ts';
+import type { Surface } from './surface.ts';
+import type { PackCommand } from '../commands/index.ts';
+import { boundFeHost } from '../runtime/fe-host.ts';
+import type { _Asker } from '../events/delivery.ts';
+
+const HOST_APPLICATION_REF = 'host/application';
 
 /** An event for a surface's actor */
 export type SurfaceEvent = { type: string; [key: string]: unknown };
@@ -26,10 +26,10 @@ export interface ShellPanelSizes {
 
 /** The shell's state frontend code may read */
 export interface HostShellState {
-  /** Every registered surface, in the order the tabs show them */
-  surfaces: readonly Surface[];
-  /** The surface open in this window */
-  activeSurface: Surface;
+  /** Every registered surface ref, in the order the tabs show them */
+  surfaceIds: readonly string[];
+  /** The ref of the surface open in this window */
+  activeSurfaceId: string;
   /** Which surfaces' tabs show, by ref; a surface absent from it shows */
   surfaceVisibility: Readonly<Record<string, boolean>>;
   /**
@@ -54,17 +54,6 @@ export type HostShellEvent =
    * Hands a surface's actor `events` without opening it. The same wait as `OPEN_SURFACE` — a surface whose pack's
    * frontend is still loading is waited for, and one no pack provides is reported once loading settles — but the
    * surface the user has open doesn't change: a send is not a navigation.
-   *
-   * `asker` is where an answer goes, so an answer to this send reaches whoever asked. `from`/`via` are labels a refusal names and deliberately not an address; this is the address.
-   *
-   * It is the address rather than a ref because the **channel** is known here and nowhere later: this send stays
-   * inside the window, so what answers it answers an actor beside it. The shell carries the value whole from
-   * here to the delivery, through the queue a surface whose pack is still loading waits in — where a ref would
-   * have had to be read back as a channel someone had to remember was a window's.
-   *
-   * `answering` says this send is an answer to a question rather than something a person asked for, which is
-   * what decides how the shell reports a surface that isn't there — a toast tells a user their command failed,
-   * and there is no user behind an answer. Only an answer sets it.
    */
   | { type: 'SEND_TO_SURFACE'; diagnostics?: PerformanceCarrier; surface: string; events: SurfaceEvent[]; from?: string; via?: string; asker?: _Asker; answering?: string; call?: string }
   | { type: 'RESIZE_PANEL'; panel: 'canvas' | 'inspection'; size: number }
@@ -73,44 +62,6 @@ export type HostShellEvent =
   | { type: 'CLOSE_DEV_LETTER' }
   | { type: 'HOTKEYS_RECORDING_START' }
   | { type: 'HOTKEYS_RECORDING_END' };
-
-/** A snapshot of a running surface, as `useUntypedSurfaceState` and tests read it */
-export interface HostShellSurfaceSnapshot {
-  readonly status: 'active' | 'stopped';
-  readonly value: string;
-  readonly context: Record<string, unknown>;
-}
-
-/** A running surface handle, as `SurfaceScope`, `useUntypedSurfaceState`, and tests inspect it */
-export interface HostShellSurfaceRef {
-  readonly id: string;
-  readonly sessionId: string;
-  getSnapshot(): HostShellSurfaceSnapshot;
-  subscribe(observer: (snapshot: HostShellSurfaceSnapshot) => void): { unsubscribe(): void };
-  send(event: SurfaceEvent): void;
-}
-
-/** A snapshot of the shell, as frontend code reads it */
-export interface HostShellSnapshot {
-  readonly value?: string;
-  context: HostShellState;
-  /** `'onboarding'` while the user hasn't finished onboarding */
-  hasTag(tag: string): boolean;
-}
-
-/**
- * The shell as the frontend port holds it. The host's shell is checked against this contract where it is
- * defined, so a change to either side fails the typecheck rather than a pack at runtime.
- */
-export interface HostShell {
-  getSnapshot(): HostShellSnapshot;
-  subscribe(observer: (snapshot: HostShellSnapshot) => void): { unsubscribe(): void };
-  send(event: HostShellEvent): void;
-  /** The `@apackdev/state` frontend system running the shell and every surface */
-  readonly system: System;
-  /** A running surface handle by ref, if active */
-  surface(ref: string): HostShellSurfaceRef | undefined;
-}
 
 /** The shell, for a component or composable: its state as read-only refs, kept current, and what it may ask of it */
 export interface Shell {
@@ -134,25 +85,57 @@ export interface Shell {
   closeDevLetter(): void;
 }
 
+interface ShellSystemValue {
+  readonly at: string;
+  readonly data: HostShellState;
+}
+
+function readShellValue(sys: { read(of: { ref: string }): unknown }): ShellSystemValue | undefined {
+  return sys.read({ ref: HOST_APPLICATION_REF }) as ShellSystemValue | undefined;
+}
+
+function sameSurfaces(a: readonly Surface[], b: readonly Surface[]): boolean {
+  return a.length === b.length && a.every((surface, index) => surface === b[index]);
+}
+
 /**
- * The app shell. Its refs follow the shell for as long as the calling scope lives (a component's setup, or an
- * effect scope), and stop following it when that scope is disposed. Outside a scope it throws: nothing would ever
- * stop the refs following the shell.
+ * The app shell. Its refs follow `host/application` on the window's `@apackdev/state` system for as long as the
+ * calling scope lives (a component's setup, or an effect scope), and stop following it when that scope is disposed.
+ * Outside a scope it throws: nothing would ever stop the refs following the shell.
  */
 export function useShell(): Shell {
   if (!getCurrentScope()) {
-    throw new Error("useShell() runs in a component's setup or an effect scope (effectScope().run(() => useShell())): its refs follow the shell until that scope is disposed")
+    throw new Error("useShell() runs in a component's setup or an effect scope (effectScope().run(() => useShell())): its refs follow the shell until that scope is disposed");
   }
-  const shell = boundFeHost().application
-  const read = (snapshot: HostShellSnapshot) => ({
-    surfaces: snapshot.context.surfaces,
-    activeSurface: snapshot.context.activeSurface,
-    surfaceVisibility: snapshot.context.surfaceVisibility,
-    commands: snapshot.context.commands,
-    panelSizes: snapshot.context.panelSizes,
-    isOnboarding: snapshot.hasTag('onboarding'),
-  })
-  const initial = read(shell.getSnapshot())
+  const host = boundFeHost();
+  const sys = host.stateSystem;
+  const resolveSurfaces = (ids: readonly string[]): readonly Surface[] => {
+    const registered = host.packs?.surfaces?.() ?? [];
+    const byId = new Map<string, Surface>(registered.map((surface) => [surface.id, surface]));
+    return ids.flatMap((id) => {
+      const surface = byId.get(id);
+      return surface ? [surface] : [];
+    });
+  };
+  const extract = (snap: ShellSystemValue) => {
+    const surfaces = resolveSurfaces(snap.data.surfaceIds);
+    const activeSurface =
+      surfaces.find((surface) => surface.id === snap.data.activeSurfaceId)
+      ?? host.packs?.surfaces?.().find((surface) => surface.id === snap.data.activeSurfaceId);
+    return {
+      surfaces,
+      activeSurface: activeSurface as Surface,
+      surfaceVisibility: snap.data.surfaceVisibility,
+      commands: snap.data.commands,
+      panelSizes: snap.data.panelSizes,
+      isOnboarding: snap.at === 'onboarding' || snap.at.startsWith('onboarding.'),
+    };
+  };
+  const initialSnap = readShellValue(sys);
+  if (!initialSnap) {
+    throw new Error('The app shell has not been started yet: host/application is not running in stateSystem');
+  }
+  const initial = extract(initialSnap);
   const refs = {
     surfaces: shallowRef(initial.surfaces),
     activeSurface: shallowRef(initial.activeSurface),
@@ -160,15 +143,23 @@ export function useShell(): Shell {
     commands: shallowRef(initial.commands),
     panelSizes: shallowRef(initial.panelSizes),
     isOnboarding: shallowRef(initial.isOnboarding),
-  }
-  const subscription = shell.subscribe((snapshot) => {
-    const next = read(snapshot)
+  };
+  const stop = sys.subscribe((changed) => {
+    if (!changed.includes(HOST_APPLICATION_REF)) return;
+    const snap = readShellValue(sys);
+    if (!snap) return;
+    const next = extract(snap);
     // A ref changes only when its value does, so a component reading one field isn't re-rendered for another
-    for (const key of Object.keys(refs) as Array<keyof typeof refs>) {
-      if (refs[key].value !== next[key]) (refs[key] as Ref<unknown>).value = next[key]
-    }
-  })
-  onScopeDispose(() => subscription.unsubscribe())
+    if (!sameSurfaces(refs.surfaces.value, next.surfaces)) refs.surfaces.value = next.surfaces;
+    if (refs.activeSurface.value !== next.activeSurface) refs.activeSurface.value = next.activeSurface;
+    if (refs.surfaceVisibility.value !== next.surfaceVisibility) refs.surfaceVisibility.value = next.surfaceVisibility;
+    if (refs.commands.value !== next.commands) refs.commands.value = next.commands;
+    if (refs.panelSizes.value !== next.panelSizes) refs.panelSizes.value = next.panelSizes;
+    if (refs.isOnboarding.value !== next.isOnboarding) refs.isOnboarding.value = next.isOnboarding;
+  });
+  onScopeDispose(stop);
+
+  const send = (event: HostShellEvent) => sys.send({ ref: HOST_APPLICATION_REF }, event);
 
   return {
     surfaces: shallowReadonly(refs.surfaces),
@@ -177,11 +168,11 @@ export function useShell(): Shell {
     commands: shallowReadonly(refs.commands),
     panelSizes: shallowReadonly(refs.panelSizes),
     isOnboarding: shallowReadonly(refs.isOnboarding),
-    restoreChat: () => shell.send({ type: 'RESTORE_CHAT' }),
-    resizeCanvas: (size) => shell.send({ type: 'RESIZE_PANEL', panel: 'canvas', size }),
-    setSurfaceVisible: (ref, visible) => shell.send({ type: 'SET_SURFACE_VISIBILITY', surface: ref, visible }),
-    startHotkeyRecording: () => shell.send({ type: 'HOTKEYS_RECORDING_START' }),
-    endHotkeyRecording: () => shell.send({ type: 'HOTKEYS_RECORDING_END' }),
-    closeDevLetter: () => shell.send({ type: 'CLOSE_DEV_LETTER' }),
-  }
+    restoreChat: () => send({ type: 'RESTORE_CHAT' }),
+    resizeCanvas: (size) => send({ type: 'RESIZE_PANEL', panel: 'canvas', size }),
+    setSurfaceVisible: (ref, visible) => send({ type: 'SET_SURFACE_VISIBILITY', surface: ref, visible }),
+    startHotkeyRecording: () => send({ type: 'HOTKEYS_RECORDING_START' }),
+    endHotkeyRecording: () => send({ type: 'HOTKEYS_RECORDING_END' }),
+    closeDevLetter: () => send({ type: 'CLOSE_DEV_LETTER' }),
+  };
 }

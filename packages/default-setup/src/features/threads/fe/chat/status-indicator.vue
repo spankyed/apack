@@ -38,14 +38,16 @@ const props = defineProps<{
   anchor?: HTMLElement | null
 }>()
 
-const { state: threads } = useState('threads');
+const { child } = useState('threads');
+const { state: activeChat } = useState(() => child('activeChat'));
+const { state: catalog } = useState(() => child('catalog'));
 
-const chatState = computed(() => threads.value.data.chatStates[threads.value.data.currentThread?.id ?? ''] || 'idle');
+const chatState = computed(() => catalog.value?.data.chatStates[activeChat.value?.data.currentThread?.id ?? ''] || 'idle');
 
 const stateConfig = computed(() => {
-  const configs = threads.value.data.settings?.chatStates;
-  const threadId = threads.value.data.currentThread?.id ?? '';
-  const override = threads.value.data.chatStateOverrides[threadId];
+  const configs = catalog.value?.data.settings?.chatStates;
+  const threadId = activeChat.value?.data.currentThread?.id ?? '';
+  const override = catalog.value?.data.chatStateOverrides[threadId];
   const activeId = (override && override.expiresAt > Date.now()) ? override.id : chatState.value;
   return configs?.find(c => c.id === activeId);
 });

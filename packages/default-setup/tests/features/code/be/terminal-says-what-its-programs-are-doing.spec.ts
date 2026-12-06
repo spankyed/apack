@@ -93,8 +93,6 @@ describe("what a terminal's programs say they are doing", () => {
 describe('a terminal whose session outlived this process', () => {
   it('starts from what its programs were saying and what the person had seen of it', async () => {
     const broker = recordingBroker({ pidBase: 7300 })
-    const app = running.app = await startApp({ systems: ['code'] })
-    await app.connect()
     const { services } = await import('#generated/services.ts')
     const survivor = await services.terminal.open({ cols: 80, rows: 24 }, { onOutput() {}, onExit() {} })
     broker.happens(survivor.id, { kind: 'programStatus', statuses: [record({ state: 'done', changed: 6 }), record({ id: 'later', state: 'error', changed: 9 })] })
@@ -102,10 +100,10 @@ describe('a terminal whose session outlived this process', () => {
     repository.terminalCommands.create({ id, title: 'survivor', shell: defaultShell(), cwd: '/tmp', cols: 80, rows: 24, session: survivor.id })
     repository.terminalCommands.recordStatusSeen(id, survivor.id, 6)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {} })
+    const app = running.app = await startApp({ systems: ['code'] })
+    await app.connect()
 
-    expect(terminalService.list().find(terminal => terminal.id === id)?.statuses).toEqual([
+    expect((await listed(id))?.statuses).toEqual([
       expect.objectContaining({ id: '', state: 'done', seen: true }),
       expect.objectContaining({ id: 'later', state: 'error', seen: false }),
     ])
@@ -113,8 +111,6 @@ describe('a terminal whose session outlived this process', () => {
 
   it('reads a mark made for another session as nothing seen', async () => {
     const broker = recordingBroker({ pidBase: 7400 })
-    const app = running.app = await startApp({ systems: ['code'] })
-    await app.connect()
     const { services } = await import('#generated/services.ts')
     const survivor = await services.terminal.open({ cols: 80, rows: 24 }, { onOutput() {}, onExit() {} })
     broker.happens(survivor.id, { kind: 'programStatus', statuses: [record({ state: 'done', changed: 2 })] })
@@ -123,8 +119,8 @@ describe('a terminal whose session outlived this process', () => {
     // A count starts again with each session, so one from the shell before says nothing of this one
     repository.terminalCommands.recordStatusSeen(id, 'the-session-before', 50)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll({ onEvent() {}, onExit() {}, onCrashed() {} })
-    expect(terminalService.list().find(terminal => terminal.id === id)?.statuses?.[0]?.seen).toBe(false)
+    const app = running.app = await startApp({ systems: ['code'] })
+    await app.connect()
+    expect((await listed(id))?.statuses?.[0]?.seen).toBe(false)
   })
 })

@@ -3,8 +3,9 @@
 // projection, is caught up on from what the database says changed since the projection's cursor, in chunks, so a
 // backlog never holds a write up for longer than one chunk. The cursor is a checkpoint the database keeps, written in
 // the same unit as what it derives, so a crash can't leave the two apart.
-import type { ChangedEntities, ChangedPosition, EarsEngine, PendingChanges } from '@elmdb/ears';
+import type { BeforeCommit, ChangedEntities, ChangedPosition, EarsEngine, PendingChanges } from '@elmdb/ears';
 import type { ProjectionDefinition } from '../framework/projections.ts';
+import { _afterUnitCommit } from '../ears/write-unit-guard.ts';
 import { _isHostBound, boundHost } from './host-runtime.ts';
 import { createLogger } from '../logger/index.ts';
 
@@ -12,6 +13,15 @@ const logger = createLogger('projections');
 
 /** How many changed entities one unit applies */
 const CHUNK = 500;
+
+/** elmdb v3 conflict codes expected during catch-up chunks (re-read cursor and retry immediately). */
+const isRetryableConflict = (code: unknown): boolean => code === 'CURSOR_MOVED' || code === 'WRITE_CONFLICT';
+
+/** Maximum consecutive immediate retries per chunk on retryable conflicts before logging and yielding to the next trigger. */
+const MAX_CONFLICT_RETRIES = 8;
+
+/** Non-enumerable marker on an engine once projections are installed (single-consumer ownership, zero module state). */
+const PROJECTIONS_INSTALLED = Symbol('apack.projectionsInstalled');
 
 interface Declared { name: string; projection: ProjectionDefinition }
 /**
@@ -27,7 +37,7 @@ type OwnUnits = Set<number>;
  * committed. Counted before, a unit refused as it commits would leave its sequence to the next commit, whose writes the
  * projection would then pass over as its own
  */
-interface Step { more: boolean; wrote?: number }
+interface Step { more: boolean; wrote?: number; cleared?: true }
 /**
  * Where a projection has read to. During a full pass, `pass` is the sequence the pass began from: the pass walks every
  * entity of its types in change order from the start, and once through, the cursor goes back to that sequence, so what
@@ -84,7 +94,7 @@ function inWrite(engine: EarsEngine, { name, projection }: Declared, own: OwnUni
   }
   projection.apply([...new Set([...notOwn(changed, own), ...changed.destroyed, ...mine])]);
   writeCursor(engine, name, projection, { sequence: thisUnit(engine) });
-  own.clear();
+  _afterUnitCommit(engine, () => own.clear());
   return false;
 }
 
@@ -101,18 +111,16 @@ function chunk(engine: EarsEngine, { name, projection }: Declared, own: OwnUnits
   if (!changed?.complete) {
     // A first run, a new version, or what changed can't all be known: everything again, a chunk at a time from the start
     projection.reset?.();
-    own.clear();
     writeCursor(engine, name, projection, START, here);
-    return { more: true, wrote: here };
+    return { more: true, wrote: here, cleared: true };
   }
   const ids = [...notOwn(changed, own), ...changed.destroyed];
   if (ids.length > 0) projection.apply(ids);
   if (changed.done) {
     if (ids.length === 0) return { more: false };
     writeCursor(engine, name, projection, { sequence: here });
-    // Past every unit of its own: none can be read again
-    own.clear();
-    return { more: false };
+    // Past every unit of its own: none can be read again once this unit commits
+    return { more: false, cleared: true };
   }
   writeCursor(engine, name, projection, changed.next);
   return { more: true, wrote: here };
@@ -150,7 +158,12 @@ export interface ProjectionRunner {
 }
 
 /** @internal Runs the bound app's projections in the unit of every write that changes what they derive from */
-export function _installProjections(engine: EarsEngine): ProjectionRunner {
+export function _installProjections(engine: EarsEngine, beforeCommit?: BeforeCommit): ProjectionRunner {
+  const marked = engine as EarsEngine & { [PROJECTIONS_INSTALLED]?: true };
+  if (marked[PROJECTIONS_INSTALLED]) {
+    throw new Error('Projections are already installed on this engine; only one consumer may own an engine\'s cursors');
+  }
+  Object.defineProperty(marked, PROJECTIONS_INSTALLED, { value: true });
   const owned = new Map<string, OwnUnits>();
   const ownOf = (name: string): OwnUnits => {
     let own = owned.get(name);
@@ -162,20 +175,28 @@ export function _installProjections(engine: EarsEngine): ProjectionRunner {
   const pass = async () => {
     for (const each of declared()) {
       const own = ownOf(each.name);
+      let conflictRetries = 0;
       for (;;) {
         let step: Step;
         try {
           step = engine.admin.transactWithoutHook(() => chunk(engine, each, own));
         } catch (error) {
+          const code = (error as { code?: unknown })?.code;
           // Database closed before a queued catch-up or between chunks: stop silently rather than logging a retry loop
-          if ((error as { code?: unknown })?.code === 'CLOSED') {
+          if (code === 'CLOSED') {
             again = false;
             return;
+          }
+          if (isRetryableConflict(code) && conflictRetries < MAX_CONFLICT_RETRIES) {
+            conflictRetries++;
+            continue;
           }
           logger.error(`Catching up the projection ${each.name} failed, and it will try again:`, error as Error);
           break;
         }
-        // Committed: what this unit wrote is the projection's own
+        conflictRetries = 0;
+        // Committed: clear/record own-unit tracking only after transactWithoutHook commits
+        if (step.cleared) own.clear();
         if (step.wrote !== undefined) own.add(step.wrote);
         if (!step.more) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -201,8 +222,9 @@ export function _installProjections(engine: EarsEngine): ProjectionRunner {
     return running;
   };
   engine.admin.beforeCommit({
-    wants: (type) => declared().some(({ projection }) => projection.from.includes(type)),
+    wants: (type) => Boolean(beforeCommit?.wants(type)) || declared().some(({ projection }) => projection.from.includes(type)),
     run: () => {
+      beforeCommit?.run();
       let behind = false;
       for (const each of declared()) behind = inWrite(engine, each, ownOf(each.name)) || behind;
       // Once the write has returned: a catch-up runs units of its own, and this is the write's

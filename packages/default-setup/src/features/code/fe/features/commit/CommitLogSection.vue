@@ -47,7 +47,7 @@
       <!-- A file's history, followed across its renames, until it is cleared -->
       <div v-if="history?.data.logPath" class="flex items-center gap-2 pl-5 pr-3 mb-1.5 text-[11px] text-neutral-400" data-testid="file-history">
         <span class="flex-1 truncate" :title="history.data.logPath">History of {{ history.data.logPath }}</span>
-        <button class="px-1.5 py-0.5 rounded hover:bg-neutral-700" @click="send({ type: 'commit.CLEAR_FILE_HISTORY' })">Whole history</button>
+        <button class="px-1.5 py-0.5 rounded hover:bg-neutral-700" @click="sendHistory({ type: 'CLEAR_FILE_HISTORY' })">Whole history</button>
       </div>
       <div class="space-y-0.5 pl-3">
         <div
@@ -67,20 +67,20 @@
             </div>
             <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
               <template v-if="inCheckout.has(entry.hash) && entry.parents.length === 1">
-                <button data-testid="reword-commit" @click.stop="send({ type: 'commit.START_REWORD', hash: entry.hash })" class="p-0.5 hover:bg-neutral-700 rounded" title="Reword this commit">
+                <button data-testid="reword-commit" @click.stop="sendHistory({ type: 'START_REWORD', hash: entry.hash })" class="p-0.5 hover:bg-neutral-700 rounded" title="Reword this commit">
                   <Pencil class="w-3 h-3 text-neutral-400" />
                 </button>
-                <button data-testid="squash-commit" @click.stop="send({ type: 'commit.REWRITE_COMMIT', hash: entry.hash, action: 'squash' })" class="p-0.5 hover:bg-neutral-700 rounded" title="Fold this commit into the one before it, keeping that one's message">
+                <button data-testid="squash-commit" @click.stop="sendHistory({ type: 'REWRITE_COMMIT', hash: entry.hash, action: 'squash' })" class="p-0.5 hover:bg-neutral-700 rounded" title="Fold this commit into the one before it, keeping that one's message">
                   <FoldVertical class="w-3 h-3 text-neutral-400" />
                 </button>
-                <button data-testid="drop-commit" @click.stop="send({ type: 'commit.REWRITE_COMMIT', hash: entry.hash, action: 'drop' })" class="p-0.5 hover:bg-neutral-700 rounded" title="Drop this commit, keeping those after it">
+                <button data-testid="drop-commit" @click.stop="sendHistory({ type: 'REWRITE_COMMIT', hash: entry.hash, action: 'drop' })" class="p-0.5 hover:bg-neutral-700 rounded" title="Drop this commit, keeping those after it">
                   <Trash2 class="w-3 h-3 text-neutral-400" />
                 </button>
               </template>
               <button data-testid="tag-commit" @click.stop="startTag(entry.hash)" class="p-0.5 hover:bg-neutral-700 rounded" title="Tag this commit">
                 <Tag class="w-3 h-3 text-neutral-400" />
               </button>
-              <button v-if="!inCheckout.has(entry.hash)" data-testid="cherry-pick" @click.stop="send({ type: 'commit.START_OPERATION', kind: 'cherry-pick', target: entry.hash })" class="p-0.5 hover:bg-neutral-700 rounded" title="Pick this commit onto what is checked out">
+              <button v-if="!inCheckout.has(entry.hash)" data-testid="cherry-pick" @click.stop="sendRemotes({ type: 'START_OPERATION', kind: 'cherry-pick', target: entry.hash })" class="p-0.5 hover:bg-neutral-700 rounded" title="Pick this commit onto what is checked out">
                 <Cherry class="w-3 h-3 text-neutral-400" />
               </button>
               <button @click.stop="openRevertCommitDialog(entry)" class="p-0.5 hover:bg-neutral-700 rounded" title="Revert this commit">
@@ -116,24 +116,24 @@
               data-testid="reword-message"
               :value="history.data.rewording.message"
               @input="rewordText = ($event.target as HTMLTextAreaElement).value"
-              @keydown.escape="send({ type: 'commit.CANCEL_REWORD' })"
+              @keydown.escape="sendHistory({ type: 'CANCEL_REWORD' })"
               rows="3"
               class="w-full px-2 py-1 text-xs bg-neutral-900 border border-neutral-700 rounded text-neutral-200 resize-y"
             />
             <div v-else class="text-[11px] text-neutral-500">Reading its message…</div>
             <div class="flex gap-1 justify-end">
-              <button class="px-2 py-0.5 text-[11px] rounded text-neutral-400 hover:bg-neutral-800" @click="send({ type: 'commit.CANCEL_REWORD' })">Cancel</button>
+              <button class="px-2 py-0.5 text-[11px] rounded text-neutral-400 hover:bg-neutral-800" @click="sendHistory({ type: 'CANCEL_REWORD' })">Cancel</button>
               <button
                 data-testid="reword-save"
                 :disabled="history.data.rewording.message === null || !(rewordText ?? history.data.rewording.message).trim()"
                 class="px-2 py-0.5 text-[11px] rounded text-neutral-200 bg-neutral-700 hover:bg-neutral-600 disabled:opacity-40"
-                @click="send({ type: 'commit.REWRITE_COMMIT', hash: entry.hash, action: 'reword', message: rewordText ?? history.data.rewording.message! })"
+                @click="sendHistory({ type: 'REWRITE_COMMIT', hash: entry.hash, action: 'reword', message: rewordText ?? history.data.rewording.message! })"
               >Reword</button>
             </div>
           </div>
         </div>
       </div>
-      <button v-if="history?.data.logCursor && !commitSearchQuery.trim()" data-testid="load-more-log" class="ml-5 mt-1 px-2 py-0.5 text-[11px] rounded text-neutral-400 hover:bg-neutral-800" @click="send({ type: 'commit.LOAD_MORE_LOG' })">Load more</button>
+      <button v-if="history?.data.logCursor && !commitSearchQuery.trim()" data-testid="load-more-log" class="ml-5 mt-1 px-2 py-0.5 text-[11px] rounded text-neutral-400 hover:bg-neutral-800" @click="sendHistory({ type: 'LOAD_MORE_LOG' })">Load more</button>
     </div>
   </div>
 
@@ -176,8 +176,9 @@ const props = defineProps<{
 }>()
 
 const { child } = useState('code')
-const { send, child: commitChild } = useState(() => child('commit'))
-const { state: history } = useState(() => commitChild('history'))
+const { child: commitChild } = useState(() => child('commit'))
+const { state: history, send: sendHistory } = useState(() => commitChild('history'))
+const { send: sendRemotes } = useState(() => commitChild('remotes'))
 const commitLog = computed(() => (history.value?.data.commitLog ?? []) as CommitLogEntry[])
 /** The commit a tag is being made at, and the name typed for it */
 const tagging = ref<string | null>(null)
@@ -191,7 +192,7 @@ const startTag = (hash: string) => {
 const createTag = (hash: string) => {
   const name = tagName.value.trim()
   if (!name) return
-  send({ type: 'commit.CREATE_TAG', name, commit: hash })
+  sendRemotes({ type: 'CREATE_TAG', name, commit: hash })
   tagging.value = null
 }
 
@@ -237,7 +238,7 @@ const toggleCommitsExpanded = () => {
 }
 
 const refreshCommitLog = () => {
-  send({ type: 'commit.LOG_LIST' })
+  sendHistory({ type: 'LOG_LIST' })
 }
 
 const openRevertCommitDialog = (entry: CommitLogEntry) => {
@@ -248,7 +249,7 @@ const openRevertCommitDialog = (entry: CommitLogEntry) => {
 
 const confirmRevertCommit = () => {
   if (pendingCommitHash.value) {
-    send({ type: 'commit.REVERT_COMMIT', hash: pendingCommitHash.value })
+    sendHistory({ type: 'REVERT_COMMIT', hash: pendingCommitHash.value })
   }
   showRevertCommitDialog.value = false
   pendingCommitHash.value = null
@@ -266,7 +267,7 @@ const pendingReset = ref<CommitLogEntry | null>(null)
 const confirmReset = () => {
   const entry = pendingReset.value
   pendingReset.value = null
-  if (entry) send({ type: 'commit.RESET_TO_COMMIT', hash: entry.hash })
+  if (entry) sendHistory({ type: 'RESET_TO_COMMIT', hash: entry.hash })
 }
 
 const copyCommitHash = (entry: CommitLogEntry) => {

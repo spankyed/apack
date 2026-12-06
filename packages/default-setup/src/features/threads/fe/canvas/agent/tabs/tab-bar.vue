@@ -29,13 +29,13 @@
           :is-drag-over="dragOverGroupId === group.id"
           :tab-count="groupTabs.length"
           :auto-edit="group.id === newlyCreatedGroupId"
-          @toggle="actor.send({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId: group.id })"
-          @rename="(name: string) => actor.send({ type: 'RENAME_TAB_GROUP', groupId: group.id, name })"
-          @change-color="(color: string) => actor.send({ type: 'CHANGE_TAB_GROUP_COLOR', groupId: group.id, color: color as TabGroupColor })"
-          @ungroup-all="actor.send({ type: 'UNGROUP_ALL_IN_GROUP', groupId: group.id })"
-          @close-all="actor.send({ type: 'CLOSE_ALL_IN_GROUP', groupId: group.id })"
-          @pin-group="actor.send({ type: 'PIN_TAB_GROUP', groupId: group.id })"
-          @unpin-group="actor.send({ type: 'UNPIN_TAB_GROUP', groupId: group.id })"
+          @toggle="sendTabBar({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId: group.id })"
+          @rename="(name: string) => sendTabBar({ type: 'RENAME_TAB_GROUP', groupId: group.id, name })"
+          @change-color="(color: string) => sendTabBar({ type: 'CHANGE_TAB_GROUP_COLOR', groupId: group.id, color: color as TabGroupColor })"
+          @ungroup-all="sendTabBar({ type: 'UNGROUP_ALL_IN_GROUP', groupId: group.id })"
+          @close-all="sendTabBar({ type: 'CLOSE_ALL_IN_GROUP', groupId: group.id })"
+          @pin-group="sendTabBar({ type: 'PIN_TAB_GROUP', groupId: group.id })"
+          @unpin-group="sendTabBar({ type: 'UNPIN_TAB_GROUP', groupId: group.id })"
           @edit-started="newlyCreatedGroupId = null"
           @group-drag-over="(e: DragEvent) => handleGroupDragOver(e, group.id)"
           @group-drag-leave="(e: DragEvent) => handleGroupDragLeave(e, group.id)"
@@ -52,17 +52,17 @@
             :tabGroups="tabGroups"
             :isDragging="draggedTab?.id === tab.id"
             @select="selectTab(tab.id)"
-            @close="actor.send({ type: 'CLOSE_TAB', tabId: tab.id })"
-            @edit-details="actor.send({ type: 'SELECT_THREAD', id: tab.id })"
-            @delete-thread="actor.send({ type: 'DELETE_THREAD', threadId: tab.id })"
-            @archive-thread="actor.send({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
-            @unpin-thread="actor.send({ type: 'UNPIN_THREAD', threadId: tab.id })"
-            @pin-thread="actor.send({ type: 'PIN_THREAD', threadId: tab.id })"
+            @close="sendTabBar({ type: 'CLOSE_TAB', tabId: tab.id })"
+            @edit-details="send({ type: 'SELECT_THREAD', id: tab.id })"
+            @delete-thread="sendCatalog({ type: 'DELETE_THREAD', threadId: tab.id })"
+            @archive-thread="sendCatalog({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
+            @unpin-thread="sendCatalog({ type: 'UNPIN_THREAD', threadId: tab.id })"
+            @pin-thread="sendCatalog({ type: 'PIN_THREAD', threadId: tab.id })"
             @dragstart="handleDragStart(tab, $event)"
             @dragend="handleDragEnd"
-            @add-to-group="(gId: string) => actor.send({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
-            @remove-from-group="actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
-            @create-group="actor.send({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
+            @add-to-group="(gId: string) => sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
+            @remove-from-group="sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
+            @create-group="sendTabBar({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
           />
         </template>
       </template>
@@ -77,17 +77,17 @@
         :tabGroups="tabGroups"
         :isDragging="draggedTab?.id === tab.id"
         @select="selectTab(tab.id)"
-        @close="actor.send({ type: 'CLOSE_TAB', tabId: tab.id })"
-        @edit-details="actor.send({ type: 'SELECT_THREAD', id: tab.id })"
-        @delete-thread="actor.send({ type: 'DELETE_THREAD', threadId: tab.id })"
-        @archive-thread="actor.send({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
-        @unpin-thread="actor.send({ type: 'UNPIN_THREAD', threadId: tab.id })"
-        @pin-thread="actor.send({ type: 'PIN_THREAD', threadId: tab.id })"
+        @close="sendTabBar({ type: 'CLOSE_TAB', tabId: tab.id })"
+        @edit-details="send({ type: 'SELECT_THREAD', id: tab.id })"
+        @delete-thread="sendCatalog({ type: 'DELETE_THREAD', threadId: tab.id })"
+        @archive-thread="sendCatalog({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
+        @unpin-thread="sendCatalog({ type: 'UNPIN_THREAD', threadId: tab.id })"
+        @pin-thread="sendCatalog({ type: 'PIN_THREAD', threadId: tab.id })"
         @dragstart="handleDragStart(tab, $event)"
         @dragend="handleDragEnd"
-        @add-to-group="(gId: string) => actor.send({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
-        @remove-from-group="actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
-        @create-group="actor.send({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
+        @add-to-group="(gId: string) => sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
+        @remove-from-group="sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
+        @create-group="sendTabBar({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
       />
     </div>
 
@@ -119,13 +119,13 @@
           :is-drag-over="dragOverGroupId === groupId"
           :tab-count="groupTabs.length"
           :auto-edit="groupId === newlyCreatedGroupId"
-          @toggle="actor.send({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId })"
-          @rename="(name: string) => actor.send({ type: 'RENAME_TAB_GROUP', groupId, name })"
-          @change-color="(color: string) => actor.send({ type: 'CHANGE_TAB_GROUP_COLOR', groupId, color: color as TabGroupColor })"
-          @ungroup-all="actor.send({ type: 'UNGROUP_ALL_IN_GROUP', groupId })"
-          @close-all="actor.send({ type: 'CLOSE_ALL_IN_GROUP', groupId })"
-          @pin-group="actor.send({ type: 'PIN_TAB_GROUP', groupId })"
-          @unpin-group="actor.send({ type: 'UNPIN_TAB_GROUP', groupId })"
+          @toggle="sendTabBar({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId })"
+          @rename="(name: string) => sendTabBar({ type: 'RENAME_TAB_GROUP', groupId, name })"
+          @change-color="(color: string) => sendTabBar({ type: 'CHANGE_TAB_GROUP_COLOR', groupId, color: color as TabGroupColor })"
+          @ungroup-all="sendTabBar({ type: 'UNGROUP_ALL_IN_GROUP', groupId })"
+          @close-all="sendTabBar({ type: 'CLOSE_ALL_IN_GROUP', groupId })"
+          @pin-group="sendTabBar({ type: 'PIN_TAB_GROUP', groupId })"
+          @unpin-group="sendTabBar({ type: 'UNPIN_TAB_GROUP', groupId })"
           @edit-started="newlyCreatedGroupId = null"
           @group-drag-over="(e: DragEvent) => handleGroupDragOver(e, groupId)"
           @group-drag-leave="(e: DragEvent) => handleGroupDragLeave(e, groupId)"
@@ -142,17 +142,17 @@
             :tabGroups="tabGroups"
             :isDragging="draggedTab?.id === tab.id"
             @select="selectTab(tab.id)"
-            @close="actor.send({ type: 'CLOSE_TAB', tabId: tab.id })"
-            @edit-details="actor.send({ type: 'SELECT_THREAD', id: tab.id })"
-            @delete-thread="actor.send({ type: 'DELETE_THREAD', threadId: tab.id })"
-            @archive-thread="actor.send({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
-            @unpin-thread="actor.send({ type: 'UNPIN_THREAD', threadId: tab.id })"
-            @pin-thread="actor.send({ type: 'PIN_THREAD', threadId: tab.id })"
+            @close="sendTabBar({ type: 'CLOSE_TAB', tabId: tab.id })"
+            @edit-details="send({ type: 'SELECT_THREAD', id: tab.id })"
+            @delete-thread="sendCatalog({ type: 'DELETE_THREAD', threadId: tab.id })"
+            @archive-thread="sendCatalog({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
+            @unpin-thread="sendCatalog({ type: 'UNPIN_THREAD', threadId: tab.id })"
+            @pin-thread="sendCatalog({ type: 'PIN_THREAD', threadId: tab.id })"
             @dragstart="handleDragStart(tab, $event)"
             @dragend="handleDragEnd"
-            @add-to-group="(gId: string) => actor.send({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
-            @remove-from-group="actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
-            @create-group="actor.send({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
+            @add-to-group="(gId: string) => sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
+            @remove-from-group="sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
+            @create-group="sendTabBar({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
           />
         </template>
       </template>
@@ -167,17 +167,17 @@
         :tabGroups="tabGroups"
         :isDragging="draggedTab?.id === tab.id"
         @select="selectTab(tab.id)"
-        @close="actor.send({ type: 'CLOSE_TAB', tabId: tab.id })"
-        @edit-details="actor.send({ type: 'SELECT_THREAD', id: tab.id })"
-        @delete-thread="actor.send({ type: 'DELETE_THREAD', threadId: tab.id })"
-        @archive-thread="actor.send({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
-        @unpin-thread="actor.send({ type: 'UNPIN_THREAD', threadId: tab.id })"
-        @pin-thread="actor.send({ type: 'PIN_THREAD', threadId: tab.id })"
+        @close="sendTabBar({ type: 'CLOSE_TAB', tabId: tab.id })"
+        @edit-details="send({ type: 'SELECT_THREAD', id: tab.id })"
+        @delete-thread="sendCatalog({ type: 'DELETE_THREAD', threadId: tab.id })"
+        @archive-thread="sendCatalog({ type: 'ARCHIVE_THREAD', threadId: tab.id })"
+        @unpin-thread="sendCatalog({ type: 'UNPIN_THREAD', threadId: tab.id })"
+        @pin-thread="sendCatalog({ type: 'PIN_THREAD', threadId: tab.id })"
         @dragstart="handleDragStart(tab, $event)"
         @dragend="handleDragEnd"
-        @add-to-group="(gId: string) => actor.send({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
-        @remove-from-group="actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
-        @create-group="actor.send({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
+        @add-to-group="(gId: string) => sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId: tab.id, groupId: gId })"
+        @remove-from-group="sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId: tab.id })"
+        @create-group="sendTabBar({ type: 'CREATE_TAB_GROUP', tabIds: [tab.id] })"
       />
     </div>
   </div>
@@ -193,8 +193,9 @@ import { categorizeThreadTabs } from './tab-utils.ts';
 import { useTabDragDrop } from './useTabDragDrop.ts';
 import { useState } from '#generated/state-fe.ts';
 
-const { send } = useState('threads');
-const actor = { send };
+const { send, child } = useState('threads');
+const { send: sendTabBar } = useState(() => child('tabBar'));
+const { send: sendCatalog } = useState(() => child('catalog'));
 
 const props = defineProps<{
   tabs: readonly Tab[];
@@ -203,8 +204,8 @@ const props = defineProps<{
 }>();
 
 function selectTab(tabId: string) {
-  actor.send({ type: 'SELECT_TAB', tabId });
-  actor.send({ type: 'OPEN_THREAD_CHAT', threadId: tabId });
+  sendTabBar({ type: 'SELECT_TAB', tabId });
+  send({ type: 'OPEN_THREAD_CHAT', threadId: tabId });
 }
 
 const pinnedContainer = ref<HTMLElement | null>(null);
@@ -270,14 +271,14 @@ const {
   tabGroups: computed(() => props.tabGroups),
   pinnedContainer,
   mainContainer,
-  onPinTab: (tabId) => actor.send({ type: 'PIN_THREAD', threadId: tabId }),
-  onUnpinTab: (tabId) => actor.send({ type: 'UNPIN_THREAD', threadId: tabId }),
-  onPinTabAt: (tabId, targetTabId, side) => actor.send({ type: 'PIN_TAB_AT', tabId, targetTabId, side }),
-  onUnpinTabAt: (tabId, targetTabId, side) => actor.send({ type: 'UNPIN_TAB_AT', tabId, targetTabId, side }),
-  onAddToGroup: (tabId, groupId) => actor.send({ type: 'ADD_TAB_TO_GROUP', tabId, groupId }),
-  onAddToGroupAt: (tabId, groupId, targetTabId, side) => actor.send({ type: 'ADD_TAB_TO_GROUP_AT', tabId, groupId, targetTabId, side }),
-  onRemoveFromGroup: (tabId) => actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId }),
-  onReorder: (from, to) => actor.send({ type: 'REORDER_TABS', fromIndex: from, toIndex: to }),
+  onPinTab: (tabId) => sendCatalog({ type: 'PIN_THREAD', threadId: tabId }),
+  onUnpinTab: (tabId) => sendCatalog({ type: 'UNPIN_THREAD', threadId: tabId }),
+  onPinTabAt: (tabId, targetTabId, side) => sendTabBar({ type: 'PIN_TAB_AT', tabId, targetTabId, side }),
+  onUnpinTabAt: (tabId, targetTabId, side) => sendTabBar({ type: 'UNPIN_TAB_AT', tabId, targetTabId, side }),
+  onAddToGroup: (tabId, groupId) => sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId, groupId }),
+  onAddToGroupAt: (tabId, groupId, targetTabId, side) => sendTabBar({ type: 'ADD_TAB_TO_GROUP_AT', tabId, groupId, targetTabId, side }),
+  onRemoveFromGroup: (tabId) => sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId }),
+  onReorder: (from, to) => sendTabBar({ type: 'REORDER_TABS', fromIndex: from, toIndex: to }),
 });
 
 // Group drag-over state
@@ -292,7 +293,7 @@ function handleGroupDragOver(event: DragEvent, groupId: string) {
   // Auto-expand collapsed group when dragging over it
   const group = getGroup(groupId);
   if (group?.isCollapsed) {
-    actor.send({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId });
+    sendTabBar({ type: 'TOGGLE_TAB_GROUP_COLLAPSE', groupId });
   }
 
   // Set drop position to sentinel for empty group drop
@@ -319,9 +320,9 @@ function handleGroupDrop(event: DragEvent, groupId: string) {
   // Add to group
   if (sourceTab.groupId !== groupId) {
     if (sourceTab.groupId) {
-      actor.send({ type: 'REMOVE_TAB_FROM_GROUP', tabId: sourceTab.id });
+      sendTabBar({ type: 'REMOVE_TAB_FROM_GROUP', tabId: sourceTab.id });
     }
-    actor.send({ type: 'ADD_TAB_TO_GROUP', tabId: sourceTab.id, groupId });
+    sendTabBar({ type: 'ADD_TAB_TO_GROUP', tabId: sourceTab.id, groupId });
   }
 
   handleDragEnd();

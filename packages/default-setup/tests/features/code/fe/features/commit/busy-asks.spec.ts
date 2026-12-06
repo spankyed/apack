@@ -19,7 +19,7 @@ const STATUS = { files: [], truncated: false, branch: 'main', hasUpstream: true,
 
 it('ends a running push only on its own failure, not on a failed blame', async () => {
   const h = open();
-  h.send({ type: 'commit.PUSH_BRANCH' });
+  h.sendRemotes({ type: 'PUSH_BRANCH' });
   h.latestAsk('commit.PUBLISH_BRANCH').tell({ during: 'push', stage: 'Writing objects', percent: 42 });
   await vi.waitFor(() => expect(h.open().data.progress).toEqual({ during: 'push', stage: 'Writing objects', percent: 42 }));
   h.send({ type: 'commit.SHOW_BLAME', path: 'a.txt' });
@@ -38,8 +38,8 @@ it('ends a running push only on its own failure, not on a failed blame', async (
 
 it('shows a failure of another ask, and ends nothing else with it', async () => {
   const h = open();
-  h.send({ type: 'commit.PUSH_BRANCH' });
-  h.send({ type: 'commit.STASH_DROP', index: 0 });
+  h.sendRemotes({ type: 'PUSH_BRANCH' });
+  h.sendStashes({ type: 'STASH_DROP', index: 0 });
 
   await h.latestAsk('commit.STASH_DROP').refuse('something else failed', { kind: 'git' });
 
@@ -48,15 +48,15 @@ it('shows a failure of another ask, and ends nothing else with it', async () => 
 });
 
 it.each([
-  ['a stash', { type: 'commit.STASH_PUSH' }, 'commit.STASH_PUSH', (h: CommitHarness) => h.stashes().pending.stash],
-  ['a worktree added', { type: 'commit.WORKTREE_ADD', path: '/work/two', branch: 'two' }, 'commit.WORKTREE_ADD', (h: CommitHarness) => h.worktrees().pending.worktreeAdd],
-  ['a worktree switch', { type: 'commit.WORKTREE_SWITCH', path: '/work/two' }, 'commit.WORKTREE_SWITCH', (h: CommitHarness) => h.worktrees().pending.worktreeSwitch],
-  ['speeding the status up', { type: 'commit.SPEED_UP_STATUS' }, 'commit.SPEED_UP_STATUS', (h: CommitHarness) => h.open().pending.speedUp],
-  ['a checkout', { type: 'commit.CHECKOUT_BRANCH' }, 'commit.CHECKOUT_BRANCH', (h: CommitHarness) => h.remotes().pending.checkout],
-] as const)('is no longer busy with %s once it fails', async (_what, ask, sent, isBusy) => {
+  ['a stash', (h: CommitHarness) => h.sendStashes({ type: 'STASH_PUSH' }), 'commit.STASH_PUSH', (h: CommitHarness) => h.stashes().pending.stash],
+  ['a worktree added', (h: CommitHarness) => h.sendWorktrees({ type: 'WORKTREE_ADD', path: '/work/two', branch: 'two' }), 'commit.WORKTREE_ADD', (h: CommitHarness) => h.worktrees().at === 'adding'],
+  ['a worktree switch', (h: CommitHarness) => h.sendWorktrees({ type: 'WORKTREE_SWITCH', path: '/work/two' }), 'commit.WORKTREE_SWITCH', (h: CommitHarness) => h.worktrees().at === 'switching'],
+  ['speeding the status up', (h: CommitHarness) => h.send({ type: 'commit.SPEED_UP_STATUS' }), 'commit.SPEED_UP_STATUS', (h: CommitHarness) => h.open().pending.speedUp],
+  ['a checkout', (h: CommitHarness) => h.sendRemotes({ type: 'CHECKOUT_BRANCH' }), 'commit.CHECKOUT_BRANCH', (h: CommitHarness) => h.remotes().pending.checkout],
+] as const)('is no longer busy with %s once it fails', async (_what, trigger, sent, isBusy) => {
   const h = open();
-  h.send({ type: 'commit.UPDATE_BRANCH_INPUT', input: 'two' });
-  h.send(ask as never);
+  h.sendRemotes({ type: 'UPDATE_BRANCH_INPUT', input: 'two' });
+  trigger(h);
   expect(isBusy(h)).toBe(true);
 
   await h.latestAsk(sent).refuse('git refused', { kind: 'git' });
@@ -67,7 +67,7 @@ it.each([
 
 it("stops reading a commit's message to reword it once the read fails", async () => {
   const h = open();
-  h.send({ type: 'commit.START_REWORD', hash: 'abc123' });
+  h.sendHistory({ type: 'START_REWORD', hash: 'abc123' });
 
   await h.latestAsk('commit.GET_COMMIT_MESSAGE').refuse('bad object abc123', { kind: 'git' });
 
@@ -76,12 +76,25 @@ it("stops reading a commit's message to reword it once the read fails", async ()
 
 it('is no longer busy with a worktree switch once the backend says it switched', async () => {
   const h = open();
-  h.send({ type: 'commit.WORKTREE_SWITCH', path: '/work/two' });
+  h.sendWorktrees({ type: 'WORKTREE_SWITCH', path: '/work/two' });
 
   await h.latestAsk('commit.WORKTREE_SWITCH').answer({ path: '/work/two' });
 
-  const wt = h.worktrees().pending;
-  expect(Boolean(wt.worktreeAdd || wt.worktreeRemove || wt.worktreeSwitch)).toBe(false);
+  expect(h.worktrees().at).toBe('idle');
+});
+
+it('cancels an in-flight worktree action when another worktree action starts', async () => {
+  const h = open();
+  h.sendWorktrees({ type: 'WORKTREE_ADD', path: '/work/two', branch: 'two' });
+  const addAsk = h.latestAsk('commit.WORKTREE_ADD');
+  expect(h.worktrees().at).toBe('adding');
+
+  h.sendWorktrees({ type: 'WORKTREE_REMOVE', path: '/work/two' });
+  expect(addAsk.stopped).toBe(true);
+  expect(h.worktrees().at).toBe('removing');
+
+  await h.latestAsk('commit.WORKTREE_REMOVE').answer({ path: '/work/two' });
+  expect(h.worktrees().at).toBe('idle');
 });
 
 function statusAsked(h: CommitHarness) {
@@ -91,7 +104,7 @@ function statusAsked(h: CommitHarness) {
 
 it("keeps a failed push's error, and what can be done about it, through a status read", async () => {
   const h = open();
-  h.send({ type: 'commit.PUSH_BRANCH' });
+  h.sendRemotes({ type: 'PUSH_BRANCH' });
   const signIn = { host: 'github.com', kind: 'github' } as const;
   await h.latestAsk('commit.PUBLISH_BRANCH').refuse('the remote asked for a sign-in', { kind: 'git', code: 'authentication', during: 'push', signIn });
 
@@ -113,7 +126,7 @@ it("clears the status read's own failure once a status is read", async () => {
 
 it('clears a refusal of the kind a status read reports, whichever ask it answered, once a status is read', async () => {
   const h = open();
-  h.send({ type: 'commit.STASH_PUSH' });
+  h.sendStashes({ type: 'STASH_PUSH' });
   await h.latestAsk('commit.STASH_PUSH').refuse('Not trusted.', { kind: 'git', code: 'untrusted' });
 
   await statusAsked(h).answer(STATUS);
@@ -124,8 +137,8 @@ it('clears a refusal of the kind a status read reports, whichever ask it answere
 it('holds no ask once each has ended, whether it was done or refused', async () => {
   const h = open();
   h.send({ type: 'commit.STAGE_FILES', paths: ['a.txt'] });
-  h.send({ type: 'commit.PREVIEW_DISCARD', paths: ['a.txt'] });
-  h.send({ type: 'commit.GENERATE_MESSAGE' });
+  h.sendRecovery({ type: 'PREVIEW_DISCARD', paths: ['a.txt'] });
+  h.sendComposer({ type: 'GENERATE_MESSAGE' });
 
   await h.latestAsk('commit.PREVIEW_DISCARD').refuse('nothing to discard', { kind: 'git' });
   await h.latestAsk('commit.GENERATE_MESSAGE').answer({});

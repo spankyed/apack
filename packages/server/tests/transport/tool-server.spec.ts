@@ -4,8 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { port as wrapMessagePort } from '@apackdev/link';
-import { createParticipantClaims, HOST } from '@apackdev/host/bus';
-import type { PackCatalogFrame } from '@apackdev/host/packs';
+import { createBus, createParticipantClaims, HOST } from '@apackdev/host/bus';
+import { createPacksSystem, hostDeclaration, hostRegistration, packsEvents } from '@apackdev/host/features';
+import { createPackRegistry, type PackCatalogFrame } from '@apackdev/host/packs';
 import { createSettingsAccess, settingsRequestAccess, SettingsRefusedError } from '@apackdev/host/settings';
 import { ControlRpcError, muxTransport } from '@apackdev/host/transport/mux';
 import { createHostControlClient } from '@apackdev/host/transport/control-contract';
@@ -21,7 +22,12 @@ import {
 } from '../../src/boot/lifecycle.ts';
 import type { HostControlServerDeps } from '../../src/transport/control-rpc.ts';
 import { RootEventEmitter } from '../../src/transport/emitter.ts';
-import { createRuntimeSettingsControlDeps, startHostTransport, type HostTransport } from '../../src/transport/tool-server.ts';
+import {
+  createRuntimeDevControlDeps,
+  createRuntimeSettingsControlDeps,
+  startHostTransport,
+  type HostTransport,
+} from '../../src/transport/tool-server.ts';
 
 const isPosix = process.platform !== 'win32';
 const cleanupDirs: string[] = [];
@@ -628,5 +634,159 @@ describe('startHostTransport end-to-end wiring', () => {
     await expect(client.control.call('dev.install', { root: appDir })).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
+  });
+
+  it('routes dev.reload and dev.install through HOST.packs asks and maps busy/forbidden outcomes', async () => {
+    const appDir = makeTempDir('live-dev-packs-');
+    const shortTmp = makeShortTmpDir();
+    const { bridge } = createFakeLifecycle();
+    const harness = createHarnessDeps({ enableDev: false });
+
+    const asked: Array<{ to: string; name: string; args: unknown; client?: string }> = [];
+    let nextOutcome:
+      | { ok: true; value: unknown }
+      | { ok: false; failure: { kind: string; message: string } } = { ok: true, value: { ok: true } };
+
+    const fakeBus = {
+      ask(opts: {
+        to: string;
+        name: string;
+        args: unknown;
+        client?: string;
+        onDone: (outcome: { ok: true; value: unknown } | { ok: false; failure: { kind: string; message: string } }) => void;
+      }) {
+        asked.push({ to: opts.to, name: opts.name, args: opts.args, client: opts.client });
+        opts.onDone(nextOutcome);
+        return () => {};
+      },
+    };
+
+    trackTransport(await startHostTransport({
+      appDir,
+      appEnv: 'development',
+      env: {},
+      tmpDir: shortTmp,
+      token: 'dev-packs-token',
+      lifecycle: bridge,
+      createControlDeps: (connectionId) => ({
+        ...harness.factory(connectionId),
+        dev: createRuntimeDevControlDeps({ bus: fakeBus as never, connectionId }),
+      }),
+    }));
+
+    await using client = await connectToolClient({ appDir });
+
+    // dev.reload routes to HOST.packs DEV_RELOAD
+    nextOutcome = { ok: true, value: { ok: true } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).resolves.toEqual({ ok: true });
+    expect(asked.at(-1)).toMatchObject({
+      to: HOST.packs,
+      name: 'DEV_RELOAD',
+      args: { packId: 'my-pack' },
+    });
+    expect(asked.at(-1)!.client).toMatch(/^tool:/);
+
+    // dev.install routes to HOST.packs DEV_INSTALL and returns { ok: true, packId }
+    nextOutcome = { ok: true, value: { packId: 'installed-pack' } };
+    await expect(client.control.call('dev.install', { root: '/tmp/my-pack' })).resolves.toEqual({
+      ok: true,
+      packId: 'installed-pack',
+    });
+    expect(asked.at(-1)).toMatchObject({
+      to: HOST.packs,
+      name: 'DEV_INSTALL',
+      args: { root: '/tmp/my-pack' },
+    });
+
+    // busy maps to CONFLICT
+    nextOutcome = { ok: false, failure: { kind: 'busy', message: 'pack is busy' } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'pack is busy',
+    });
+
+    // forbidden maps to FORBIDDEN
+    nextOutcome = { ok: false, failure: { kind: 'forbidden', message: 'dev only' } };
+    await expect(client.control.call('dev.install', { root: '/tmp/my-pack' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'dev only',
+    });
+
+    // refused maps to an error preserving the message
+    nextOutcome = { ok: false, failure: { kind: 'refused', message: 'pack manifest invalid' } };
+    await expect(client.control.call('dev.reload', { packId: 'my-pack' })).rejects.toMatchObject({
+      message: expect.stringContaining('pack manifest invalid'),
+    });
+  });
+
+  it('preserves authorizeDevPackRequest WeakSet authorization across createBackendBus -> real packsSystem', async () => {
+    const appDir = makeTempDir('real-dev-packs-');
+    const shortTmp = makeShortTmpDir();
+    const { bridge } = createFakeLifecycle();
+    const harness = createHarnessDeps({ enableDev: false });
+
+    const prevEnv = process.env.APACK_ENV;
+    const prevUserDataDir = process.env.APACK_USER_DATA_DIR;
+    process.env.APACK_ENV = 'test';
+    process.env.APACK_USER_DATA_DIR = appDir;
+
+    const packs = createPackRegistry({ nativeDeclarations: [hostDeclaration] });
+    const packsDef = createPacksSystem(packs);
+    packs.registerPack(hostRegistration({
+      packs: { machine: packsDef, receives: packsEvents },
+    }));
+    const bus = createBus({
+      registry: packs,
+      listen: () => () => {},
+      onOutgoing: () => {},
+      onDefect: (defect) => { throw new Error(`Unexpected state defect: ${defect.message}`); },
+    });
+
+    try {
+      bus.start();
+      trackTransport(await startHostTransport({
+        appDir,
+        appEnv: 'development',
+        env: {},
+        tmpDir: shortTmp,
+        token: 'real-dev-token',
+        lifecycle: bridge,
+        createControlDeps: (connectionId) => ({
+          ...harness.factory(connectionId),
+          dev: createRuntimeDevControlDeps({ bus, connectionId }),
+        }),
+      }));
+
+      await using client = await connectToolClient({ appDir });
+
+      // Unauthorized direct ask on the bus (without createRuntimeDevControlDeps) is refused with 'forbidden'
+      const unauth = await new Promise<{ ok: boolean; failure?: { kind: string } }>((resolve) => {
+        bus.ask({
+          to: HOST.packs,
+          name: 'DEV_RELOAD',
+          args: { packId: 'missing-pack' },
+          onProgress: () => {},
+          onDone: (outcome) => resolve(outcome as { ok: boolean; failure?: { kind: string } }),
+        });
+      });
+      expect(unauth).toMatchObject({ ok: false, failure: { kind: 'forbidden' } });
+
+      // Authorized Control RPC passes WeakSet check inside real packsSystem (reaches pack-not-found, NOT FORBIDDEN!)
+      await expect(client.control.call('dev.reload', { packId: 'missing-pack' })).rejects.toMatchObject({
+        code: 'INTERNAL_ERROR',
+      });
+      // Busy claim on real registry surfaces as CONFLICT through real packsSystem
+      using claim = packs.claimPackOperation('busy-pack');
+      expect(claim).not.toBeNull();
+      await expect(client.control.call('dev.reload', { packId: 'busy-pack' })).rejects.toMatchObject({
+        code: 'CONFLICT',
+      });
+    } finally {
+      bus.stop();
+      if (prevEnv === undefined) delete process.env.APACK_ENV;
+      else process.env.APACK_ENV = prevEnv;
+      if (prevUserDataDir === undefined) delete process.env.APACK_USER_DATA_DIR;
+      else process.env.APACK_USER_DATA_DIR = prevUserDataDir;
+    }
   });
 });

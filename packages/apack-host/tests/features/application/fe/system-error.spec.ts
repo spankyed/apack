@@ -51,6 +51,6 @@ describe('BACKEND_ERROR', () => {
     shell.client.fail(failure);
 
     expect(showErrorPage).toHaveBeenCalledWith('Something went wrong', failure);
-    expect(app.getSnapshot().matches('error')).toBe(true);
+    expect(app.read()!.at).toBe('error');
   });
 });

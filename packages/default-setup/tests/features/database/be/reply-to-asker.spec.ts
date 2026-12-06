@@ -13,7 +13,7 @@
 // have nowhere to go. The one case that deliberately does not is the last.
 import { describe, expect, it } from 'vitest'
 import { mockService, startApp } from '@apackdev/testing/harness'
-import { UnknownBackupDatabasesError } from '@apackdev/sdk/services'
+import { AppDataBusyError, UnknownBackupDatabasesError } from '@apackdev/sdk/services'
 
 const DATABASE = 'default-setup/database'
 /**
@@ -121,6 +121,138 @@ describe('replacing the data', () => {
       .toMatchObject({ ok: false, failure: { kind: 'unknown-databases', unknownDatabases: ['searchIndex'] } })
     expect(app.emitted('database'), 'nothing was replaced').not.toContainEqual({ type: 'DATABASE_REPLACED' })
   })
+
+  it('refuses concurrent import, reset, and transaction asks while an import is in progress and releases when done', async () => {
+    let releaseImport!: () => void
+    let importCalls = 0
+    let resetCalls = 0
+    mockService('appData', {
+      importBackup: () => {
+        importCalls++
+        return new Promise((resolve) => {
+          releaseImport = () => resolve({ databases: ['lmdb'], missingDatabases: [], unknownEntityTypes: [] })
+        })
+      },
+      reset: async () => { resetCalls++ },
+    })
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    const firstImport = app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/1' }, window)
+    const [secondImport, concurrentReset, concurrentTx] = await Promise.all([
+      app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/2' }, window),
+      app.ask('database', { type: 'RESET_DATABASE' }, window),
+      app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 1' }, window),
+    ])
+
+    expect(secondImport).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentReset).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentTx).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(importCalls).toBe(1)
+    expect(resetCalls).toBe(0)
+
+    releaseImport()
+    expect(await firstImport).toMatchObject({ ok: true })
+
+    // Once released, a subsequent reset and transaction proceed cleanly
+    expect(await app.ask('database', { type: 'RESET_DATABASE' }, window)).toMatchObject({ ok: true })
+    expect(resetCalls).toBe(1)
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 42' }, window))
+      .toMatchObject({ ok: true, value: { result: 42 } })
+  })
+
+  it('releases the exclusive guard when an import fails and maps AppDataBusyError to busy refusal', async () => {
+    let shouldFail = true
+    mockService('appData', {
+      importBackup: async () => {
+        if (shouldFail) throw new AppDataBusyError('Another host operation is running.')
+        return { databases: ['lmdb'], missingDatabases: [], unknownEntityTypes: [] }
+      },
+    })
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    expect(await app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/1' }, window))
+      .toMatchObject({ ok: false, failure: { kind: 'busy', message: 'Another host operation is running.' } })
+
+    shouldFail = false
+    expect(await app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/1' }, window))
+      .toMatchObject({ ok: true })
+  })
+
+  it('refuses concurrent mutating asks while a reset is in progress', async () => {
+    let releaseReset!: () => void
+    let importCalls = 0
+    mockService('appData', {
+      reset: () => new Promise<void>((resolve) => { releaseReset = resolve }),
+      importBackup: async () => {
+        importCalls++
+        return { databases: ['lmdb'], missingDatabases: [], unknownEntityTypes: [] }
+      },
+    })
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    const firstReset = app.ask('database', { type: 'RESET_DATABASE' }, window)
+    const [secondReset, concurrentImport, concurrentTx] = await Promise.all([
+      app.ask('database', { type: 'RESET_DATABASE' }, window),
+      app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/1' }, window),
+      app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 1' }, window),
+    ])
+
+    expect(secondReset).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentImport).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentTx).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(importCalls).toBe(0)
+
+    releaseReset()
+    expect(await firstReset).toMatchObject({ ok: true })
+  })
+
+  it('refuses concurrent reset, import, and transaction while a transaction is running', async () => {
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    const firstTx = app.ask(
+      'database',
+      { type: 'EXECUTE_TRANSACTION', code: 'return "done"' },
+      window,
+    )
+    const [secondTx, concurrentImport, concurrentReset] = await Promise.all([
+      app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 2' }, window),
+      app.ask('database', { type: 'IMPORT_DATABASE', path: '/backups/1' }, window),
+      app.ask('database', { type: 'RESET_DATABASE' }, window),
+    ])
+
+    expect(secondTx).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentImport).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+    expect(concurrentReset).toMatchObject({ ok: false, failure: { kind: 'busy' } })
+
+    expect(await firstTx).toMatchObject({ ok: true, value: { result: 'done' } })
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 2' }, window))
+      .toMatchObject({ ok: true, value: { result: 2 } })
+  })
+
+  it('releases the exclusive guard after a failing transaction or reset', async () => {
+    let failReset = true
+    mockService('appData', {
+      reset: async () => {
+        if (failReset) throw new AppDataBusyError('Another host reset is running.')
+      },
+    })
+    const app = await startApp({ systems: ['database'] })
+    await app.connect()
+
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'throw new Error("tx boom")' }, window))
+      .toMatchObject({ ok: false, failure: { kind: 'failed' } })
+    expect(await app.ask('database', { type: 'EXECUTE_TRANSACTION', code: 'return 7' }, window))
+      .toMatchObject({ ok: true, value: { result: 7 } })
+
+    expect(await app.ask('database', { type: 'RESET_DATABASE' }, window))
+      .toMatchObject({ ok: false, failure: { kind: 'busy', message: 'Another host reset is running.' } })
+    failReset = false
+    expect(await app.ask('database', { type: 'RESET_DATABASE' }, window)).toMatchObject({ ok: true })
+  })
 })
 
 describe('generating a query', () => {
@@ -129,6 +261,6 @@ describe('generating a query', () => {
     await app.connect()
 
     expect(await app.ask('database', { type: 'GENERATE_AI_QUERY', prompt: '  ' }, { client: WINDOW }))
-      .toMatchObject({ ok: false, failure: { kind: 'failed', message: 'Please provide a valid prompt' } })
+      .toMatchObject({ ok: false, failure: { kind: 'invalid', message: 'Please provide a valid prompt' } })
   })
 })

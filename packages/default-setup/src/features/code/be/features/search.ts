@@ -7,7 +7,6 @@ import type { SearchOptions } from '../types.ts';
 
 export interface CodeSearchSystemContext {
   baseDirectory: string | null;
-  repository: FileSystemRepository | null;
 }
 
 export type Event = { type: 'search.UPDATE_BASE_DIRECTORY'; path: string };
@@ -19,14 +18,11 @@ type SearchShape = {
 export const searchSystem = state<SearchShape, Event, NormalizeAsks<SearchAsks>>()({
   data: {
     baseDirectory: given,
-    repository: null,
   },
-  run: ({ data }) => (data.baseDirectory ? { data: { repository: new FileSystemRepository(data.baseDirectory) } } : undefined),
   on: {
     'search.UPDATE_BASE_DIRECTORY': ({ path }) => ({
       data: {
         baseDirectory: path,
-        repository: new FileSystemRepository(path),
       },
     }),
   },
@@ -35,9 +31,9 @@ export const searchSystem = state<SearchShape, Event, NormalizeAsks<SearchAsks>>
      * Answered with every match once the search ends, and told as it goes to whoever asked: how far it is, and each
      * file's matches as they are found. `signal` aborts when they stop waiting, which stops the search
      */
-    'search.SEARCH_FILES': async (args, { data, signal, progress }) => {
-      const { repository } = data;
-      if (!repository) throw new Error('No directory selected. Please select a directory first.');
+    'search.SEARCH_FILES': async (args, { data, signal, progress, refuse }) => {
+      if (!data.baseDirectory) throw refuse('not-ready', 'No directory selected. Please select a directory first.');
+      const repository = new FileSystemRepository(data.baseDirectory);
 
       const options: SearchOptions = {
         query: args.query,

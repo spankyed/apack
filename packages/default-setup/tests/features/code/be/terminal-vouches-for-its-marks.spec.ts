@@ -10,18 +10,19 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mockService, resetTestData, startApp } from '@apackdev/testing/harness'
 import { recordingBroker } from './_support/recording-broker.ts'
+import { answered } from './_support/answered.ts'
 import { featureSettings } from '#generated/settings.ts'
 import { MARKS_KEY_VARIABLE } from '#features/code/be/services/shell-integration.ts'
+import type { TerminalInfo } from '#features/code/be/types.ts'
 
-const HANDLERS = { onEvent: () => {}, onExit: () => {}, onCrashed: () => {} }
+const WINDOW = 'c-main'
 
 async function started() {
   mockService('filesystem', { writeFile: async () => {}, remove: async () => {} })
   const broker = recordingBroker({ pidBase: 9000 })
   const app = await startApp({ systems: ['code'] })
   await app.connect()
-  const { terminalService } = await import('#features/code/be/services/terminal.ts')
-  return { app, broker, terminalService }
+  return { app, broker }
 }
 
 afterEach(() => { resetTestData() })
@@ -30,9 +31,9 @@ afterEach(() => { resetTestData() })
 // shell a terminal falls back to may be cmd, whose hook has no language to carry one
 describe.skipIf(process.platform === 'win32')('a terminal whose shell has a hook that vouches for its marks', () => {
   it('is opened with a key of its own, which its shell is given and the host is given', async () => {
-    const { app, broker, terminalService } = await started()
-    await terminalService.create({ cols: 80, rows: 24, shell: '/bin/bash' }, HANDLERS)
-    await terminalService.create({ cols: 80, rows: 24, shell: '/bin/bash' }, HANDLERS)
+    const { app, broker } = await started()
+    answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', cols: 80, rows: 24, shell: '/bin/bash' }, { client: WINDOW }))
+    answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', cols: 80, rows: 24, shell: '/bin/bash' }, { client: WINDOW }))
 
     const keys = broker.opened.map(({ options }) => options.marksKey)
     expect(keys).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/), expect.stringMatching(/^[0-9a-f]{32}$/)])
@@ -45,10 +46,11 @@ describe.skipIf(process.platform === 'win32')('a terminal whose shell has a hook
   })
 
   it('is given a new key when its shell is started again', async () => {
-    const { app, broker, terminalService } = await started()
-    const terminal = await terminalService.create({ cols: 80, rows: 24, shell: '/bin/bash' }, HANDLERS)
+    const { app, broker } = await started()
+    const terminal = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', cols: 80, rows: 24, shell: '/bin/bash' }, { client: WINDOW }))
     broker.endShell(broker.opened[0]!.id, 1)
-    await terminalService.restart(terminal.id, HANDLERS)
+    await app.settle()
+    answered(await app.ask('code', { type: 'terminal.RESTART_TERMINAL', terminalId: terminal.id }, { client: WINDOW }))
 
     expect(broker.opened).toHaveLength(2)
     expect(broker.opened[1]!.options.marksKey).toMatch(/^[0-9a-f]{32}$/)
@@ -60,9 +62,9 @@ describe.skipIf(process.platform === 'win32')('a terminal whose shell has a hook
 
 describe('a terminal whose shell has no such hook', () => {
   it('is opened with no key when shell integration is switched off', async () => {
-    const { app, broker, terminalService } = await started()
+    const { app, broker } = await started()
     featureSettings.forFeature('code').set({ path: ['enableShellIntegration'], value: false })
-    await terminalService.create({ cols: 80, rows: 24, shell: '/bin/bash' }, HANDLERS)
+    answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', cols: 80, rows: 24, shell: '/bin/bash' }, { client: WINDOW }))
 
     const asked = broker.opened[0]!.options
     expect(asked.marksKey, 'the host was told to wait for marks nothing will print').toBeUndefined()

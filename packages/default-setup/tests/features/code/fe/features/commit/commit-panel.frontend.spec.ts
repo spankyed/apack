@@ -6,7 +6,7 @@ import { state, system, type AnyEvent } from '@apackdev/state';
 import { fakeSettings, startFeTestRuntime, stopFeTestRuntime } from '@apackdev/sdk/testing';
 import { bindSettings } from '#generated/settings-fe.ts';
 import { provide as providePackState } from '#generated/state-fe.ts';
-import { commitState, type CommitEvent } from '#features/code/fe/features/commit/state.ts';
+import { commitState, type CommitEvent, type HistoryEvent, type RemotesEvent, type StashesEvent } from '#features/code/fe/features/commit/state.ts';
 import CommitPanel from '#features/code/fe/features/commit/CommitPanel.vue';
 import { createAskPort, type AskPort } from '../../_support/asks.ts';
 
@@ -53,13 +53,17 @@ async function panel(status: { files?: File[]; commitsAhead?: number; hasUpstrea
   const codeHandle = sys.start(CODE_SURFACE, fakeCode);
   const commitHandle = sys.child(codeHandle, 'commit');
 
-  const shell = {
-    getSnapshot: () => ({ context: { surfaces: [], activeSurface: null, surfaceVisibility: {}, commands: [], panelSizes: {} }, hasTag: () => false }),
-    subscribe: () => ({ unsubscribe() {} }),
-    send() {},
-    system: { get: () => undefined },
+  const shellSnap = {
+    at: 'running.connected',
+    data: { surfaceIds: [], activeSurfaceId: '', surfaceVisibility: {}, commands: [], panelSizes: {} },
   };
-  stopRuntime = startFeTestRuntime({ application: shell as never });
+  stopRuntime = startFeTestRuntime({
+    stateSystem: {
+      read: ({ ref }: { ref: string }) => (ref === 'host/application' ? shellSnap : sys?.read({ ref })),
+      subscribe: () => () => {},
+      send() {},
+    } as never,
+  });
   const bound = bindSettings(fakeSettings({ features: { [CODE_SURFACE]: { showStashes: true, showCommits: true } } }));
   bound.activate();
   settings = bound;
@@ -74,7 +78,12 @@ async function panel(status: { files?: File[]; commitsAhead?: number; hasUpstrea
   providePackState(app, sys);
   app.mount(document.body.appendChild(document.createElement('div')));
   await settle();
-  return { send: (event: CommitEvent) => sys!.send(commitHandle, event) };
+  return {
+    send: (event: CommitEvent) => sys!.send(commitHandle, event),
+    sendRemotes: (event: RemotesEvent) => sys!.send(sys!.child(commitHandle, 'remotes'), event),
+    sendStashes: (event: StashesEvent) => sys!.send(sys!.child(commitHandle, 'stashes'), event),
+    sendHistory: (event: HistoryEvent) => sys!.send(sys!.child(commitHandle, 'history'), event),
+  };
 }
 
 const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -139,7 +148,7 @@ it('says a push the user stopped was stopped, not pushed', async () => {
   buttonNamed('Push (2 commits)')!.click();
   await settle();
 
-  commit.send({ type: 'commit.STOP_PUSH' });
+  commit.sendRemotes({ type: 'STOP_PUSH' });
   expect(askPort!.latestAsk('commit.PUBLISH_BRANCH').stopped).toBe(true);
   await settle();
 
@@ -185,12 +194,12 @@ it('takes one commit at a time: Commit is off from the click until its answer', 
 
 it('keeps the message box closed to typing while a message is being generated', async () => {
   const commit = await panel({ files: [staged] });
-  commit.send({ type: 'commit.GENERATING_MESSAGE' });
+  commit.send({ type: 'commit.MESSAGE_GENERATION', status: 'generating' });
   await settle();
 
   expect((byTestId('commit-message') as HTMLTextAreaElement).readOnly).toBe(true);
 
-  commit.send({ type: 'commit.MESSAGE_GENERATED', data: { message: 'Generated' } });
+  commit.send({ type: 'commit.MESSAGE_GENERATION', status: 'generated', data: { message: 'Generated' } });
   await settle();
   expect((byTestId('commit-message') as HTMLTextAreaElement).readOnly).toBe(false);
 });
@@ -218,7 +227,7 @@ it('keeps Commit off during a conflict, as its title says', async () => {
 
 it('pushes a tag only once the push is confirmed, shows it busy, and says when it is pushed', async () => {
   const commit = await panel();
-  commit.send({ type: 'commit.GET_ALL_BRANCHES' });
+  commit.sendRemotes({ type: 'GET_ALL_BRANCHES' });
   await askPort!.latestAsk('commit.GET_ALL_BRANCHES').answer({ branches: ['main'], tags: [{ name: 'v1', commit: 'abcdef1234' }] });
   document.querySelector<HTMLInputElement>('input[placeholder="main"]')!.dispatchEvent(new FocusEvent('focus'));
   await settle();
@@ -243,7 +252,7 @@ it('pushes a tag only once the push is confirmed, shows it busy, and says when i
 
 it('opens a stash row to its files on a click, and applies it only from its own button', async () => {
   const commit = await panel();
-  commit.send({ type: 'commit.STASH_LIST' });
+  commit.sendStashes({ type: 'STASH_LIST' });
   await askPort!.latestAsk('commit.STASH_LIST').answer({ stashes: [{ index: 0, ref: 'stash@{0}', message: 'On main: wip', date: '2026-11-14T00:00:00Z' }] });
   await settle();
   const stashes = [...document.querySelectorAll<HTMLElement>('div.cursor-pointer')].find((d) => d.textContent?.includes('STASHES'));
@@ -260,7 +269,7 @@ it('opens a stash row to its files on a click, and applies it only from its own 
 
 it('resets to a commit only once that is confirmed, shows it busy, and says a revert can be taken back', async () => {
   const commit = await panel();
-  commit.send({ type: 'commit.LOG_LIST' });
+  commit.sendHistory({ type: 'LOG_LIST' });
   const entry = (hash: string, parents: string[]) => ({ hash, parents, subject: `commit ${hash}`, authorName: 'A', authorEmail: 'a@example.com', date: '2026-11-14T00:00:00Z', refs: [] });
   await askPort!.latestAsk('commit.LOG_LIST').answer({ commits: [entry('bbbbbbb2', ['aaaaaaa1']), entry('aaaaaaa1', [])] });
   await settle();

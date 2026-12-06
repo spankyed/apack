@@ -18,7 +18,7 @@ process.env.APACK_ENV = 'test';
 process.env.APACK_USER_DATA_DIR = dataDir;
 const { openAppStore } = await import('../../src/runtime/index.ts');
 const { database: store, runHistory, engine, packs } = openAppStore();
-const { untypedQuery, untypedCreate, untypedUpsert, untypedWrite } = await import('@apackdev/sdk/ears');
+const { transact, untypedQuery, untypedCreate, untypedUpsert } = await import('@apackdev/sdk/ears');
 const { boundHost } = await import('@apackdev/sdk/runtime/internals');
 const { services } = boundHost();
 const settingsAdmin = () => boundHost().services.settings;
@@ -63,7 +63,7 @@ describe('services.appData', () => {
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
     fs.writeFileSync(metadataPath, JSON.stringify({ ...metadata, databases: ['lmdb', 'unknownLmdb'] }));
     fs.mkdirSync(path.join(backup, 'unknownLmdb'));
-    untypedCreate('Prompt', { id: 'Prompt-kept', label: 'still here', inputs: {}, templateFn: 'return ""' });
+    transact(() => untypedCreate('Prompt', { id: 'Prompt-kept', label: 'still here', inputs: {}, templateFn: 'return ""' }));
 
     // A partial restore of a backup a newer apack made would cost the user their data to learn that
     const refused = services.appData.importBackup(backup);
@@ -89,19 +89,23 @@ describe('services.appData', () => {
       ] },
       features: { 'removed/feature': { retained: true } },
     };
-    appState.update({ hasOnboarded: true, version: '0.4.0' });
-    untypedUpsert('Settings', { id: 'Settings-app', data: settings });
+    transact(() => {
+      appState.update({ hasOnboarded: true, version: '0.4.0' });
+      untypedUpsert('Settings', { id: 'Settings-app', data: settings });
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const backup = await services.appData.exportBackup(dir, 'current', ['lmdb']);
 
     try {
-      appState.update({ hasOnboarded: false });
-      settingsAdmin().resetAll();
+      transact(() => {
+        appState.update({ hasOnboarded: false });
+        settingsAdmin().resetAll();
+      });
       await services.appData.importBackup(backup);
       expect(services.onboarding.isComplete()).toBe(true);
       expect(appState.get().version).toBe('0.4.0');
       expect(settingsAdmin().getOverrides()).toEqual(settings);
-      settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Edited after restore');
+      transact(() => settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Edited after restore'));
       expect(settingsAdmin().get<{ personal: { name: string } }>({ kind: 'app' }).personal.name).toBe('Edited after restore');
       expect(settingsAdmin().getOverrides().features).toEqual(settings.features);
       await services.appData.importBackup(backup);
@@ -121,8 +125,11 @@ describe('services.appData', () => {
       id: 'bookmarks',
       ears: { entities: { Bookmark: 'Bookmark', Tag: 'Tag' }, relKinds: {}, roles: {} },
     });
-    const bookmark = untypedCreate('Bookmark').set('url', 'https://example.com').id();
-    untypedCreate('Tag').set('name', 'reading');
+    const bookmark = transact(() => {
+      const id = untypedCreate('Bookmark').set('url', 'https://example.com').id();
+      untypedCreate('Tag').set('name', 'reading');
+      return id;
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const backup = await services.appData.exportBackup(dir, 'with-pack', ['lmdb']);
     packs.unregisterPack('bookmarks');
@@ -149,12 +156,13 @@ describe('services.appData', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-data-invalid-settings-'));
     dirs.push(dir);
     const settingsId = 'Settings-app';
-    untypedUpsert('Settings', { id: settingsId, data });
+    // Bypass live beforeCommit settings validation to create a corrupted backup fixture on disk.
+    engine.admin.bulkLoadAttr(settingsId as never, 'data' as never, data);
     await new Promise(resolve => setTimeout(resolve, 0));
     const backup = await services.appData.exportBackup(dir, 'invalid', ['lmdb']);
-    // The fixture wrote an invalid row directly to create the candidate; seed valid live data independently.
-    untypedWrite(settingsId).set('data', {});
-    settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Keep live');
+    // Seed valid live data independently before testing import refusal.
+    engine.admin.bulkLoadAttr(settingsId as never, 'data' as never, {});
+    transact(() => settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Keep live'));
     const before = settingsAdmin().getSnapshot();
     const heard: string[] = [];
     const off = settingsAdmin().onChange(change => heard.push(change));

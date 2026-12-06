@@ -99,7 +99,7 @@
 
 <script setup lang="ts">
 import { tell } from '#generated/events.ts'
-import { useSurfaceState } from '#generated/fe.ts'
+import { useState } from '#generated/state-fe.ts'
 import { ref, computed, watch } from 'vue';
 import { ListTodo, Check } from 'lucide-vue-next';
 import type { ArtifactItem } from '@apackdev/sdk/artifacts';
@@ -119,7 +119,9 @@ const props = defineProps<{
   artifact: ArtifactItem<Partial<TodoContent>>;
 }>();
 
-const currentThread = useSurfaceState('threads', (s) => s.currentThread);
+const { child } = useState('threads');
+const { state: activeChat } = useState(() => child('activeChat'));
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null);
 
 /**
  * The decision is the artifact's, read from it rather than kept here.

@@ -22,7 +22,7 @@ const { _settingsAdmin } = await import('@apackdev/sdk/services');
 const { boundHost } = await import('@apackdev/sdk/runtime/internals');
 const { services } = boundHost();
 const { flowRepository } = await import('@apackdev/sdk/repositories');
-const { untypedQuery, untypedWrite } = await import('@apackdev/sdk/ears');
+const { transact, untypedQuery, untypedWrite } = await import('@apackdev/sdk/ears');
 const { onIncoming } = await import('@apackdev/sdk/events');
 const { HOST } = await import('@apackdev/host/bus');
 
@@ -68,11 +68,13 @@ describe('services.appData.reset()', () => {
 
     // The user onboards, changes settings and deletes a flow; the data records an older version
     services.onboarding.complete();
-    appState.update({ version: '0.0.1' });
-    _settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Ada');
+    transact(() => {
+      appState.update({ version: '0.0.1' });
+      _settingsAdmin().set({ kind: 'app' }, ['personal', 'name'], 'Ada');
+    });
     expect(storedSettings()).not.toEqual(fresh.settings);
     const [deleted] = fresh.flows;
-    flowRepository.deleteFlow(deleted.id, { allowRoot: true });
+    transact(() => flowRepository.deleteFlow(deleted.id, { allowRoot: true }));
     expect(flows()).not.toContainEqual(deleted);
 
     await services.appData.reset();
@@ -116,9 +118,9 @@ it('restores unfinished onboarding and resumes it only after an explicit restart
     expect(id).toBeDefined();
     const welcome = context() as { onboarding: Record<string, unknown> };
     const progress = { ...welcome, onboarding: { ...welcome.onboarding, step: 'projects' } };
-    untypedWrite(id).set('context', progress);
+    transact(() => untypedWrite(id).set('context', progress));
     const backup = await services.appData.exportBackup(dataDir, 'unfinished-onboarding', ['lmdb']);
-    untypedWrite(id).set('context', { onboarding: { step: 'changed after backup' } });
+    transact(() => untypedWrite(id).set('context', { onboarding: { step: 'changed after backup' } }));
     services.onboarding.complete();
 
     await services.appData.importBackup(backup);

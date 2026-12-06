@@ -18,6 +18,7 @@ source "$ROOT/tests/acceptance/external-pack/support.sh"
 
 for PACK in "${FIXTURE_PACKS[@]}"; do
   cd "$PACK"
+  "$APACK" pack generate-entries
   "$APACK" pack validate
   "$APACK" pack build
   "$ROOT/node_modules/.bin/tsc" --noEmit -p "$PACK"

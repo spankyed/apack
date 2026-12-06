@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { within } from '@apackdev/state';
 import { resolveName, type FeatureRef } from '@apackdev/sdk/ids';
 import { createShell } from '../../../../src/fe/index.ts';
 import { fakeShell, surface } from './fakes.ts';
@@ -14,12 +15,12 @@ it.each([
   try {
     shell.client.connect();
     shell.client.receive({ to: 'host/application', event: { type: 'CLIENT_CONNECTED', hasOnboarded: false } });
-    expect(app.getSnapshot().hasTag('welcome')).toBe(true);
+    expect(app.read()!.at).toBe('onboarding.letter');
     app.send({ type: 'CLOSE_DEV_LETTER' });
-    expect(app.getSnapshot().status).toBe('active');
-    expect(app.getSnapshot().matches('onboarding.wizard')).toBe(true);
-    expect(app.getSnapshot().context.activeSurface?.id).toBe(selected);
-    expect(app.getSnapshot().context.awaitingSurface).toEqual([]);
+    expect(app.read()).toBeDefined();
+    expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
+    expect(app.read()!.data.activeSurfaceId).toBe(selected);
+    expect(app.read()!.data.awaitingSurface).toEqual([]);
     expect(shell.notify.error).not.toHaveBeenCalled();
   } finally { app.stop(); }
 });
@@ -33,8 +34,8 @@ it('resolves the role when Welcome closes, after its provider was removed', () =
     shell.client.receive({ to: 'host/application', event: { type: 'CLIENT_CONNECTED', hasOnboarded: false } });
     delete designations.threads;
     app.send({ type: 'CLOSE_DEV_LETTER' });
-    expect(app.getSnapshot().matches('onboarding.wizard')).toBe(true);
-    expect(app.getSnapshot().context.activeSurface.id).toBe('other/notes');
+    expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
+    expect(app.read()!.data.activeSurfaceId).toBe('other/notes');
   } finally { app.stop(); }
 });
 
@@ -54,8 +55,8 @@ it('resolves each window independently without a process-global designation', ()
     }
     for (const { id, app } of windows) {
       app.send({ type: 'CLOSE_DEV_LETTER' });
-      expect(app.getSnapshot().context.activeSurface.id).toBe(id);
-      expect(app.getSnapshot().matches('onboarding.wizard')).toBe(true);
+      expect(app.read()!.data.activeSurfaceId).toBe(id);
+      expect(within(app.read()!, 'onboarding.wizard')).toBe(true);
     }
   } finally { windows.forEach(({ app }) => app.stop()); }
 });

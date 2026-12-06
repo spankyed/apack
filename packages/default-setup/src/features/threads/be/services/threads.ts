@@ -4,7 +4,7 @@
  * Thread-level state writes for actions and systems. A window sees each through the threads views.
  */
 
-import { EARS } from '#generated/ears.ts';
+import { EARS, transact } from '#generated/ears.ts';
 
 import { repository } from '#generated/repository.ts';
 
@@ -20,7 +20,7 @@ export function updateChatState(
   chatState: string,
 ): void {
   try {
-    repository.threadCommands.update(threadId, { chatState });
+    transact(() => repository.threadCommands.update(threadId, { chatState }));
   } catch { /* thread may have been deleted */ }
 }
 

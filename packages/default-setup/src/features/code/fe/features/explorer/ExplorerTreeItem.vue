@@ -286,9 +286,9 @@ const onDelete = inject<(file: FileInfo) => void>('explorer-delete')!
 const onOpenTerminal = inject<(path: string) => void>('explorer-open-terminal')!
 const onSearchInFolder = inject<(path: string) => void>('explorer-search-in-folder')!
 const getSelectedPaths = inject<() => string[]>('explorer-selected-paths')!
-const getExpandedDirs = inject<() => Set<string>>('explorer-expanded-dirs')!
+const getExpandedDirs = inject<() => Readonly<Record<string, true>>>('explorer-expanded-dirs')!
 const getDirContents = inject<() => Record<string, FileInfo[]>>('explorer-dir-contents')!
-const getLoadingDirs = inject<() => Set<string>>('explorer-loading-dirs')!
+const getLoadingDirs = inject<() => Readonly<Record<string, true>>>('explorer-loading-dirs')!
 const getBaseDirectory = inject<() => string>('explorer-base-directory')!
 const checkAutoRename = inject<(path: string) => boolean>('explorer-check-auto-rename')!
 const getRevealPath = inject<() => string | null>('explorer-reveal-path')!
@@ -314,8 +314,8 @@ const renameInput = ref<HTMLInputElement | null>(null)
 const itemEl = ref<HTMLElement | null>(null)
 
 const isSelected = computed(() => getSelectedPaths().includes(props.file.path))
-const isExpanded = computed(() => getExpandedDirs().has(props.file.path))
-const isLoading = computed(() => getLoadingDirs().has(props.file.path))
+const isExpanded = computed(() => Boolean(getExpandedDirs()[props.file.path]))
+const isLoading = computed(() => Boolean(getLoadingDirs()[props.file.path]))
 const dragClass = computed(() => getItemDragClass(props.file.path))
 const dropIndicatorStyle = computed(() => getDropIndicatorStyle(props.file.path))
 const showDropIndicator = computed(() => {

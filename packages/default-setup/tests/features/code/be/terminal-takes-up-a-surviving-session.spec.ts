@@ -10,17 +10,15 @@
 // accumulate on every restart until the app quits. The row carries the session's id for exactly this, and
 // the id is a name rather than a handle: a stale one is offered to the broker and refused, which is how a
 // session that survived is told from one that did not.
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { resetTestData, startApp } from '@apackdev/testing/harness'
 import { recordingBroker } from './_support/recording-broker.ts'
+import { answered } from './_support/answered.ts'
 import { repository } from '#generated/repository.ts'
+import { services } from '#generated/services.ts'
 import { EARS, newId } from '#generated/ears.ts'
 import { defaultShell } from '#features/code/be/services/known-shells.ts'
-
-const handlers = () => ({ onEvent: vi.fn(), onExit: vi.fn(), onCrashed: vi.fn() })
-
-/** Asked by id, because the service is one object for the process and `resetTestData` does not empty it */
-const only = <T extends { id: string }>(list: readonly T[], id: string) => list.filter(one => one.id === id)
+import type { TerminalInfo } from '#features/code/be/types.ts'
 
 /** A row naming a session, as the run before this one would have left it */
 function aRowNaming(session: string | undefined) {
@@ -34,22 +32,19 @@ function aRowNaming(session: string | undefined) {
 describe('restoring a terminal whose session is still running', () => {
   it('takes up the session rather than spawning beside it', async () => {
     const broker = recordingBroker({ pidBase: 7000 })
-    const app = await startApp({ systems: ['code'] })
-    await app.connect()
-
-    // A session alive in the broker that this service knows nothing about, which is exactly what an API
+    // A session alive in the broker that this instance knows nothing about, which is exactly what an API
     // restart leaves behind: opened through the service's own door, then orphaned by the restart
-    const { services } = await import('#generated/services.ts')
     const survivor = await services.terminal.open({ cols: 80, rows: 24 }, { onOutput() {}, onExit() {} })
     const id = aRowNaming(survivor.id)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll(handlers())
+    const app = await startApp({ systems: ['code'] })
+    await app.connect()
+    const listed = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }))
 
     expect(broker.adopted, 'the stored session was never offered to the broker').toEqual([survivor.id])
     expect(broker.opened, 'a second shell was started for a terminal that already had one')
       .toHaveLength(1)
-    expect(only(terminalService.list(), id), 'the terminal is there, over the shell that survived')
+    expect(listed.filter(one => one.id === id), 'the terminal is there, over the shell that survived')
       .toHaveLength(1)
     await app.stop()
     resetTestData()
@@ -57,18 +52,16 @@ describe('restoring a terminal whose session is still running', () => {
 
   it('reports no pid for it, so no window reads a boundary that is not there', async () => {
     const broker = recordingBroker({ pidBase: 7100 })
-    const app = await startApp({ systems: ['code'] })
-    await app.connect()
-    const { services } = await import('#generated/services.ts')
     const survivor = await services.terminal.open({ cols: 80, rows: 24 }, { onOutput() {}, onExit() {} })
     const id = aRowNaming(survivor.id)
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll(handlers())
+    const app = await startApp({ systems: ['code'] })
+    await app.connect()
+    const listed = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }))
 
     // A window tells one shell from the next by the pid, and draws a seam where it changes. This is the
     // shell it was already watching, so there is nothing to draw — and any number here would draw it
-    const [taken] = only(terminalService.list(), id)
+    const taken = listed.find(one => one.id === id)
     expect(taken?.pid).toBeNull()
     expect(broker.opened).toHaveLength(1)
     await app.stop()
@@ -77,18 +70,17 @@ describe('restoring a terminal whose session is still running', () => {
 
   it('starts exactly one shell when the session is gone', async () => {
     const broker = recordingBroker({ pidBase: 7200 })
-    const app = await startApp({ systems: ['code'] })
-    await app.connect()
     // What every row looks like after a full app restart: the hold closed, so the broker ended them all
     const id = aRowNaming('broker-from-a-run-that-ended')
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    await terminalService.restoreAll(handlers())
+    const app = await startApp({ systems: ['code'] })
+    await app.connect()
+    const listed = answered<TerminalInfo[]>(await app.ask('code', { type: 'terminal.REFRESH_LIST' }))
 
     expect(broker.adopted, 'the id was not offered, so the refusal never happened')
       .toEqual(['broker-from-a-run-that-ended'])
     expect(broker.opened, 'a refused adoption has to fall back to one shell, and only one').toHaveLength(1)
-    const [restored] = only(terminalService.list(), id)
+    const restored = listed.find(one => one.id === id)
     expect(restored?.pid, 'a shell this process started answers a pid').toBe(7201)
     await app.stop()
     resetTestData()
@@ -99,8 +91,7 @@ describe('restoring a terminal whose session is still running', () => {
     const app = await startApp({ systems: ['code'] })
     await app.connect()
 
-    const { terminalService } = await import('#features/code/be/services/terminal.ts')
-    const info = await terminalService.create({ cols: 80, rows: 24 }, handlers())
+    const info = answered<TerminalInfo>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', cols: 80, rows: 24 }))
 
     // Unrecorded, this whole mechanism is inert: every row would fall through to a fresh shell for ever
     const row = repository.terminalQueries.byId(info.id)

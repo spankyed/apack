@@ -1,8 +1,9 @@
 // What every `apack db` command shares: the data dir it targets, and opening its database offline
 import * as path from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
-import { resolveAppEnvironment, APP_ENVS, type AppEnvironment, type AppEnv } from '@apackdev/sdk/env';
-import { assertNoDatabaseWriter, findRunningApp, holdDatabaseWriteLock, openAppDatabase, type AppDatabase } from '@apackdev/host/database';
+import { resolveAppEnvironment, APP_ENVS, _appDirOf, type AppEnvironment, type AppEnv } from '@apackdev/sdk/env';
+import { assertNoDatabaseWriter, findRunningApp, holdDatabaseWriteLock, openAppDatabase, type AppDatabase, type RunningApp } from '@apackdev/host/database';
+import { connectToolClient, createToolLinkClient, inspectApiRuntime, type ToolClient } from '@apackdev/host/transport/tool-client';
 import { consoleEars, type ConsoleScope } from '@apackdev/sdk/database-console';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 import { cliDirs } from '../../app/pack-host';
@@ -71,16 +72,84 @@ export function parseDbArgs<O extends NonNullable<ParseArgsConfig['options']>>(a
   return { values: parsed.values as typeof parsed.values & Record<keyof O, unknown>, positionals: parsed.positionals, target };
 }
 
+export const ALLOW_RUNNING_APP_OPTION = {
+  'allow-running-app': { type: 'boolean', default: false },
+} as const;
+
+export const ALLOW_RUNNING_APP_USAGE =
+  '  --allow-running-app    Write directly to the database files even while apack is running (unsafe: concurrent writes can stop the running app on a write conflict)';
+
+const DATABASE_SYSTEM = 'default-setup/database';
+
+/** A live connection to the running app's `EXECUTE_TRANSACTION` handler over the local tool socket. */
+export interface RunningAppTransactions {
+  execute(code: string): Promise<unknown>;
+  close(): Promise<void>;
+}
+
+const clearHint = (running: RunningApp): string =>
+  running.marker ? ` If it isn't running, delete ${running.marker} and try again.` : '';
+
+/**
+ * Connects to the running app's local tool socket to route console transaction code through `EXECUTE_TRANSACTION`,
+ * or returns `null` when no app is running on `target`. Refuses when an app is running without a local tool socket
+ * (for example a production build without `APACK_TOOL_SOCKET=1`, or while the API is starting), rather than falling
+ * back silently to direct file writes that can stop the running app on a write conflict.
+ */
+export async function connectRunningAppTransactions(
+  target: DbTarget,
+  io: DbIo,
+): Promise<RunningAppTransactions | null> {
+  if (!target.named) {
+    throw new Error('Name the data dir to change: --profile <name> or --data-dir <path>');
+  }
+  const running = findRunningApp(target);
+  if (!running) return null;
+  assertNoDatabaseWriter(target.userDataDir);
+
+  const appDir = _appDirOf(target.userDataDir);
+  const inspected = inspectApiRuntime(appDir);
+  if (inspected.status !== 'live' || !inspected.record.socket || !inspected.record.token) {
+    throw new Error(
+      `apack is running on ${target.userDataDir} (${running.why}) and exposes no local tool socket to route this write through: `
+      + `quit it first, or pass --allow-running-app to write directly (concurrent direct writes can stop the running app on a write conflict).${clearHint(running)}`,
+    );
+  }
+
+  let client: ToolClient;
+  try {
+    client = await connectToolClient({ socket: inspected.record.socket, token: inspected.record.token });
+  } catch (error) {
+    throw new Error(
+      `Couldn't reach the running apack on ${target.userDataDir} (${errorMessage(error)}): `
+      + `quit it first, or pass --allow-running-app to write directly (concurrent direct writes can stop the running app on a write conflict).${clearHint(running)}`,
+      { cause: error },
+    );
+  }
+
+  const link = createToolLinkClient(client);
+  io.err(`Database: ${target.userDataDir} (via running app)`);
+  return {
+    execute: async (code: string) => {
+      const answer = await link.ask<{ result?: unknown }>(DATABASE_SYSTEM, 'EXECUTE_TRANSACTION', { code });
+      return answer?.result;
+    },
+    close: () => client.close(),
+  };
+}
+
 export interface OpenOptions {
   /**
-   * What the command changes. `rows` go a unit at a time, which LMDB orders with anything else writing, an app included,
-   * so they hold no lock. `everything` replaces what others are using: it holds the data dir's write lock, and is refused
-   * while an app runs there. `all-rows` holds the lock so that no app starts under it, and goes ahead beside a running one,
-   * whose writes elmdb refuses until it has started over on what's there.
+   * What the command changes. `rows` writes directly offline: it holds `db-write.lock` and refuses while an app runs
+   * (preserving the single-writer-process invariant) unless `allowRunningApp` is explicitly passed. `everything`
+   * replaces what others are using: it always holds `db-write.lock` and refuses while an app runs. `all-rows` holds
+   * the lock so no new app starts under it and goes ahead beside a running one via the `DATA_REPLACED` replace fence.
    */
   changes: 'nothing' | 'rows' | 'all-rows' | 'everything';
   /** The command's name, for the lock a change holds */
   command: string;
+  /** Explicit unsafe override allowing `changes: 'rows'` direct file writes while an app runs */
+  allowRunningApp?: boolean;
 }
 
 /**
@@ -88,22 +157,32 @@ export interface OpenOptions {
  * which data dir it means, so the production app's data is never the one a forgotten flag hits. A read sees what an app
  * running there has committed, and says so.
  */
-export async function openTarget(target: DbTarget, { changes, command }: OpenOptions, io: DbIo): Promise<AppDatabase> {
+export async function openTarget(target: DbTarget, { changes, command, allowRunningApp = false }: OpenOptions, io: DbIo): Promise<AppDatabase> {
   const write = changes !== 'nothing';
   if (write && !target.named) {
     throw new Error('Name the data dir to change: --profile <name> or --data-dir <path>');
   }
   io.err(`Database: ${target.userDataDir} (offline)`);
-  if (changes === 'rows') assertNoDatabaseWriter(target.userDataDir);
-  // Taken before the check, so an app that starts from here on finds it and refuses to open the database
-  const lock = changes === 'everything' || changes === 'all-rows' ? holdDatabaseWriteLock(target.userDataDir, `apack db ${command}`) : null;
+  const directBesideApp = changes === 'rows' && allowRunningApp;
+  if (directBesideApp) assertNoDatabaseWriter(target.userDataDir);
+  // Taken before the running-app check, so an app that starts from here on finds it and refuses to open the database
+  const holdLock = changes === 'everything' || changes === 'all-rows' || (changes === 'rows' && !allowRunningApp);
+  const lock = holdLock ? holdDatabaseWriteLock(target.userDataDir, `apack db ${command}`) : null;
   try {
     const running = findRunningApp(target);
     if (running && changes === 'everything') {
       // Named only here: a refusal has to say how to get out of it, and the file is the way out when the app
       // that wrote it is gone. The warning below must not say it — there the app really is running.
-      const clear = running.marker ? ` If it isn't running, delete ${running.marker} and try again.` : '';
-      throw new Error(`apack is running on ${target.userDataDir} (${running.why}): quit it first, this command changes its database.${clear}`);
+      throw new Error(`apack is running on ${target.userDataDir} (${running.why}): quit it first, this command changes its database.${clearHint(running)}`);
+    }
+    if (running && changes === 'rows' && !allowRunningApp) {
+      const hint = command === 'script'
+        ? 'quit it first, pass --read-only if only reading, use `apack db exec` to route a transaction through the running app, or pass --allow-running-app to write directly (concurrent direct writes can stop the running app on a write conflict).'
+        : 'quit it first, or pass --allow-running-app to write directly (concurrent direct writes can stop the running app on a write conflict).';
+      throw new Error(`apack is running on ${target.userDataDir} (${running.why}): ${hint}${clearHint(running)}`);
+    }
+    if (running && directBesideApp) {
+      io.err(`Warning: apack is running on it (${running.why}); writing directly because --allow-running-app was passed — concurrent writes can stop the running app on a write conflict`);
     }
     if (running && !write) io.err(`Warning: apack is running on it (${running.why}); this reads what it has committed, as of each query`);
     const db = await openAppDatabase({
@@ -126,7 +205,10 @@ export async function openTarget(target: DbTarget, { changes, command }: OpenOpt
       io.err('  A query may name them here, and so may a write — but no installed pack checks what it writes, '
         + 'so name their pack with --schema-from before changing them.');
     }
-    if (lock) return { ...db, close: () => { try { db.close(); } finally { lock.release(); } } };
+    if (lock) {
+      const close = () => { try { db.close(); } finally { lock.release(); } };
+      return { ...db, close, [Symbol.dispose]: close };
+    }
     return db;
   } catch (error) {
     lock?.release();

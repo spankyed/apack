@@ -54,6 +54,7 @@ export type SearchAsks = {
     args: { query: string; path: string; includePattern?: string; excludePattern?: string; caseSensitive?: boolean; wholeWord?: boolean; useRegex?: boolean; maxResults?: number }
     progress: { progress: SearchProgress } | { result: SearchResult }
     answer: { results: SearchResult[]; totalMatches: number }
+    refuses: { 'not-ready': {} }
   }
 }
 
@@ -65,11 +66,12 @@ export type OutgoingCommitEvents =
    * an edited file is no reason to read the log again
    */
   | { type: 'commit.REPOSITORY_CHANGED'; changed: RepositoryChange }
-  /** The commit message a flow wrote for the window that asked for one (`commit.GENERATE_MESSAGE`) has begun */
-  | { type: 'commit.GENERATING_MESSAGE' }
-  | { type: 'commit.MESSAGE_GENERATED'; data: { message: string } }
-  /** The flow writing a commit message for the window that asked made none, and this says why */
-  | { type: 'commit.MESSAGE_NOT_GENERATED'; data: { message: string } }
+  /**
+   * Lifecycle update for a commit-message generation flow (`commit.GENERATE_MESSAGE`):
+   * `'generating'` once it starts, `'generated'` with the generated message, or `'failed'` with the reason.
+   */
+  | { type: 'commit.MESSAGE_GENERATION'; status: 'generating' }
+  | { type: 'commit.MESSAGE_GENERATION'; status: 'generated' | 'failed'; data: { message: string } }
 
 /**
  * Why a git command failed, beside the message: what git said of it and what the panel can do about it. Every commit
@@ -132,7 +134,7 @@ export type CommitAsks = {
   'commit.PULL_BRANCH': { progress: GitProgressDuring; answer: { branchName: string }; refuses: GitFails }
   /**
    * Hands the changes to the flow that writes a commit message, answered once it has them: the flow tells the asking
-   * window what it made (`commit.MESSAGE_GENERATED`) or why it made none
+   * window what it made (`commit.MESSAGE_GENERATION`) or why it made none
    */
   'commit.GENERATE_MESSAGE': { refuses: GitFails }
   /** Stash what is changed: only what is staged, or only `paths`, when asked. Answered with the stash's message */
@@ -370,27 +372,39 @@ export type TerminalAsks = {
    * Answered with the terminal *you* asked for: its id does not exist until it is created, so nothing the asker sent
    * could identify it. Every window hears `terminal.CREATED` as well, and none of them opens it
    */
-  'terminal.CREATE_TERMINAL': { args: { title?: string; cwd?: string; shell?: string; cols?: number; rows?: number; target?: string }; answer: TerminalInfo }
-  'terminal.CLOSE_TERMINAL': { args: { terminalId: string } }
+  'terminal.CREATE_TERMINAL': {
+    args: { title?: string; cwd?: string; shell?: string; cols?: number; rows?: number; target?: string }
+    answer: TerminalInfo
+    refuses: { 'not-ready': {}; 'limit-reached': {}; invalid: {} }
+  }
+  'terminal.CLOSE_TERMINAL': { args: { terminalId: string }; refuses: { 'not-ready': {}; 'not-found': {}; 'broker-refused': {} } }
   /** Start a new shell under a terminal that already exists, keeping its id and everything attached to it */
-  'terminal.RESTART_TERMINAL': { args: { terminalId: string } }
+  'terminal.RESTART_TERMINAL': { args: { terminalId: string }; refuses: { 'not-ready': {}; 'not-found': {} } }
   /**
    * This window's fit. Answered with the grid the pty runs at when that is not the one asked for — another window's
    * smaller fit holds it — and `null` when it took
    */
-  'terminal.RESIZE_TERMINAL': { args: { terminalId: string; cols: number; rows: number; cellWidth?: number; cellHeight?: number }; answer: { terminalId: string; cols: number; rows: number } | null }
-  'terminal.RENAME_TERMINAL': { args: { terminalId: string; customTitle: string } }
+  'terminal.RESIZE_TERMINAL': {
+    args: { terminalId: string; cols: number; rows: number; cellWidth?: number; cellHeight?: number }
+    answer: { terminalId: string; cols: number; rows: number } | null
+    refuses: { 'not-found': {} }
+  }
+  'terminal.RENAME_TERMINAL': { args: { terminalId: string; customTitle: string }; refuses: { 'not-found': {} } }
   /** The running terminals */
   'terminal.REFRESH_LIST': { answer: TerminalInfo[] }
   /** A running terminal, to open as a tab */
-  'terminal.OPEN_TERMINAL_TAB': { args: { terminalId: string }; answer: TerminalInfo }
+  'terminal.OPEN_TERMINAL_TAB': { args: { terminalId: string }; answer: TerminalInfo; refuses: { 'not-found': {} } }
   /** Whether that terminal's shell goes on running when the app is not, to be taken up again at the next start */
-  'terminal.KEEP_TERMINAL': { args: { terminalId: string; kept: boolean } }
+  'terminal.KEEP_TERMINAL': { args: { terminalId: string; kept: boolean }; refuses: { 'not-found': {}; invalid: {} } }
   /**
    * Open that terminal's recording to look back through, drawn at this size, for the window that asked: `session` is
    * what its view is drawn from, and it runs between `first` and `last`, in milliseconds since the Unix epoch
    */
-  'terminal.REWIND': { args: { terminalId: string; cols: number; rows: number }; answer: { terminalId: string; session: string; first: number; last: number } }
+  'terminal.REWIND': {
+    args: { terminalId: string; cols: number; rows: number }
+    answer: { terminalId: string; session: string; first: number; last: number }
+    refuses: { 'not-found': {} }
+  }
   /**
    * Show an open recording as it was at `at`, in milliseconds since the Unix epoch. Answered with the moment it
    * shows now, `null` where the recording is not open
@@ -490,7 +504,7 @@ export type CodeSystemAsks = {
    * Moves the code surface to one of the repository's worktrees, answered with the folder it is over now. A path the
    * repository does not list as a worktree is refused, and the folder stays where it is
    */
-  'commit.WORKTREE_SWITCH': { args: { path: string }; answer: { path: string } }
+  'commit.WORKTREE_SWITCH': { args: { path: string }; answer: { path: string }; refuses: GitFails }
 }
 
 /**

@@ -12,11 +12,19 @@
  * @packageDocumentation
  */
 import type { CallSiteNaming, Create, Ears, Query, Upsert, Write } from '@elmdb/ears';
+import { _afterUnitCommit, _ensureUnitTracking, _runSavepoint } from './write-unit-guard.ts';
 
 // All of EARS, so that a pack names apack's SDK alone and loads the EARS that SDK was built with. A pack's facade
 // writes any EARS type it infers from here (`THROUGH_SDK`, `@apackdev/host/build/shared-deps`), which holds only
 // while this is `export *`: a name EARS exports and this entry doesn't would be a facade naming nothing
 export * from '@elmdb/ears';
+export {
+  _afterUnitCommit,
+  _isFlushingUnitCommit,
+  _registerEnforcedWriteUnitReader,
+  WROTE_OUTSIDE_A_STEP,
+  WriteOutsideUnitError,
+} from './write-unit-guard.ts';
 
 let bound: Ears | undefined;
 
@@ -33,6 +41,7 @@ export const NO_ENGINE_BOUND =
  */
 export function _bindEars(engine: Ears | undefined): Ears | undefined {
   const previous = bound;
+  if (engine) _ensureUnitTracking(engine);
   bound = engine;
   return previous;
 }
@@ -91,6 +100,29 @@ export const untypedUpsert: Upsert = onBound('upsert');
 export const untypedWrite: Write = onBound('write');
 
 export const transact = onBound('transact');
+
+/**
+ * Runs `fn` inside a nested EARS savepoint of the currently open `@apackdev/state` step or `transact()` unit.
+ * Throws `WriteOutsideUnitError` (`WROTE_OUTSIDE_A_STEP`) if called outside an open unit (for example,
+ * after an `await`), so synchronous steps can express partial rollback cleanly without ever starting
+ * a top-level transaction or smuggling post-`await` writes past the write-unit guard.
+ */
+export function savepoint<T>(fn: () => T): T {
+  return _runSavepoint(boundEars(), fn);
+}
+
+/**
+ * Schedules `fn` to run once the outermost enclosing `transact()` unit on the bound engine commits.
+ * Discarded if the enclosing transaction or savepoint rolls back; runs immediately when no transaction
+ * is open or no engine is bound.
+ */
+export function afterCommit(fn: () => void): void {
+  if (!bound) {
+    fn();
+    return;
+  }
+  _afterUnitCommit(bound, fn);
+}
 /** The bound engine's current wall-clock time in milliseconds (`clock.now()` when given, otherwise `Date.now()`) */
 export const now = onBound('now');
 export const isEntityType = onBound('isEntityType');

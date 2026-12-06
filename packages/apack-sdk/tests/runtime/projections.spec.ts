@@ -253,3 +253,181 @@ it('stops catching up silently when the database is closed mid-pass', async () =
     transactSpy.mockRestore();
   }
 });
+
+it('refuses installing projections twice on the same engine', () => {
+  const { database, engine: isolated } = _openTestDatabase({
+    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+  });
+  try {
+    _installProjections(isolated);
+    expect(() => _installProjections(isolated)).toThrow(/already installed/i);
+  } finally {
+    database.close();
+  }
+});
+
+it('immediately retries CURSOR_MOVED and WRITE_CONFLICT without logging an error', async () => {
+  const created = [aCollection(), aCollection()];
+  applied.length = 0;
+  engine().admin.transactWithoutHook(() => {
+    untypedWrite(created[0]!).set('name', 'retry-1');
+    untypedWrite(created[1]!).set('name', 'retry-2');
+  });
+
+  const admin = engine().admin as unknown as { transactWithoutHook: <T>(fn: () => T) => T };
+  const original = admin.transactWithoutHook.bind(admin);
+  const injected = ['CURSOR_MOVED', 'WRITE_CONFLICT'];
+  let attempts = 0;
+  admin.transactWithoutHook = <T>(fn: () => T): T => {
+    attempts++;
+    const code = injected.shift();
+    if (code) throw Object.assign(new Error(`simulated ${code}`), { code });
+    return original(fn);
+  };
+
+  const loggedErrors: string[] = [];
+  const offLog = onLog((event) => {
+    if (event.level === 'error') loggedErrors.push(event.message);
+  });
+  const consoleErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await catchUpTestProjections();
+    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(everyApplied()).toEqual(expect.arrayContaining(created));
+    expect(loggedErrors).toEqual([]);
+    expect(consoleErrors).not.toHaveBeenCalled();
+  } finally {
+    admin.transactWithoutHook = original;
+    offLog();
+    consoleErrors.mockRestore();
+  }
+});
+
+it('bounds consecutive conflict retries, logs once on exhaustion, and lets other projections catch up', async () => {
+  const otherApplied: string[] = [];
+  testPacks.projections.push({
+    name: 'test/feature/other',
+    projection: {
+      from: ['Collection'],
+      apply(ids) { otherApplied.push(...ids); },
+    },
+  });
+  const item = aCollection();
+  applied.length = 0;
+  otherApplied.length = 0;
+  engine().admin.transactWithoutHook(() => {
+    untypedWrite(item).set('name', 'starved');
+  });
+
+  const admin = engine().admin as unknown as { transactWithoutHook: <T>(fn: () => T) => T };
+  const original = admin.transactWithoutHook.bind(admin);
+  let firstProjectionAttempts = 0;
+  admin.transactWithoutHook = <T>(fn: () => T): T => {
+    if (firstProjectionAttempts < 9) {
+      firstProjectionAttempts++;
+      throw Object.assign(new Error('persistent CURSOR_MOVED'), { code: 'CURSOR_MOVED' });
+    }
+    return original(fn);
+  };
+
+  const loggedErrors: string[] = [];
+  const offLog = onLog((event) => {
+    if (event.level === 'error') loggedErrors.push(event.message);
+  });
+  const consoleErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await catchUpTestProjections();
+    // 1 initial attempt + 8 immediate retries = 9 attempts, then breaks and lets the next projection run
+    expect(firstProjectionAttempts).toBe(9);
+    expect(loggedErrors).toHaveLength(1);
+    expect(otherApplied).toContain(item);
+  } finally {
+    admin.transactWithoutHook = original;
+    offLog();
+    consoleErrors.mockRestore();
+  }
+});
+
+it('runs a composed beforeCommit guard before projections and rolls back on refusal', () => {
+  const { database, engine: isolated } = _openTestDatabase({
+    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+  });
+  const seen: string[] = [];
+  let shouldRefuse = true;
+  try {
+    _installProjections(isolated, {
+      wants: (type) => type === 'Collection',
+      run: () => {
+        seen.push('guard');
+        if (shouldRefuse) throw new Error('guard refused');
+      },
+    });
+    applied.length = 0;
+    expect(() => {
+      isolated.create('Collection', { id: 'Collection-blocked' as never, name: 'bad' });
+    }).toThrow('guard refused');
+    expect(seen).toEqual(['guard']);
+    expect(applied).toEqual([]);
+    expect(isolated.getRow('Collection-blocked' as never)).toBeUndefined();
+
+    shouldRefuse = false;
+    isolated.create('Collection', { id: 'Collection-ok' as never, name: 'good' });
+    expect(seen).toEqual(['guard', 'guard']);
+    expect(isolated.getRow('Collection-ok' as never)).toBeDefined();
+  } finally {
+    database.close();
+  }
+});
+
+it('preserves projection own-units when inWrite rolls back in beforeCommit and clears them only after commit', async () => {
+  const seenByA: string[][] = [];
+  let createdByA: EARS.EntityId | undefined;
+  let failB = false;
+
+  testPacks.projections.length = 0;
+  // On its first pass, proj-a writes a Collection entity (`createdByA`) in unit `here` while its cursor
+  // lands at `{ sequence: began }` (< `here`) and `here` is recorded in proj-a's `own` set.
+  testPacks.projections.push({
+    name: 'test/feature/proj-a',
+    projection: {
+      from: ['Collection'],
+      apply(ids) {
+        seenByA.push([...ids]);
+        if (!createdByA) {
+          createdByA = untypedCreate('Collection', { name: 'written-by-proj-a' }).id() as EARS.EntityId;
+        }
+      },
+      reset() {},
+    },
+  });
+  testPacks.projections.push({
+    name: 'test/feature/proj-b',
+    projection: {
+      from: ['Collection'],
+      apply() {
+        if (failB) throw new Error('proj-b failed in beforeCommit');
+      },
+      reset() {},
+    },
+  });
+
+  await catchUpTestProjections();
+  expect(createdByA).toBeDefined();
+  seenByA.length = 0;
+
+  // Trigger a write where proj-a runs inWrite (skipping createdByA via `own` and deferring `own.clear()`)
+  // and proj-b throws in the same beforeCommit, rolling back the transaction.
+  failB = true;
+  expect(() => {
+    engine().transact(() => {
+      untypedCreate('Collection', { name: 'will-roll-back' });
+    });
+  }).toThrow('proj-b failed in beforeCommit');
+
+  // After rollback, `own` must STILL contain `here` so proj-a does not re-apply `createdByA` on the next committed write.
+  failB = false;
+  seenByA.length = 0;
+  const committed = aCollection();
+  expect(seenByA.flat()).toContain(committed);
+  expect(seenByA.flat(), 'own unit must survive rolled-back inWrite').not.toContain(createdByA);
+});

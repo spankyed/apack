@@ -43,26 +43,26 @@ it.each(['reconnect', 'live publication'] as const)('rebinds the real shell, loa
     shell.client.connect();
     await settle();
     app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-    const actor = app.surface('ext/own');
-    expect(actor).toBeDefined();
+    const genBefore = app.read()!.data.surfaceGenerations['ext/own'];
+    expect(app.readSurface('ext/own')).toBeDefined();
     const old = scope.run(() => generated.useSettings<{ limit: number }>(target))!;
     shell.client.loadedPacks.mockResolvedValue([{ ...entry, registrationId: 'second' }]);
     if (mode === 'reconnect') {
       shell.client.dropConnection();
-      expect(app.surface('ext/own')).toBe(actor);
+      expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(genBefore);
       shell.client.connect();
     } else {
       shell.client.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: { ext: 'second' } } });
-      expect(app.surface('ext/own')).toBe(actor);
+      expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(genBefore);
     }
     await settle();
     expect(shell.client.packClientReady.mock.calls).toEqual([['ext', 'first'], ['ext', 'second']]);
     expect(imported).toHaveBeenCalledTimes(2);
     expect(imported.mock.calls[0]).toEqual(imported.mock.calls[1]);
     expect(shell.notify.error).not.toHaveBeenCalled();
-    expect(app.surface('ext/own')).not.toBe(actor);
-    expect(actor?.getSnapshot().status).toBe('stopped');
-    expect(app.getSnapshot().context.activeSurface.id).toBe('ext/own');
+    expect(app.readSurface('ext/own')).toBeDefined();
+    expect(app.read()!.data.surfaceGenerations['ext/own']).toBeGreaterThan(genBefore!);
+    expect(app.read()!.data.activeSurfaceId).toBe('ext/own');
     expect(disposed[0]).toHaveBeenCalledOnce();
     expect(disposed[1]).not.toHaveBeenCalled();
     expect((await old.set({ path: ['limit'], value: 99 })).status).toBe('refused');

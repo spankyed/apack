@@ -1,7 +1,13 @@
+import type { PortOutcome } from '@apackdev/state';
 import { _captureHostServices, type SecretsAdmin, type SecretsService, type SettingsService, type PackServiceAccess } from '@apackdev/sdk/services';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
-import type { SettingsTarget } from '@apackdev/sdk/types';
+import type { SettingsTarget, SettingsWriteCondition } from '@apackdev/sdk/types';
 import type { _packServiceSelection } from '@apackdev/pack-format';
+import { _observeIncomingAsk } from '../bus/bus.ts';
+import { bindSettingsRequest } from '../features/settings/be/access.ts';
+import { SettingsRefusedError } from '../features/settings/document.ts';
+import { HOST } from '../refs.ts';
+import { isInSettingsReplacementScope } from '../services/settings.ts';
 
 type Selection = ReturnType<typeof _packServiceSelection>;
 interface ProviderService {
@@ -25,10 +31,57 @@ export function createPackServiceBinding({ caller, selection, settings, provider
   const assertCaller = () => {
     if (!live()) throw new Error(`Pack "${caller}" services ${status === 'pending' ? 'are unavailable until the host accepts this runtime' : status === 'revoked' ? 'have been revoked' : 'belong to a retired runtime or host'}`);
   };
+  const dispatchSettingsMutation = (
+    event:
+      | { type: 'UPDATE_SETTINGS'; target: SettingsTarget; path: string[]; value: unknown; condition?: SettingsWriteCondition }
+      | { type: 'RESET_SETTINGS'; target: SettingsTarget },
+    fallback: () => void,
+  ): void => {
+    assertCaller();
+    // Host-owned `whileReplacingData` scopes (pack `onInit()` and migrations run by `appData.reset()` /
+    // `appData.importBackup()`) are explicitly permitted to write settings while `settingsSystem` is in
+    // `replacingData` / `resetting`, and `settingsSystem` re-baselines all features when replacement ends.
+    if (isInSettingsReplacementScope(settings)) {
+      host.ears().transact(fallback);
+      return;
+    }
+    let outcome: PortOutcome | undefined;
+    bindSettingsRequest(event, () => ({ kind: 'pack', service: settings }));
+    const observed = _observeIncomingAsk(event, (result) => { outcome = result; });
+    try {
+      host.rootEvents.emitIncoming({ to: HOST.settings, event });
+    } finally {
+      observed.done();
+    }
+    if (observed.accepted) {
+      if (!outcome) {
+        throw new Error(`Settings request "${event.type}" did not settle synchronously`);
+      }
+      if (!outcome.ok) {
+        if (outcome.failure.kind === 'refused') {
+          const raw = 'data' in outcome.failure ? (outcome.failure.data as { problems?: string[] } | undefined) : undefined;
+          throw new SettingsRefusedError(raw?.problems?.length ? raw.problems : [outcome.failure.message]);
+        }
+        throw new Error(outcome.failure.message);
+      }
+      return;
+    }
+    host.ears().transact(fallback);
+  };
   const scopedSettings: SettingsService = {
     get<T>(target: SettingsTarget) { assertCaller(); return settings.get<T>(target); },
-    set(target, path, value, condition) { assertCaller(); settings.set(target, path, value, condition); },
-    reset(target) { assertCaller(); settings.reset(target); },
+    set(target, path, value, condition) {
+      dispatchSettingsMutation(
+        { type: 'UPDATE_SETTINGS', target, path: [...path], value, ...(condition !== undefined && { condition }) },
+        () => settings.set(target, path, value, condition),
+      );
+    },
+    reset(target) {
+      dispatchSettingsMutation(
+        { type: 'RESET_SETTINGS', target },
+        () => settings.reset(target),
+      );
+    },
     onChange(listener) {
       assertCaller();
       const stop = settings.onChange(change => { if (live()) listener(change); });

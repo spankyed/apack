@@ -2,7 +2,7 @@
 //
 // A leaf: no machine, no other feature, and nothing from `#generated/*` but `types` and `ears`. `apack.json` names
 // it at `features[].surface.contract`.
-import type { NavHistory, SurfaceInbox, ViewWrites } from '@apackdev/sdk/fe'
+import type { NavHistory, SurfaceInbox } from '@apackdev/sdk/fe'
 import type { ModelCatalogEntry } from '@apackdev/sdk/models'
 import type { EARS } from '#generated/ears.ts'
 import type { EdgeEntity, NodeEntity } from '#generated/types.ts'
@@ -28,12 +28,6 @@ export interface FlowsContext {
     edges: EdgeEntity[];
     positions: Record<string, { x: number; y: number }>;
   };
-  /**
-   * The editor's graph writes, and the graph view's results held behind those still unanswered (`ViewWrites`,
-   * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads the view
-   * again on each of its `refreshes`.
-   */
-  writes: ViewWrites;
   /** The models a node may name, which the flows system sends when it publishes */
   models: ModelCatalogEntry[];
   // Track temporary IDs during async creation

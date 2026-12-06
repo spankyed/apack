@@ -2,18 +2,34 @@
 // pending group assignments, inline-completion suppression, and history caches isolated.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { system, type EventsOf } from '@apackdev/state';
-import { defectGuard } from '@apackdev/state/testing';
+import { defectGuard, waitFor } from '@apackdev/state/testing';
 import browserState from '#features/browser/fe/state.ts';
 
-function startBrowserInstance(name: string) {
+function startBrowserInstance(
+  name: string,
+  onAsk?: (to: string, askName: string, args: unknown, done: (outcome: { ok: true; value: unknown } | { ok: false; failure: { kind: string; message: string } }) => void) => void,
+) {
   const tells: Array<{ to: string; event: { type: string; [key: string]: unknown } }> = [];
   const guard = defectGuard();
-  const sys = system({ side: 'window', onDefect: guard.onDefect });
+  const sys = system({
+    side: 'window',
+    clock: {
+      now: () => Date.now(),
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    onDefect: guard.onDefect,
+  });
   sys.attach({
     tell: (to, event) => {
       tells.push({ to, event: event as { type: string; [key: string]: unknown } });
     },
-    ask: () => () => {},
+    ask: (to, askName, args, _progress, done) => {
+      onAsk?.(to, askName, args, done as never);
+      return () => {};
+    },
     follow: (_feature, _view, _args, _updated, failed) => {
       failed({ kind: 'unavailable', message: 'not used' });
       return { stop: () => {} };
@@ -104,6 +120,40 @@ describe('browser surface multi-instance isolation', () => {
       }
     } finally {
       a.stop();
+    }
+  });
+
+  it('clears pendingGroupAssignments on restoreTabs failure and resets restoreTabsRemaining when browser API is absent', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const savedSession = {
+      savedTabs: [{ url: 'https://example.com', groupId: 'group-1' }],
+      savedBookmarks: [],
+    };
+    const inst = startBrowserInstance('default-setup/browser-restore', (_to, askName, _args, done) => {
+      if (askName === 'GET_SAVED_SESSION') done({ ok: true, value: savedSession });
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // 1. Missing electronAPI.browser: restoreTabs resolves with createdCount=0 and must clear remaining + pending groups
+      (globalThis as { window?: unknown }).window = {};
+      inst.send({ type: 'SURFACE_STARTED', ownsAppLayout: true });
+      await waitFor(inst.sys, inst.handle, (v) => !v.pending.savedSession && !v.pending.restoreTabs && v.data.restoreTabsRemaining === 0);
+      expect(inst.read().data.restoreTabsRemaining).toBe(0);
+      expect(inst.read().data.pendingGroupAssignments).toEqual({});
+
+      // 2. Rejected createTab: restoreTabs fails and must also clear remaining + pendingGroupAssignments
+      (globalThis as { window?: unknown }).window = {
+        electronAPI: { browser: { createTab: () => Promise.reject(new Error('IPC down')) } },
+      };
+      inst.send({ type: 'SURFACE_STARTED', ownsAppLayout: true });
+      await waitFor(inst.sys, inst.handle, (v) => !v.pending.savedSession && !v.pending.restoreTabs && v.data.restoreTabsRemaining === 0);
+      expect(inst.read().data.restoreTabsRemaining).toBe(0);
+      expect(inst.read().data.pendingGroupAssignments).toEqual({});
+    } finally {
+      consoleError.mockRestore();
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWindow;
+      inst.stop();
     }
   });
 });

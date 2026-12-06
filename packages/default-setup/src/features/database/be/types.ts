@@ -44,14 +44,14 @@ type Ran = { result: any; executionTime: number }
  */
 export type DatabaseAsks = {
   EXECUTE_QUERY: { args: { code: string }; answer: Ran }
-  EXECUTE_TRANSACTION: { args: { code: string }; answer: Ran }
+  EXECUTE_TRANSACTION: { args: { code: string }; answer: Ran; refuses: { busy: {} } }
   GET_FLOW_RUNS: { answer: { flows: RunNode[] } }
   /** A page of a flow run's events: \`offset\` is which page, which tells two pages of one flow apart */
   GET_FLOW_EVENTS: { args: { flowId: string; offset?: number; limit?: number }; answer: { flowId: string; events: RunTree[]; hasMore: boolean; offset: number } }
   GET_NODE_DETAILS: { args: { nodeId: string }; answer: { nodeId: string; details: RunNode | null } }
   GET_BACKUP_INFO: { args: { path: string }; answer: { info: { timestamp: number; databases: string[]; size: number; hasMedia?: boolean } | null } }
   /** Refused for an empty prompt; otherwise the flow that writes the query has started */
-  GENERATE_AI_QUERY: { args: { prompt: string; mode?: 'query' | 'transaction' } }
+  GENERATE_AI_QUERY: { args: { prompt: string; mode?: 'query' | 'transaction' }; refuses: { invalid: {} } }
   /** Answered with the backup's path */
   EXPORT_DATABASE: { args: { path: string; name?: string; databases: ('lmdb' | 'runHistory')[] }; answer: { path: string } }
   /**
@@ -61,9 +61,9 @@ export type DatabaseAsks = {
   IMPORT_DATABASE: {
     args: { path: string; skipUnknownDatabases?: boolean }
     answer: { message: string }
-    refuses: { 'unknown-databases': { unknownDatabases: string[] } }
+    refuses: { 'unknown-databases': { unknownDatabases: string[] }; busy: {} }
   }
-  RESET_DATABASE: { answer: { message: string } }
+  RESET_DATABASE: { answer: { message: string }; refuses: { busy: {} } }
 }
 
 /**

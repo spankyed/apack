@@ -21,7 +21,7 @@ function fixture() {
   const categories = new Map([['memos', categoryBinding]]); const types = new Map([['memo', typeBinding]]);
   const declarations = new Set<() => void>(); const accepted = new Set<() => void>();
   const state = { entries: [entry], ready: true };
-  startFeTestRuntime({ application: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
+  startFeTestRuntime({ stateSystem: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
     catalog: { frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => [], status: () => state.ready ? 'ready' : 'disconnected', problem: () => undefined, references: () => state.entries,
       subscribe(listener) { declarations.add(listener); return () => { declarations.delete(listener); }; } },
     packs: { referenceTypes: () => types, referenceCategories: () => categories,

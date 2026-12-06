@@ -1,14 +1,59 @@
 // The packs feature's contract: what its system receives, what it sends its surface, and its context.
 // A leaf the system module doesn't import back, so codegen reads it without resolving the machine.
 
+type PackRefuses = { busy: Record<string, never>; refused: Record<string, never> };
+type DevPackRefuses = { busy: Record<string, never>; forbidden: Record<string, never>; refused: Record<string, never> };
+
+/** Asks the host `packs` system answers with typed outcomes and refusals. */
+export type PacksAsks = {
+  INSTALL_PACK: {
+    args: { packSlug: string; sourceKind?: string; sha256?: string };
+    answer: { packSlug: string; packId: string; packName: string; version: string };
+    refuses: PackRefuses;
+  };
+  REPLACE_PACK: {
+    args: { packId: string; packSlug: string; sourceKind?: string; sha256?: string };
+    answer: { packSlug: string; packId: string; packName: string; version: string };
+    refuses: PackRefuses;
+  };
+  RESTORE_PACK: {
+    args: { packId: string; sourceRevision: string };
+    answer: { packId: string; packName: string; version: string };
+    refuses: PackRefuses;
+  };
+  UNINSTALL_PACK: {
+    args: { packId: string };
+    answer: { packId: string };
+    refuses: PackRefuses;
+  };
+  UPDATE_APP_PACK: {
+    args: { packId: string; sourceRevision: string };
+    answer: { packId: string; version: string };
+    refuses: PackRefuses;
+  };
+  UPDATE_PACK: {
+    args: { packId: string };
+    answer: { packId: string; version: string };
+    refuses: PackRefuses;
+  };
+  TOGGLE_PACK_ENABLED: {
+    args: { packId: string };
+    answer: { packId: string; enabled: boolean };
+    refuses: PackRefuses;
+  };
+  DEV_RELOAD: {
+    args: { packId: string };
+    answer: { ok: true };
+    refuses: DevPackRefuses;
+  };
+  DEV_INSTALL: {
+    args: { root: string };
+    answer: { packId: string };
+    refuses: DevPackRefuses;
+  };
+};
+
 export type IncomingPacksEvents =
-  | { type: 'INSTALL_PACK'; packSlug: string; sourceKind?: string; sha256?: string }
-  | { type: 'REPLACE_PACK'; packId: string; packSlug: string; sourceKind?: string; sha256?: string }
-  | { type: 'RESTORE_PACK'; packId: string; sourceRevision: string }
-  | { type: 'UNINSTALL_PACK'; packId: string }
-  | { type: 'TOGGLE_PACK_ENABLED'; packId: string }
-  | { type: 'UPDATE_PACK'; packId: string }
-  | { type: 'UPDATE_APP_PACK'; packId: string; sourceRevision: string }
   | { type: 'CHECK_FOR_UPDATES' }
   | { type: 'GET_INSTALLED_PACKS' }
   // Content orchestration: a pack's compiled content, read and imported. Here rather than in `settings`, which

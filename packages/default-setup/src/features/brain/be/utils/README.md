@@ -16,8 +16,7 @@ be/
 ├── repository/
 │   └── index.ts            # brainQueries/brainCommands: each run's flow, event and step nodes and their results, in `services.runHistory` (which caps values with `truncateResult`)
 ├── services/
-│   ├── brain.ts            # services.brain: ad-hoc event listeners (listen/unlisten); notify, removeAllListeners for the pack
-│   └── scheduler.ts        # services.scheduler: cron jobs for schedule triggers
+│   └── scheduler.ts        # Pure cron calculation helpers (`nextScheduleAt`, `armDelayFor`) used by `flow-system.ts` arms
 ├── types.ts
 └── utils/
     ├── brain-inspect.ts    # brainLogger; its debug messages follow the `brain` debug toggle the brain system sets

@@ -3,6 +3,7 @@ import { compileSettingsCatalog } from '../features/settings/validation.ts';
 // and the one place the app's HostRuntime is assembled.
 import { secretRedaction } from '../secrets/redaction.ts';
 import { _installProjections, type HostRuntime, type RootEvents, type PerformanceExecution } from '@apackdev/sdk/runtime';
+import { _guardBareWrites } from '@apackdev/sdk/runtime/internals';
 import type { EarsClock, EarsDatabase, EarsEngine } from '@elmdb/ears';
 import type { PackRegistry } from '../packs/registry.ts';
 import { createAppData } from './app-data.ts';
@@ -53,7 +54,7 @@ export interface HostRuntimeOptions {
   clock?: EarsClock;
 }
 
-export function createHostRuntime({ transport, appVersion, database, runHistory, engine, packs, countCalls, performance, clock }: HostRuntimeOptions): HostRuntime & {
+export function createHostRuntime({ transport, appVersion, database, runHistory, engine: rawEngine, packs, countCalls, performance, clock }: HostRuntimeOptions): HostRuntime & {
   /** Brings the engine's projections up to what changed since each last read: at boot, once the packs have started */
   catchUpProjections(): Promise<void>;
   /**
@@ -64,12 +65,20 @@ export function createHostRuntime({ transport, appVersion, database, runHistory,
    */
   leaveTerminals(): Promise<void>;
 } {
-  const projections = _installProjections(engine);
+  // Enforce that every runtime row mutation runs inside a `@apackdev/state` step or explicit Category B/C `transact()`.
+  const engine = _guardBareWrites(rawEngine, { enforced: true });
   const terminal = createTerminalService();
   const settingsStore = createSettingsStore({
     ears: () => engine,
     catalog: packs.settingsCatalog,
     onCatalogChanged: packs.onCatalogChanged,
+  });
+  const projections = _installProjections(engine, {
+    wants: (type) => type === 'Settings',
+    run: () => {
+      if (!engine.admin.pendingChanges()?.entities['Settings-app']) return;
+      settingsStore.assertValidStoredRow();
+    },
   });
   const settings = createSettingsService(settingsStore);
   packs.catalog.setSettingsAdmission(candidate => compileSettingsCatalog(candidate).validate(settings.getOverrides()));
@@ -166,7 +175,7 @@ export function createHostRuntime({ transport, appVersion, database, runHistory,
       },
     }),
     services: {
-      onboarding: createOnboarding(engine),
+      onboarding: createOnboarding(engine, transport.rootEvents),
       appData,
       runHistory: runHistoryService,
       inference,

@@ -11,8 +11,7 @@ import * as _apackdev_sdk_ears from '@apackdev/sdk/ears';
 import * as _elmdb_ears from '@apackdev/sdk/ears';
 import { ShortCode } from '@apackdev/sdk/ears';
 import { ContractAsks, HostSurfaceEvents, HostSystemEvents, IncomingEventsOf, OutgoingEventsOf, PublicSurfaceInboxOf, Qualified, SurfaceInboxOf, TypedSendToSurface, TypedSendToWindow, TypedTell } from '@apackdev/sdk/events';
-import { HotkeysMap, NavHistory, SurfaceInbox, SurfaceStateOf, TabGroup, ViewWrites } from '@apackdev/sdk/fe';
-import { Simplify as Simplify$1 } from '@apackdev/sdk/helpers';
+import { HotkeysMap, NavHistory, SurfaceInbox, SurfaceStateOf, TabGroup } from '@apackdev/sdk/fe';
 import { ModelCatalogEntry, ModelId } from '@apackdev/sdk/models';
 import * as _apackdev_sdk_repositories from '@apackdev/sdk/repositories';
 import { FlowEdge } from '@apackdev/sdk/repositories';
@@ -59,6 +58,9 @@ type ActionAsks = {
         answer: {
             count: number;
             errors?: string[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
     EXPORT_ACTIONS: {
@@ -180,24 +182,6 @@ type ActionsInboxEvent = {
     type: 'ACTION.SELECT';
     actionId: EARS.EntityId;
 };
-
-interface AgentMode {
-    id: string;
-    name: string;
-    description: string;
-    phases?: AgentPhase[];
-    hidden?: boolean;
-    disabled?: boolean;
-}
-
-interface AgentPhase {
-    id: string;
-    name: string;
-    description: string;
-    color?: string;
-}
-
-type AgentSettings = ThreadsSettings['chat'];
 
 type AgentThreadData = {
     id?: ThreadEntity['id'];
@@ -497,14 +481,6 @@ interface BrainContext$1 {
     rootRunId?: RunNodeId;
 }
 
-type BrainEventCallback = (event: BrainEventPayload) => void | Promise<void>;
-
-interface BrainEventPayload {
-    type: string;
-    payload?: any;
-    targetFlowId?: string;
-}
-
 interface BrainFlowSpec {
     readonly flowRunNodeId: RunNodeId;
     readonly flowId: EARS.EntityId;
@@ -705,8 +681,6 @@ type ChatStart = {
     settings: ThreadsSettings;
 };
 
-type ChatState = 'error' | 'idle' | 'paused' | 'success' | 'working';
-
 interface CliServiceType {
     git: {
         commit(message: string): Promise<void>;
@@ -790,6 +764,8 @@ interface CliServiceType {
         getHandle(key: string): QueryHandle | undefined;
         /** Clear a stored handle (call on query end to avoid leaking references). */
         clearHandle(key: string): void;
+        /** Kill and clear an active handle for `key` (used on thread delete/revert/summarize). */
+        endHandle(key: string): void;
         /**
          * Low-level one-shot CLI invocation. Used by `CC: Handle Revert` to run
          * `claude --resume <sid> --rewind-files <uuid>` for file-rewind on revert.
@@ -867,7 +843,7 @@ type CodeContext = {
         path: string;
         order: number;
     }> | undefined;
-    pendingPersistedMetadata: Map<string, {
+    pendingPersistedMetadata: Record<string, {
         groupId?: string;
         isPinned?: boolean;
         isPreview?: boolean;
@@ -893,17 +869,21 @@ type CodeContext = {
     panelTerminalId: string | null;
     panelTerminalExpanded: boolean;
     pendingTerminalTabIds: string[] | undefined;
+    pendingTerminalClose: {
+        path: string;
+        name: string;
+    } | null;
     panelNavHistory: NavHistory<PanelType>;
 };
 
 /**
- * What other features ask of the code surface: which panel to show, a write to its state, and a job for one of its
- * children. The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
+ * What other features ask of the code surface: which panel to show, and a job for one of its children.
+ * The `<child>.*` events aren't in this machine's own union — it routes them to its child actors by
  * prefix — so they are spelled out, and each names the child that handles it.
  */
 type CodeInboxEvent = {
-    type: 'UPDATE_STATE';
-    updates: Partial<CodeContext>;
+    type: 'SELECT_PANEL';
+    panel: PanelType;
 }
 /**
  * Open a terminal. Every field is optional because the surface's own senders pass `cwd` alone, and
@@ -957,6 +937,7 @@ type CodeSystemAsks = {
         answer: {
             path: string;
         };
+        refuses: GitFails;
     };
 };
 
@@ -974,6 +955,7 @@ interface CodeSystemContext {
     openedDirectory: string | null;
     gitRepository: RepositoryHandle | null;
     gitWatcher: WatcherHandle | null;
+    githubRuntime: string | null;
 }
 
 interface CodeSystemError {
@@ -1195,7 +1177,7 @@ type CommitAsks = {
     };
     /**
      * Hands the changes to the flow that writes a commit message, answered once it has them: the flow tells the asking
-     * window what it made (`commit.MESSAGE_GENERATED`) or why it made none
+     * window what it made (`commit.MESSAGE_GENERATION`) or why it made none
      */
     'commit.GENERATE_MESSAGE': {
         refuses: GitFails;
@@ -1912,6 +1894,9 @@ type DatabaseAsks = {
             code: string;
         };
         answer: Ran;
+        refuses: {
+            busy: {};
+        };
     };
     GET_FLOW_RUNS: {
         answer: {
@@ -1960,6 +1945,9 @@ type DatabaseAsks = {
             prompt: string;
             mode?: 'query' | 'transaction';
         };
+        refuses: {
+            invalid: {};
+        };
     };
     /** Answered with the backup's path */
     EXPORT_DATABASE: {
@@ -1988,11 +1976,15 @@ type DatabaseAsks = {
             'unknown-databases': {
                 unknownDatabases: string[];
             };
+            busy: {};
         };
     };
     RESET_DATABASE: {
         answer: {
             message: string;
+        };
+        refuses: {
+            busy: {};
         };
     };
 };
@@ -2014,8 +2006,8 @@ interface DatabaseContext {
     flowRuns: RunNode[];
     currentFlowId: string | null;
     flowEvents: RunTree[];
-    expandedNodes: Set<string>;
-    nodeDetails: Map<string, RunNode>;
+    expandedNodes: Record<string, true>;
+    nodeDetails: Record<string, RunNode>;
     runPagination: {
         offset: number;
         limit: number;
@@ -2152,8 +2144,6 @@ type DocumentView = {
     onDisk: false;
     document: DocumentDTO | null;
 };
-
-type DocumentsListener = () => void;
 
 declare namespace EARS {
     namespace Entity {
@@ -2595,6 +2585,9 @@ type FlowsAsks = {
         answer: {
             flowIds: EARS.EntityId[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
     /** Every flow, or the one named, written to a file in `directory` */
     EXPORT_DSL: {
@@ -2636,12 +2629,6 @@ interface FlowsContext {
             y: number;
         }>;
     };
-    /**
-     * The editor's graph writes, and the graph view's results held behind those still unanswered (`ViewWrites`,
-     * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads the view
-     * again on each of its `refreshes`.
-     */
-    writes: ViewWrites;
     /** The models a node may name, which the flows system sends when it publishes */
     models: ModelCatalogEntry[];
     tempIdMap: Record<string, string>;
@@ -3304,6 +3291,9 @@ type LibraryAsks = {
             count: number;
             errors?: string[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
 };
 
@@ -3420,11 +3410,6 @@ type ListMcpServersParams = {
     limit?: number | null;
     detail?: 'full' | 'toolsAndAuthOnly' | null;
 };
-
-interface ListenOptions {
-    /** Named ID for cross-action cleanup via unlisten(). If omitted, an auto-incremented ID is used. */
-    id?: string;
-}
 
 interface ListenerNode extends NodeBase {
     nodeType: 'listener';
@@ -3615,8 +3600,8 @@ interface NormalizedRunNodeTree {
 }
 
 /**
- * A window's writes to its notes, each answered once: the surface applies its own edits at once and holds the notes'
- * views while any of its writes is unanswered (`ViewWrites`), so every write is an ask. Creating one answers with the
+ * A window's writes to its notes, each answered once: the surface applies its own edits at once and buffers `follows`
+ * view updates while any of its writes is unanswered, so every write is an ask. Creating one answers with the
  * note it made, for the window that asked to open; an import or an export answers with what it did.
  */
 type NoteAsks = {
@@ -3644,6 +3629,9 @@ type NoteAsks = {
             completed?: boolean;
             hideCompletedChildren?: boolean;
             favorite?: boolean;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     DELETE_NOTE: {
@@ -3698,6 +3686,9 @@ type NoteAsks = {
         answer: {
             count: number;
             errors?: string[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
 };
@@ -3756,12 +3747,6 @@ interface NotesContext {
      * result, with this window's typing on top
      */
     contents: Record<string, string>;
-    /**
-     * This window's writes, and the notes views' results held behind those still unanswered (`ViewWrites`,
-     * `@apackdev/sdk/fe`): a result that may predate a write would undo an edit on screen. The canvas reads its views
-     * again on each of its `refreshes`.
-     */
-    writes: ViewWrites;
     /** The note this window last created, which opens with its title selected */
     createdNoteId: string | null;
     currentNoteId: string | null;
@@ -3919,18 +3904,16 @@ type OutgoingCommitEvents =
     type: 'commit.REPOSITORY_CHANGED';
     changed: RepositoryChange;
 }
-/** The commit message a flow wrote for the window that asked for one (`commit.GENERATE_MESSAGE`) has begun */
+/**
+ * Lifecycle update for a commit-message generation flow (`commit.GENERATE_MESSAGE`):
+ * `'generating'` once it starts, `'generated'` with the generated message, or `'failed'` with the reason.
+ */
  | {
-    type: 'commit.GENERATING_MESSAGE';
+    type: 'commit.MESSAGE_GENERATION';
+    status: 'generating';
 } | {
-    type: 'commit.MESSAGE_GENERATED';
-    data: {
-        message: string;
-    };
-}
-/** The flow writing a commit message for the window that asked made none, and this says why */
- | {
-    type: 'commit.MESSAGE_NOT_GENERATED';
+    type: 'commit.MESSAGE_GENERATION';
+    status: 'failed' | 'generated';
     data: {
         message: string;
     };
@@ -4549,6 +4532,9 @@ type PromptAsks = {
         answer: {
             count: number;
             errors?: string[];
+        };
+        refuses: {
+            invalid: {};
         };
     };
     EXPORT_PROMPTS: {
@@ -5170,12 +5156,12 @@ type RepositoryChange = Record<RepositoryPart, boolean> & {
 
 /**
  * The checkout's repository, as the system's context holds it. The context is part of the pack's published
- * contract, which names no type of the git engine's, so it is a handle there: the feature's own code reads it as
- * the repository it is (`repositoryOf`, `be/services/app-git-repository.ts`).
+ * contract, which names no type of the git engine's, so it is an opaque serializable handle id there: the
+ * feature's own code resolves it through `repositoryOf` (`be/services/app-git-repository.ts`).
  */
-interface RepositoryHandle {
+type RepositoryHandle = string & {
     readonly [gitHandle]: 'repository';
-}
+};
 
 /** What git is in the middle of in a checkout */
 interface RepositoryOperation {
@@ -5282,6 +5268,9 @@ type SearchAsks = {
         answer: {
             results: SearchResult[];
             totalMatches: number;
+        };
+        refuses: {
+            'not-ready': {};
         };
     };
 };
@@ -5496,17 +5485,6 @@ interface SystemLine extends UuidLine {
     subtype: string;
 }
 
-interface Tab {
-    id: string;
-    label: string;
-    artifacts: ArtifactItem[];
-    selectedArtifactId?: string;
-    pinned?: boolean;
-    groupId?: string;
-}
-
-type TabGroupColor = 'blue' | 'gray' | 'green' | 'orange' | 'pink' | 'purple' | 'red' | 'teal' | 'yellow';
-
 /**
  * What a window asks of the terminals, answered by the code system's terminal child (`terminalSystem`). A terminal
  * that is not there, or a broker that refused, is a failure whoever asked is answered with and shows
@@ -5527,16 +5505,30 @@ type TerminalAsks = {
             target?: string;
         };
         answer: TerminalInfo;
+        refuses: {
+            'not-ready': {};
+            'limit-reached': {};
+            invalid: {};
+        };
     };
     'terminal.CLOSE_TERMINAL': {
         args: {
             terminalId: string;
+        };
+        refuses: {
+            'not-ready': {};
+            'not-found': {};
+            'broker-refused': {};
         };
     };
     /** Start a new shell under a terminal that already exists, keeping its id and everything attached to it */
     'terminal.RESTART_TERMINAL': {
         args: {
             terminalId: string;
+        };
+        refuses: {
+            'not-ready': {};
+            'not-found': {};
         };
     };
     /**
@@ -5556,11 +5548,17 @@ type TerminalAsks = {
             cols: number;
             rows: number;
         } | null;
+        refuses: {
+            'not-found': {};
+        };
     };
     'terminal.RENAME_TERMINAL': {
         args: {
             terminalId: string;
             customTitle: string;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     /** The running terminals */
@@ -5573,12 +5571,19 @@ type TerminalAsks = {
             terminalId: string;
         };
         answer: TerminalInfo;
+        refuses: {
+            'not-found': {};
+        };
     };
     /** Whether that terminal's shell goes on running when the app is not, to be taken up again at the next start */
     'terminal.KEEP_TERMINAL': {
         args: {
             terminalId: string;
             kept: boolean;
+        };
+        refuses: {
+            'not-found': {};
+            invalid: {};
         };
     };
     /**
@@ -5596,6 +5601,9 @@ type TerminalAsks = {
             session: string;
             first: number;
             last: number;
+        };
+        refuses: {
+            'not-found': {};
         };
     };
     /**
@@ -5860,12 +5868,6 @@ type ThreadLinkedFields = {
     linkedThreads?: ThreadLinkItem[];
 };
 
-type ThreadListItem = Simplify$1<ThreadEntity & {
-    tags?: string[];
-    isNew?: boolean;
-    parentId?: string;
-}>;
-
 interface ThreadListParams {
     cursor?: string | null;
     limit?: number | null;
@@ -5921,15 +5923,6 @@ interface ThreadStartParams {
     approvalsReviewer?: 'auto_review' | 'user';
 }
 
-interface ThreadTabGroup {
-    id: string;
-    name: string;
-    color: TabGroupColor;
-    isCollapsed: boolean;
-    order: number;
-    isPinned?: boolean;
-}
-
 /** An open tab's thread: its label, whether it is pinned, and its artifacts (the \`tab\` view) */
 type ThreadTabView = {
     topic: string;
@@ -5937,24 +5930,8 @@ type ThreadTabView = {
     artifacts: ArtifactItem[];
 };
 
-interface ThreadTagOption {
-    name: string;
-    color?: string;
-}
-
 /** A thread's short code, `THR-<n>`: the engine numbers it with the prefix Thread's apack.json entry declares */
 type ThreadTypeShortCode = ShortCodeOf<'Thread'>;
-
-type ThreadViewData = Simplify<ThreadCreateData & {
-    id: ThreadEntity['id'];
-    /** `''` while the view holds a thread not yet created */
-    shortCode: ThreadTypeShortCode | '';
-    status: ThreadEntity['status'];
-    timestamp: ThreadEntity['timestamp'];
-    archived?: ThreadEntity['archived'];
-    lastMessageTimestamp?: ThreadEntity['lastMessageTimestamp'];
-    messages?: ThreadExtendedData['messages'];
-}>;
 
 /**
  * What the threads system answers. What it stores is its views (\`be/views.ts\`); a window's writes and commands are
@@ -6018,6 +5995,9 @@ type ThreadsAsks = {
             count: number;
             errors?: string[];
         };
+        refuses: {
+            invalid: {};
+        };
     };
     /** A thread opened in the chat, and marked visited; one that is gone fails, naming it */
     OPEN_THREAD_CHAT: {
@@ -6049,6 +6029,10 @@ type ThreadsAsks = {
         answer: {
             threadId: EARS.EntityId;
         };
+        refuses: {
+            invalid: {};
+            'not-created': {};
+        };
     };
     /** What a window's chat starts from */
     GET_CHAT_START: {
@@ -6057,131 +6041,8 @@ type ThreadsAsks = {
 };
 
 interface ThreadsContext {
-    threadMap: Record<string, ThreadListItem>;
-    threadIds: string[];
-    selectedThreadIds: string[];
-    selectedThreadCode?: string;
-    view: ThreadViewData;
-    create: ThreadCreateData & {
-        parentThreadId?: string;
-        parentThread?: ThreadListItem;
-        tagsExpanded?: boolean;
-        linkedExpanded?: boolean;
-    };
-    availableTags: ThreadTagOption[];
-    settings: ThreadsSettings | null;
-    showArchived: boolean;
-    filters: {
-        statuses: string[];
-        tags: string[];
-        chatStates: string[];
-        search: string;
-        showRootOnly: boolean;
-    };
-    threadsImport: {
-        status: 'error' | 'idle' | 'importing' | 'success';
-        errors: string[];
-        importedCount: number;
-    };
-    threadsExport: {
-        status: 'error' | 'exporting' | 'idle' | 'success';
-        errors: string[];
-        filePath: string;
-        threadCount: number;
-    };
-    currentThread: AgentThreadData | null;
-    recentThreadIds: string[];
-    messageInput: string;
-    pendingActionId?: string;
-    chatStates: Record<string, ChatState>;
-    chatStateOverrides: Record<string, {
-        id: string;
-        expiresAt: number;
-    }>;
-    tabs: Tab[];
-    activeTabId: string;
-    tabGroups: ThreadTabGroup[];
-    mode: string;
-    phase: string;
-    phaseByModeName: Record<string, string | undefined>;
-    modes: AgentMode[];
-    hotkeys: HotkeysMap;
-    chatSettings: AgentSettings;
-    quickPromptCursor: {
-        x: number;
-        y: number;
-    } | null;
-    pendingThreadCwd?: string;
-    pendingForceDirectoryPicker?: boolean;
     navHistory: NavHistory<string>;
-    messagePagination: {
-        hasMore: boolean;
-        isLoading: boolean;
-    };
-    sidebarArchivedThreads: ThreadListItem[];
-    /** The panel's message search: the query typed, and the results answering it once they arrive */
-    messageSearch: {
-        query: string;
-        results: MessageSearchResult[];
-        searching: boolean;
-    };
-    /** A message the chat brings into view once its thread has loaded it, older pages included */
-    focusMessage: {
-        threadId: string;
-        messageId: string;
-    } | null;
-    lists: {
-        list: ThreadExtended[];
-        recent: Partial<ThreadEntity>[];
-        archived: Partial<ThreadEntity>[];
-    };
-    /** How many of the open thread's messages the chat's view asks for */
-    chatLimit: number;
-    /** The messages the chat and the detail page list, by id, in display order */
-    chatMessageIds: string[];
-    detailMessageIds: string[];
-    /** Each listed message as its own view last gave it */
-    messageContents: Record<string, Partial<MessageEntity>>;
-    /**
-     * The characters of a streamed reply that have arrived since the message's row was last written, by
-     * message id: `at` is the offset the run starts at (G1).
-     *
-     * **The run is spliced onto the row rather than replacing it**, so the two channels cannot disagree: the
-     * row is what the view gave, the run is what has arrived since, and a window that opened mid-stream has a
-     * run starting past the end of its row and shows the row until the next durable write catches it up.
-     */
-    messageStreams: Record<string, {
-        at: number;
-        text: string;
-    }>;
-    /** A growing block's run, per message: which block it belongs to, from where, and what has arrived */
-    messageBlockStreams: Record<string, {
-        blockId: string;
-        at: number;
-        text: string;
-    }>;
-    /** The messages a view is followed for */
-    messageViews: string[];
-    /** The open tabs a view is followed for */
-    tabViews: string[];
-    /** The open tabs whose view has given a result, so a new artifact in one is selected */
-    tabsRead: string[];
-    /** The thread this window just opened, whose first read applies its forced mode */
-    openedThreadId: string | null;
-    /** The threads this window just created, marked new in the list for its animation */
-    freshThreadIds: string[];
-    /** This window's thread writes, which hold the views back until they are answered */
-    writes: ViewWrites;
-    /** The ask the link form's last save is, by the key it was made under, until it ends, and why that save was refused, if it was */
-    linkSave: string | null;
-    linkRefusal: string | null;
-    /**
-     * The messages, commands and forks of this window's that were not done, until the chat has told the person. A new
-     * object for each, so two failures with one message are two
-     */
-    sendFailures: readonly {
-        readonly message: string;
-    }[];
+    hotkeys: HotkeysMap;
 }
 
 interface ThreadsContext$1 {
@@ -6436,10 +6297,10 @@ interface UuidLine extends PassthroughFields {
     session_id?: string;
 }
 
-/** The repository's watcher, held the same way (`watcherOf`) */
-interface WatcherHandle {
+/** The repository's watcher, held as an opaque serializable handle id (`watcherOf`) */
+type WatcherHandle = string & {
     readonly [gitHandle]: 'watcher';
-}
+};
 
 interface WorktreeEntry {
     path: string;
@@ -7095,11 +6956,6 @@ declare const chatQueries: {
     readonly messageById: (messageId: EARS.EntityId) => MessageEntity | null;
 };
 
-/**
- * Stop and remove all cron jobs. Called on brain kill/restart.
- */
-declare function clearAllSchedules(): void;
-
 declare function clearHandle(key: string): void;
 
 /**
@@ -7162,6 +7018,9 @@ declare const databaseViews: {
     /** The names the data holds */
     readonly schema: () => DatabaseSchemaInfo;
 };
+
+/** Aborts and forgets any active Codex turn for `key` (typically a threadId). */
+declare function endHandle(key: string): void;
 
 declare const featureServices: {
     chat: {
@@ -7251,6 +7110,7 @@ declare const featureServices: {
         storeHandle: typeof storeHandle;
         getHandle: typeof getHandle;
         clearHandle: typeof clearHandle;
+        endHandle: typeof endHandle;
         listAllSessions: typeof listAll;
         viewSessionByFile: typeof viewByFile;
     };
@@ -7258,15 +7118,6 @@ declare const featureServices: {
     library: LibraryService;
     action: ActionService;
     prompt: PromptService;
-    brain: {
-        listen: typeof listen;
-        unlisten: typeof unlisten;
-    };
-    scheduler: {
-        registerSchedule: typeof registerSchedule;
-        unregisterByPrefix: typeof unregisterByPrefix;
-        clearAllSchedules: typeof clearAllSchedules;
-    };
     database: {
         buildQueryContext: typeof buildQueryContext;
     };
@@ -7353,8 +7204,6 @@ declare function getHandle(key: string): CodexTurnHandle | undefined;
 declare const gitHandle: unique symbol;
 
 declare const libraryCommands: {
-    /** Follows every write above, until the returned function is called */
-    readonly onDocumentsChanged: (listener: DocumentsListener) => () => void;
     readonly createDocument: (name: string, content: ContentSection[], tags: string[], collectionId?: EARS.EntityId, id?: string, contentHash?: string, documentType?: string) => DocumentDTO;
     readonly updateDocument: (id: EARS.EntityId, name: string, content: ContentSection[], tags: string[], collectionId?: EARS.EntityId, contentHash?: string, documentType?: string) => DocumentDTO;
     readonly deleteDocument: (id: EARS.EntityId) => void;
@@ -7426,14 +7275,6 @@ declare const libraryViews: {
 declare function listAll(opts?: {
     limit?: number;
 }): Promise<CodexSessionInfo[]>;
-
-/**
- * Register an ad-hoc brain event listener.
- * Returns an unsubscribe function for cleanup.
- *
- * If a named `id` is provided and already exists, the old listener is replaced.
- */
-declare function listen(eventType: string, callback: BrainEventCallback, options?: ListenOptions): () => void;
 
 declare const noteCommands: {
     readonly create: (input: {
@@ -7562,11 +7403,6 @@ declare const promptViews: {
         id: EARS.EntityId;
     }) => _apackdev_sdk.PromptEntity | null;
 };
-
-/**
- * Register a cron job that fires the given callback on each tick.
- */
-declare function registerSchedule(key: string, cronExpression: string, callback: () => void): void;
 
 /**
  * Removes a message's block of that type.
@@ -7897,18 +7733,6 @@ declare const threadViews: {
         threadId: string;
     }) => ThreadTabView | null;
 };
-
-/**
- * Remove a named listener by its ID.
- * No-op if the ID doesn't exist.
- */
-declare function unlisten(id: string): boolean;
-
-/**
- * Stop and remove all cron jobs whose key starts with the given prefix.
- * Used to clean up all jobs for a specific flow actor.
- */
-declare function unregisterByPrefix(prefix: string): void;
 
 /**
  * Patch an artifact's title and/or content in place: for artifacts that change across turns (the Claude Code session

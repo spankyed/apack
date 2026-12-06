@@ -2,7 +2,7 @@
 // remote is on GitHub and a stand-in for GitHub on this machine, which the app is pointed at as it is at github.com:
 // whether the app's sign-in can work with the repository, a pull request read and opened with it, its branch
 // deleted, and what is said when GitHub refuses.
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -304,4 +304,21 @@ it.skipIf(process.platform === 'win32')("checks out a pull request's branch: its
   await git(directory, 'checkout', '--quiet', 'main');
   expect((await answered(running, { type: 'pr.CHECKOUT_PR', number: 9 })).checkout).toBe('fast-forwarded');
   expect(fs.existsSync(path.join(directory, 'more.txt'))).toBe(true);
+});
+
+it('stamps PRDetails.fetchedAt after fetchPRDetailsSettled completes rather than at ask entry', async () => {
+  let fakeNow = 10_000;
+  const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+  try {
+    const { app: running } = await codeOver(onStandIn(), {
+      graphql: [['pullRequest(', () => {
+        fakeNow = 25_000;
+        return { body: { data: { repository: { pullRequest: pullRequestNode({ number: 12 }) } } } };
+      }]],
+    });
+    const details = (await answered(running, { type: 'pr.SELECT_PR', number: 12 })) as { fetchedAt: number };
+    expect(details.fetchedAt).toBe(25_000);
+  } finally {
+    nowSpy.mockRestore();
+  }
 });

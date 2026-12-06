@@ -33,7 +33,7 @@ afterEach(() => localStorage.removeItem(PANEL_SIZES_KEY));
 
 const openedPanelSizes = () => {
   const shell = createAppShell({ ownsLastActiveSurface: false }).start();
-  const { panelSizes } = shell.getSnapshot().context;
+  const { panelSizes } = shell.read()!.data;
   shell.stop();
   return panelSizes;
 };

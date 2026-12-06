@@ -1,7 +1,7 @@
 import * as path from 'path'
 import { repository } from '#generated/repository.ts';
 import type { DocumentDTO, CollectionDTO, LibraryItem } from '#features/library/be/types.ts';
-import { EARS } from '#generated/ears.ts';
+import { EARS, transact } from '#generated/ears.ts';
 import * as symlink from '#features/library/be/repository/symlink.ts';
 import type { ContentSection, DocumentShortCode } from '#features/library/be/types.ts';
 
@@ -147,15 +147,13 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(newId, name, content)
     }
 
-    return repository.libraryCommands.createDocument(
+    return transact(() => createDbDocument({
       name,
       content,
       tags,
-      parentId ? parentId as EARS.EntityId : undefined,
-      undefined,
-      undefined,
-      params.documentType,
-    )
+      parentId,
+      documentType: params.documentType,
+    }))
   }
 
   async update(params: {
@@ -182,21 +180,7 @@ export class LibraryService {
       return makeSymlinkDocumentDTO(id, name, content)
     }
 
-    // For DB documents, fetch existing to fill in missing fields
-    const existing = repository.libraryQueries.findDocument(id as EARS.EntityId)
-    if (!existing) throw new Error(`Document not found: ${id}`)
-
-    const name = params.name ?? existing.name
-    const content = params.content !== undefined ? normalizeContent(params.content) : existing.content
-    const tags = params.tags ?? existing.tags
-
-    return repository.libraryCommands.updateDocument(
-      id as EARS.EntityId,
-      name,
-      content,
-      tags,
-      existing.collectionId
-    )
+    return transact(() => updateDbDocument(params))
   }
 
   async createFolder(params: {
@@ -217,30 +201,21 @@ export class LibraryService {
       return makeSymlinkCollectionDTO(newId, name)
     }
 
-    return repository.libraryCommands.createCollection(
+    return transact(() => repository.libraryCommands.createCollection(
       name,
       undefined,
       parentId ? parentId as EARS.EntityId : undefined
-    )
+    ))
   }
 
   async remove(ids: string[]): Promise<void> {
     const symlinkIds = ids.filter(id => symlink.isSymlinkId(id))
     const regularIds = ids.filter(id => !symlink.isSymlinkId(id))
 
-    if (symlinkIds.length > 0) {
-      const paths: string[] = []
-      for (const id of symlinkIds) {
-        const resolved = symlink.resolveSymlinkPath(id)
-        if (resolved) paths.push(resolved.absolutePath)
-      }
-      if (paths.length > 0) {
-        await symlink.deleteItems(paths)
-      }
-    }
+    await removeSymlinkItems(symlinkIds)
 
     if (regularIds.length > 0) {
-      repository.libraryCommands.deleteItems(regularIds.map(id => id as EARS.EntityId))
+      transact(() => repository.libraryCommands.deleteItems(regularIds.map(id => id as EARS.EntityId)))
     }
   }
 
@@ -248,23 +223,13 @@ export class LibraryService {
     const symlinkIds = ids.filter(id => symlink.isSymlinkId(id))
     const regularIds = ids.filter(id => !symlink.isSymlinkId(id))
 
-    if (symlinkIds.length > 0 && targetFolderId) {
-      const targetResolved = symlink.resolveSymlinkPath(targetFolderId)
-      if (targetResolved) {
-        for (const id of symlinkIds) {
-          const sourceResolved = symlink.resolveSymlinkPath(id)
-          if (sourceResolved) {
-            await symlink.moveItem(sourceResolved.absolutePath, targetResolved.absolutePath)
-          }
-        }
-      }
-    }
+    await moveSymlinkItems(symlinkIds, targetFolderId)
 
     if (regularIds.length > 0) {
-      repository.libraryCommands.moveItems(
+      transact(() => repository.libraryCommands.moveItems(
         regularIds.map(id => id as EARS.EntityId),
         targetFolderId ? targetFolderId as EARS.EntityId : null
-      )
+      ))
     }
   }
 
@@ -277,28 +242,98 @@ export class LibraryService {
       return
     }
 
-    // For DB items, determine type from existence checks
-    const doc = repository.libraryQueries.findDocument(id as EARS.EntityId)
-    if (doc) {
-      repository.libraryCommands.updateDocument(
-        id as EARS.EntityId,
-        newName,
-        doc.content,
-        doc.tags,
-        doc.collectionId
-      )
-      return
-    }
+    transact(() => {
+      // For DB items, determine type from existence checks
+      const doc = repository.libraryQueries.findDocument(id as EARS.EntityId)
+      if (doc) {
+        repository.libraryCommands.updateDocument(
+          id as EARS.EntityId,
+          newName,
+          doc.content,
+          doc.tags,
+          doc.collectionId
+        )
+        return
+      }
 
-    // Must be a collection
-    const collections = repository.libraryQueries.getCollections()
-    const collection = collections.find((c: CollectionDTO) => c.id === id)
-    if (collection) {
-      repository.libraryCommands.updateCollection(
-        id as EARS.EntityId,
-        newName,
-        collection.description
-      )
+      // Must be a collection
+      const collections = repository.libraryQueries.getCollections()
+      const collection = collections.find((c: CollectionDTO) => c.id === id)
+      if (collection) {
+        repository.libraryCommands.updateCollection(
+          id as EARS.EntityId,
+          newName,
+          collection.description
+        )
+      }
+    })
+  }
+}
+
+/** Synchronous DB-only document creation (kept outside `LibraryService`'s async facade so steps roll back on throw). */
+export function createDbDocument(params: {
+  name: string;
+  content: string | ContentSection[];
+  tags?: string[];
+  parentId?: string;
+  documentType?: string;
+}): DocumentDTO {
+  return repository.libraryCommands.createDocument(
+    params.name,
+    normalizeContent(params.content),
+    params.tags ?? [],
+    params.parentId ? params.parentId as EARS.EntityId : undefined,
+    undefined,
+    undefined,
+    params.documentType,
+  )
+}
+
+/** Synchronous DB-only document update (kept outside `LibraryService`'s async facade so steps roll back on throw). */
+export function updateDbDocument(params: {
+  id: string;
+  name?: string;
+  content?: string | ContentSection[];
+  tags?: string[];
+}): DocumentDTO {
+  const existing = repository.libraryQueries.findDocument(params.id as EARS.EntityId)
+  if (!existing) throw new Error(`Document not found: ${params.id}`)
+
+  const name = params.name ?? existing.name
+  const content = params.content !== undefined ? normalizeContent(params.content) : existing.content
+  const tags = params.tags ?? existing.tags
+
+  return repository.libraryCommands.updateDocument(
+    params.id as EARS.EntityId,
+    name,
+    content,
+    tags,
+    existing.collectionId,
+  )
+}
+
+/** Disk-only removal for symlink library ids (kept outside `LibraryService`'s public facade). */
+export async function removeSymlinkItems(symlinkIds: string[]): Promise<void> {
+  if (symlinkIds.length === 0) return
+  const paths: string[] = []
+  for (const id of symlinkIds) {
+    const resolved = symlink.resolveSymlinkPath(id)
+    if (resolved) paths.push(resolved.absolutePath)
+  }
+  if (paths.length > 0) {
+    await symlink.deleteItems(paths)
+  }
+}
+
+/** Disk-only move for symlink library ids (kept outside `LibraryService`'s public facade). */
+export async function moveSymlinkItems(symlinkIds: string[], targetFolderId: string | null): Promise<void> {
+  if (symlinkIds.length === 0 || !targetFolderId) return
+  const targetResolved = symlink.resolveSymlinkPath(targetFolderId)
+  if (!targetResolved) return
+  for (const id of symlinkIds) {
+    const sourceResolved = symlink.resolveSymlinkPath(id)
+    if (sourceResolved) {
+      await symlink.moveItem(sourceResolved.absolutePath, targetResolved.absolutePath)
     }
   }
 }

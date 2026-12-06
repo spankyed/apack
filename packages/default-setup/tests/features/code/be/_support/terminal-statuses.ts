@@ -1,8 +1,8 @@
 // What the specs about a terminal's program status share: a record as the host sends one, a terminal a window
 // opened, and what was sent to windows and to systems.
 import { afterEach } from 'vitest'
+import { state, type StepLog } from '@apackdev/state'
 import { resetTestData, startApp, type TestApp } from '@apackdev/testing/harness'
-import { testRootEvents } from '@apackdev/sdk/testing'
 import type { ProgramStatusRecord } from '@apackdev/sdk/services'
 import type { TerminalStatus } from '#features/code/be/types.ts'
 import { recordingBroker } from './recording-broker.ts'
@@ -10,10 +10,13 @@ import { answered } from './answered.ts'
 
 export const WINDOW = 'c-main'
 
+const stepListeners = new Set<(step: StepLog) => void>()
+
 /** The app the current case started, stopped and its data reset after it */
 export const running: { app: TestApp | undefined } = { app: undefined }
 export function stopsAfterEach(): void {
   afterEach(async () => {
+    stepListeners.clear()
     await running.app?.stop()
     running.app = undefined
     resetTestData()
@@ -29,7 +32,12 @@ export const record = (over: Partial<ProgramStatusRecord> = {}): ProgramStatusRe
 /** The code system with one terminal a window opened, and the session its shell runs in */
 export async function aTerminal(systems: string[] = ['code']) {
   const broker = recordingBroker()
-  const app = running.app = await startApp({ systems })
+  const app = running.app = await startApp({
+    systems,
+    onStep: (step) => {
+      for (const listener of stepListeners) listener(step)
+    },
+  })
   await app.connect()
   const opened = answered<{ id: string }>(await app.ask('code', { type: 'terminal.CREATE_TERMINAL', title: 'one' }, { client: WINDOW }))
   await app.settle()
@@ -43,12 +51,31 @@ export const lastTold = (): { terminalId: string; statuses: TerminalStatus[] } |
 /** Every message sent to a system while `during` ran */
 export async function sentToSystems(during: () => Promise<void>): Promise<Array<{ type: string } & Record<string, unknown>>> {
   const sent: Array<{ type: string } & Record<string, unknown>> = []
-  const stop = testRootEvents.onIncoming(({ event }) => { sent.push(event as { type: string }) })
+  const sys = running.app!.stateSystem
+  const onStep = (step: StepLog) => {
+    for (const h of step.handled) {
+      if (h.kind === 'event' && h.ref === 'default-setup/code' && h.name === 'CHECK_FOR_EXTERNAL_CHANGES') {
+        sent.push({ type: h.name })
+      }
+    }
+  }
+  stepListeners.add(onStep)
+  const brainSpy = sys.start(
+    'default-setup/brain',
+    state<{}, { type: 'TRIGGER_BRAIN_EVENT'; eventType: string; payload: unknown }>()({
+      on: {
+        TRIGGER_BRAIN_EVENT: (ev) => {
+          sent.push(ev as { type: string } & Record<string, unknown>)
+        },
+      },
+    }),
+  )
   try {
     await during()
     await running.app!.settle()
   } finally {
-    stop()
+    stepListeners.delete(onStep)
+    sys.stop(brainSpy)
   }
   return sent
 }

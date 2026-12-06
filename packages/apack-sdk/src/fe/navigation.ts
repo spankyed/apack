@@ -2,10 +2,11 @@
 import { entityTypeOf, type EARS } from '@elmdb/ears';
 /** Canonical entity wire type, available through the frontend SDK. */
 export { entityTypeOf };
+import type { System } from '@apackdev/state';
 import type { OpenEntity } from '../events/index.ts';
 import { boundFeHost } from '../runtime/fe-host.ts';
 import { getDesignated, hasDesignation } from '../designations/index.ts';
-import type { HostShell, SurfaceEvent } from './shell.ts';
+import type { SurfaceEvent } from './shell.ts';
 import { splitRef } from '../ids/refs.ts';
 import { _runDelivery } from '../events/delivery.ts';
 import { summarizeUrl, webUrlProblem } from '../utils/web-url.ts';
@@ -13,8 +14,10 @@ import { createLogger } from '../logger/index.ts';
 
 export type { SurfaceEvent } from './shell.ts';
 
-function getApp(): HostShell {
-  return boundFeHost().application;
+const HOST_APPLICATION_REF = 'host/application';
+
+function getStateSystem(): System {
+  return boundFeHost().stateSystem;
 }
 
 /**
@@ -30,7 +33,7 @@ function getApp(): HostShell {
 export function untypedOpenSurface(ref: string, event?: SurfaceEvent | SurfaceEvent[]): void {
   if (!splitRef(ref)) throw new Error(`"${ref}" doesn't name a surface: a surface is named "<packId>/<featureId>"`);
   const events = event === undefined ? [] : Array.isArray(event) ? event : [event];
-  getApp().send({ type: 'OPEN_SURFACE', surface: ref, events });
+  getStateSystem().send({ ref: HOST_APPLICATION_REF }, { type: 'OPEN_SURFACE', surface: ref, events });
 }
 
 const links = createLogger('links');
@@ -52,14 +55,12 @@ export function openLink(url: string): void {
     return;
   }
   const ref = hasDesignation('browser') ? getDesignated('browser') : undefined;
-  const browser = ref ? getApp().surface(ref) : undefined;
-  // Reaching the actor rather than asking the shell, because the lookup *is* the decision: a shell request for a
-  // surface that isn't here waits and then tells the user, where this has somewhere better to go. The delivery is
-  // opened anyway, so a send the browser makes while handling carries its own ref — the thing every other path to
-  // a surface's actor gets from the host's `notifySurfaceActor`, and the one reason this bypass still had to change.
-  if (browser && ref) {
+  const sys = ref ? getStateSystem() : undefined;
+  // Reaching the running surface directly rather than asking the shell, because the lookup *is* the decision: a shell
+  // request for a surface that isn't here waits and then tells the user, where this has somewhere better to go.
+  if (sys && ref && sys.read({ ref })) {
     const event = { type: 'LINK.OPEN', url };
-    _runDelivery({ receiver: ref, event }, () => browser.send(event));
+    _runDelivery({ receiver: ref, event }, () => sys.send({ ref }, event));
   }
   else window.electronAPI?.shell?.openExternal(url);
 }
@@ -73,7 +74,7 @@ export function openHelp(target: import('../framework/pack-help.ts').HelpTarget 
 
 /** Open the declared destination for an entity in this window. */
 export function openEntity(id: EARS.EntityId): void {
-  getApp().send({ type: 'OPEN_ENTITY', id });
+  getStateSystem().send({ ref: HOST_APPLICATION_REF }, { type: 'OPEN_ENTITY', id });
 }
 
 /** A destination guard; bind E to the surface contract's `opens` union. */

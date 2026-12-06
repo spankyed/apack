@@ -119,10 +119,11 @@ import { Play, Trash2, Plus } from 'lucide-vue-next'
 import Button from '@apackdev/ui/design/button'
 import CategoryFilter from '@apackdev/ui/design/CategoryFilter'
 import { useInfiniteScroll } from '@apackdev/ui/composables/useInfiniteScroll'
+import type { Read } from '@apackdev/state'
 import type { ActionEntity, EARS } from '@apackdev/sdk'
 
 interface Props {
-  actions: ActionEntity[]
+  actions: readonly Read<ActionEntity>[]
   categories: Category[]
   selectedCategories: readonly string[]
   hasActions: boolean

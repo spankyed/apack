@@ -268,7 +268,7 @@
 import { computed, ref } from 'vue'
 import { Bot, Check, Copy, Terminal } from 'lucide-vue-next'
 import type { ArtifactItem } from '@apackdev/sdk/artifacts'
-import { useSurfaceState } from '#generated/fe.ts'
+import { useState } from '#generated/state-fe.ts'
 import { openSurface } from '#generated/fe.ts'
 import { tell } from '#generated/events.ts'
 
@@ -302,14 +302,17 @@ defineProps<{
   artifact: ArtifactItem<CodexThreadState>
 }>()
 
-const currentThread = useSurfaceState('threads', (s) => s.currentThread)
+const { child } = useState('threads')
+const { state: activeChat } = useState(() => child('activeChat'))
+const { state: catalog } = useState(() => child('catalog'))
+const currentThread = computed(() => activeChat.value?.data.currentThread ?? null)
 
 const content = computed<CodexThreadState>(() =>
   currentThread.value?.context?.codex ?? ({} as CodexThreadState)
 )
 
-const settings = useSurfaceState('threads', (s) => s.settings)
-const overrides = useSurfaceState('threads', (s) => s.chatStateOverrides)
+const settings = computed(() => catalog.value?.data.settings ?? null)
+const overrides = computed(() => catalog.value?.data.chatStateOverrides ?? {})
 const stateConfig = computed(() => {
   const configs = settings.value?.chatStates
   const threadId = currentThread.value?.id ?? ''

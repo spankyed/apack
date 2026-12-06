@@ -20,7 +20,7 @@ export const helpSystem = hostState<
   IncomingOnlyEventsOf<Contract>,
   {}
 >()({
-  listen: ({ send }) => onPackCatalogChanged(() => send({ type: 'CATALOG_CHANGED' })),
+  setup: ({ raise }) => onPackCatalogChanged(() => raise({ type: 'CATALOG_CHANGED' })),
   on: {
     GET_HELP: (_event, { broadcast }) => {
       broadcast('settings', { type: 'HELP_CATALOG', catalog: getPackHelp() });

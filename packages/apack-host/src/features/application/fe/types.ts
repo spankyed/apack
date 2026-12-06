@@ -3,7 +3,7 @@ import type { Clock, Defect } from '@apackdev/state';
 import type { OpenEntity } from '@apackdev/sdk/events';
 // The app shell's state, events and the I/O it's given. Its machine (machine.ts) reads the rest of the app only
 // through these ports, so it runs the same in the renderer, over the API and the window, and in a pack's tests.
-import type { ContextMenuItem, HotkeyEvent, Surface, SurfaceEvent, ShellPanelSizes } from '@apackdev/sdk/fe';
+import type { HotkeyEvent, SurfaceEvent, ShellPanelSizes } from '@apackdev/sdk/fe';
 import type { HostSurfaceEvents, Message, _Asker } from '@apackdev/sdk/events';
 import type { ApplicationHotkeys } from '@apackdev/sdk/types';
 import type { PackCommand } from '@apackdev/sdk/commands';
@@ -12,7 +12,6 @@ import type { ShellPackFrontends } from '../../../fe/pack-frontends.ts';
 import type { ShellSurfaceCatalog } from '../../../fe/surface-selection.ts';
 import type { FePackRegistry } from '../../../fe/pack-store.ts';
 import type { ApplicationSurfaceEvents } from '../events.ts';
-import type { BreadcrumbItem } from './trail.ts';
 
 /** Where the panel sizes the user sets are kept, so the next window opens with them */
 export interface ShellStorage {
@@ -108,19 +107,19 @@ export interface ShellContext {
   defaultToggles: {
     canvas: boolean;
   };
-  activeSurface: Surface;
+  activeSurfaceId: string;
   /**
-    * The surface a pack claims as the app's default, or `null` until one has. Every pack's frontend loads
+    * The surface ref a pack claims as the app's default, or `null` until one has. Every pack's frontend loads
     * after this window is up, so `null` is the state the app starts in rather than a failure.
     */
-  defaultSurface: Surface | null;
+  defaultSurfaceId: string | null;
   /**
    * Whether to open the default surface as soon as a pack claims one. True for a window that started with no
    * default and nothing specific to show; cleared the moment anything else decides what is open — the user
    * selecting a tab, the host naming the surface last open, or a request for a particular surface.
    */
   wantsDefaultSurface: boolean;
-  surfaces: Surface[];
+  surfaceIds: string[];
   /** Which tabs show, the host's (AppState) */
   surfaceVisibility: Record<string, boolean>;
   /** The chat's slash commands, the app's: whichever feature plays the `commands` designation serves them */
@@ -128,9 +127,8 @@ export interface ShellContext {
   /** The surfaces opened, for back and forward */
   surfaceHistory: string[];
   historyIndex: number;
-  breadcrumbs: BreadcrumbItem[];
-  contextMenuItems: ContextMenuItem[];
-  targetView: string;
+  /** Monotonic per-surface generation bumped on each start/reload so Vue panes remount cleanly. */
+  surfaceGenerations: Record<string, number>;
   panelSizes: ShellPanelSizes;
   hotkeysDisabled: boolean;
   hotkeys: ApplicationHotkeys;
@@ -186,8 +184,12 @@ export type ShellEvent =
   /** Hands an opened surface its events, once the shell has selected it */
   | { type: 'DELIVER_SURFACE_EVENTS'; diagnostics?: PerformanceCarrier; surface: string; events: SurfaceEvent[]; asker?: RequestSender['asker']; answering?: string; call?: string; entityToken?: string }
   | { type: 'DEFAULT_TOGGLE'; area: 'canvas' }
-  | { type: 'TRAIL_UPDATE'; crumbs: BreadcrumbItem[]; target?: string; menuItems: ContextMenuItem[] }
   | { type: 'TRAIL_CLICK'; target: string; info?: unknown }
+  | { type: 'DELIVER_ENTITY'; surface: string; event: OpenEntity }
+  | { type: 'NOTIFY_ERROR'; title: string; detail: string }
+  | { type: '_START_PACK_SURFACES'; packId: string; registrationId: string; surfaceIds: string[] | null }
+  | { type: '_COMMIT_PACK_FRONTEND'; packId: string; registrationId: string; surfaceIds: string[] | null }
+  | { type: '_FINISH_PACK_UNLOAD'; packId: string; activateId?: string }
   | { type: 'RESIZE_PANEL'; panel: 'canvas' | 'inspection'; size: number }
   | { type: 'TOGGLE_INSPECTION_PANEL' }
   | { type: 'MAXIMIZE_CHAT' }
@@ -218,10 +220,10 @@ export type ShellEvent =
    */
   | { type: 'PACK_FRONTENDS_SETTLED'; loadedPacksError?: string; failedPacks?: { packId: string; error: string }[] }
   /**
-   * A pack's frontend was accepted, with its surfaces, or null for a pack without frontend code.
+   * A pack's frontend was accepted, with its surface refs, or null for a pack without frontend code.
    * Refused candidates do not emit this event.
    */
-  | { type: 'PACK_FRONTEND_LOADED'; packId: string; registrationId: string; surfaces: Surface[] | null }
+  | { type: 'PACK_FRONTEND_LOADED'; packId: string; registrationId: string; surfaceIds: string[] | null }
   /**
    * A pack's frontend is gone from this window. `refused`: its replacement was refused, so the incumbent it
    * would have replaced is unloaded too, and no load of it is in flight to discard.

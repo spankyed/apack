@@ -210,6 +210,26 @@ export function findReservedEventKeys(dirs: readonly string[] = PACK_CODE_DIRS, 
   return packRule('reserved-event-keys', dirs, root);
 }
 
+/** `file:line: what` for each `transact()` import or call in a `@apackdev/state` machine module. */
+export function findStateTransact(dirs: readonly string[] = packageSourceDirs(), root = repoRoot): string[] {
+  return packRule('state-transact', dirs, root);
+}
+
+/** `file:line: what` for each module-level `tell` / `broadcast` import in a state machine module. */
+export function findStateModuleSends(dirs: readonly string[] = PACK_SRC_ROOTS, root = repoRoot): string[] {
+  return packRule('state-module-sends', dirs, root);
+}
+
+/** `file:line: what` for each `Date.now()` or zero-argument `new Date()` in a state machine module. */
+export function findStateWallClock(dirs: readonly string[] = PACK_SRC_ROOTS, root = repoRoot): string[] {
+  return packRule('state-wall-clock', dirs, root);
+}
+
+/** `file:line: what` for each `UPDATE_STATE` backdoor in `src/` or blocking browser dialog in a state machine module. */
+export function findStateUpdateBackdoor(dirs: readonly string[] = PACK_SRC_ROOTS, root = repoRoot): string[] {
+  return packRule('state-update-backdoor', dirs, root);
+}
+
 /**
  * `file:line: specifier` for each `@/…` a pack names one of its own modules with.
  *
@@ -1098,6 +1118,10 @@ const RULE_LIST = [
   backed('findRepositoryCasts', 'repository-casts', findRepositoryCasts, packageSourceDirs()),
   backed('findHandWrittenAnswers', 'ask-answers', findHandWrittenAnswers, PACK_SOURCE_DIRS),
   backed('findReservedEventKeys', 'reserved-event-keys', findReservedEventKeys, PACK_CODE_DIRS),
+  backed('findStateTransact', 'state-transact', findStateTransact, packageSourceDirs()),
+  backed('findStateModuleSends', 'state-module-sends', findStateModuleSends, PACK_SRC_ROOTS),
+  backed('findStateWallClock', 'state-wall-clock', findStateWallClock, PACK_SRC_ROOTS),
+  backed('findStateUpdateBackdoor', 'state-update-backdoor', findStateUpdateBackdoor, PACK_SRC_ROOTS),
   backed('findCrossFeatureImports', 'cross-feature-imports', findCrossFeatureImports, PACK_SRC_ROOTS),
   backed('findContractLeafImports', 'contract-leaves', findContractLeafImports, PACK_SRC_ROOTS),
   {

@@ -242,10 +242,10 @@ test('a terminal on a target is drawn and typed at like any other', async ({ app
   // Named where a person names one: in the code feature's settings
   await app.navigate('host/settings');
   await appPage.evaluate((code) => {
-    const settings = (window as unknown as { applicationState: { surface(ref: string): { send(event: Record<string, unknown>): void } } })
-      .applicationState.surface('host/settings');
-    settings.send({ type: 'TAB.SELECT', tab: 'features' });
-    settings.send({ type: 'FEATURE.SELECT', featureId: code });
+    const app = (window as unknown as { applicationState: { sendToSurface(ref: string, event: Record<string, unknown>): void } })
+      .applicationState;
+    app.sendToSurface('host/settings', { type: 'TAB.SELECT', tab: 'features' });
+    app.sendToSurface('host/settings', { type: 'FEATURE.SELECT', featureId: code });
   }, CODE);
   await appPage.getByRole('button', { name: 'Terminal Targets' }).click();
   await appPage.getByLabel("New target's name").fill('elsewhere');

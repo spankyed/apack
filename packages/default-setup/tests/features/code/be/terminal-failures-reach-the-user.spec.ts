@@ -20,7 +20,7 @@ describe('a terminal failure', () => {
     await app.connect()
 
     expect(await app.ask('code', { type: 'terminal.CLOSE_TERMINAL', terminalId: 'gone' }, { client: WINDOW }))
-      .toMatchObject({ ok: false, failure: { message: expect.stringContaining('not found') } })
+      .toMatchObject({ ok: false, failure: { kind: 'not-found', message: expect.stringContaining('not found') } })
     await app.settle()
 
     expect(takeSystemErrors(), 'reported as well, the user would be told twice').toEqual([])
@@ -34,8 +34,8 @@ describe('a terminal failure', () => {
     const tab = await app.ask('code', { type: 'terminal.OPEN_TERMINAL_TAB', terminalId: 'gone' }, { client: WINDOW })
     const keep = await app.ask('code', { type: 'terminal.KEEP_TERMINAL', terminalId: 'gone', kept: true }, { client: WINDOW })
 
-    expect(tab).toMatchObject({ ok: false, failure: { message: 'Terminal not found' } })
-    expect(keep).toMatchObject({ ok: false, failure: { message: expect.stringContaining('gone') } })
+    expect(tab).toMatchObject({ ok: false, failure: { kind: 'not-found', message: 'Terminal not found' } })
+    expect(keep).toMatchObject({ ok: false, failure: { kind: 'not-found', message: expect.stringContaining('gone') } })
   })
 
   // Keystrokes are answered by nothing: there are too many of them, and a terminal that is not there is the user's to hear of

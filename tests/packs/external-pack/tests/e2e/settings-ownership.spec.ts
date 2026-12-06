@@ -13,14 +13,13 @@ const companion = fileURLToPath(new URL('../../../bundled-ui-pack/', import.meta
 test('backup import restores all settings owners and updates an open window', async ({ app, appPage, electronApp }) => {
   const backups = fs.mkdtempSync(path.join(os.tmpdir(), 'apack-settings-restore-'));
   let second: Awaited<ReturnType<typeof electronApp.firstWindow>> | undefined;
-  const toggleCompanion = () => appPage.evaluate(() => (window as any).applicationState.surface('host/packs')
-    .send({ type: 'UI.TOGGLE_ENABLED', packId: 'bundled-ui-fixture' }));
+  const toggleCompanion = () => appPage.evaluate(() => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId: 'bundled-ui-fixture' }));
   const openJson = async () => {
     await app.navigate('host/settings');
     await appPage.evaluate(() => {
-      const actor = (window as any).applicationState.surface('host/settings');
-      actor.send({ type: 'TAB.SELECT', tab: 'general' });
-      actor.send({ type: 'GENERAL_NAV.SELECT', item: 'json' });
+      const app = (window as any).applicationState;
+      app.sendToSurface('host/settings', { type: 'TAB.SELECT', tab: 'general' });
+      app.sendToSurface('host/settings', { type: 'GENERAL_NAV.SELECT', item: 'json' });
     });
     await expect(appPage.getByRole('heading', { name: 'Settings JSON' })).toBeVisible();
     await expect(appPage.locator('.monaco-editor')).toBeVisible();
@@ -44,7 +43,7 @@ test('backup import restores all settings owners and updates an open window', as
     await expect(appPage.getByText('Saved', { exact: true })).toBeVisible();
     return original;
   };
-  const backupResult = () => appPage.evaluate(() => (window as any).applicationState.surface('default-setup/database').getSnapshot().context.backupResult);
+  const backupResult = () => appPage.evaluate(() => (window as any).applicationState.readSurface('default-setup/database').data.backupResult);
   try {
     await app.send('host/packs', { type: 'INSTALL_PACK', packSlug: companion, sourceKind: 'local' });
     await app.waitForSurface('bundled-ui-fixture/scribbles');
@@ -71,9 +70,9 @@ test('backup import restores all settings owners and updates an open window', as
       await expect.poll(backupResult).toEqual({ operation: 'export' });
     } catch (error) {
       const state = await appPage.evaluate(() => {
-        const snapshot = (window as any).applicationState.surface('default-setup/database').getSnapshot();
-        return { status: snapshot.status, state: snapshot.value,
-          exporting: snapshot.context.exporting, backupResult: snapshot.context.backupResult };
+        const snapshot = (window as any).applicationState.readSurface('default-setup/database');
+        return { state: snapshot?.at,
+          exporting: snapshot?.data.exporting, backupResult: snapshot?.data.backupResult };
       });
       const files: Record<string, number> = {};
       for (const file of fs.readdirSync(backups, { recursive: true })) {
@@ -167,8 +166,7 @@ test('two external assistant groups survive independent edits, disable, reset an
   await scribbles.fill('Sydney'); await scribbles.blur();
   await expect(appPage.getByText('Settings saved', { exact: true })).toBeVisible();
 
-  const toggle = (packId: string) => appPage.evaluate(packId => (window as any).applicationState.surface('host/packs')
-    .send({ type: 'UI.TOGGLE_ENABLED', packId }), packId);
+  const toggle = (packId: string) => appPage.evaluate(packId => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId }), packId);
   for (const owner of ['e2e-fixture', 'bundled-ui-fixture']) {
     await select(owner);
     const runtime = await acceptedRuntime(appPage, owner);
@@ -218,8 +216,7 @@ test('accepted dependency credentials enforce shared, owner-only and reload boun
   // event, however long the operation takes on this machine, rather than for a clock
   const nextEvent = (match: (event: Record<string, unknown>) => boolean) => connection.next(match);
   const target = (groupId: string) => ({ kind: 'pack', packId: 'bundled-ui-fixture', groupId });
-  const toggle = () => appPage.evaluate(packId => (window as any).applicationState.surface('host/packs')
-    .send({ type: 'UI.TOGGLE_ENABLED', packId }), id);
+  const toggle = () => appPage.evaluate(packId => (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId }), id);
   try {
     await app.send('host/packs', { type: 'INSTALL_PACK', packSlug: companion, sourceKind: 'local' });
     await app.waitForSurface('bundled-ui-fixture/scribbles');
@@ -251,10 +248,8 @@ shared.set({ path: ['name'], value: 2 });
     await promisify(execFile)(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', dependent], {
       cwd: dependent,
     });
-    const outcome = nextEvent(event => (event.type === 'PACK_INSTALL_COMPLETE' || event.type === 'PACK_INSTALL_FAILED')
-      && event.packSlug === dependent);
-    await app.send('host/packs', { type: 'INSTALL_PACK', packSlug: dependent, sourceKind: 'local' });
-    expect(await outcome).toMatchObject({ type: 'PACK_INSTALL_COMPLETE', packId: id });
+    const outcome = await app.ask('host/packs', { type: 'INSTALL_PACK', packSlug: dependent, sourceKind: 'local' });
+    expect(outcome).toMatchObject({ type: 'ASK_ANSWERED', answer: { packId: id } });
     expect((await loaded()).map(pack => pack.id)).toContain(id);
     installed = true;
     const owner = await credential('bundled-ui-fixture');

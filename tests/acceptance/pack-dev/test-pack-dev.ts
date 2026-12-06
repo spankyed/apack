@@ -47,7 +47,7 @@ try {
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${session.debugPort}`);
   const page = browser.contexts()[0]!.pages().find(page => page.url().includes('/renderer/dist/index.html'))!;
   expect(page, 'the app renderer is available over its development session').toBeTruthy();
-  const runtime = () => page.evaluate(() => (window as any).applicationState?.getSnapshot().context.acceptedPackRuntimes['e2e-fixture']);
+  const runtime = () => page.evaluate(() => (window as any).applicationState?.read()?.data.acceptedPackRuntimes['e2e-fixture']);
   await expect.poll(runtime).toBeTruthy();
   const previous = await runtime();
   const manifest = JSON.parse(original);

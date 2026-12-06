@@ -3,8 +3,8 @@
     <!-- Left section: Title and subtitle -->
     <div class="hidden @4xl:flex items-center gap-6">
       <div class="flex items-center gap-2">
-        <component :is="threads.data.showArchived ? Archive : History" class="w-4 h-4 text-neutral-500" />
-        <p class="text-sm text-neutral-400">{{ threads.data.showArchived ? 'Viewing archived threads' : 'Manage agent threads' }}</p>
+        <component :is="showArchived ? Archive : History" class="w-4 h-4 text-neutral-500" />
+        <p class="text-sm text-neutral-400">{{ showArchived ? 'Viewing archived threads' : 'Manage agent threads' }}</p>
       </div>
     </div>
 
@@ -49,16 +49,16 @@
           :statuses="statuses"
           :tags="allTags"
           :chat-state-configs="chatStateConfigs"
-          :selected-statuses="threads.data.filters.statuses"
-          :selected-tags="threads.data.filters.tags"
-          :selected-chat-states="threads.data.filters.chatStates"
-          :show-root-only="threads.data.filters.showRootOnly"
-          :show-archived="threads.data.showArchived"
-          @toggle-status="(s) => send({ type: 'TOGGLE_FILTER_STATUS', status: s })"
-          @toggle-tag="(t) => send({ type: 'TOGGLE_FILTER_TAG', tag: t })"
-          @toggle-chat-state="(s) => send({ type: 'TOGGLE_FILTER_CHAT_STATE', chatState: s })"
-          @toggle-root-only="send({ type: 'TOGGLE_ROOT_ONLY_FILTER' })"
-          @toggle-view-archive="send({ type: 'TOGGLE_VIEW_ARCHIVE' })"
+          :selected-statuses="filters.statuses"
+          :selected-tags="filters.tags"
+          :selected-chat-states="filters.chatStates"
+          :show-root-only="filters.showRootOnly"
+          :show-archived="showArchived"
+          @toggle-status="(s) => sendCatalog({ type: 'TOGGLE_FILTER_STATUS', status: s })"
+          @toggle-tag="(t) => sendCatalog({ type: 'TOGGLE_FILTER_TAG', tag: t })"
+          @toggle-chat-state="(s) => sendCatalog({ type: 'TOGGLE_FILTER_CHAT_STATE', chatState: s })"
+          @toggle-root-only="sendCatalog({ type: 'TOGGLE_ROOT_ONLY_FILTER' })"
+          @toggle-view-archive="sendCatalog({ type: 'TOGGLE_VIEW_ARCHIVE' })"
         >
           <Button
             type="button"
@@ -74,7 +74,7 @@
           type="button"
           variant="transparent"
           class="!text-sm !px-3 !py-1.5"
-          @click="send({ type: 'CLEAR_FILTERS' })"
+          @click="sendCatalog({ type: 'CLEAR_FILTERS' })"
         >
           <span>Clear filters</span>
           <span class="ml-1 text-neutral-500">
@@ -121,19 +121,22 @@ import FilterPopover from './FilterPopover.vue'
 import { useState } from '#generated/state-fe.ts'
 import type { ThreadTagOption } from '#generated/types.ts'
 
-const { state: threads, send } = useState('threads')
+const { state: threads, send, child } = useState('threads')
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'))
 const isDashboardView = computed(() => threads.value.at === 'dashboard')
 const isListView = computed(() => threads.value.at === 'list')
 const isKanbanView = computed(() => threads.value.at === 'kanban')
 
-const statuses = computed(() => threads.value.data.settings?.statuses || [])
-const chatStateConfigs = computed(() => threads.value.data.settings?.chatStates || [])
+const showArchived = computed(() => catalog.value?.data.showArchived ?? false)
+const filters = computed(() => catalog.value?.data.filters ?? { statuses: [], tags: [], chatStates: [], search: '', showRootOnly: true })
+const statuses = computed(() => catalog.value?.data.settings?.statuses || [])
+const chatStateConfigs = computed(() => catalog.value?.data.settings?.chatStates || [])
 
 const allTags = computed<readonly ThreadTagOption[]>(() => {
-  const settingsTags = threads.value.data.availableTags || []
+  const settingsTags = catalog.value?.data.availableTags || []
   const settingsTagNames = new Set(settingsTags.map(t => t.name))
   const adHocNames = new Set<string>()
-  for (const thread of Object.values(threads.value.data.threadMap)) {
+  for (const thread of Object.values(catalog.value?.data.threadMap ?? {})) {
     if (thread.tags) {
       for (const tag of thread.tags) {
         if (!settingsTagNames.has(tag)) adHocNames.add(tag)
@@ -145,20 +148,20 @@ const allTags = computed<readonly ThreadTagOption[]>(() => {
 })
 
 const activeFilterCount = computed(() =>
-  threads.value.data.filters.statuses.length + threads.value.data.filters.tags.length + threads.value.data.filters.chatStates.length
+  filters.value.statuses.length + filters.value.tags.length + filters.value.chatStates.length
 )
 
-const searchKeyword = ref(threads.value.data.filters.search ?? '')
+const searchKeyword = ref(filters.value.search ?? '')
 let searchTimeout: ReturnType<typeof setTimeout> | undefined
 watch(searchKeyword, (val) => {
   clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => {
-    send({ type: 'SET_SEARCH', keyword: val })
+    sendCatalog({ type: 'SET_SEARCH', keyword: val })
   }, 200)
 })
 
 // Sync search input when filters are cleared externally
-watch(() => threads.value.data.filters.search, (val) => {
+watch(() => filters.value.search, (val) => {
   if (val === '' && searchKeyword.value !== '') {
     searchKeyword.value = ''
   }

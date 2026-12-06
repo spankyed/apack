@@ -50,7 +50,7 @@ function startBrainSurface() {
     asks: () => made.filter((ask) => ask.name === 'REQUEST_SURFACE_DATA').map((ask) => ask.args),
     read: () => sys.read(handle),
     send: (event: EventsOf<typeof brainState>) => sys.send(handle, event),
-    pulseTimerRefs: () => Object.keys(sys.snapshot()).filter((ref) => ref.startsWith('default-setup/brain/pulseTimers/')),
+    pulseArmed: () => sys.read(handle).armed.pulse,
     answerTree: async (flowRunNodeId: `${string}-${string}`, state: BrainStateEvent = RUNNING) => {
       made.filter((ask) => ask.name === 'REQUEST_SURFACE_DATA').at(-1)!
         .done({ ok: true, value: { data: { flowRunNodeId, runNodeTree: [], possibleEvents: [], flowHierarchy: [] }, state } });
@@ -83,11 +83,11 @@ it('asks for the flow it shows on a pulse, and for the root when a run starts ag
     ctx.send({ type: 'EVENT_PULSE', eventType: 'user.message' });
     expect(ctx.asks().at(-1), 'at once, in the pulse').toEqual({ flowRunNodeId: 'Run-sub' });
     expect(ctx.read().data.pulsingEventType).toBe('user.message');
-    expect(ctx.pulseTimerRefs()).toHaveLength(1);
+    expect(ctx.pulseArmed()).toBe(true);
 
     await vi.advanceTimersByTimeAsync(PULSE_DURATION_MS);
     expect(ctx.read().data.pulsingEventType).toBeUndefined();
-    expect(ctx.pulseTimerRefs()).toEqual([]);
+    expect(ctx.pulseArmed()).toBe(false);
 
     ctx.send({ type: 'BRAIN_STARTED', rootFlowId: 'Flow-root' as never });
     expect(ctx.asks().at(-1), 'a new run is the root').toEqual({});

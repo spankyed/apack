@@ -8,10 +8,11 @@ import { SquarePen } from 'lucide-vue-next'
 
 // import type { ThreadsSettings } from '#generated/types.ts'
 
-const { state: machine, send } = useState('threads')
-const threads = computed(() => threadsFromStore(machine.value.data.threadMap, machine.value.data.threadIds))
-const filters = computed(() => machine.value.data.filters)
-const settings = computed(() => machine.value.data.settings)
+const { send, child } = useState('threads')
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'))
+const threads = computed(() => catalog.value ? threadsFromStore(catalog.value.data.threadMap, catalog.value.data.threadIds) : [])
+const filters = computed(() => catalog.value?.data.filters ?? { statuses: [], tags: [], chatStates: [], search: '', showRootOnly: true })
+const settings = computed(() => catalog.value?.data.settings ?? null)
 
 /* -------------------------------------------------------------------------- */
 /*  Types                                                                     */
@@ -90,11 +91,13 @@ function initializeItems() {
   }
   if (filters.value.chatStates.length > 0) {
     const now = Date.now()
+    const overrides = catalog.value?.data.chatStateOverrides ?? {}
+    const states = catalog.value?.data.chatStates ?? {}
     source = source.filter(t => {
-      const override = machine.value.data.chatStateOverrides[t.id]
+      const override = overrides[t.id]
       const effectiveState = (override && override.expiresAt > now)
         ? override.id
-        : (machine.value.data.chatStates[t.id] || 'idle')
+        : (states[t.id] || 'idle')
       return filters.value.chatStates.includes(effectiveState)
     })
   }
@@ -225,7 +228,7 @@ async function dropItem<T extends KanbanList | WorkItem>(moving: MovingItem<T>) 
       droppingItem = true
 
       // Send status update event
-      send({
+      sendCatalog({
         type: 'UPDATE_THREAD_STATUS',
         id: workItem.id,
         status: newStatus,

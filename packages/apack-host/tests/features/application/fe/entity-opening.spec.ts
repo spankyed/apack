@@ -37,7 +37,7 @@ it('checks existence, opens the declared surface, delivers only the ID and relea
   shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' });
   await settle();
   expect(shell.client.entityExists).toHaveBeenCalledWith('Note-one', expect.any(AbortSignal));
-  expect(shell.app.getSnapshot().context.activeSurface.id).toBe('notes/view');
+  expect(shell.app.read()!.data.activeSurfaceId).toBe('notes/view');
   expect(shell.received).toHaveBeenCalledExactlyOnceWith({ type: 'OPEN_ENTITY', id: 'Note-one' });
   expect(shell.app.entityOpening()?.data.request).toBeNull();
   shell.publishCatalog();
@@ -114,7 +114,7 @@ it('holds an entity request until its declared frontend is ready, then delivers 
   shell.catalog.status.mockReturnValue('ready'); shell.publishCatalog();
   shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' }); await settle();
   expect(shell.received).not.toHaveBeenCalled();
-  expect(shell.app.getSnapshot().context.awaitingSurface).toHaveLength(1);
+  expect(shell.app.read()!.data.awaitingSurface).toHaveLength(1);
   shell.finishLoad([shell.note]); await settle(); await settle();
   expect(shell.received).toHaveBeenCalledExactlyOnceWith({ type: 'OPEN_ENTITY', id: 'Note-one' });
   expect(shell.app.entityOpening()?.data.request).toBeNull();
@@ -124,7 +124,7 @@ it('does not deliver a queued request after its declared destination changes', a
   const shell = await fixture(true);
   shell.catalog.status.mockReturnValue('ready'); shell.publishCatalog();
   shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' }); await settle();
-  expect(shell.app.getSnapshot().context.awaitingSurface).toHaveLength(1);
+  expect(shell.app.read()!.data.awaitingSurface).toHaveLength(1);
   shell.declarations.set(shell.note.id, { ...shell.declaration, declaration: { ...shell.declaration.declaration, label: 'Replacement' } });
   shell.publishCatalog();
   shell.finishLoad([shell.note]); await settle(); await settle();
@@ -135,12 +135,9 @@ it('does not deliver a queued request after its declared destination changes', a
 
 it('refuses delivery when the admitted destination actor is absent', async () => {
   const shell = await fixture();
-  const getSurface = shell.app.surface.bind(shell.app);
-  const lookup = vi.spyOn(shell.app, 'surface').mockImplementation((id) => (id === shell.note.id && shell.app.getSnapshot().context.activeSurface.id === shell.note.id ? undefined : getSurface(id)));
-  try {
-    shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' }); await settle();
-    expect(shell.received).not.toHaveBeenCalled();
-    expect(shell.notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't open Note-one", expect.stringContaining('destination actor "notes/view"'));
-    expect(shell.app.entityOpening()?.data.request).toBeNull();
-  } finally { lookup.mockRestore(); }
+  shell.app.system.stop({ ref: shell.note.id });
+  shell.app.send({ type: 'OPEN_ENTITY', id: 'Note-one' }); await settle();
+  expect(shell.received).not.toHaveBeenCalled();
+  expect(shell.notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't open Note-one", expect.stringContaining('destination actor "notes/view"'));
+  expect(shell.app.entityOpening()?.data.request).toBeNull();
 });

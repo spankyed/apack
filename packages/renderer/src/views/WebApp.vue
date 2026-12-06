@@ -1,14 +1,14 @@
 <template>
 <!-- data-active-surface is the active surface as rendered. Vue writes it in the same flush that swaps the
      canvas below, so a test can wait for a navigation to be on screen rather than sleep after it. -->
-<div class="flex flex-col h-screen" :data-active-surface="shell.data.activeSurface.id">
+<div class="flex flex-col h-screen" :data-active-surface="shell.data.activeSurfaceId">
     <ToastNotification ref="toast" />
     <div class="flex flex-grow overflow-hidden">
     <!-- Left Toolbar (hidden during onboarding) -->
     <Toolbar
         v-if="!isOnboarding"
         :surfaces="surfaces"
-        :active-surface="shell.data.activeSurface"
+        :active-surface="activeSurface"
         @select-surface="(id: string) => send({ type: 'SELECT_SURFACE', surface: id })"
         @open-surface="(id: string) => send({ type: 'OPEN_SURFACE', surface: id, events: [] })"
     />
@@ -27,12 +27,11 @@
             :style="isOnboarding || chatMaximized
                 ? { flex: '0 0 auto', height: 'auto' }
                 : { height: `${shell.data.panelSizes.canvasHeight}%` }"
-            :breadcrumbs="isOnboarding ? [] : shell.data.breadcrumbs"
+            :breadcrumbs="isOnboarding ? [] : trail.crumbs"
             :menu-items="isOnboarding ? [] : allMenuItems"
             :label="`${canvasSurface.label} Canvas`"
             :header-class="canvasSurface.options?.headerClass">
-            <!-- Each surface area renders as part of its surface, which is what useSurface() returns there -->
-            <SurfacePane :surface="canvasSurface" area="canvas" :target="shell.data.targetView" />
+            <SurfacePane :surface="canvasSurface" area="canvas" :target="trail.target ?? ''" />
             </CanvasArea>
 
             <!-- Vertical Resizer (hidden during onboarding) -->
@@ -54,7 +53,7 @@
                     : { height: `calc(${100 - shell.data.panelSizes.canvasHeight}% - 4px)` }"
             >
                 <!-- The chat is the default pack's, so there is none until a pack has claimed the default -->
-                <SurfacePane v-if="shell.data.defaultSurface" :surface="shell.data.defaultSurface" area="chat" />
+                <SurfacePane v-if="defaultSurface" :surface="defaultSurface" area="chat" />
             </ChatArea>
         </div>
 
@@ -72,8 +71,8 @@
             v-if="canShowPanel && shell.data.panelSizes.inspectionWidth > 0 && !isOnboarding"
             data-onboarding-id="inspection-panel"
 :style="{ width: `${shell.data.panelSizes.inspectionWidth}px` }"
-            :label="`${shell.data.activeSurface.panel ? shell.data.activeSurface.label : fallbackSurface?.label} Inspection`">
-            <SurfacePane v-if="shell.data.activeSurface.panel" :surface="shell.data.activeSurface" area="panel" />
+            :label="`${activeSurface.panel ? activeSurface.label : fallbackSurface?.label} Inspection`">
+            <SurfacePane v-if="activeSurface.panel" :surface="activeSurface" area="panel" />
             <SurfacePane v-else-if="fallbackShown && fallbackSurface" :surface="fallbackSurface" area="panel" />
         </InspectionPanel>
     </div>
@@ -95,6 +94,7 @@ import { applicationState } from '@/main'
 import { HOST, notifySurfaceActor, useHostState } from '@apackdev/host/fe'
 import { untypedOpenSurface } from '@apackdev/sdk/fe'
 import SurfacePane from '@/views/layout/SurfacePane.vue'
+import { useSurfaceTrail } from '@/views/layout/useSurfaceTrail'
 import { useContextualHelp } from '@/views/settings/contextual-help';
 const { hasHelp, openFeatureHelp } = useContextualHelp();
 import type { ContextMenuItem } from '@apackdev/sdk/fe'
@@ -112,8 +112,23 @@ const surfaces = useSurfaceNavigation()
 const chatMaximized = computed(() => shell.value.data.panelSizes.chatMaximized ?? false)
 const isOnboarding = computed(() => within(shell.value, 'onboarding'))
 
+const activeSurface = computed(() => {
+  void shell.value.data.surfaceGenerations[shell.value.data.activeSurfaceId]
+  return applicationState.surface(shell.value.data.activeSurfaceId)!
+})
+const defaultSurface = computed(() => {
+  const id = shell.value.data.defaultSurfaceId
+  if (!id) return null
+  void shell.value.data.surfaceGenerations[id]
+  return applicationState.surface(id) ?? null
+})
+
 /** The surface offering its panel for surfaces without one (`fallbackPanel`), which says itself when it shows */
-const fallbackSurface = computed(() => shell.value.data.surfaces.find((p) => p.fallbackPanel && p.panel))
+const fallbackSurface = computed(() => {
+  void shell.value.data.surfaceIds
+  void shell.value.data.surfaceGenerations
+  return applicationState.surfaces().find((p) => p.fallbackPanel && p.panel)
+})
 const fallbackState = shallowRef<{ readonly at: string; readonly data: unknown } | undefined>(undefined)
 const readFallback = () => {
   const surface = fallbackSurface.value
@@ -131,16 +146,17 @@ const fallbackShown = computed(() => !!fallbackState.value && !!fallbackSurface.
 // The default pack's canvas when the default toggle is on, and the open surface's otherwise. `defaultSurface`
 // is null until a pack claims it, which is every window's first moment, so the open surface is the fallback
 const canvasSurface = computed(() =>
-  (shell.value.data.defaultToggles.canvas ? shell.value.data.defaultSurface : null) ?? shell.value.data.activeSurface
+  (shell.value.data.defaultToggles.canvas ? defaultSurface.value : null) ?? activeSurface.value
 )
+const trail = useSurfaceTrail(canvasSurface)
 
 const currentSurfaceId = computed(() => canvasSurface.value.id)
 
-const canShowPanel = computed(() => fallbackShown.value || !!shell.value.data.activeSurface.panel)
+const canShowPanel = computed(() => fallbackShown.value || !!activeSurface.value.panel)
 const isPanelOpen = computed(() => shell.value.data.panelSizes.inspectionWidth > 0)
 
 const allMenuItems = computed<ContextMenuItem[]>(() => {
-  const surfaceItems = shell.value.data.contextMenuItems
+  const surfaceItems = trail.value.menuItems
 
   const defaultItems: ContextMenuItem[] = [
     ...(hasHelp(currentSurfaceId.value) ? [{ label: 'Help', icon: CircleHelp, event: { type: 'APP_OPEN_SURFACE_HELP', surfaceId: currentSurfaceId.value } }] : []),
@@ -198,7 +214,7 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
 
   if (event.type === 'APP_TOGGLE_FALLBACK_PANEL') {
     const surface = fallbackSurface.value
-    if (surface?.fallbackPanel) applicationState.surface(surface.id)?.send(surface.fallbackPanel.toggle)
+    if (surface?.fallbackPanel) applicationState.sendToSurface(surface.id, surface.fallbackPanel.toggle)
     return
   }
 
@@ -214,7 +230,7 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
 
   if (event.type === 'APP_POPOUT_SURFACE') {
     const surface = surfaces.value.find((item) => item.id === event.surfaceId)
-      ?? shell.value.data.activeSurface
+      ?? activeSurface.value
     window.electronAPI?.surfaces?.popout(surface.id, surface.label)
     return
   }
@@ -222,8 +238,9 @@ const handleMenuAction = (event: ContextMenuItem['event']) => {
   const surfaceId = canvasSurface.value.id
   // Through the funnel, so the surface is named while it handles this and a send it makes can be answered.
   // A menu click is nobody's question, so it carries no asker.
-  const target = applicationState.surface(surfaceId)
-  if (target) notifySurfaceActor(target, surfaceId, event)
+  if (applicationState.readSurface(surfaceId)) {
+    notifySurfaceActor({ send: (ev) => applicationState.sendToSurface(surfaceId, ev) }, surfaceId, event)
+  }
 }
 
 const MIN_CHAT_HEIGHT = 180 // px — enough for chat input to remain visible

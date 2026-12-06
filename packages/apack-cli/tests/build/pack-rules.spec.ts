@@ -142,6 +142,18 @@ const FIRES: Record<PackRuleKey, { onFile?: [code: string, problem: string][]; e
     ],
     elsewhere: 'reserved-event-keys leaves a pack\'s own fields and the call verbs alone',
   },
+  'state-transact': {
+    elsewhere: 'state-transact flags transact() in backend state modules and allows it in services and repositories',
+  },
+  'state-module-sends': {
+    elsewhere: 'state-module-sends flags module-level tell/broadcast in state machines and allows them in services',
+  },
+  'state-wall-clock': {
+    elsewhere: 'state-wall-clock flags Date.now() and new Date() in state machines and allows new Date(now) and services',
+  },
+  'state-update-backdoor': {
+    elsewhere: 'state-update-backdoor flags UPDATE_STATE and blocking browser dialogs in state machines and contracts',
+  },
 };
 
 /** The `onFile` rows flattened for `it.each`, which wants one row per case rather than one per rule */
@@ -263,10 +275,168 @@ describe('every rule', () => {
     expect(problems(dir, 'backend-console')).toEqual(['src/features/memos/be/system.ts:1: console.log']);
   });
 
+  it('state-transact flags transact() in backend state modules and allows it in services and repositories', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        "import { state } from '#generated/state.ts';",
+        "import { savepoint, transact } from '@apackdev/sdk/ears';",
+        'export const run = () => { void state; savepoint(() => 0); return transact(() => 1); };',
+      ].join('\n') + '\n',
+      'src/features/memos/be/workers/custom-poller.ts': [
+        "import { state as standaloneState } from '@apackdev/state';",
+        "import { boundEars } from '@apackdev/sdk/ears';",
+        'export const commit = () => { void standaloneState; return boundEars().transact(() => 1); };',
+      ].join('\n') + '\n',
+      'src/features/memos/be/flow-system.ts': [
+        "import { hostState } from '../../../state.ts';",
+        "import { boundEars } from '@apackdev/sdk/ears';",
+        "export const sneak = () => { void hostState; return boundEars()['transact'](() => 1); };",
+      ].join('\n') + '\n',
+      'src/features/memos/be/services/writer.ts': [
+        "import type { Read } from '@apackdev/state';",
+        "import { transact } from '@apackdev/sdk/ears';",
+        'export const flush = (x: Read<string>) => transact(() => x);',
+      ].join('\n') + '\n',
+      'src/features/memos/be/repository/index.ts': [
+        "import { transact } from '@apackdev/sdk/ears';",
+        'export const save = () => transact(() => 1);',
+      ].join('\n') + '\n',
+    });
+    expect(problems(dir, 'state-transact')).toEqual([
+      "src/features/memos/be/flow-system.ts:3: boundEars()['transact'](...)",
+      'src/features/memos/be/system.ts:2: transact from @apackdev/sdk/ears',
+      'src/features/memos/be/system.ts:3: transact(...)',
+      'src/features/memos/be/workers/custom-poller.ts:3: boundEars().transact(...)',
+    ]);
+  });
+
+  it('state-module-sends flags module-level tell/broadcast in state machines and allows them in services', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        "import { state } from '#generated/state.ts';",
+        "import { tell, broadcast as sendAll } from '#generated/events.ts';",
+        "import * as ev from './events.ts';",
+        "export { tell } from '#generated/events.ts';",
+        "export const dyn = async () => { void state; const { 'broadcast': b } = await import('#generated/events.ts'); const ns = await import('#generated/events.ts'); return [tell, sendAll, ev, b, ns]; };",
+      ].join('\n') + '\n',
+      'src/features/memos/fe/panes/drawer.ts': "import { state } from '#generated/state.ts';\nimport { type tell, broadcast } from './events.ts';\nexport const y = [state, broadcast];\n",
+      'src/features/memos/be/services/notifier.ts': "import type { Read } from '@apackdev/state';\nimport { tell, broadcast } from '#generated/events.ts';\nexport const ok = (x: Read<string>) => [x, tell, broadcast];\n",
+      'tests/memos.spec.ts': "import { state } from '#generated/state.ts';\nimport { tell } from '#generated/events.ts';\nexport const t = [state, tell];\n",
+    });
+    expect(problems(dir, 'state-module-sends')).toEqual([
+      'src/features/memos/be/system.ts:2: tell, broadcast from #generated/events.ts',
+      'src/features/memos/be/system.ts:3: * as ev from ./events.ts',
+      'src/features/memos/be/system.ts:4: tell from #generated/events.ts',
+      'src/features/memos/be/system.ts:5: broadcast from #generated/events.ts',
+      'src/features/memos/be/system.ts:5: ns from #generated/events.ts',
+      'src/features/memos/fe/panes/drawer.ts:2: broadcast from ./events.ts',
+    ]);
+  });
+
+  it('state-wall-clock flags Date.now() and new Date() in state machines and allows new Date(now) and services', () => {
+    const dir = completePack({
+      'src/features/memos/be/system.ts': [
+        "import { state } from '#generated/state.ts';",
+        'export const a = Date.now();',
+        'export const b = new Date();',
+        'export const c = new Date(a);',
+        "export const d = Date['now']();",
+        'export const e = Date(); void state;',
+      ].join('\n') + '\n',
+      'src/features/memos/fe/arbitrary/sub-machine.ts': "import { state } from '@apackdev/state';\nexport const d = globalThis.Date.now();\nexport const e = new globalThis.window.Date(); void state;\n",
+      'src/features/memos/be/services/clock.ts': "import type { State } from '@apackdev/state';\nexport const ok = Date.now();\nexport const ok2 = new Date(); export type T = State;\n",
+    });
+    expect(problems(dir, 'state-wall-clock')).toEqual([
+      'src/features/memos/be/system.ts:2: Date.now()',
+      'src/features/memos/be/system.ts:3: new Date()',
+      "src/features/memos/be/system.ts:5: Date['now']()",
+      'src/features/memos/be/system.ts:6: Date()',
+      'src/features/memos/fe/arbitrary/sub-machine.ts:2: Date.now()',
+      'src/features/memos/fe/arbitrary/sub-machine.ts:3: new Date()',
+    ]);
+  });
+
+  it('state-update-backdoor flags UPDATE_STATE and blocking browser dialogs in state machines and contracts', () => {
+    const dir = completePack({
+      'src/features/memos/fe/shared-events.ts': "export type Ev = { type: 'UPDATE_STATE'; patch: object };\n",
+      'src/features/memos/fe/custom-machine.ts': [
+        "import { state } from '#generated/state.ts';",
+        "export const on = { UPDATE_STATE: () => { void state; } };",
+        "export const ask = () => confirm('ok?') && window.alert('hi');",
+        "export const chained = () => globalThis.window?.confirm('ok?') && window['prompt']('name?');",
+      ].join('\n') + '\n',
+      'src/features/memos/fe/panel.vue': "<script setup lang=\"ts\">\nconst ok = confirm('allowed in vue');\n</script>\n",
+    });
+    expect(problems(dir, 'state-update-backdoor')).toEqual([
+      'src/features/memos/fe/custom-machine.ts:2: UPDATE_STATE:',
+      'src/features/memos/fe/custom-machine.ts:3: confirm(...)',
+      'src/features/memos/fe/custom-machine.ts:3: window.alert(...)',
+      'src/features/memos/fe/custom-machine.ts:4: globalThis.window?.confirm(...)',
+      "src/features/memos/fe/custom-machine.ts:4: window['prompt'](...)",
+      "src/features/memos/fe/shared-events.ts:1: type: 'UPDATE_STATE'",
+    ]);
+  });
+
+  it('detects state machines semantically at arbitrary paths without path-regex special cases', () => {
+    const dir = completePack({
+      'src/features/memos/fe/deep/any-name.ts': [
+        "import { state } from '#generated/state.ts';",
+        "import { tell } from '#generated/events.ts';",
+        'const t = Date.now();',
+        'void state; void tell; void t;',
+      ].join('\n') + '\n',
+      'src/features/memos/be/background/watcher.ts': [
+        "import { state } from '@apackdev/state';",
+        "import { transact } from '#generated/ears.ts';",
+        'void state; transact(() => {});',
+      ].join('\n') + '\n',
+      'src/features/memos/be/children/pure-helper.ts': [
+        "import type { Read } from '@apackdev/state';",
+        "import { tell } from '#generated/events.ts';",
+        'export const ok = (x: Read<number>) => [x, tell, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/custom-fornet.ts': [
+        "import { forNet } from '@apackdev/state';",
+        'export const t = [forNet, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/namespace-builder.ts': [
+        "import * as St from '@apackdev/state';",
+        'const { state } = St;',
+        'export const t = [state, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/namespace-non-builder.ts': [
+        "import * as s from '@apackdev/state';",
+        '// comment mentioning s.state should not trigger; neither should this.state',
+        'export const ok = (props: { state: number }) => [s.within, props.state, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/host-ns-builder.ts': [
+        "import * as hostMod from '../../../state.ts';",
+        'export const t = [hostMod.hostState, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/host-dynamic-builder.ts': [
+        "export const load = async () => { const { hostState } = await import('../../../state.ts'); return [hostState, Date.now()]; };",
+      ].join('\n') + '\n',
+    });
+    expect(problems(dir, 'state-module-sends')).toEqual([
+      'src/features/memos/fe/deep/any-name.ts:2: tell from #generated/events.ts',
+    ]);
+    expect(problems(dir, 'state-wall-clock')).toEqual([
+      'src/features/memos/be/custom-fornet.ts:2: Date.now()',
+      'src/features/memos/be/host-dynamic-builder.ts:1: Date.now()',
+      'src/features/memos/be/host-ns-builder.ts:2: Date.now()',
+      'src/features/memos/be/namespace-builder.ts:3: Date.now()',
+      'src/features/memos/fe/deep/any-name.ts:3: Date.now()',
+    ]);
+    expect(problems(dir, 'state-transact')).toEqual([
+      'src/features/memos/be/background/watcher.ts:2: transact from #generated/ears.ts',
+      'src/features/memos/be/background/watcher.ts:3: transact(...)',
+    ]);
+  });
+
   /**
    * The exclusion is half the rule, so it is half the case.
    *
-   * A feature's component has `useSurface()` and so has somewhere else to send; an extension's does not —
+   * A feature's component has `useState('<feature>')` and so has somewhere else to send; an extension's does not —
    * `#generated/fe` gives it no actor type and `cross-feature-imports` refuses it the feature's own — so
    * `sendToSurface` is the only route it has. Flagging it would leave an author told to do something the
    * pack contract does not let them do.
@@ -645,9 +815,12 @@ describe('when several rules are right about one site', () => {
       'repository-casts',
       // ask-answers and reserved-event-keys contest nothing: no other rule reads an object's properties
       'ask-answers',
-      // reserved-event-keys is last and contests nothing: no other rule reads a property name, so where it
-      // sits is free, and a convention belongs after the rules about what a module imports
+      // state-module-sends is ordered after own-modules so extensionless `#generated/events` imports resolve to own-modules first
       'reserved-event-keys',
+      'state-transact',
+      'state-module-sends',
+      'state-wall-clock',
+      'state-update-backdoor',
     ]);
   });
 });

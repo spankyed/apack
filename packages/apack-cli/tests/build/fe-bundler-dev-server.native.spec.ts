@@ -15,7 +15,7 @@ it.runIf(process.platform === 'win32')('publishes staged output while retained d
   // Realpath'd: on macOS the temp dir is reached through a symlink, outside `server.fs.allow` otherwise
   const packDir = fs.realpathSync(packFixture({ manifest: { id: 'dev-pack', name: 'Dev' }, nodeModules: path.join(REPO_ROOT, 'node_modules') }));
   const entry = path.join(packDir, 'entry.ts');
-  fs.writeFileSync(entry, "export { useSurface } from '@apackdev/sdk/fe';\n");
+  fs.writeFileSync(entry, "export { useShell } from '@apackdev/sdk/fe';\n");
   const vite = await import('vite');
   const config = await packDevServerConfig(packDir, entry);
   const server = await vite.createServer({ ...config, logLevel: 'silent', server: { ...config.server, port: 0, strictPort: false } });

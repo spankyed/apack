@@ -52,8 +52,8 @@ describe('loading pack frontends from the loaded packs', () => {
     await settle();
 
     expect(loadPackFrontend).toHaveBeenCalledTimes(1);
-    expect(app.getSnapshot().context.surfaces.map(p => p.id)).toContain('ext/own');
-    expect(app.surface('ext/own')).toBeDefined();
+    expect(app.read()!.data.surfaceIds).toContain('ext/own');
+    expect(app.readSurface('ext/own')).toBeDefined();
     expect(packClientReady).toHaveBeenCalledWith('ext', 'runtime');
   });
 
@@ -78,7 +78,7 @@ describe('loading pack frontends from the loaded packs', () => {
 
     expect(loadPackFrontend).toHaveBeenCalledTimes(4);
     expect(unloadPackFrontend).not.toHaveBeenCalled();
-    expect(app.getSnapshot().context.surfaces.map(p => p.id))
+    expect(app.read()!.data.surfaceIds)
       .toEqual(expect.arrayContaining(['default-setup/own', 'ext/own']));
   });
 
@@ -99,7 +99,7 @@ describe('loading pack frontends from the loaded packs', () => {
     await settle();
 
     expect(loadPackFrontend.mock.calls.map(([pack]) => pack.id)).toEqual(['ext', 'installed']);
-    expect(app.getSnapshot().context.surfaces.map(p => p.id)).toEqual(expect.arrayContaining(['ext-surface', 'installed-surface']));
+    expect(app.read()!.data.surfaceIds).toEqual(expect.arrayContaining(['ext-surface', 'installed-surface']));
   });
 
   it("drops the result of a load for a pack unloaded while it was running", async () => {
@@ -116,10 +116,10 @@ describe('loading pack frontends from the loaded packs', () => {
     releaseLoad([surface('ext/own')]);
     await settle();
 
-    const { surfaces, acceptedPackRuntimes } = app.getSnapshot().context;
-    expect(surfaces.map(p => p.id)).toEqual(['notes']);
+    const { surfaceIds, acceptedPackRuntimes } = app.read()!.data;
+    expect(surfaceIds).toEqual(['notes']);
     expect(acceptedPackRuntimes).toEqual({});
-    expect(app.surface('ext/own')).toBeUndefined();
+    expect(app.readSurface('ext/own')).toBeUndefined();
     expect(packClientReady).not.toHaveBeenCalled();
     // What the dropped load registered is undone
     expect(unloadPackFrontend).toHaveBeenCalledWith('ext');
@@ -144,9 +144,9 @@ describe('loading pack frontends from the loaded packs', () => {
     connect();
     await settle();
 
-    expect(app.getSnapshot().context.packsWithFrontend).toEqual(['good']);
-    expect(app.surface('good-surface')).toBeDefined();
-    expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ 'good': 'runtime' });
+    expect(app.read()!.data.packsWithFrontend).toEqual(['good']);
+    expect(app.readSurface('good-surface')).toBeDefined();
+    expect(app.read()!.data.acceptedPackRuntimes).toEqual({ 'good': 'runtime' });
     expect(packClientReady).not.toHaveBeenCalledWith('bad');
     // The failure names the pack, not the read, which succeeded
     expect(toastError).toHaveBeenCalledWith("Couldn't load bad", 'styles blew up');
@@ -160,12 +160,12 @@ describe('loading pack frontends from the loaded packs', () => {
     loadPackFrontend.mockResolvedValue([surface('ext/own')]);
     connect();
     await settle();
-    expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({});
+    expect(app.read()!.data.acceptedPackRuntimes).toEqual({});
     expect(packClientReady).not.toHaveBeenCalled();
     app.send({ type: 'LOAD_PACK_FRONTENDS' });
     await settle();
     expect(loadPackFrontend).toHaveBeenCalledTimes(2);
-    expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
+    expect(app.read()!.data.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
     expect(packClientReady).toHaveBeenCalledWith('ext', 'runtime');
   });
 
@@ -198,7 +198,7 @@ describe('loading pack frontends from the loaded packs', () => {
     connect();
     await settle();
 
-    const { acceptedPackRuntimes, packsWithFrontend } = app.getSnapshot().context;
+    const { acceptedPackRuntimes, packsWithFrontend } = app.read()!.data;
     expect(acceptedPackRuntimes).toEqual({ 'styles-only': 'runtime' });
     // It has no systems waiting on a frontend, so it's neither merged nor announced
     expect(packsWithFrontend).toEqual([]);
@@ -230,8 +230,8 @@ it('discards a late result from the lost connection before accepting a fresh reg
   await settle();
   expect(unloadPackFrontend).not.toHaveBeenCalled();
   expect(loadPackFrontend).toHaveBeenCalledTimes(2);
-  expect(app.surface('ext/stale')).toBeUndefined();
-  expect(app.surface('ext/new')).toBeDefined();
+  expect(app.readSurface('ext/stale')).toBeUndefined();
+  expect(app.readSurface('ext/new')).toBeDefined();
   expect(packClientReady.mock.calls).toEqual([['ext', 'runtime']]);
 
 });
@@ -242,16 +242,16 @@ it('preserves the selected actor through disconnect and replaces it after fresh 
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-  const previous = app.surface('ext/own');
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
   dropConnection();
-  expect(app.surface('ext/own')).toBe(previous);
-  expect(app.getSnapshot().context.activeSurface.id).toBe('ext/own');
-  expect(app.getSnapshot().context.pendingSurfaceId).toBeNull();
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(previousGen);
+  expect(app.read()!.data.activeSurfaceId).toBe('ext/own');
+  expect(app.read()!.data.pendingSurfaceId).toBeNull();
   connect();
   await settle();
-  expect(app.getSnapshot().context.activeSurface.id).toBe('ext/own');
-  expect(app.surface('ext/own')).toBeDefined();
-  expect(app.surface('ext/own')).not.toBe(previous);
+  expect(app.read()!.data.activeSurfaceId).toBe('ext/own');
+  expect(app.readSurface('ext/own')).toBeDefined();
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBeGreaterThan(previousGen!);
 });
 
 it('does not restart an interrupted loader while the connection remains down', async () => {
@@ -267,8 +267,8 @@ it('does not restart an interrupted loader while the connection remains down', a
   app.send({ type: 'LOAD_PACK_FRONTENDS' });
   await settle();
   expect(loadPackFrontend).toHaveBeenCalledTimes(1);
-  expect(app.surface('ext/stale')).toBeUndefined();
-  expect(app.getSnapshot().context.packLoadRunning).toBe(false);
+  expect(app.readSurface('ext/stale')).toBeUndefined();
+  expect(app.read()!.data.packLoadRunning).toBe(false);
   expect(packClientReady).not.toHaveBeenCalled();
 });
 
@@ -279,14 +279,14 @@ it('keeps the accepted frontend and selection when a reconnect read fails', asyn
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-  const previous = app.surface('ext/own');
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
   loadedPacksQuery.mockRejectedValueOnce(new Error('read refused'));
   dropConnection();
   connect();
   await settle();
-  expect(app.surface('ext/own')).toBe(previous);
-  expect(app.getSnapshot().context.activeSurface.id).toBe('ext/own');
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(previousGen);
+  expect(app.read()!.data.activeSurfaceId).toBe('ext/own');
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
   expect(unloadPackFrontend).not.toHaveBeenCalled();
 });
 
@@ -296,29 +296,28 @@ it('keeps accepted actors while preparing a replacement, and unloads them when i
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-  const previous = app.surface('ext/own');
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
   let refuse!: (error: Error) => void;
   loadPackFrontend.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = reject; }));
   packClientReady.mockClear();
   dropConnection();
   connect();
   await settle();
-  expect(app.surface('ext/own')).toBe(previous);
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(previousGen);
   expect(packClientReady).not.toHaveBeenCalled();
   refuse(new Error('candidate refused'));
   await settle();
   // Kept, it would never be announced ready on this connection and its settings binding is gone
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.surface('ext/own')).toBeUndefined();
-  expect(app.getSnapshot().context.activeSurface.id).toBe('notes');
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({});
+  expect(app.readSurface('ext/own')).toBeUndefined();
+  expect(app.read()!.data.activeSurfaceId).toBe('notes');
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({});
   expect(unloadPackFrontend.mock.calls).toEqual([['ext']]);
   expect(packClientReady).not.toHaveBeenCalled();
   expect(toastError).toHaveBeenCalledWith("Couldn't load ext", 'candidate refused Its previous frontend was unloaded.');
   loadPackFrontend.mockResolvedValueOnce([surface('ext/own')]);
   app.send({ type: 'LOAD_PACK_FRONTENDS' });
   await settle();
-  expect(app.surface('ext/own')).toBeDefined();
+  expect(app.readSurface('ext/own')).toBeDefined();
   expect(packClientReady).toHaveBeenCalledWith('ext', 'runtime');
 });
 
@@ -328,17 +327,15 @@ it('removes an absent owner only after an authoritative reconnect read', async (
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-  const previous = app.surface('ext/own');
   dropConnection();
-  expect(previous?.getSnapshot().status).toBe('active');
+  expect(app.readSurface('ext/own')).toBeDefined();
   loadedPacksQuery.mockResolvedValueOnce([]);
   connect();
   await settle();
   expect(unloadPackFrontend.mock.calls).toEqual([['ext']]);
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.surface('ext/own')).toBeUndefined();
-  expect(app.getSnapshot().context.activeSurface.id).toBe('notes');
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({});
+  expect(app.readSurface('ext/own')).toBeUndefined();
+  expect(app.read()!.data.activeSurfaceId).toBe('notes');
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({});
 });
 
 it('reconciles removed surfaces when an accepted replacement has no frontend', async () => {
@@ -347,18 +344,17 @@ it('reconciles removed surfaces when an accepted replacement has no frontend', a
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
-  const previous = app.surface('ext/own');
   loadPackFrontend.mockResolvedValueOnce(null);
   packClientReady.mockClear();
   dropConnection();
   connect();
   await settle();
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.surface('ext/removed')).toBeUndefined();
-  expect(app.getSnapshot().context.surfaces.map(surface => surface.id)).toEqual(['notes']);
-  expect(app.getSnapshot().context.activeSurface.id).toBe('notes');
-  expect(app.getSnapshot().context.packsWithFrontend).toEqual([]);
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
+  expect(app.readSurface('ext/own')).toBeUndefined();
+  expect(app.readSurface('ext/removed')).toBeUndefined();
+  expect(app.read()!.data.surfaceIds).toEqual(['notes']);
+  expect(app.read()!.data.activeSurfaceId).toBe('notes');
+  expect(app.read()!.data.packsWithFrontend).toEqual([]);
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ 'ext': 'runtime' });
   expect(packClientReady).not.toHaveBeenCalled();
   expect(unloadPackFrontend).not.toHaveBeenCalled();
 });
@@ -371,18 +367,18 @@ it('publishes new surface definitions without duplicate actors or changing tab o
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'ext/own' });
   app.send({ type: 'SURFACE_VISIBILITY_UPDATED', surfaceVisibility: { 'ext/own': false } });
-  const previous = app.surface('ext/own');
-  const order = app.getSnapshot().context.surfaces.map(surface => surface.id);
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
+  const order = [...app.read()!.data.surfaceIds];
   const replacement = { ...surface('ext/own'), label: 'Updated' };
   loadPackFrontend.mockImplementation(pack => Promise.resolve(pack.id === 'ext' ? [replacement] : [surface('other/own')]));
   dropConnection();
   connect();
   await settle();
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.surface('ext/own')).not.toBe(previous);
-  expect(app.getSnapshot().context.activeSurface).toBe(replacement);
-  expect(app.getSnapshot().context.surfaces.map(surface => surface.id)).toEqual(order);
-  expect(app.getSnapshot().context.surfaceVisibility).toEqual({ 'ext/own': false });
+  expect(app.readSurface('ext/own')).toBeDefined();
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBeGreaterThan(previousGen!);
+  expect(app.surface(app.read()!.data.activeSurfaceId)).toBe(replacement);
+  expect(app.read()!.data.surfaceIds).toEqual(order);
+  expect(app.read()!.data.surfaceVisibility).toEqual({ 'ext/own': false });
   expect(unloadPackFrontend).not.toHaveBeenCalled();
 });
 
@@ -394,19 +390,19 @@ it('refreshes only changed runtimes and leaves unrelated actors and selection in
   connect();
   await settle();
   app.send({ type: 'SELECT_SURFACE', surface: 'other/own' });
-  const other = app.surface('other/own');
-  const previous = app.surface('ext/own');
+  const otherGen = app.read()!.data.surfaceGenerations['other/own'];
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
   loadPackFrontend.mockClear();
   packClientReady.mockClear();
   loadedPacksQuery.mockResolvedValue([{ ...entries[0], registrationId: 'second' }, entries[1]]);
   fake.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: { ext: 'second', other: 'unchanged' } } });
   await settle();
   expect(loadPackFrontend.mock.calls.map(([pack]) => pack.id)).toEqual(['ext']);
-  expect(app.surface('other/own')).toBe(other);
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.surface('ext/own')).not.toBe(previous);
-  expect(app.getSnapshot().context.activeSurface.id).toBe('other/own');
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ ext: 'second', other: 'unchanged' });
+  expect(app.read()!.data.surfaceGenerations['other/own']).toBe(otherGen);
+  expect(app.readSurface('ext/own')).toBeDefined();
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBeGreaterThan(previousGen!);
+  expect(app.read()!.data.activeSurfaceId).toBe('other/own');
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ ext: 'second', other: 'unchanged' });
   expect(packClientReady.mock.calls).toEqual([['ext', 'second']]);
   expect(unloadPackFrontend).not.toHaveBeenCalled();
 });
@@ -427,8 +423,8 @@ it('loads a refused incumbent again in a run queued while the refusal was handle
   refuse(new Error('candidate refused'));
   await settle();
   // The unload is not one "while loading": the queued run's acceptance must not be discarded
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ ext: 'second' });
-  expect(app.surface('ext/own')).toBeDefined();
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ ext: 'second' });
+  expect(app.readSurface('ext/own')).toBeDefined();
   expect(unloadPackFrontend.mock.calls).toEqual([['ext']]);
 });
 
@@ -437,17 +433,16 @@ it('unloads the incumbent when a changed runtime is refused, and loads it on the
   loadPackFrontend.mockResolvedValue([surface('ext/own')]);
   connect();
   await settle();
-  const previous = app.surface('ext/own');
   loadedPacksQuery.mockResolvedValue([{ id: 'ext', registrationId: 'second' }]);
   loadPackFrontend.mockRejectedValueOnce(new Error('candidate refused'));
   fake.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: { ext: 'second' } } });
   await settle();
-  expect(previous?.getSnapshot().status).toBe('stopped');
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({});
+  expect(app.readSurface('ext/own')).toBeUndefined();
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({});
   app.send({ type: 'LOAD_PACK_FRONTENDS' });
   await settle();
   expect(loadPackFrontend).toHaveBeenCalledTimes(3);
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ ext: 'second' });
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ ext: 'second' });
   expect(packClientReady.mock.calls).toEqual([['ext', 'first'], ['ext', 'second']]);
 });
 
@@ -456,7 +451,7 @@ it('uses runtime publication as a reconciliation hint and ignores unchanged revi
   loadPackFrontend.mockResolvedValue([surface('ext/own')]);
   connect();
   await settle();
-  const previous = app.surface('ext/own');
+  const previousGen = app.read()!.data.surfaceGenerations['ext/own'];
   loadedPacksQuery.mockClear();
   fake.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: { ext: 'current' } } });
   await settle();
@@ -465,7 +460,7 @@ it('uses runtime publication as a reconciliation hint and ignores unchanged revi
   fake.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: {} } });
   await settle();
   expect(loadedPacksQuery).toHaveBeenCalledOnce();
-  expect(app.surface('ext/own')).toBe(previous);
+  expect(app.read()!.data.surfaceGenerations['ext/own']).toBe(previousGen);
   expect(loadPackFrontend).toHaveBeenCalledOnce();
   expect(unloadPackFrontend).not.toHaveBeenCalled();
 });
@@ -479,11 +474,11 @@ it('queues a newer runtime received during preparation and accepts the latest re
   await settle();
   loadedPacksQuery.mockResolvedValue([{ id: 'ext', registrationId: 'second' }]);
   fake.receive({ to: 'host/application', event: { type: 'PACK_RUNTIMES_UPDATED', runtimes: { ext: 'second' } } });
-  expect(app.getSnapshot().context.packLoadQueued).toBe(true);
+  expect(app.read()!.data.packLoadQueued).toBe(true);
   release([surface('ext/own')]);
   await settle();
   expect(loadPackFrontend).toHaveBeenCalledTimes(2);
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ ext: 'second' });
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ ext: 'second' });
   expect(packClientReady.mock.calls).toEqual([['ext', 'first'], ['ext', 'second']]);
 });
 
@@ -502,7 +497,7 @@ it('does not unload a newly installed pack frontend when packs.catalog has not r
       declaration: { label: 'New', state: 'state.ts' },
       binding: brandNew,
     });
-    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: 'newpack', registrationId: 'reg-new', surfaces: [brandNew] });
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: 'newpack', registrationId: 'reg-new', surfaceIds: [brandNew.id] });
     await settle();
     expect(local.packFrontends.unload).not.toHaveBeenCalled();
 
@@ -525,7 +520,7 @@ it('does not unload a newly installed pack frontend when packs.catalog has not r
       declaration: { label: 'Disabled', state: 'state.ts' },
       binding: disabledSurface,
     });
-    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: 'disabledpack', registrationId: 'reg-dis', surfaces: [disabledSurface] });
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: 'disabledpack', registrationId: 'reg-dis', surfaceIds: [disabledSurface.id] });
     await settle();
     expect(local.packFrontends.unload).toHaveBeenCalledWith('disabledpack');
   } finally {
@@ -538,14 +533,14 @@ it('retries LOAD_PACK_FRONTENDS on PACK_RUNTIMES_UPDATED when packFrontendsNeedR
   loadPackFrontend.mockResolvedValue([surface('ext/own')]);
   connect();
   await settle();
-  expect(app.getSnapshot().context.acceptedPackRuntimes).toEqual({ ext: 'rev-1' });
+  expect(app.read()!.data.acceptedPackRuntimes).toEqual({ ext: 'rev-1' });
 
   // Reconnect fails its initial loadedPacks() read, leaving packFrontendsNeedRefresh = true
   loadedPacksQuery.mockRejectedValueOnce(new Error('temporary transport blip'));
   dropConnection();
   connect();
   await settle();
-  expect(app.getSnapshot().context.packFrontendsNeedRefresh).toBe(true);
+  expect(app.read()!.data.packFrontendsNeedRefresh).toBe(true);
 
   // Subsequent PACK_RUNTIMES_UPDATED with identical revision map still retries LOAD_PACK_FRONTENDS
   loadedPacksQuery.mockResolvedValue([{ id: 'ext', registrationId: 'rev-1', feEntry: 'runtime/fe.js' }]);
@@ -554,6 +549,6 @@ it('retries LOAD_PACK_FRONTENDS on PACK_RUNTIMES_UPDATED when packFrontendsNeedR
   await settle();
 
   expect(loadedPacksQuery).toHaveBeenCalledOnce();
-  expect(app.getSnapshot().context.packFrontendsNeedRefresh).toBe(false);
+  expect(app.read()!.data.packFrontendsNeedRefresh).toBe(false);
   expect(loadPackFrontend).toHaveBeenCalledTimes(2);
 });

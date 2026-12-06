@@ -6,6 +6,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileWhileWorking } from '@apackdev/sdk/progress';
 import { getTestSettings, resetTestData, startApp } from '@apackdev/testing/harness';
+import { watcherOf } from '../../../../src/features/code/be/services/app-git-repository.ts';
+import type { WatcherHandle } from '../../../../src/features/code/be/types.ts';
 import { recordingBroker } from './_support/recording-broker.ts';
 
 const dirs: string[] = [];
@@ -26,7 +28,7 @@ async function codeOverPlainDirectory() {
   await app.connect();
   await app.send('host/settings', { type: 'UPDATE_SETTINGS', target: { kind: 'feature', featureRef: 'default-setup/code' }, path: ['defaultBaseDirectory'], value: directory }, { settingsAccess: { kind: 'host', service: getTestSettings() } });
   await app.settle();
-  await expect.poll(() => (app!.system('code').read().data.gitWatcher as { isActive(): boolean } | undefined)?.isActive()).toBe(true);
+  await expect.poll(() => (watcherOf(app!.system('code').read().data.gitWatcher as WatcherHandle | null) as { isActive(): boolean } | undefined)?.isActive()).toBe(true);
   return { directory, broker };
 }
 const announcements = () => app!.emitted('code').filter(event => event.type === 'commit.REPOSITORY_CHANGED').length;

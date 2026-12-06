@@ -1,5 +1,5 @@
-// The threads surface clears a new thread's flag and a flashed chat state on a timer, each a started child state.
-// A timer leaves the surface's running children once it fires, and a later flash for the same thread replaces the earlier one.
+// The threads surface clears a new thread's flag and a flashed chat state on armed timers.
+// An armed timer clears once it fires, and a later flash for the same thread restarts the earlier one.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { system, type Clock, type EventsOf, type Outcome, type ViewHost, type ViewUpdate } from '@apackdev/state';
 import { defectGuard, waitFor } from '@apackdev/state/testing';
@@ -39,14 +39,17 @@ function startThreads() {
     },
   });
   const handle = sys.start('default-setup/threads', threadsState);
+  const catalog = sys.child(handle, 'catalog');
   return {
     sys,
     handle,
+    catalog,
     asks,
     pushView: (view: string, value: unknown) => viewCallbacks.get(view)?.({ ok: true, value }),
     read: () => sys.read(handle),
+    readCatalog: () => sys.read(catalog)!,
     send: (event: EventsOf<typeof threadsState>) => sys.send(handle, event),
-    overrideTimerRefs: () => Object.keys(sys.snapshot()).filter(ref => ref.startsWith('default-setup/threads/overrideTimers/')),
+    armedOverrides: () => Object.keys(sys.read(catalog)!.armed.chatStateOverride),
     cleanup: () => {
       guard.assertNone();
       sys.stop();
@@ -63,16 +66,15 @@ it('drops the new-thread timer once it clears the flag', async () => {
     ctx.send({ type: 'SHOW_CREATE_FORM' });
     ctx.send({ type: 'CREATE_THREAD' });
     ctx.asks.find(ask => ask.name === 'CREATE_THREAD')!.done({ ok: true, value: { id: 'Thread-t1' } });
-    await waitFor(ctx.sys, ctx.handle, v => v.data.freshThreadIds.includes('Thread-t1'));
+    await waitFor(ctx.sys, ctx.catalog, v => v.data.freshThreadIds.includes('Thread-t1'));
 
-    const timerHandle = ctx.sys.child(ctx.handle, 'newThreadTimers', 'Thread-t1');
-    expect(ctx.sys.read(timerHandle)).toBeDefined();
-    expect(ctx.read().data.threadMap['Thread-t1']?.isNew).toBe(true);
+    expect(ctx.readCatalog().armed.newThreadFlag['Thread-t1']).toBe(true);
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.isNew).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(ctx.sys.read(timerHandle)).toBeUndefined();
-    expect(ctx.read().data.threadMap['Thread-t1']?.isNew).toBe(false);
+    expect(ctx.readCatalog().armed.newThreadFlag['Thread-t1']).toBeUndefined();
+    expect(ctx.readCatalog().data.threadMap['Thread-t1']?.isNew).toBe(false);
   } finally {
     ctx.cleanup();
   }
@@ -82,12 +84,12 @@ it('drops the chat state timer once the override expires', async () => {
   const ctx = startThreads();
   try {
     ctx.send({ type: 'FLASH_CHAT_STATE', threadId: 'Thread-t1', stateId: 'saved', durationMs: 500 });
-    expect(ctx.overrideTimerRefs()).toHaveLength(1);
+    expect(ctx.armedOverrides()).toEqual(['Thread-t1']);
 
     await vi.advanceTimersByTimeAsync(500);
 
-    expect(ctx.overrideTimerRefs()).toEqual([]);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']).toBeUndefined();
+    expect(ctx.armedOverrides()).toEqual([]);
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']).toBeUndefined();
   } finally {
     ctx.cleanup();
   }
@@ -101,11 +103,11 @@ it("keeps a thread's later chat state override until its own timer, not the earl
     ctx.send({ type: 'FLASH_CHAT_STATE', threadId: 'Thread-t1', stateId: 'second', durationMs: 500 });
 
     await vi.advanceTimersByTimeAsync(300);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']?.id).toBe('second');
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']?.id).toBe('second');
 
     await vi.advanceTimersByTimeAsync(200);
-    expect(ctx.read().data.chatStateOverrides['Thread-t1']).toBeUndefined();
-    expect(ctx.overrideTimerRefs()).toEqual([]);
+    expect(ctx.readCatalog().data.chatStateOverrides['Thread-t1']).toBeUndefined();
+    expect(ctx.armedOverrides()).toEqual([]);
   } finally {
     ctx.cleanup();
   }

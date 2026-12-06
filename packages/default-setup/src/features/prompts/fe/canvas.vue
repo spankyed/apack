@@ -25,7 +25,7 @@
     <!-- Create/Edit View -->
     <PromptDetail
       v-else-if="prompts.at === 'create' || prompts.at === 'detail'"
-      :prompt="prompts.at === 'detail' ? (open.data ?? undefined) : undefined"
+      :prompt="prompts.at === 'detail' ? prompts.data.selectedPrompt : undefined"
       :form-data="prompts.data.formData"
       :categories="categories"
       @update-label="handleUpdateLabel"
@@ -41,37 +41,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import PromptsList from './components/PromptsList.vue';
 import PromptDetail from './components/PromptDetail.vue';
 import type { EARS } from '@apackdev/sdk';
 import type { TemplateInput } from '@apackdev/sdk';
-import { useView } from '#generated/fe.ts';
 import { useSettings } from '#generated/settings-fe.ts';
 import { useState } from '#generated/state-fe.ts';
 
 const { state: prompts, send } = useState('prompts');
-const showingList = computed(() => prompts.value.at === 'list');
-const showingDetail = computed(() => prompts.value.at === 'detail');
 
 const settings = useSettings('prompts');
 const categories = computed(() => settings.value.value?.categories ?? []);
 
-// The list this window shows, and the prompt it has open: each the view's result for what this window asked, kept
-// up to date by the backend, so a change in another window reaches this one without anyone sending it
-const list = useView('prompts', 'list', () => (showingList.value ? { limit: prompts.value.data.listLimit, categories: prompts.value.data.selectedCategories } : null), { keepPrevious: true });
-const open = useView('prompts', 'byId', () => (showingDetail.value && prompts.value.data.selectedPromptId ? { id: prompts.value.data.selectedPromptId } : null));
-
-const filteredPrompts = computed(() => list.data?.prompts ?? []);
-const totalCount = computed(() => list.data?.totalCount ?? 0);
+const filteredPrompts = computed(() => prompts.value.data.listPrompts);
+const totalCount = computed(() => prompts.value.data.listTotalCount);
 const hasMore = computed(() => filteredPrompts.value.length < totalCount.value);
-const loadingMore = computed(() => list.status === 'loading');
-
-// The machine fills its form from the open prompt once, and leaves the detail view when the prompt is gone
-watch(() => [open.status, open.data] as const, ([status, prompt]) => {
-  if (status !== 'ready' || !prompts.value.data.selectedPromptId) return;
-  send({ type: 'PROMPT.LOADED', promptId: prompts.value.data.selectedPromptId, prompt: prompt ?? null });
-});
+const loadingMore = computed(() => prompts.value.data.listLoading);
 
 // List handlers
 function handleSelectPrompt(promptId: EARS.EntityId) {

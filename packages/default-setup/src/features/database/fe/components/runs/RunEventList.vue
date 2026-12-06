@@ -17,7 +17,7 @@
             v-for="event in database.data.flowEvents"
             :key="event.id"
             :node="event"
-            :node-details="database.data.nodeDetails.get(event.id)"
+            :node-details="database.data.nodeDetails[event.id]"
             :node-details-map="database.data.nodeDetails"
             :depth="0"
             @toggle="toggleNode"
@@ -60,7 +60,7 @@ function toggleNode(nodeId: string) {
 
 function requestNodeDetails(nodeId: string) {
   // Request node details if not already loaded
-  if (!database.value.data.nodeDetails.has(nodeId)) {
+  if (!(nodeId in database.value.data.nodeDetails)) {
     send({ type: 'RUNS.EXPAND_NODE', nodeId })
   }
 }

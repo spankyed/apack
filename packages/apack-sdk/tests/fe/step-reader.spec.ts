@@ -19,7 +19,7 @@ function fixture() {
   const state: { status: ReturnType<PackCatalogView['status']>; entries: StepCatalogEntry[] } = { status: 'ready', entries: [entry] };
   const bindings = new Map([['memo', accepted]]);
   const catalogListeners = new Set<() => void>(); const bindingListeners = new Set<() => void>();
-  bindFeHost({ application: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
+  bindFeHost({ stateSystem: {} as never, settings: {} as never, secrets: {} as never, client: {} as never,
     catalog: { status: () => state.status, problem: () => undefined, references: () => [], frontend: () => [], artifacts: () => [], blocks: () => [], events: () => [], dsl: () => [], steps: () => state.entries,
       subscribe(listener) { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; } },
     packs: { stepBindings: () => bindings,

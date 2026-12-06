@@ -4,6 +4,7 @@ import { createLogger } from '@apackdev/sdk/logger';
 // One host writer composes declarations beneath explicit choices for every preference owner.
 import type { Ears } from '@elmdb/ears';
 import type { EARS } from '@apackdev/sdk';
+import { _afterUnitCommit } from '@apackdev/sdk/ears';
 import { _settingsJsonProblems, type SettingsCatalog } from '@apackdev/sdk/framework';
 import { deepMerge, isPlainObject } from '@apackdev/sdk/utils/pure';
 import { settingsTargetPath, type SettingsDocument, type SettingsOverrides, type SettingsTarget, type SettingsSnapshot, type SettingsRecovery, type SettingsRecoveryRequest, type SettingsWriteCondition } from '@apackdev/sdk/types';
@@ -112,10 +113,20 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
     declarations();
     validation.validate(next, rawStored());
     const database = ears();
-    database.upsert(SETTINGS_ENTITY, { id: SETTINGS_ID, data: structuredClone(next) });
-    adopted = structuredClone(next);
+    const committed = structuredClone(next);
+    const previousAdopted = adopted;
+    const previousRevision = revision;
+    database.upsert(SETTINGS_ENTITY, { id: SETTINGS_ID, data: structuredClone(committed) });
+    adopted = committed;
     revision++;
-    tell('written');
+    _afterUnitCommit(
+      database,
+      () => tell('written'),
+      () => {
+        adopted = previousAdopted;
+        revision = previousRevision;
+      },
+    );
   }
 
   function removeOverrides(path: readonly string[]): void {
@@ -167,6 +178,12 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
       }
       write(next);
     },
+    /** Validates the pending `Settings-app` row before commit so raw console/tool transactions cannot corrupt settings. */
+    assertValidStoredRow(): void {
+      declarations();
+      const problems = validation.inspect(rawStored());
+      if (problems.length > 0) throw new SettingsRefusedError(problems.map(problem => problem.message));
+    },
     getSnapshot(): SettingsSnapshot {
       const published = replacementSnapshot ?? { values: effective(), catalog: declarations() };
       return { runId, revision, status: replacingData ? 'replacing' : 'ready', ...structuredClone(published) };
@@ -210,6 +227,7 @@ export function createSettingsStore({ ears, catalog, onCatalogChanged }: Setting
       const stopCatalog = onCatalogChanged?.(() => listener('written'));
       return () => { listeners.delete(listener); stopCatalog?.(); };
     },
+    isInReplacementScope: () => replacement.getStore()?.active === true,
     async whileReplacingData<T>(replace: () => Promise<T>): Promise<T> {
       // Database hydration bypasses the writer. Readers retain the published view until replacement settles.
       if (replacingData === 0) replacementSnapshot = { values: publishable(), catalog: declarations() };

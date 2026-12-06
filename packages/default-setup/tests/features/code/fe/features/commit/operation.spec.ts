@@ -34,7 +34,7 @@ it('holds what git is in the middle of, and nothing when the status names nothin
 it('has git move it on, and is busy with that until git answers', async () => {
   const h = await panelTold(MERGE);
 
-  h.send({ type: 'commit.MOVE_OPERATION', move: 'continue' });
+  h.sendRemotes({ type: 'MOVE_OPERATION', move: 'continue' });
   expect(h.latestAsk('commit.MOVE_OPERATION').event).toEqual({ type: 'commit.MOVE_OPERATION', move: 'continue' });
   expect(h.remotes().pending.moveOperation).toBe(true);
 
@@ -44,7 +44,7 @@ it('has git move it on, and is busy with that until git answers', async () => {
 
 it('says why when git could not, and is no longer busy', async () => {
   const h = await panelTold(MERGE);
-  h.send({ type: 'commit.MOVE_OPERATION', move: 'continue' });
+  h.sendRemotes({ type: 'MOVE_OPERATION', move: 'continue' });
 
   await h.latestAsk('commit.MOVE_OPERATION').refuse('you have unmerged files', { kind: 'git' });
 

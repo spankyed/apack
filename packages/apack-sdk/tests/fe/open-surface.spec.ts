@@ -9,13 +9,12 @@ let sent: unknown[];
 
 beforeEach(() => {
   sent = [];
-  const application = {
-    getSnapshot: () => ({ context: {}, hasTag: () => false }),
-    send: (event: unknown) => sent.push(event),
-    system: { get: () => undefined },
-    subscribe: () => ({ unsubscribe() {} }),
+  const stateSystem = {
+    read: () => undefined,
+    send: (_handle: { ref: string }, event: unknown) => sent.push(event),
+    subscribe: () => () => {},
   };
-  bindFeHost({ catalog: {} as never, application: application as never, secrets: {} as never,
+  bindFeHost({ catalog: {} as never, stateSystem: stateSystem as never, secrets: {} as never,
     settings: {} as never, client: { send() {}, watchView: () => () => {} }, packs: {} as never });
 });
 

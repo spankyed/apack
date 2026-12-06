@@ -90,7 +90,7 @@ navigated every window, six features announced an import to windows that had not
 
 | the kind | the channel | correlation |
 |---|---|---|
-| **data** — what the feature stores, as a window shows it | a **view** (`useView`, `fromView`) | none: it is the window's own subscription |
+| **data** — what the feature stores, as a window shows it | a **view** (`follows` in machine, `useView` in components) | none: it is the window's own subscription |
 | a **result** — the answer to one window's read, write or command | an **ask** (`asks` in the contract, answered by `answers`) | the envelope's call, which every send already carries |
 | **news** — something happened that every window should know | `broadcast` | none, and guarding one is a category error |
 
@@ -109,13 +109,15 @@ actions (`list`, `byId`), flows (`list`, `graph`), notes (`tree`, `note`, `recen
   disk as news (`FOLDER_CHANGED`) for the windows showing it to ask again.
 - **Arguments come from the window.** A view that read the settings would not re-run when they change, so the
   threads' recent list takes its limit and order as arguments from the settings the surface holds.
-- **An editor holds its views behind its own writes** (`ViewWrites`, `@apackdev/sdk/fe`): it applies an edit at
-  once, so a result from before the write landed would undo it. Once the last write is answered it reads the views
-  again. Every write such a surface records must be answered, a refusal included. The commit panel does the same
-  over a list it fetches: a staged file moves on the click to where git will list it (`@apackdev/git/staging`),
-  and no status is shown until the write is answered.
-- **A surface drawn in several areas follows its views from its machine** (`fromView`, `#generated/fe`), since no one
-  component is mounted for as long as it runs — threads is the example.
+- **An editor buffers `follows` updates behind its own writes**: it applies an edit optimistically, holds incoming
+  `follows` snapshots while any write ask is unanswered, and applies the buffered server state (or rolls back on
+  refusal) when the last write settles. Every write such a surface records must be answered, a refusal included. The
+  commit panel does the same over a list it fetches: a staged file moves on the click to where git will list it
+  (`@apackdev/git/staging`), and no status is shown until the write is answered.
+- **Surfaces follow their state-driving views directly in machine `follows`**: views whose results feed machine data
+  (actions, prompts, library, flows, notes, threads) live in `follows` rather than bouncing through component `useView`
+  watchers. Component-level `useView` is reserved for leaf UI display (such as live search popovers or trash dialogs)
+  that never sends synthetic `*.READ`/`*.LOADED` events back into a machine.
 
 **A result is an ask's answer.** Whatever a window or another system needs an answer to — a fetch, a write a surface
 holds its views behind, a command whose outcome the user is shown — is declared in the system's contract under `asks`,
@@ -329,13 +331,13 @@ check beside its key because its answer opens a tab (`tests/features/code/fe/fea
 
 Service aggregation generated in `__generated__/services.ts`. Feature services are declared in `apack.json` `features.<id>.services` and live in `src/features/<name>/be/services/`; the pack declares no pack-level `extensions.services`. Systems and actions call them through `services.<key>`, next to the host's (`logger`, `emitter`, `repository`, `onboarding`, `appData`, `runHistory`, `inference`, `secrets`, `filesystem`):
 
-`chat`, `artifact`, `threads`, `cli`, `codex`, `library`, `action`, `prompt`, `brain`, `scheduler`, `database`
+`chat`, `artifact`, `threads`, `cli`, `codex`, `library`, `action`, `prompt`, `database`
 
 `services.settings` is the host's, not one of these (`@apackdev/sdk/services/settings.ts`).
 
 Each service entry names one value export, `"<key>": "<path>.ts#<key>Service"`, and the module exports it as `export const <key>Service = { ... }` (or a class instance). No factories and no whole-module services. `Services` is `typeof featureServices`, so that object is the contract dependent packs build against:
 
-- List only what callers use through `services.<key>` (actions, steps, systems, tests). Helpers used inside the pack stay plain exports and are imported directly (`hooks.ts` imports `clearAllSchedules`/`removeAllListeners`; the brain system imports `notify`)
+- List only what callers use through `services.<key>` (actions, steps, systems, tests). Helpers used inside the pack stay plain exports and are imported directly (`hooks.ts` imports `endAllTurns`/`stopCodex`)
 - Don't re-export `query`/`create`/`write`/`EARS` or other SDK modules: pack code imports those itself. Actions can import nothing but `@apackdev/sdk/actions`, so they read and write entities through `services.repository`
 - No third-party types in the contract: the published facade may import only `@apackdev/*` and the SDK's peers. Give the export an explicit type when inference would name one, so the third-party types stay inside the service module and raw handles surface as `unknown` or an opaque branded type
 
@@ -446,11 +448,11 @@ whole point of an artifact: a new type is a definition and a component, never a 
   any `eventType` to the brain and a flow listens for it, so the decision travels without threads knowing what
   a todo is.
 
-**A viewer addresses a surface by its ref, and that is the whole of its reach.** It is rendered by the host in
-no `SurfaceScope`, and by no single surface — the same viewer can be shown by several — so `useSurface()` has no
-answer for it. `useSurfaceState` reads by ref and `sendToSurface` sends by ref; both are sanctioned here
-(`apack-sdk/src/fe/surface-state.ts` states the rule). This is why the `component-sends` pack rule refuses
-`sendToSurface` from a *feature's* component and not from a viewer: a feature's component has `useSurface()` and
+**A viewer addresses a surface by its ref, and that is the whole of its reach.** It is rendered by the host outside
+any single feature component tree — the same viewer can be shown by several surfaces — so feature-scoped `useState('<feature>')`
+has no single owning surface for it. `useSurfaceState` reads by ref and `sendToSurface` sends by ref; both are sanctioned here
+(`apack-sdk/src/fe/surface-data.ts` states the rule). This is why the `component-sends` pack rule refuses
+`sendToSurface` from a *feature's* component and not from a viewer: a feature's component has `useState('<feature>')` and
 somewhere better to send, and a viewer does not. What a by-ref send lacks is a return address, so the surface it
 reaches cannot answer it — fine for the notification these are, and the thing to solve first if one ever needs
 an answer.
@@ -486,7 +488,7 @@ supported data changes may declare versioned migrations in `apack.json`; see
 
 The pack registers lifecycle hooks via `__generated__/pack-entry.ts`:
 - `onInit` — from `boot.onInit` (`src/features/hooks.ts`): nothing to do at present. The Settings row is the host's and is written on the user's first change
-- `onShutdown` — from `boot.onShutdown`: kills terminal processes, clears brain schedules, removes ad-hoc listeners and clears the flow actor registry
+- `onShutdown` — from `boot.onShutdown`: kills agent processes, clears brain schedules and stops terminal sizing
 
 ## Build
 

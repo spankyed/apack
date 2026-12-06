@@ -248,10 +248,10 @@ it('leaves Escape to the command popup instead of pausing the turn', async () =>
   registry.registerFixture(hostFrontend);
   // The popup reads the shell's commands, so the window needs one; the list can be empty, since `/` alone
   // activates the suggestion whether or not anything matches it
-  const snapshot = { context: { surfaces: [], activeSurface: { id: 'host/packs' }, surfaceVisibility: {}, commands: [], panelSizes: { canvasHeight: 50, inspectionWidth: 0 } }, hasTag: () => false };
+  const snapshot = { at: 'running.connected', data: { surfaceIds: ['host/packs'], activeSurfaceId: 'host/packs', surfaceVisibility: {}, commands: [], panelSizes: { canvasHeight: 50, inspectionWidth: 0 } } };
   startFeTestRuntime({
     packs: registry,
-    application: { getSnapshot: () => snapshot, subscribe: () => ({ unsubscribe: () => {} }), send: () => {}, system: { get: () => undefined } } as never,
+    stateSystem: { read: ({ ref }: { ref: string }) => (ref === 'host/application' ? snapshot : undefined), subscribe: () => () => {}, send: () => {} } as never,
     catalog: {
       status: () => 'ready', problem: () => undefined, references: () => [], frontend: () => [], artifacts: () => [], blocks: () => [], dsl: () => [], events: () => [], steps: () => [], subscribe: () => () => {},
     },

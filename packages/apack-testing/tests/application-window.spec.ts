@@ -29,7 +29,7 @@ it('passes over a surface popout ready before the main window', async () => {
   let mainStarted = false;
   const shellPage = (main: boolean) => ({ evaluate: vi.fn(async (predicate: () => unknown) => {
     vi.stubGlobal('window', main && !mainStarted ? {}
-      : { applicationState: { getSnapshot: () => ({ context: { ownsLastActiveSurface: main } }) } });
+      : { applicationState: { read: () => ({ data: { ownsLastActiveSurface: main } }) } });
     try { return predicate(); } finally { vi.unstubAllGlobals(); }
   }) }) as unknown as Page;
   const popout = shellPage(false);

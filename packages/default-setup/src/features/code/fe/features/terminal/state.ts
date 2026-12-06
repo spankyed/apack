@@ -1,4 +1,4 @@
-import { given, type Each, type Read } from '@apackdev/state';
+import type { Read } from '@apackdev/state';
 import { state, type PackNet } from '#generated/state.ts';
 import type { CodeSettings } from '#generated/types.ts';
 import type { TerminalInfo, TerminalStatus } from '../../../be/types.ts';
@@ -109,12 +109,6 @@ type CreateCallInput = {
   command: string | null;
 };
 
-type BellTimerReport =
-  | { type: 'terminal.BELL_FLASH_ENDED'; terminalId: string }
-  | { type: 'terminal.BELL_WINDOW_ENDED'; terminalId: string };
-
-type BellNotifyTimerReport = { type: 'terminal.BELL_NOTIFY_WINDOW_ENDED'; terminalId: string };
-
 export type CodeTerminalEvent =
   /** The surface started over its folder: the panel asks for the running terminals */
   | { type: 'CODE_STARTED'; baseDirectory?: string; settings?: Partial<TerminalBellSettings> }
@@ -154,50 +148,18 @@ export type CodeTerminalEvent =
   | { type: 'terminal.REWIND_SEEK'; at: number }
   | { type: 'terminal.REWIND_CLOSE' }
   | { type: 'terminal.REWIND_RESIZE'; cols: number; rows: number }
-  | { type: 'terminal.RESIZED'; data: TerminalGrid }
-  // Reports from child bell timers
-  | (BellTimerReport & { from?: string })
-  | (BellNotifyTimerReport & { from?: string });
-
-const bellTimerState = state<
-  { data: { terminalId: string; flash: boolean }; reports: BellTimerReport },
-  never
->()({
-  data: { terminalId: given, flash: given },
-  run: async ({ data, sleep, report }) => {
-    if (data.flash) {
-      await sleep(BELL_FLASH_MS);
-      report({ type: 'terminal.BELL_FLASH_ENDED', terminalId: data.terminalId });
-      await sleep(BELL_WINDOW_MS - BELL_FLASH_MS);
-    } else {
-      await sleep(BELL_WINDOW_MS);
-    }
-    report({ type: 'terminal.BELL_WINDOW_ENDED', terminalId: data.terminalId });
-  },
-  failed: () => {},
-});
-
-const bellNotifyTimerState = state<
-  { data: { terminalId: string }; reports: BellNotifyTimerReport },
-  never
->()({
-  data: { terminalId: given },
-  run: async ({ data, sleep, report }) => {
-    await sleep(BELL_NOTIFY_WINDOW_MS);
-    report({ type: 'terminal.BELL_NOTIFY_WINDOW_ENDED', terminalId: data.terminalId });
-  },
-  failed: () => {},
-});
+  | { type: 'terminal.RESIZED'; data: TerminalGrid };
 
 type CodeTerminalShape = {
   data: CodeTerminalData;
   reports: CodeTerminalReport;
-  starts: {
-    bellTimers: Each<typeof bellTimerState>;
-    notifyTimers: Each<typeof bellNotifyTimerState>;
+  arms: {
+    bellFlash: 'each';
+    bellWindow: 'each';
+    bellNotify: 'each';
   };
   calls: {
-    list: 'one';
+    list: 'single';
     create: { readonly many: CreateCallInput };
     close: { readonly many: CodeAsks['terminal.CLOSE_TERMINAL']['args'] };
     restart: { readonly many: CodeAsks['terminal.RESTART_TERMINAL']['args'] };
@@ -256,18 +218,33 @@ export const terminalState = state<CodeTerminalShape, CodeTerminalEvent>()({
     statusNotified: {},
     failures: [],
   },
-  starts: (start) => ({
-    bellTimers: start(bellTimerState, {
-      each: 'bells',
-      given: (terminalId, data) => ({ terminalId, flash: data.bells[terminalId] === 'flashing' }),
+  arms: ({ each }) => ({
+    bellFlash: each({
+      after: BELL_FLASH_MS,
+      expired: ({ key: terminalId, data }) => {
+        if (data.bells[terminalId] !== 'flashing') return;
+        return { data: { bells: { ...data.bells, [terminalId]: 'quiet' } } };
+      },
     }),
-    notifyTimers: start(bellNotifyTimerState, {
-      each: 'notifying',
-      given: (terminalId) => ({ terminalId }),
+    bellWindow: each({
+      after: BELL_WINDOW_MS,
+      expired: ({ key: terminalId, data }) => {
+        if (!(terminalId in data.bells)) return;
+        const { [terminalId]: _closed, ...bells } = data.bells;
+        return { data: { bells } };
+      },
+    }),
+    bellNotify: each({
+      after: BELL_NOTIFY_WINDOW_MS,
+      expired: ({ key: terminalId, data }) => {
+        if (!(terminalId in data.notifying)) return;
+        const { [terminalId]: _closed, ...notifying } = data.notifying;
+        return { data: { notifying } };
+      },
     }),
   }),
-  calls: ({ one, many }) => ({
-    list: one('code', 'terminal.REFRESH_LIST', {
+  calls: ({ single, many }) => ({
+    list: single('code', 'terminal.REFRESH_LIST', {
       done: (outcome, { data, report }) => {
         if (!outcome.ok) return { data: { failures: withFailure(data.failures, outcome.failure.message) } };
         const terminals = outcome.value;
@@ -459,7 +436,7 @@ export const terminalState = state<CodeTerminalShape, CodeTerminalEvent>()({
     'terminal.CLIPBOARD': ({ data: { text } }) => {
       void window.electronAPI?.clipboard.writeText(text).catch(() => false);
     },
-    'terminal.BELL': ({ data: { terminalId, bellId } }, { data }) => {
+    'terminal.BELL': ({ data: { terminalId, bellId } }, { data, arm }) => {
       const before = data.activity[terminalId] ?? {};
       const activity = { ...data.activity, [terminalId]: { ...before, bell: true } };
 
@@ -467,6 +444,8 @@ export const terminalState = state<CodeTerminalShape, CodeTerminalEvent>()({
       if (data.bells[terminalId] === undefined) {
         const flash = data.settings?.bellFlash !== false;
         bells = { ...data.bells, [terminalId]: flash ? 'flashing' : 'quiet' };
+        if (flash) arm('bellFlash', terminalId);
+        arm('bellWindow', terminalId);
       }
 
       let notifying: Record<string, true> | undefined;
@@ -476,6 +455,7 @@ export const terminalState = state<CodeTerminalShape, CodeTerminalEvent>()({
         !document.hasFocus()
       ) {
         notifying = { ...data.notifying, [terminalId]: true };
+        arm('bellNotify', terminalId);
         showBellNotification(bellId);
       }
 
@@ -486,20 +466,6 @@ export const terminalState = state<CodeTerminalShape, CodeTerminalEvent>()({
           ...(notifying ? { notifying } : {}),
         },
       };
-    },
-    'terminal.BELL_FLASH_ENDED': ({ terminalId }, { data }) => {
-      if (data.bells[terminalId] !== 'flashing') return;
-      return { data: { bells: { ...data.bells, [terminalId]: 'quiet' } } };
-    },
-    'terminal.BELL_WINDOW_ENDED': ({ terminalId }, { data }) => {
-      if (!(terminalId in data.bells)) return;
-      const { [terminalId]: _closed, ...bells } = data.bells;
-      return { data: { bells } };
-    },
-    'terminal.BELL_NOTIFY_WINDOW_ENDED': ({ terminalId }, { data }) => {
-      if (!(terminalId in data.notifying)) return;
-      const { [terminalId]: _closed, ...notifying } = data.notifying;
-      return { data: { notifying } };
     },
     'terminal.NOTIFIED': ({ data: { terminalId, title, body } }, { data }) => {
       const before = data.activity[terminalId] ?? {};

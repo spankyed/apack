@@ -6,7 +6,7 @@ import type { GitStatusFile, GhPullRequest, GhPRComment, GhReviewThread } from '
 import { claudeCode } from './claude-code/index.ts'
 import type { QueryOptions, QueryHandle, AuthStatus, SessionInfo, SessionListOptions, SessionTranscriptEntry, SessionViewOptions } from './claude-code/index.ts'
 import type { ExecOnceOptions, ExecOnceResult } from './claude-code/runner.ts'
-import { storeHandle, getHandle, clearHandle } from './claude-code/handle-store.ts'
+import { storeHandle, getHandle, clearHandle, endHandle } from './claude-code/handle-store.ts'
 import { codexExec } from './codex/runner.ts'
 import type { CodexExecOptions, CodexExecResult } from './codex/runner.ts'
 import { testCli, isCliName } from '../utils/resolve-cli.ts'
@@ -72,6 +72,8 @@ export interface CliServiceType {
     getHandle(key: string): QueryHandle | undefined
     /** Clear a stored handle (call on query end to avoid leaking references). */
     clearHandle(key: string): void
+    /** Kill and clear an active handle for `key` (used on thread delete/revert/summarize). */
+    endHandle(key: string): void
     /**
      * Low-level one-shot CLI invocation. Used by `CC: Handle Revert` to run
      * `claude --resume <sid> --rewind-files <uuid>` for file-rewind on revert.
@@ -102,9 +104,6 @@ export interface CliServiceType {
 }
 
 function createCliService(): CliServiceType {
-  let gitRepo: AppGitRepository | null = null
-  let lastCwd: string | null = null
-
   function resolveCwd(): string {
     const codeSettings = featureSettings.forFeature('code').get()
     let cwd = codeSettings?.defaultBaseDirectory || codeSettings?.baseDirectory || null
@@ -119,13 +118,14 @@ function createCliService(): CliServiceType {
     return cwd
   }
 
-  function getGitRepo(): AppGitRepository {
-    const cwd = resolveCwd()
-    if (!gitRepo || lastCwd !== cwd) {
-      gitRepo = openGitRepository(cwd)
-      lastCwd = cwd
+  /** Opens a repository for one operation and closes it on exit so no lingering git reader leaks across calls or directory changes. */
+  async function withGitRepo<T>(run: (repo: AppGitRepository) => Promise<T>): Promise<T> {
+    const repo = openGitRepository(resolveCwd())
+    try {
+      return await run(repo)
+    } finally {
+      await repo.close()
     }
-    return gitRepo
   }
 
   return {
@@ -138,49 +138,49 @@ function createCliService(): CliServiceType {
     },
     git: {
       async commit(message: string): Promise<void> {
-        await getGitRepo().commit(message)
+        await withGitRepo((repo) => repo.commit(message))
       },
       async readStatus(): Promise<GitStatusFile[]> {
-        return getGitRepo().readStatus()
+        return withGitRepo((repo) => repo.readStatus())
       },
       async readCurrentBranch(): Promise<string> {
-        return getGitRepo().readCurrentBranch()
+        return withGitRepo((repo) => repo.readCurrentBranch())
       },
       getWorkingDir(): string {
         return resolveCwd()
       },
       async readDiff(paths?: string[]): Promise<string> {
-        const repo = getGitRepo()
-        if (!paths || paths.length === 0) {
-          return repo.readDiff()
-        }
-        return repo.readDiffs(paths)
+        return withGitRepo((repo) => (!paths || paths.length === 0 ? repo.readDiff() : repo.readDiffs(paths)))
       },
       async checkpoint(): Promise<string> {
-        return (await getGitRepo().checkpoint()).id
+        return withGitRepo(async (repo) => (await repo.checkpoint()).id)
       },
       async changedSince(id: string) {
-        return getGitRepo().changedSince(id)
+        return withGitRepo((repo) => repo.changedSince(id))
       },
       async restoreCheckpoint(id: string): Promise<void> {
-        await getGitRepo().restoreCheckpoint(id)
+        await withGitRepo((repo) => repo.restoreCheckpoint(id))
       },
     },
     github: {
       async findPRForBranch(branch?: string): Promise<GhPullRequest | null> {
         try {
-          const repository = getGitRepo()
-          const branchName = branch || await repository.readCurrentBranch()
-          return await (await gitHubApiFor(repository)).findPRForBranch(branchName)
+          const { api, branchName } = await withGitRepo(async (repository) => ({
+            branchName: branch || await repository.readCurrentBranch(),
+            api: await gitHubApiFor(repository),
+          }))
+          return await api.findPRForBranch(branchName)
         } catch {
           return null
         }
       },
       async getPRDetails(number: number, repo?: { owner: string; name: string }): Promise<GhPullRequest & { comments: GhPRComment[] }> {
-        return (await gitHubApiFor(getGitRepo(), repo)).getPRDetails(number)
+        const api = await withGitRepo((repository) => gitHubApiFor(repository, repo))
+        return api.getPRDetails(number)
       },
       async getReviewThreads(number: number, repo?: { owner: string; name: string }): Promise<GhReviewThread[]> {
-        return (await gitHubApiFor(getGitRepo(), repo)).getReviewThreads(number)
+        const api = await withGitRepo((repository) => gitHubApiFor(repository, repo))
+        return api.getReviewThreads(number)
       },
     },
     claudeCode: {
@@ -222,6 +222,7 @@ function createCliService(): CliServiceType {
       storeHandle,
       getHandle,
       clearHandle,
+      endHandle,
       exec(args, opts) {
         const cwd = opts?.cwd ?? resolveCwd()
         return claudeCode.exec(args, { ...opts, cwd })

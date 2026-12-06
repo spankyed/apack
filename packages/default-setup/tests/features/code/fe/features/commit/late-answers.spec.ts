@@ -13,10 +13,10 @@ const worktree = (of: string) => ({ path: of, head: 'abc', branch: 'main', isBar
 const commit = (of: string) => ({ hash: of, parents: [], subject: of, authorName: '', authorEmail: '', date: '', refs: [] });
 
 const LISTS = [
-  { ask: 'commit.GET_ALL_BRANCHES', read: (h: CommitHarness) => h.remotes().data.availableBranches, answer: (of: string) => ({ branches: [of] }), shown: (of: string): unknown[] => [of] },
-  { ask: 'commit.STASH_LIST', read: (h: CommitHarness) => h.stashes().data.stashList, answer: (of: string) => ({ stashes: [stash(of)] }), shown: (of: string): unknown[] => [stash(of)] },
-  { ask: 'commit.WORKTREE_LIST', read: (h: CommitHarness) => h.worktrees().data.worktreeList, answer: (of: string) => ({ worktrees: [worktree(of)] }), shown: (of: string): unknown[] => [worktree(of)] },
-  { ask: 'commit.LOG_LIST', read: (h: CommitHarness) => h.history().data.commitLog, answer: (of: string) => ({ commits: [commit(of)] }), shown: (of: string): unknown[] => [commit(of)] },
+  { ask: 'commit.GET_ALL_BRANCHES', trigger: (h: CommitHarness) => h.sendRemotes({ type: 'GET_ALL_BRANCHES' }), read: (h: CommitHarness) => h.remotes().data.availableBranches, answer: (of: string) => ({ branches: [of] }), shown: (of: string): unknown[] => [of] },
+  { ask: 'commit.STASH_LIST', trigger: (h: CommitHarness) => h.sendStashes({ type: 'STASH_LIST' }), read: (h: CommitHarness) => h.stashes().data.stashList, answer: (of: string) => ({ stashes: [stash(of)] }), shown: (of: string): unknown[] => [stash(of)] },
+  { ask: 'commit.WORKTREE_LIST', trigger: (h: CommitHarness) => h.sendWorktrees({ type: 'WORKTREE_LIST' }), read: (h: CommitHarness) => h.worktrees().data.worktreeList, answer: (of: string) => ({ worktrees: [worktree(of)] }), shown: (of: string): unknown[] => [worktree(of)] },
+  { ask: 'commit.LOG_LIST', trigger: (h: CommitHarness) => h.sendHistory({ type: 'LOG_LIST' }), read: (h: CommitHarness) => h.history().data.commitLog, answer: (of: string) => ({ commits: [commit(of)] }), shown: (of: string): unknown[] => [commit(of)] },
 ] as const;
 
 it.each(LISTS)('shows what answers the latest $ask, and stops waiting on the one made over the folder before', async ({ ask, read, answer, shown }) => {
@@ -34,11 +34,11 @@ it.each(LISTS)('shows what answers the latest $ask, and stops waiting on the one
   expect(read(h)).toEqual(shown('two'));
 });
 
-it.each(LISTS)('asks for $ask again in place of the read under way, whose answer is not waited on', async ({ ask, read, answer, shown }) => {
+it.each(LISTS)('asks for $ask again in place of the read under way, whose answer is not waited on', async ({ ask, trigger, read, answer, shown }) => {
   const h = startCommit({ directory: null });
   running.push(h);
   h.send({ type: 'CODE_STARTED', directory: '/work/one' });
-  h.send({ type: ask });
+  trigger(h);
   const [earlier, latest] = h.asksOf(ask);
 
   expect(earlier!.stopped).toBe(true);

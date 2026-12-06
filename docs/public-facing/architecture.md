@@ -97,7 +97,7 @@ A connection's own `CLIENT_CONNECTED` skips the systems of external packs with f
 
 A reconnect re-accepts every pack frontend and replaces each surface's actor, so the surface remounts: what the old
 connection left unanswered goes with the old actor, and the surface asks again on its new one's `SURFACE_STARTED`.
-State a component holds in a `ref` goes too. Hold what the user has typed and not saved in `useSurfaceDraft(name,
+State a component holds in a `ref` goes too. Hold what the user has typed and not saved in `useSurfaceDraft(ref, name,
 initial)` (`@apackdev/sdk/fe`) instead: it is kept by the surface's ref, so the remounted component is handed the same
 value. It lasts as long as the window; what must outlive an app restart is saved.
 

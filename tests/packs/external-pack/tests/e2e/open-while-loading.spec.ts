@@ -11,10 +11,10 @@ const MEMOS = `${PACK_ID}/memos`;
 
 /** Enables or disables the pack as its switch in the Packs tab does */
 const togglePack = (page: Page) => page.evaluate((packId) => {
-  (window as any).applicationState.surface('host/packs').send({ type: 'UI.TOGGLE_ENABLED', packId });
+  (window as any).applicationState.sendToSurface('host/packs', { type: 'UI.TOGGLE_ENABLED', packId });
 }, PACK_ID);
 const hasMemos = (page: Page) => page.evaluate((memos) =>
-  (window as any).applicationState.getSnapshot().context.surfaces.some((surface: { id: string }) => surface.id === memos), MEMOS);
+  (window as any).applicationState.read().data.surfaceIds.includes(memos), MEMOS);
 
 test("opens a pack's surface asked for while the pack's frontend loads, once it has loaded", async ({ app, appPage }) => {
   await app.waitForSurface('memos');
@@ -31,11 +31,13 @@ test("opens a pack's surface asked for while the pack's frontend loads, once it 
     win.applicationState.onEvent(({ to, event }: { to: string; event: { type: string } }) => {
       if (to === memos) win.__memosEvents.push(event.type);
     });
-    const subscription = win.applicationState.subscribe((snapshot: { context: { packLoadRunning: boolean; surfaces: Array<{ id: string }> } }) => {
-      if (win.__openedWhileLoading || !snapshot.context.packLoadRunning) return;
-      if (snapshot.context.surfaces.some((surface) => surface.id === memos)) return;
+    const unsubscribe = win.applicationState.system.subscribe((changed: readonly string[]) => {
+      if (!changed.includes('host/application')) return;
+      const snapshot = win.applicationState.read();
+      if (!snapshot || win.__openedWhileLoading || !snapshot.data.packLoadRunning) return;
+      if (snapshot.data.surfaceIds.includes(memos)) return;
       win.__openedWhileLoading = true;
-      subscription.unsubscribe();
+      unsubscribe();
       win.applicationState.send({ type: 'OPEN_SURFACE', surface: memos, events: [{ type: 'E2E_LINK_FOLLOWED' }] });
     });
   }, { memos: MEMOS });
@@ -43,7 +45,7 @@ test("opens a pack's surface asked for while the pack's frontend loads, once it 
   await togglePack(appPage);
 
   await expect.poll(() => appPage.evaluate(() => (window as any).__openedWhileLoading)).toBe(true);
-  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.getSnapshot().context.activeSurface.id))
+  await expect.poll(() => appPage.evaluate(() => (window as any).applicationState.read().data.activeSurfaceId))
     .toBe(MEMOS);
   await expect.poll(() => appPage.evaluate(() => (window as any).__memosEvents as string[])).toContain('E2E_LINK_FOLLOWED');
 });

@@ -122,7 +122,7 @@
           :key="child.id"
           :node="child"
           :depth="depth + 1"
-          :node-details="nodeDetailsMap?.get(child.id)"
+          :node-details="nodeDetailsMap?.[child.id]"
           @toggle="(nodeId) => $emit('toggle', nodeId)"
           @request-details="(nodeId) => $emit('request-details', nodeId)"
           @open-flow="(flowId) => $emit('open-flow', flowId)"
@@ -145,7 +145,7 @@ interface Props {
   node: RunNode | RunTree;
   depth?: number;
   nodeDetails?: RunNode;
-  nodeDetailsMap?: ReadonlyMap<string, RunNode>;
+  nodeDetailsMap?: Readonly<Record<string, RunNode>>;
 }
 
 const props = withDefaults(defineProps<Props>(), {

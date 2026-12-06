@@ -9,19 +9,14 @@ import {
   goBack,
   goForward,
   pushNavHistory,
-  viewRead,
-  viewWrites,
-  writeEnded,
-  writeSent,
-  writing,
   type NavHistory,
   type SurfaceChrome,
   type TrailClickEvent,
-  type ViewWrites,
 } from '@apackdev/sdk/fe';
 import { Trash2 } from 'lucide-vue-next';
+import type { EARS } from '#generated/ears.ts';
 import { state, type PackNet } from '#generated/state.ts';
-import type { NoteDTO, NoteSummary } from '#generated/types.ts';
+import type { NoteDTO, NoteSummary, RecentNote } from '#generated/types.ts';
 import type { Contract, NotesContext, NotesInboxEvent } from './contract.ts';
 
 export const id = 'notes' as const;
@@ -42,10 +37,6 @@ type UIEvent =
   | { type: 'NOTE.TOGGLE_EXPAND'; nodeId: string }
   | { type: 'NOTE.LINK_CLICKED'; noteId: string }
   | { type: 'NOTE.REQUEST_DOCUMENT_INSERT'; parentId: string; cursorPos: number }
-  /** What the tree view read, which the canvas hands on: every note as the tree shows it */
-  | { type: 'NOTES.READ'; notes: NoteSummary[] }
-  /** What an open note's view read: the note with its text, or `null` once it's gone */
-  | { type: 'NOTE.READ'; noteId: string; note: NoteDTO | null }
   | { type: 'NOTE.TOGGLE_SELECT'; noteId: string }
   | { type: 'NOTE.RANGE_SELECT'; noteIds: string[] }
   | { type: 'NOTE.CLEAR_SELECTION' }
@@ -83,6 +74,23 @@ type PendingSubDocumentInsert = { key: string; cursorPos: number; parentId: stri
 
 type NotesData = Omit<NotesContext, 'pendingSubDocumentInsert'> & {
   pendingSubDocumentInsert: PendingSubDocumentInsert | null;
+  /** Optimistic note write keys still unanswered; value is the target noteId for content writes or `true` otherwise. */
+  pendingWrites: Record<string, string | true>;
+  /** True if any write in the current batch was refused (rolls back optimistic edits when the batch empties). */
+  writeRefused: boolean;
+  /** Target note ids of refused content writes in the current batch. */
+  refusedContentIds: string[];
+  /** Latest authoritative `notes/tree` snapshot received from `follows.tree`. */
+  serverTree: NoteSummary[] | undefined;
+  /** True if `follows.tree` delivered an update while `pendingWrites` was non-empty. */
+  heldTree: boolean;
+  /** Latest authoritative `notes/note` content for active/pending notes received from `follows.openNote` / `follows.openTask`. */
+  serverContents: Record<string, string>;
+  /** Note ids whose `follows.openNote` / `follows.openTask` content arrived while `pendingWrites` was non-empty. */
+  heldContentIds: string[];
+  /** Welcome page recent & favorite notes followed while in `welcome`. */
+  recentNotes: RecentNote[];
+  favoriteNotes: RecentNote[];
   /** How the last import ended, until another folder is picked */
   imported: OutcomeOf<NotesAsks['IMPORT_NOTES']> | undefined;
   /** How the last export ended, until another is made */
@@ -101,8 +109,8 @@ type NotesShape = {
     reorderNote: { readonly each: NotesAsks['REORDER_NOTE']['args'] };
     permanentlyDeleteNote: { readonly each: NotesAsks['PERMANENTLY_DELETE_NOTE']['args'] };
     emptyTrash: 'each';
-    importNotes: { readonly one: NotesAsks['IMPORT_NOTES']['args'] };
-    exportNotes: { readonly one: NotesAsks['EXPORT_NOTES']['args'] };
+    importNotes: { readonly single: NotesAsks['IMPORT_NOTES']['args'] };
+    exportNotes: { readonly single: NotesAsks['EXPORT_NOTES']['args'] };
   };
   states: {
     welcome: {};
@@ -149,6 +157,150 @@ const followed = (data: Read<NotesData>, notes: NoteSummary[]) => ({
   currentNote: data.currentNoteId ? notes.find(n => n.id === data.currentNoteId) ?? data.currentNote : null,
   selectedTask: data.selectedTaskId ? notes.find(n => n.id === data.selectedTaskId) ?? data.selectedTask : null,
 });
+
+function trackWrite(pending: Read<Record<string, string | true>>, key: string, contentNoteId?: string): Record<string, string | true> {
+  return { ...pending, [key]: contentNoteId ?? true };
+}
+
+function hasPendingWrites(pending: Read<Record<string, string | true>>): boolean {
+  return Object.keys(pending).length > 0;
+}
+
+function pruneServerContents(
+  serverContents: Read<Record<string, string>>,
+  currentNoteId: string | null,
+  selectedTaskId: string | null,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  if (currentNoteId && currentNoteId in serverContents) next[currentNoteId] = serverContents[currentNoteId];
+  if (selectedTaskId && selectedTaskId in serverContents) next[selectedTaskId] = serverContents[selectedTaskId];
+  return next;
+}
+
+function applyServerTree(data: Read<NotesData>, notes: readonly Read<NoteSummary>[]) {
+  const list = notes as NoteSummary[];
+  // The open note is gone — deleted here or in another window
+  if (data.currentNoteId !== null && !list.some(n => n.id === data.currentNoteId)) {
+    return {
+      at: 'welcome' as const,
+      data: {
+        ...followed(data, list),
+        serverTree: list,
+        heldTree: false,
+        currentNoteId: null,
+        currentNote: null,
+        selectedTaskId: null,
+        selectedTask: null,
+        navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
+      },
+    };
+  }
+  const taskGone = data.selectedTaskId !== null && !list.some(n => n.id === data.selectedTaskId);
+  return {
+    data: {
+      ...followed(data, list),
+      ...(taskGone ? { selectedTaskId: null, selectedTask: null } : {}),
+      serverTree: list,
+      heldTree: false,
+    },
+  };
+}
+
+function applyOrHoldNoteContent(data: Read<NotesData>, noteId: string | null, note: Read<NoteDTO> | null) {
+  if (!noteId || !note) return;
+  const baseServer = hasPendingWrites(data.pendingWrites)
+    ? data.serverContents
+    : pruneServerContents(data.serverContents, data.currentNoteId, data.selectedTaskId);
+  const serverContents = { ...baseServer, [noteId]: note.content };
+  if (hasPendingWrites(data.pendingWrites)) {
+    return {
+      data: {
+        serverContents,
+        heldContentIds: data.heldContentIds.includes(noteId)
+          ? [...data.heldContentIds]
+          : [...data.heldContentIds, noteId],
+      },
+    };
+  }
+  return {
+    data: {
+      serverContents,
+      contents: { ...data.contents, [noteId]: note.content },
+    },
+  };
+}
+
+function reconcileContentsAfterWrites(
+  data: Read<NotesData>,
+  refusedContentIds: readonly string[],
+): Record<string, string> | undefined {
+  const ids = new Set<string>(refusedContentIds);
+  for (const noteId of data.heldContentIds) {
+    if (noteId === data.currentNoteId || noteId === data.selectedTaskId) ids.add(noteId);
+  }
+  if (ids.size === 0) return undefined;
+  let changed = false;
+  const next = { ...data.contents };
+  for (const noteId of ids) {
+    if (noteId in data.serverContents) {
+      next[noteId] = data.serverContents[noteId];
+      changed = true;
+    }
+  }
+  return changed ? next : undefined;
+}
+
+function settleNoteWrite(
+  data: Read<NotesData>,
+  key: string,
+  outcome: { readonly ok: boolean },
+) {
+  if (!(key in data.pendingWrites)) return;
+  const writeTarget = data.pendingWrites[key];
+  const { [key]: _removed, ...remaining } = data.pendingWrites;
+  const refused = data.writeRefused || !outcome.ok;
+  const refusedContentIds = !outcome.ok && typeof writeTarget === 'string' && !data.refusedContentIds.includes(writeTarget)
+    ? [...data.refusedContentIds, writeTarget]
+    : [...data.refusedContentIds];
+  if (hasPendingWrites(remaining)) {
+    return {
+      data: {
+        pendingWrites: remaining,
+        writeRefused: refused,
+        refusedContentIds,
+      },
+    };
+  }
+  const nextContents = reconcileContentsAfterWrites(data, refusedContentIds);
+  if ((data.heldTree || refused) && data.serverTree !== undefined) {
+    const applied = applyServerTree(data, data.serverTree);
+    const nextCurrentId = 'currentNoteId' in applied.data ? applied.data.currentNoteId : data.currentNoteId;
+    const nextTaskId = 'selectedTaskId' in applied.data ? applied.data.selectedTaskId : data.selectedTaskId;
+    return {
+      ...('at' in applied ? { at: applied.at } : {}),
+      data: {
+        ...applied.data,
+        ...(nextContents ? { contents: nextContents } : {}),
+        serverContents: pruneServerContents(data.serverContents, nextCurrentId ?? null, nextTaskId ?? null),
+        pendingWrites: remaining,
+        writeRefused: false,
+        refusedContentIds: [],
+        heldContentIds: [],
+      },
+    };
+  }
+  return {
+    data: {
+      ...(nextContents ? { contents: nextContents } : {}),
+      serverContents: pruneServerContents(data.serverContents, data.currentNoteId, data.selectedTaskId),
+      pendingWrites: remaining,
+      writeRefused: false,
+      refusedContentIds: [],
+      heldTree: false,
+      heldContentIds: [],
+    },
+  };
+}
 
 function selectNoteData(data: Read<NotesData>, noteId: string, isHistoryNav = false): Partial<NotesData> {
   const note = data.notes.find(n => n.id === noteId) || null;
@@ -263,7 +415,15 @@ const notesState = state<NotesShape, NotesEvents>()({
   data: {
     notes: [],
     contents: {},
-    writes: viewWrites(),
+    pendingWrites: {},
+    writeRefused: false,
+    refusedContentIds: [],
+    serverTree: undefined,
+    heldTree: false,
+    serverContents: {},
+    heldContentIds: [],
+    recentNotes: [],
+    favoriteNotes: [],
     createdNoteId: null,
     currentNoteId: null,
     currentNote: null,
@@ -282,22 +442,52 @@ const notesState = state<NotesShape, NotesEvents>()({
     imported: undefined,
     exported: undefined,
   },
-  calls: ({ one, each }) => ({
+  follows: (follow) => ({
+    tree: follow('notes', 'tree', {
+      updated: (update, { data }) => {
+        if (!update.ok) return;
+        const notes = update.value;
+        if (hasPendingWrites(data.pendingWrites)) {
+          return { data: { serverTree: notes, heldTree: true } };
+        }
+        return applyServerTree(data, notes);
+      },
+    }),
+  }),
+  calls: ({ single, each }) => ({
     createNote: each('notes', 'CREATE_NOTE', {
       args: (_key, input) => input,
       done: (outcome, { key, data, snapshot, tell }) => {
-        const writes = writeEnded(data.writes as ViewWrites, key, !outcome.ok);
         const matchesPendingInsert = data.pendingSubDocumentInsert?.key === key;
         if (!outcome.ok || !outcome.value.note) {
+          const settled = settleNoteWrite(data, key, { ok: false });
+          if (!settled) {
+            return matchesPendingInsert
+              ? { data: { pendingSubDocumentInsert: null, lastSubDocumentInsertChildId: null } }
+              : undefined;
+          }
           return {
+            ...('at' in settled ? { at: settled.at } : {}),
             data: {
-              writes,
+              ...settled.data,
               ...(matchesPendingInsert ? { pendingSubDocumentInsert: null, lastSubDocumentInsertChildId: null } : {}),
             },
           };
         }
         const note = outcome.value.note;
-        const updatedNotes = withNote(data.notes, note);
+        const { [key]: _removed, ...remaining } = data.pendingWrites;
+        const writesDone = !hasPendingWrites(remaining);
+        const reconciledFromServer = writesDone && (data.heldTree || data.writeRefused) && data.serverTree !== undefined;
+        const baseNotes = reconciledFromServer ? data.serverTree! : data.notes;
+        const updatedNotes = withNote(baseNotes, note);
+        const nextContents = writesDone ? reconcileContentsAfterWrites(data, data.refusedContentIds) : undefined;
+        const writePatch = {
+          pendingWrites: remaining,
+          ...(nextContents ? { contents: nextContents } : {}),
+          ...(writesDone ? { writeRefused: false, refusedContentIds: [], heldTree: false, heldContentIds: [] } : {}),
+        };
+        const finalizeServerContents = (currentNoteId: string | null, selectedTaskId: string | null) =>
+          (writesDone ? { serverContents: pruneServerContents(data.serverContents, currentNoteId, selectedTaskId) } : {});
 
         if (snapshot.at === 'welcome') {
           const taskList = findNearestTaskList(updatedNotes, note.id);
@@ -307,7 +497,8 @@ const notesState = state<NotesShape, NotesEvents>()({
             return {
               at: 'editor',
               data: {
-                writes,
+                ...writePatch,
+                ...finalizeServerContents(taskList.id, note.id),
                 notes: updatedNotes,
                 currentNoteId: taskList.id,
                 currentNote: taskList,
@@ -323,7 +514,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           return {
             at: 'editor',
             data: {
-              writes,
+              ...writePatch,
+              ...finalizeServerContents(note.id, null),
               notes: updatedNotes,
               createdNoteId: note.id,
               currentNoteId: note.id,
@@ -338,13 +530,29 @@ const notesState = state<NotesShape, NotesEvents>()({
 
         // In editor state
         if (matchesPendingInsert) {
+          // If a held server tree deleted the open note while inserting a sub-document, return to welcome
+          if (reconciledFromServer && data.currentNoteId !== null && !updatedNotes.some(n => n.id === data.currentNoteId)) {
+            const applied = applyServerTree(data, updatedNotes);
+            return {
+              ...('at' in applied ? { at: applied.at } : {}),
+              data: {
+                ...applied.data,
+                ...writePatch,
+                ...finalizeServerContents(null, null),
+                pendingSubDocumentInsert: null,
+                lastSubDocumentInsertChildId: null,
+              },
+            };
+          }
           const pending = data.pendingSubDocumentInsert!;
           const validParentId = data.selectedTaskId ?? data.currentNoteId;
+          const synced = reconciledFromServer ? followed(data, updatedNotes) : { notes: updatedNotes };
           if (!note.parentId || note.parentId !== pending.parentId || note.parentId !== validParentId) {
             return {
               data: {
-                writes,
-                notes: updatedNotes,
+                ...writePatch,
+                ...finalizeServerContents(data.currentNoteId, data.selectedTaskId),
+                ...synced,
                 pendingSubDocumentInsert: null,
                 lastSubDocumentInsertChildId: null,
               },
@@ -352,8 +560,9 @@ const notesState = state<NotesShape, NotesEvents>()({
           }
           return {
             data: {
-              writes,
-              notes: updatedNotes,
+              ...writePatch,
+              ...finalizeServerContents(data.currentNoteId, data.selectedTaskId),
+              ...synced,
               pendingSubDocumentInsert: null,
               lastSubDocumentInsertChildId: note.id,
             },
@@ -366,10 +575,12 @@ const notesState = state<NotesShape, NotesEvents>()({
           const taskAncestors = getAncestorChain(updatedNotes, note.id);
           const taskListIndex = taskAncestors.findIndex(a => a.id === data.currentNoteId);
           const intermediateIds = taskAncestors.slice(taskListIndex + 1).map(a => a.id);
+          const synced = reconciledFromServer ? followed(data, updatedNotes) : { notes: updatedNotes };
           return {
             data: {
-              writes,
-              notes: updatedNotes,
+              ...writePatch,
+              ...finalizeServerContents(data.currentNoteId, note.id),
+              ...synced,
               createdNoteId: note.id,
               selectedTaskId: note.id,
               selectedTask: note,
@@ -387,7 +598,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           tell(id, { type: 'VIEW_NOTE', id: note.id });
           return {
             data: {
-              writes,
+              ...writePatch,
+              ...finalizeServerContents(nearestTaskList.id, note.id),
               notes: updatedNotes,
               currentNoteId: nearestTaskList.id,
               currentNote: nearestTaskList,
@@ -403,7 +615,8 @@ const notesState = state<NotesShape, NotesEvents>()({
         const ancestorIds = getAncestorChain(updatedNotes, note.id).map(n => n.id);
         return {
           data: {
-            writes,
+            ...writePatch,
+            ...finalizeServerContents(note.id, null),
             notes: updatedNotes,
             createdNoteId: note.id,
             currentNoteId: note.id,
@@ -418,39 +631,39 @@ const notesState = state<NotesShape, NotesEvents>()({
     }),
     updateNote: each('notes', 'UPDATE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     deleteNote: each('notes', 'DELETE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     softDeleteNote: each('notes', 'SOFT_DELETE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     restoreNote: each('notes', 'RESTORE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     moveNote: each('notes', 'MOVE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     reorderNote: each('notes', 'REORDER_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     permanentlyDeleteNote: each('notes', 'PERMANENTLY_DELETE_NOTE', {
       args: (_key, input) => input,
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
     emptyTrash: each('notes', 'EMPTY_TRASH', {
-      done: (outcome, { key, data }) => ({ data: { writes: writeEnded(data.writes as ViewWrites, key, !outcome.ok) } }),
+      done: (outcome, { key, data }) => settleNoteWrite(data, key, outcome),
     }),
-    importNotes: one('notes', 'IMPORT_NOTES', {
+    importNotes: single('notes', 'IMPORT_NOTES', {
       done: (outcome) => ({ data: { imported: outcome } }),
     }),
-    exportNotes: one('notes', 'EXPORT_NOTES', {
+    exportNotes: single('notes', 'EXPORT_NOTES', {
       done: (outcome) => ({ data: { exported: outcome } }),
     }),
   }),
@@ -459,42 +672,6 @@ const notesState = state<NotesShape, NotesEvents>()({
       if (!entityIs<Contract['opens']>({ event }, { entity: 'Note' })) return;
       tell(id, { type: 'VIEW_NOTE', id: event.id });
       return { at: 'editor', data: openNoteData(data, event.id) };
-    },
-    'NOTES.READ': (event, { data }) => {
-      if (writing(data.writes as ViewWrites)) {
-        return { data: { writes: viewRead(data.writes as ViewWrites).writes } };
-      }
-      const nextWrites = viewRead(data.writes as ViewWrites).writes;
-      // The open note is gone — deleted here or in another window
-      if (data.currentNoteId !== null && !event.notes.some(n => n.id === data.currentNoteId)) {
-        return {
-          at: 'welcome',
-          data: {
-            ...followed(data, event.notes),
-            writes: nextWrites,
-            currentNoteId: null,
-            currentNote: null,
-            navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
-          },
-        };
-      }
-      return {
-        data: {
-          ...followed(data, event.notes),
-          writes: nextWrites,
-        },
-      };
-    },
-    'NOTE.READ': (event, { data }) => {
-      if (writing(data.writes as ViewWrites)) {
-        return { data: { writes: viewRead(data.writes as ViewWrites).writes } };
-      }
-      return {
-        data: {
-          writes: viewRead(data.writes as ViewWrites).writes,
-          ...(event.note ? { contents: { ...data.contents, [event.noteId]: event.note.content } } : {}),
-        },
-      };
     },
     // The settings form's import and export
     'NOTES.IMPORT': (event, { call, cancel }) => {
@@ -512,12 +689,12 @@ const notesState = state<NotesShape, NotesEvents>()({
     'NOTE.SOFT_DELETE': (event, { data, call }) => {
       const key = freshKey();
       call('softDeleteNote', key, { id: event.noteId });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'NOTE.RESTORE': (event, { data, call }) => {
       const key = freshKey();
       call('restoreNote', key, { id: event.noteId });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'NOTE.TOGGLE_EXPAND': (event, { data }) => {
       const isExpanded = data.expandedNodeIds.includes(event.nodeId);
@@ -554,12 +731,12 @@ const notesState = state<NotesShape, NotesEvents>()({
     'NOTE.MOVE': (event, { data, call }) => {
       const key = freshKey();
       call('moveNote', key, { ids: event.noteIds, newParentId: event.newParentId });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key), selectedNoteIds: [] } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key), selectedNoteIds: [] } };
     },
     'NOTE.REORDER': (event, { data, call }) => {
       const key = freshKey();
       call('reorderNote', key, { id: event.noteId, newParentId: event.newParentId, newIndex: event.newIndex });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key), selectedNoteIds: [] } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key), selectedNoteIds: [] } };
     },
     'NOTE.UPDATE_CONTENT': (event, { data, call }) => {
       const key = freshKey();
@@ -567,7 +744,7 @@ const notesState = state<NotesShape, NotesEvents>()({
       return {
         data: {
           contents: { ...data.contents, [event.noteId]: event.content },
-          writes: writeSent(data.writes as ViewWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key, event.noteId),
         },
       };
     },
@@ -580,7 +757,7 @@ const notesState = state<NotesShape, NotesEvents>()({
           currentNote: data.currentNoteId === event.noteId && data.currentNote
             ? { ...data.currentNote, title: event.title }
             : data.currentNote,
-          writes: writeSent(data.writes as ViewWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key),
         },
       };
     },
@@ -593,18 +770,18 @@ const notesState = state<NotesShape, NotesEvents>()({
           currentNote: data.currentNoteId === event.noteId && data.currentNote
             ? { ...data.currentNote, icon: event.icon }
             : data.currentNote,
-          writes: writeSent(data.writes as ViewWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key),
         },
       };
     },
     'NOTE.TOGGLE_FAVORITE': (event, { data, call }) => {
       const existing = data.notes.find(n => n.id === event.noteId);
       const newFavorite = !existing?.favorite;
-      let writes = data.writes as ViewWrites;
+      let pendingWrites = data.pendingWrites as Record<string, string | true>;
       if (existing) {
         const key = freshKey();
         call('updateNote', key, { id: event.noteId, favorite: newFavorite });
-        writes = writeSent(writes, key);
+        pendingWrites = trackWrite(pendingWrites, key);
       }
       return {
         data: {
@@ -615,7 +792,7 @@ const notesState = state<NotesShape, NotesEvents>()({
           selectedTask: data.selectedTaskId === event.noteId && data.selectedTask
             ? { ...data.selectedTask, favorite: newFavorite }
             : data.selectedTask,
-          writes,
+          pendingWrites,
         },
       };
     },
@@ -631,7 +808,7 @@ const notesState = state<NotesShape, NotesEvents>()({
       if (!task) return;
       const key = freshKey();
       call('updateNote', key, { id: event.taskId, completed: !task.completed });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'TASK.UPDATE_CONTENT': (event, { data, call }) => {
       const key = freshKey();
@@ -639,7 +816,7 @@ const notesState = state<NotesShape, NotesEvents>()({
       return {
         data: {
           contents: { ...data.contents, [event.taskId]: event.content },
-          writes: writeSent(data.writes as ViewWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key, event.taskId),
         },
       };
     },
@@ -652,14 +829,14 @@ const notesState = state<NotesShape, NotesEvents>()({
           selectedTask: data.selectedTaskId === event.taskId && data.selectedTask
             ? { ...data.selectedTask, title: event.title }
             : data.selectedTask,
-          writes: writeSent(data.writes as ViewWrites, key),
+          pendingWrites: trackWrite(data.pendingWrites, key),
         },
       };
     },
     'TASK.DELETE': (event, { data, call }) => {
       const key = freshKey();
       call('deleteNote', key, { id: event.taskId });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'TASK.TOGGLE_SHOW_COMPLETED': (_event, { data, call }) => {
       if (!data.currentNoteId) return;
@@ -667,26 +844,26 @@ const notesState = state<NotesShape, NotesEvents>()({
       if (!note) return;
       const key = freshKey();
       call('updateNote', key, { id: data.currentNoteId, hideCompletedChildren: !note.hideCompletedChildren });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'TASK.TOGGLE_HIDE_COMPLETED_CHILDREN': (event, { data, call }) => {
       const note = data.notes.find(n => n.id === event.nodeId);
       if (!note) return;
       const key = freshKey();
       call('updateNote', key, { id: event.nodeId, hideCompletedChildren: !note.hideCompletedChildren });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'NOTE.SHOW_TRASH': () => ({ data: { showTrash: true } }),
     'NOTE.HIDE_TRASH': () => ({ data: { showTrash: false } }),
     'NOTE.PERMANENTLY_DELETE': (event, { data, call }) => {
       const key = freshKey();
       call('permanentlyDeleteNote', key, { id: event.noteId });
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'NOTE.EMPTY_TRASH': (_event, { data, call }) => {
       const key = freshKey();
       call('emptyTrash', key);
-      return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+      return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
     },
     'NOTE.SAVE_SCROLL': (event, { data }) => ({
       data: { noteScrollPositions: { ...data.noteScrollPositions, [event.noteId]: event.scrollTop } },
@@ -698,7 +875,10 @@ const notesState = state<NotesShape, NotesEvents>()({
       const target = nav.stack[nav.index - 1];
       if (target === null) {
         const result = goBack(nav)!;
-        return { at: 'welcome', data: { navHistory: result.history, currentNoteId: null, currentNote: null } };
+        return {
+          at: 'welcome',
+          data: { navHistory: result.history, currentNoteId: null, currentNote: null, selectedTaskId: null, selectedTask: null },
+        };
       }
       if (data.notes.some(n => n.id === target)) {
         const result = goBack(nav)!;
@@ -721,7 +901,10 @@ const notesState = state<NotesShape, NotesEvents>()({
       const target = nav.stack[nav.index + 1];
       if (target === null) {
         const result = goForward(nav)!;
-        return { at: 'welcome', data: { navHistory: result.history, currentNoteId: null, currentNote: null } };
+        return {
+          at: 'welcome',
+          data: { navHistory: result.history, currentNoteId: null, currentNote: null, selectedTaskId: null, selectedTask: null },
+        };
       }
       if (data.notes.some(n => n.id === target)) {
         const result = goForward(nav)!;
@@ -745,6 +928,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           data: {
             currentNoteId: null,
             currentNote: null,
+            selectedTaskId: null,
+            selectedTask: null,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),
           },
         };
@@ -792,6 +977,16 @@ const notesState = state<NotesShape, NotesEvents>()({
   },
   states: {
     welcome: {
+      follows: (follow) => ({
+        recent: follow('notes', 'recent', {
+          args: () => ({ limit: 20 }),
+          updated: (update) => (
+            update.ok
+              ? { data: { recentNotes: update.value.recent, favoriteNotes: update.value.favorites } }
+              : undefined
+          ),
+        }),
+      }),
       on: {
         'NOTE.CREATE': (event, { data, call }) => {
           const key = freshKey();
@@ -801,7 +996,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             parentId: event.parentId,
             displayOrder: event.displayOrder,
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'NOTE.CREATE_TASKLIST': (event, { data, call }) => {
           const key = freshKey();
@@ -810,7 +1005,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             noteType: 'tasklist',
             parentId: event.parentId,
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'TASK.CREATE': (event, { data, call }) => {
           const key = freshKey();
@@ -820,7 +1015,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             skipContentSync: true,
             noteType: 'task',
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'NOTE.SELECT': (event, { data, tell }) => {
           tell(id, { type: 'VIEW_NOTE', id: event.noteId });
@@ -833,11 +1028,23 @@ const notesState = state<NotesShape, NotesEvents>()({
         'NOTE.DELETE': (event, { data, call }) => {
           const key = freshKey();
           call('deleteNote', key, { id: event.noteId });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
       },
     },
     editor: {
+      follows: (follow) => ({
+        openNote: follow('notes', 'note', {
+          from: ['currentNoteId'],
+          args: ({ currentNoteId }) => (currentNoteId ? { id: currentNoteId as EARS.EntityId } : null),
+          updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.currentNoteId, update.value) : undefined),
+        }),
+        openTask: follow('notes', 'note', {
+          from: ['selectedTaskId'],
+          args: ({ selectedTaskId }) => (selectedTaskId ? { id: selectedTaskId as EARS.EntityId } : null),
+          updated: (update, { data }) => (update.ok ? applyOrHoldNoteContent(data, data.selectedTaskId, update.value) : undefined),
+        }),
+      }),
       on: {
         'NOTE.SELECT': (event, { data, tell }) => {
           tell(id, { type: 'VIEW_NOTE', id: event.noteId });
@@ -855,7 +1062,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             parentId: event.parentId,
             displayOrder: event.displayOrder,
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'NOTE.CREATE_TASKLIST': (event, { data, call }) => {
           const key = freshKey();
@@ -864,7 +1071,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             noteType: 'tasklist',
             parentId: event.parentId,
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'TASK.CREATE': (event, { data, call }) => {
           const key = freshKey();
@@ -874,12 +1081,12 @@ const notesState = state<NotesShape, NotesEvents>()({
             skipContentSync: true,
             noteType: 'task',
           });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'NOTE.DELETE': (event, { data, call }) => {
           const key = freshKey();
           call('deleteNote', key, { id: event.noteId });
-          return { data: { writes: writeSent(data.writes as ViewWrites, key) } };
+          return { data: { pendingWrites: trackWrite(data.pendingWrites, key) } };
         },
         'NOTE.LINK_CLICKED': (event, { data, tell }) => {
           tell(id, { type: 'VIEW_NOTE', id: event.noteId });
@@ -896,7 +1103,7 @@ const notesState = state<NotesShape, NotesEvents>()({
             data: {
               pendingSubDocumentInsert: { key, cursorPos: event.cursorPos, parentId: event.parentId },
               lastSubDocumentInsertChildId: null,
-              writes: writeSent(data.writes as ViewWrites, key),
+              pendingWrites: trackWrite(data.pendingWrites, key),
             },
           };
         },
@@ -905,6 +1112,8 @@ const notesState = state<NotesShape, NotesEvents>()({
           data: {
             currentNoteId: null,
             currentNote: null,
+            selectedTaskId: null,
+            selectedTask: null,
             pendingSubDocumentInsert: null,
             lastSubDocumentInsertChildId: null,
             navHistory: pushNavHistory(data.navHistory as NavHistory<string | null>, null),

@@ -340,8 +340,11 @@ const openMatch = (result: typeof searchResults.value[0], match: typeof result.m
 
   // Tell the code surface to scroll to this line once the file is active
   sendCode({
-    type: 'UPDATE_STATE',
-    updates: { pendingRevealLine: { filePath: result.path, line: match.line, column: match.column, lineText: match.lineText } }
+    type: 'REVEAL_LINE',
+    filePath: result.path,
+    line: match.line,
+    column: match.column,
+    lineText: match.lineText,
   })
 }
 

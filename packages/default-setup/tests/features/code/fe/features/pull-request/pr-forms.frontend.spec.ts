@@ -183,7 +183,7 @@ describe("deleting a pull request's branch", () => {
   const merged = { number: 3, title: 'PR 3', body: '', baseRefName: 'main', headRefName: 'feature', isCrossRepository: false, state: 'MERGED', isDraft: false, author: { login: 'me' }, createdAt: '', url: '' }
   const actionBar = (canDeleteBranch: boolean) => {
     const onDelete = vi.fn()
-    mount(PRActionBar, { pr: merged, isMerging: false, isClosing: false, isTogglingDraft: false, isDeletingBranch: false, canDeleteBranch, 'onDelete-branch': onDelete })
+    mount(PRActionBar, { pr: merged, isMerging: false, isClosing: false, isTogglingDraft: false, isDeletingBranch: false, isCheckingOut: false, isCheckedOut: false, canDeleteBranch, 'onDelete-branch': onDelete })
     return onDelete
   }
   afterEach(() => { vi.unstubAllGlobals() })

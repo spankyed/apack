@@ -82,8 +82,8 @@ describe('settling a restore that did not finish', () => {
     h.send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
 
     const metadata = dataOf(h).pendingPersistedMetadata;
-    expect([...(metadata ?? [])].map(([path]) => path)).toEqual(['/src/a.ts', 'terminal:t-1']);
-    expect(metadata?.get('terminal:t-1')).toMatchObject({ isPinned: true, groupId: 'g-1' });
+    expect(Object.keys(metadata ?? {})).toEqual(['/src/a.ts', 'terminal:t-1']);
+    expect(metadata?.['terminal:t-1']).toMatchObject({ isPinned: true, groupId: 'g-1' });
   });
 
   it('keeps the group a tab that has not arrived belongs to', () => {
@@ -93,6 +93,24 @@ describe('settling a restore that did not finish', () => {
     h.send({ type: 'RESTORE_PERSISTED_TABS_SETTLED' });
 
     expect(dataOf(h).tabGroups.map((group) => group.id)).toEqual(['g-1']);
+    expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+  });
+
+  it('arms the restore settle timer in setup and settles automatically after 2500 ms', async () => {
+    vi.useFakeTimers();
+    try {
+      seedTwoTabs();
+      const h = started();
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(true);
+      expect(dataOf(h).pendingTabOrder).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(2500);
+
+      expect(h.read().armed.restorePersistedTabsSettle).toBe(false);
+      expect(dataOf(h).pendingTabOrder).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('persists nothing while the restore is still arriving, so a partial list is never written', () => {
@@ -245,8 +263,7 @@ describe('an open diff read again', () => {
 
   it('keeps what was typed into it, and says the file changed under that', async () => {
     const h = await opened();
-    const typed = dataOf(h).openFiles.map((file) => file.path === 'diff:a.ts:unstaged' ? { ...file, content: 'typed, not saved\n', modified: true } : file);
-    h.send({ type: 'UPDATE_STATE', updates: { openFiles: typed as OpenFile[] } });
+    h.send({ type: 'UPDATE_TAB_CONTENT', path: 'diff:a.ts:unstaged', content: 'typed, not saved\n' });
 
     h.send({ type: 'REFRESH_DIFF_TAB', diff: unstaged('first edit\n', 'staged since\n') });
     expect(theTab(h), 'only the index moved: nothing to settle').toMatchObject({ content: 'typed, not saved\n', modified: true });
@@ -330,5 +347,112 @@ describe('asking for what the surface starts from', () => {
     await first.answer({ baseDirectory: '/first' });
 
     expect(dataOf(h).baseDirectory, 'the stopped ask is not heard after it').toBe('/second');
+  });
+});
+
+describe('toggling quick open', () => {
+  it('starts a file search when opening, cancels it when closing, and does not fire a second search', () => {
+    const h = started();
+    h.reset();
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(true);
+    expect(dataOf(h).quickOpenLoading).toBe(true);
+    const first = h.asksOf('explorer.QUICK_OPEN_SEARCH');
+    expect(first).toHaveLength(1);
+    expect(first[0]!.stopped).toBe(false);
+
+    h.send({ type: 'TOGGLE_QUICK_OPEN' });
+    expect(dataOf(h).isQuickOpenVisible).toBe(false);
+    expect(dataOf(h).quickOpenLoading).toBe(false);
+    expect(first[0]!.stopped, 'closing quick open cancels the in-flight search').toBe(true);
+    expect(h.asksOf('explorer.QUICK_OPEN_SEARCH'), 'closing quick open must not fire a new search').toHaveLength(1);
+  });
+});
+
+describe('closing a terminal tab without blocking confirm()', () => {
+  const terminalTab = (id = 'term-1') => ({
+    path: `terminal:${id}`,
+    isTerminal: true as const,
+    terminalInfo: { id, title: 'zsh', cwd: '/repo', status: 'running' as const },
+  });
+
+  it('records pendingTerminalClose on CLOSE_TAB / CLOSE_ACTIVE_TAB, cancels cleanly, and closes on CONFIRM_CLOSE_TERMINAL', () => {
+    const h = started();
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-1') });
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // Default confirmTerminalClose is true: CLOSE_TAB enters pendingTerminalClose without closing
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-1' });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-1', name: 'repo' });
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // Cancel clears pendingTerminalClose and leaves tab open
+    h.send({ type: 'CANCEL_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['terminal:term-1']);
+
+    // CLOSE_ACTIVE_TAB also enters pendingTerminalClose; CONFIRM_CLOSE_TERMINAL closes tab & terminal
+    h.send({ type: 'CLOSE_ACTIVE_TAB' });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-1', name: 'repo' });
+    h.send({ type: 'CONFIRM_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles).toEqual([]);
+  });
+
+  it('closes immediately when confirmTerminalClose is false', () => {
+    const h = started();
+    h.send({ type: 'FEATURE_SETTINGS_UPDATED', settings: { confirmTerminalClose: false } as never });
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-2') });
+
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-2' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(dataOf(h).openFiles).toEqual([]);
+  });
+
+  it('clears pendingTerminalClose when the terminal is closed externally, moved to panel, or removed via DELETE_GROUP', () => {
+    const h = started();
+
+    // External close via TERMINAL_CLOSED_REPORT
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-ext') });
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-ext' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-ext');
+    h.send({ type: 'TERMINAL_CLOSED_REPORT', terminalId: 'term-ext', remainingTerminals: [] });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+
+    // Move terminal tab to panel
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-panel') });
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-panel' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-panel');
+    h.send({ type: 'MOVE_TERMINAL_TO_PANEL', path: 'terminal:term-panel' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+
+    // Delete tab group containing the terminal tab
+    h.send({ type: 'ADD_TAB', tab: terminalTab('term-grp') });
+    h.send({ type: 'CREATE_GROUP', name: 'Work', tabPaths: ['terminal:term-grp'] });
+    const groupId = dataOf(h).tabGroups[0]!.id;
+    h.send({ type: 'CLOSE_TAB', path: 'terminal:term-grp' });
+    expect(dataOf(h).pendingTerminalClose?.path).toBe('terminal:term-grp');
+    h.send({ type: 'DELETE_GROUP', groupId, closeTabsInGroup: true });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+  });
+
+  it('short-circuits CONFIRM_CLOSE_TERMINAL when the pending tab is no longer open', () => {
+    const h = started();
+    // Reach a state where pendingTerminalClose is non-null while its path is absent from openFiles
+    h.send({
+      type: 'ADD_TAB',
+      tab: { path: '/src/other.ts', content: '', modified: false },
+      extraUpdates: { pendingTerminalClose: { path: 'terminal:term-stale', name: 'stale' } },
+    });
+    expect(dataOf(h).pendingTerminalClose).toEqual({ path: 'terminal:term-stale', name: 'stale' });
+    expect(dataOf(h).openFiles.some((f) => f.path === 'terminal:term-stale')).toBe(false);
+
+    h.reset();
+    h.send({ type: 'CONFIRM_CLOSE_TERMINAL' });
+    expect(dataOf(h).pendingTerminalClose).toBeNull();
+    expect(h.tellsOf('explorer.CLOSE_FILE')).toHaveLength(0);
+    expect(h.asksOf('terminal.CLOSE_TERMINAL')).toHaveLength(0);
+    expect(dataOf(h).openFiles.map((f) => f.path)).toEqual(['/src/other.ts']);
   });
 });

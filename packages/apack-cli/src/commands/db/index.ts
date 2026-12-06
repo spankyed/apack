@@ -27,10 +27,11 @@ const COMMANDS: Record<string, { run: (args: string[], io: DbIo) => Promise<void
 export const DB_USAGE = `
 Usage: apack db <command> [options]
 
-The app's database, opened from this process. exec, script and repl --write work while apack runs on the data dir,
-which hears each commit, and a settings row that fails its checks is refused as it commits. reset works beside it too,
-and the app starts over on its default data. import and clear-settings refuse while it runs. Reads warn that it is
-running, and read what it has committed.
+The app's database. While apack runs on the data dir, exec and repl --write route through the running app's local
+tool socket (refusing when no tool socket is exposed), writable script refuses unless --allow-running-app is passed,
+and offline row writes hold db-write.lock so only one writer process opens the database at a time. reset works beside
+a running app too, and the app starts over on its default data. import and clear-settings refuse while it runs. Reads
+warn that it is running, and read what it has committed.
 
 Commands:
   query <code>          Run read-only query code (the Database console's)

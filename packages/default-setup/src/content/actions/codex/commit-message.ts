@@ -53,13 +53,14 @@ export async function action(
 
   if (!diff?.trim()) {
     services.emitter.sendToWindow(client, 'default-setup/code', {
-      type: 'commit.MESSAGE_NOT_GENERATED',
+      type: 'commit.MESSAGE_GENERATION',
+      status: 'failed',
       data: { message: 'No diff provided' },
     });
     return { success: false, error: 'Empty diff' };
   }
 
-  services.emitter.sendToWindow(client, 'default-setup/code', { type: 'commit.GENERATING_MESSAGE' });
+  services.emitter.sendToWindow(client, 'default-setup/code', { type: 'commit.MESSAGE_GENERATION', status: 'generating' });
 
   try {
     const fullPrompt = services.prompt.usePrompt('Commit Message', {
@@ -70,7 +71,8 @@ export async function action(
 
     if (!fullPrompt) {
       services.emitter.sendToWindow(client, 'default-setup/code', {
-        type: 'commit.MESSAGE_NOT_GENERATED',
+        type: 'commit.MESSAGE_GENERATION',
+        status: 'failed',
         data: { message: 'Commit Message prompt template not found. Import the pack content.' },
       });
       return { success: false, error: 'Prompt not found' };
@@ -88,14 +90,16 @@ export async function action(
 
     if (!message) {
       services.emitter.sendToWindow(client, 'default-setup/code', {
-        type: 'commit.MESSAGE_NOT_GENERATED',
+        type: 'commit.MESSAGE_GENERATION',
+        status: 'failed',
         data: { message: 'Codex returned an empty response.' },
       });
       return { success: false, error: 'Empty response' };
     }
 
     services.emitter.sendToWindow(client, 'default-setup/code', {
-      type: 'commit.MESSAGE_GENERATED',
+      type: 'commit.MESSAGE_GENERATION',
+      status: 'generated',
       data: { message },
     });
 
@@ -103,7 +107,8 @@ export async function action(
   } catch (error: any) {
     const errorMessage = formatProviderError(error, 'Codex');
     services.emitter.sendToWindow(client, 'default-setup/code', {
-      type: 'commit.MESSAGE_NOT_GENERATED',
+      type: 'commit.MESSAGE_GENERATION',
+      status: 'failed',
       data: { message: errorMessage },
     });
     return { success: false, error: errorMessage };

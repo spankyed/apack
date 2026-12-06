@@ -15,8 +15,7 @@ const SURFACE_KEYS = { label: true, state: true, chrome: true, icon: true, canva
 const TIPTAP_KEYS = { extensions: true, popups: true, isSuggestionActive: true } satisfies Record<keyof TextEditorExtensions, true>;
 const optionalKeys = (actual: unknown, keys: string[]) => sameKeys(actual === undefined ? {} : actual, keys);
 const isComponent = (value: unknown) => typeof value === 'function' || isPlainObject(value);
-const isSurfaceState = (value: unknown) =>
-  isState(value) || (isPlainObject(value) && typeof value.transition === 'function' && typeof value.getInitialSnapshot === 'function');
+const isSurfaceState = (value: unknown) => isState(value);
 
 /** Compare a bound surface to its data without executing its views or predicates. */
 function surfaceBindingProblem(declaration: SurfaceDeclaration, surface: unknown): string | undefined {

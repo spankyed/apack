@@ -14,12 +14,12 @@ import { computed, ref } from 'vue';
 import { CircleHelp, ExternalLink, EyeOff, Settings as SettingsIcon } from 'lucide-vue-next';
 import type { Surface } from '@/types';
 import ContextMenuPopup from '@apackdev/ui/design/ContextMenuPopup';
-import { useShell, untypedOpenSurface } from '@apackdev/sdk/fe';
-import { HOST } from '@apackdev/host/fe';
+import { untypedOpenSurface } from '@apackdev/sdk/fe';
+import { HOST, useHostState } from '@apackdev/host/fe';
 import { useContextMenu, type MenuItem } from '@apackdev/ui/composables/useContextMenu';
 
 const { showMenu, menuPos, open: openMenu } = useContextMenu();
-const shell = useShell();
+const { send: sendShell } = useHostState('application');
 const { hasHelp, openFeatureHelp } = useContextualHelp();
 const selectedSurface = ref<Pick<Surface, 'id' | 'label'> | null>(null);
 
@@ -53,7 +53,7 @@ const menuItems = computed<MenuItem[]>(() => {
       icon: EyeOff,
       class: 'text-neutral-200',
       iconClass: 'text-neutral-500',
-      action: () => shell.setSurfaceVisible(surface.id, false),
+      action: () => sendShell({ type: 'SET_SURFACE_VISIBILITY', surface: surface.id, visible: false }),
     },
     {
       label: `${surface.label} Settings`,

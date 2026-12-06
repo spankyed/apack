@@ -19,19 +19,19 @@
               v-for="thread in visibleThreads"
               :key="thread.id"
               :thread="thread"
-              :available-tags="machine.data.availableTags"
-              :settings="machine.data.settings"
-              :chat-states="machine.data.chatStates"
-              :chat-state-overrides="machine.data.chatStateOverrides"
-              :is-selected="machine.data.selectedThreadIds.includes(thread.id)"
+              :available-tags="catalog?.data.availableTags ?? []"
+              :settings="catalog?.data.settings ?? null"
+              :chat-states="catalog?.data.chatStates ?? {}"
+              :chat-state-overrides="catalog?.data.chatStateOverrides ?? {}"
+              :is-selected="selectedThreadIds.includes(thread.id)"
               :drag-class="getRowClass(thread.id)"
-              :show-archived="machine.data.showArchived"
+              :show-archived="showArchived"
               @select="send({ type: 'SELECT_THREAD', id: $event })"
               @multi-select="(id, event) => selectItem(thread, filteredThreads, event)"
-              @status-change="(id, status) => send({ type: 'UPDATE_THREAD_STATUS', id, status })"
+              @status-change="(id, status) => sendCatalog({ type: 'UPDATE_THREAD_STATUS', id, status })"
               @chat-click="(threadId) => send({ type: 'OPEN_THREAD_CHAT', threadId })"
               @archive-click="handleArchiveThread"
-              @unarchive-click="(threadId) => send({ type: 'UNARCHIVE_THREAD', threadId })"
+              @unarchive-click="(threadId) => sendCatalog({ type: 'UNARCHIVE_THREAD', threadId })"
               @delete-click="handleDeleteThread"
               @unpin-click="handleUnpinThread"
               :renaming-name="renamingThreadId === thread.id ? renamingName : null"
@@ -62,7 +62,7 @@
           <p class="mb-6 text-sm text-neutral-400">
             Try adjusting your filters or search
           </p>
-          <Button @click="send({ type: 'CLEAR_FILTERS' })" variant="transparent">
+          <Button @click="sendCatalog({ type: 'CLEAR_FILTERS' })" variant="transparent">
             <span>Clear filters</span>
           </Button>
         </div>
@@ -70,7 +70,7 @@
 
       <!-- Archive Empty State -->
       <div
-        v-else-if="machine.data.showArchived"
+        v-else-if="showArchived"
         class="flex flex-col items-center pt-10 h-full"
       >
         <div class="flex flex-col items-center max-w-sm text-center">
@@ -119,20 +119,22 @@ import { useState } from '#generated/state-fe.ts'
 import { useThreadSelection } from '#features/threads/fe/composables/useThreadSelection.ts'
 import { useThreadDragDrop } from '#features/threads/fe/composables/useThreadDragDrop.ts'
 
-const { state: machine, send } = useState('threads')
-const threads = computed(() => threadsFromStore(machine.value.data.threadMap, machine.value.data.threadIds))
-const filters = computed(() => machine.value.data.filters)
-const selectedThreadIds = computed(() => machine.value.data.selectedThreadIds)
+const { send, child } = useState('threads')
+const { state: catalog, send: sendCatalog } = useState(() => child('catalog'))
+const showArchived = computed(() => catalog.value?.data.showArchived ?? false)
+const threads = computed(() => catalog.value ? threadsFromStore(catalog.value.data.threadMap, catalog.value.data.threadIds) : [])
+const filters = computed(() => catalog.value?.data.filters ?? { statuses: [], tags: [], chatStates: [], search: '', showRootOnly: true })
+const selectedThreadIds = computed(() => catalog.value?.data.selectedThreadIds ?? [])
 
 const { selectItem, clearSelection } = useThreadSelection(
   () => filteredThreads.value,
   () => selectedThreadIds.value,
-  (itemIds) => send({ type: 'SELECT_THREAD_ITEMS', itemIds })
+  (itemIds) => sendCatalog({ type: 'SELECT_THREAD_ITEMS', itemIds })
 )
 
 const { handleDragStart, handleDragOver, handleDragLeave, handleDrop, handleDragEnd, getRowClass } = useThreadDragDrop({
   selectedItems: selectedThreadIds,
-  onReparent: (childIds, parentId) => send({ type: 'SET_THREAD_PARENT', childIds, parentId })
+  onReparent: (childIds, parentId) => sendCatalog({ type: 'SET_THREAD_PARENT', childIds, parentId })
 })
 
 const BATCH_SIZE = 20
@@ -164,11 +166,13 @@ const filteredThreads = computed(() => {
 
   if (filters.value.chatStates.length > 0) {
     const now = Date.now()
+    const overrides = catalog.value?.data.chatStateOverrides ?? {}
+    const states = catalog.value?.data.chatStates ?? {}
     result = result.filter(t => {
-      const override = machine.value.data.chatStateOverrides[t.id]
+      const override = overrides[t.id]
       const effectiveState = (override && override.expiresAt > now)
         ? override.id
-        : (machine.value.data.chatStates[t.id] || 'idle')
+        : (states[t.id] || 'idle')
       return filters.value.chatStates.includes(effectiveState)
     })
   }
@@ -222,16 +226,16 @@ const handleArchiveThread = (threadId: string) => {
   const confirmed = confirm(`Archive thread "${thread.topic || 'Untitled'}"? It will be hidden from all lists.`);
 
   if (confirmed) {
-    send({ type: 'ARCHIVE_THREAD', threadId });
+    sendCatalog({ type: 'ARCHIVE_THREAD', threadId });
   }
 };
 
 const handleUnpinThread = (threadId: string) => {
-  send({ type: 'UNPIN_THREAD', threadId });
+  sendCatalog({ type: 'UNPIN_THREAD', threadId });
 };
 
 const handlePinThread = (threadId: string) => {
-  send({ type: 'PIN_THREAD', threadId });
+  sendCatalog({ type: 'PIN_THREAD', threadId });
 };
 
 const renamingThreadId = ref<string | null>(null)
@@ -247,7 +251,7 @@ const handleRenameThread = (threadId: string) => {
 const handleRenameConfirm = (threadId: string) => {
   const trimmed = renamingName.value.trim();
   if (trimmed && renamingThreadId.value) {
-    send({ type: 'RENAME_THREAD', threadId, topic: trimmed });
+    sendCatalog({ type: 'RENAME_THREAD', threadId, topic: trimmed });
   }
   renamingThreadId.value = null;
   renamingName.value = '';
@@ -265,7 +269,7 @@ const handleDeleteThread = (threadId: string) => {
   const confirmed = confirm(`Are you sure you want to delete thread "${thread.topic || 'Untitled'}"? This will permanently delete all messages and other data associated .`);
 
   if (confirmed) {
-    send({ type: 'DELETE_THREAD', threadId });
+    sendCatalog({ type: 'DELETE_THREAD', threadId });
   }
 };
 </script>

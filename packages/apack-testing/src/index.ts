@@ -636,23 +636,23 @@ async function awaitShell(page: Page, condition: ShellCondition, timeout: number
       return true;
     };
     const holds = (): boolean => {
-      const snapshot = actor.getSnapshot();
+      const snapshot = actor.read();
       return what.kind === 'surface'
-        ? (snapshot?.context?.surfaces ?? []).some((surface: { id: string }) => surface.id === what.ref)
-        : atPath(snapshot?.value, what.path);
+        ? (snapshot?.data?.surfaceIds ?? []).includes(what.ref)
+        : atPath(snapshot?.at, what.path);
     };
     const describe = (): string => what.kind === 'surface'
-      ? `no surface at ${what.ref}; the app has ${JSON.stringify((actor.getSnapshot()?.context?.surfaces ?? []).map((s: { id: string }) => s.id))}`
-      : `the shell is ${JSON.stringify(actor.getSnapshot()?.value)}, waiting for ${what.path}`;
+      ? `no surface at ${what.ref}; the app has ${JSON.stringify(actor.read()?.data?.surfaceIds ?? [])}`
+      : `the shell is ${JSON.stringify(actor.read()?.at)}, waiting for ${what.path}`;
     if (holds()) return resolve();
     const timer = setTimeout(() => {
-      subscription.unsubscribe();
+      unsubscribe();
       reject(new Error(`after ${ms}ms: ${describe()}`));
     }, ms);
-    const subscription = actor.subscribe(() => {
+    const unsubscribe = actor.system.subscribe(() => {
       if (!holds()) return;
       clearTimeout(timer);
-      subscription.unsubscribe();
+      unsubscribe();
       resolve();
     });
   }), [condition, timeout] as [ShellCondition, number]);
@@ -680,23 +680,14 @@ export const APP_READY_STATE = 'running.connected';
 export function waitForAppReady(page: Page, { state = APP_READY_STATE, timeout = 45_000 } = {}): Promise<unknown> {
   return page.waitForFunction(({ path: want, dismiss }) => {
     const win = window as unknown as {
-      applicationState?: { getSnapshot(): { value?: unknown } };
+      applicationState?: { read(): { at?: string } | undefined };
       __disableOnboardingUI?: () => void;
     };
-    const value = win.applicationState?.getSnapshot().value;
-    if (typeof value === 'string') {
-      if (dismiss && (value === 'onboarding' || value.startsWith('onboarding.'))) win.__disableOnboardingUI?.();
-      return value === want || value.startsWith(`${want}.`);
-    }
-    if (typeof value !== 'object' || value === null) return value === want;
+    const value = win.applicationState?.read()?.at;
+    if (typeof value !== 'string') return false;
     // Dismissed from inside the poll because it can arrive at any point during the boot
-    if (dismiss && 'onboarding' in value) win.__disableOnboardingUI?.();
-    let current: unknown = value;
-    for (const part of want.split('.')) {
-      if (typeof current === 'object' && current !== null && part in current) current = (current as Record<string, unknown>)[part];
-      else return current === part;
-    }
-    return true;
+    if (dismiss && (value === 'onboarding' || value.startsWith('onboarding.'))) win.__disableOnboardingUI?.();
+    return value === want || value.startsWith(`${want}.`);
   }, { path: state, dismiss: state === 'running.connected' }, { timeout });
 }
 
@@ -724,16 +715,16 @@ export function createAppDriver(page: Page, screenshotDir: string, appPid?: numb
   
     getState: async () => {
       return page.evaluate(() => {
-        return (window as any).applicationState?.getSnapshot()?.value;
+        return (window as any).applicationState?.read()?.at;
       });
     },
   
     getContext: async () => {
       return page.evaluate(() => {
-        const snap = (window as any).applicationState?.getSnapshot();
+        const snap = (window as any).applicationState?.read();
         return {
-          activeSurfaceId: snap?.context?.activeSurface?.id ?? '',
-          surfaceIds: (snap?.context?.surfaces ?? []).map((p: any) => p.id),
+          activeSurfaceId: snap?.data?.activeSurfaceId ?? '',
+          surfaceIds: [...(snap?.data?.surfaceIds ?? [])],
         };
       });
     },
@@ -762,8 +753,8 @@ export function createAppDriver(page: Page, screenshotDir: string, appPid?: numb
         (window as any).applicationState.send({ type: 'SELECT_SURFACE', surface: id });
       }, id0);
       await page.waitForFunction((id) => {
-        const snap = (window as any).applicationState?.getSnapshot();
-        if (snap?.context?.activeSurface?.id !== id) return false;
+        const snap = (window as any).applicationState?.read();
+        if (snap?.data?.activeSurfaceId !== id) return false;
         // The state switching is not the canvas being on screen: Vue renders on the next flush, and a
         // test that clicks or screenshots straight after a navigate needs that flush to have happened.
         // data-active-surface (WebApp.vue) is written in the flush that swaps the canvas.
@@ -1027,8 +1018,8 @@ export function createTest(options: CreateTestOptions = {}) {
             await waitOrDescribe(`Pack surface "${surfaceId}" did not load within 30s`, Promise.race([
               packFeFailed,
               page.waitForFunction((id) => {
-                const snap = (window as any).applicationState?.getSnapshot();
-                return snap?.context?.surfaces?.some((p: any) => p.id === id);
+                const snap = (window as any).applicationState?.read();
+                return snap?.data?.surfaceIds?.includes(id);
               }, surfaceId, { timeout: 30_000 }),
             ]));
           }

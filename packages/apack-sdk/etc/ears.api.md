@@ -19,6 +19,12 @@ import { UnitOptions } from '@elmdb/ears';
 import type { Upsert } from '@elmdb/ears';
 import type { Write } from '@elmdb/ears';
 
+// @public
+export function afterCommit(fn: () => void): void;
+
+// @internal
+export function _afterUnitCommit(engine: Pick<Ears, 'query' | 'upsert'>, fn: () => void, onRollback?: () => void): void;
+
 // @internal
 export function _bindEars(engine: Ears | undefined): Ears | undefined;
 
@@ -49,6 +55,9 @@ export const getSchemaStats: () => SchemaStats;
 // @public (undocumented)
 export const isEntityType: (name: string) => boolean;
 
+// @internal
+export function _isFlushingUnitCommit(): boolean;
+
 // @public (undocumented)
 export const nextLabel: (type: EARS.Entity, base: string) => string;
 
@@ -58,8 +67,14 @@ export const NO_ENGINE_BOUND: string;
 // @public
 export const now: () => number;
 
+// @internal
+export function _registerEnforcedWriteUnitReader(read: () => boolean): () => void;
+
 // @public (undocumented)
 export const removeRelation: (relId: EARS.RelationId) => void;
+
+// @public
+export function savepoint<T>(fn: () => T): T;
 
 // @public (undocumented)
 export const transact: <T>(fn: () => T, options?: UnitOptions) => T;
@@ -81,6 +96,16 @@ export const updateRelation: (relId: EARS.RelationId, patch: RelationPatch) => v
 
 // @public (undocumented)
 export const wouldCreateCycle: (source: EARS.EntityId, target: EARS.EntityId, kinds: readonly EARS.RelKind[]) => boolean;
+
+// @public (undocumented)
+export class WriteOutsideUnitError extends Error {
+    constructor(operation: string);
+    // (undocumented)
+    readonly code = "WROTE_OUTSIDE_A_STEP";
+}
+
+// @public
+export const WROTE_OUTSIDE_A_STEP = "WROTE_OUTSIDE_A_STEP";
 
 
 export * from "@elmdb/ears";

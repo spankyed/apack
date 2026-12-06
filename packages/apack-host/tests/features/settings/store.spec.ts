@@ -464,4 +464,31 @@ describe('explicit settings recovery', () => {
     store.recover({ version: recovery.version, reset: [feature] });
     expect(() => store.recover({ version: store.getRecovery()!.version, reset: 'all' })).toThrow('changed');
   });
+
+  it('restores adopted settings and suppresses onChange when an enclosing transact rolls back', async () => {
+    const before = store.getSnapshot();
+    const heard: string[] = [];
+    store.onChange((change) => heard.push(change));
+
+    expect(() => {
+      boundEars().transact(() => {
+        store.set(feature, ['limit'], 99);
+        expect(store.get(feature)).toMatchObject({ limit: 99 });
+        expect(heard).toEqual([]);
+        throw new Error('rollback settings write');
+      });
+    }).toThrow('rollback settings write');
+
+    await Promise.resolve();
+    expect(store.getSnapshot()).toEqual(before);
+    expect(heard).toEqual([]);
+
+    boundEars().transact(() => {
+      store.set(feature, ['limit'], 42);
+      expect(heard).toEqual([]);
+    });
+    await Promise.resolve();
+    expect(store.get(feature)).toMatchObject({ limit: 42 });
+    expect(heard).toEqual(['written']);
+  });
 });

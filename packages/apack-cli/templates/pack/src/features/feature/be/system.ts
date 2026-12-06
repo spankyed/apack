@@ -15,7 +15,7 @@ export const __CAMEL__System = state<{}, __PASCAL__Event>()({
     // The app asks every system for its state whenever anything could have changed it — a client
     // connected, a pack changed, the data was replaced. Answer with what your surface starts from, and
     // you are correct for every one of those without handling any of them
-    SEND_STATE: (_, { broadcast }) => {
+    SEND_STATE: (_event, { broadcast }) => {
       broadcast('__NAME__', {
         type: '__CONNECTED_EVENT__',
         data: {},
@@ -23,7 +23,7 @@ export const __CAMEL__System = state<{}, __PASCAL__Event>()({
     },
     // A contract's `incoming` says what may be sent; the bus routes an event to a system only if its
     // state handles it, so an event declared and never handled here is ignored
-    __REFRESH_EVENT__: (_, { broadcast }) => {
+    __REFRESH_EVENT__: (_event, { broadcast }) => {
       broadcast('__NAME__', {
         type: '__CONNECTED_EVENT__',
         data: {},

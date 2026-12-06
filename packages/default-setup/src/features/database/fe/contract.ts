@@ -26,8 +26,8 @@ export interface DatabaseContext {
   flowRuns: RunNode[];
   currentFlowId: string | null;
   flowEvents: RunTree[];
-  expandedNodes: Set<string>;
-  nodeDetails: Map<string, RunNode>;
+  expandedNodes: Record<string, true>;
+  nodeDetails: Record<string, RunNode>;
   runPagination: {
     offset: number;
     limit: number;

@@ -1,17 +1,16 @@
 import type { QueryHandle } from './query.ts'
 import { createLogger } from '@apackdev/sdk/logger'
-import { registerThreadTeardown } from '#features/threads/be/thread-teardown.ts'
 
 const logger = createLogger('claude-code-handle-store')
 const activeHandles = new Map<string, QueryHandle>()
 
-registerThreadTeardown((threadId: string) => {
-  const h = activeHandles.get(threadId)
-  if (h) {
-    try { h.kill() } catch { /* already gone */ }
-    activeHandles.delete(threadId)
-  }
-})
+/** Kills and forgets any active Claude turn for `key` (typically a threadId). */
+export function endHandle(key: string): void {
+  const h = activeHandles.get(key)
+  if (!h) return
+  activeHandles.delete(key)
+  try { h.kill() } catch { /* already gone */ }
+}
 
 export function storeHandle(key: string, handle: QueryHandle): void {
   const existing = activeHandles.get(key)

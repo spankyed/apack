@@ -28,6 +28,9 @@ const DEFAULT_CONFIG = () => path.join(os.homedir(), '.ssh', 'config')
  */
 const isSshHost = (host: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(host)
 
+/** Maximum number of cached SSH host resolutions kept in memory (LRU). */
+const MAX_RESOLVED_HOSTS = 64
+
 /** What ssh answered for each alias, under the config file's change time when it was asked: a change asks again */
 const resolved = new Map<string, Promise<SshDestination | undefined>>()
 
@@ -44,7 +47,15 @@ export function resolveSshHost(host: string, { configFile }: { configFile?: stri
   if (!isSshHost(host)) return Promise.resolve(undefined)
   const key = `${configFile ?? ''}\0${host}\0${changedAt(configFile ?? DEFAULT_CONFIG())}`
   const known = resolved.get(key)
-  if (known) return known
+  if (known) {
+    resolved.delete(key)
+    resolved.set(key, known)
+    return known
+  }
+  if (resolved.size >= MAX_RESOLVED_HOSTS) {
+    const oldest = resolved.keys().next().value
+    if (oldest !== undefined) resolved.delete(oldest)
+  }
   const asked = execFileWhileWorking('ssh', [...(configFile ? ['-F', configFile] : []), '-G', '--', host], { timeout: SSH_CPU_MS })
     .then(({ stdout }) => destinationOf(String(stdout)), () => undefined)
   resolved.set(key, asked)

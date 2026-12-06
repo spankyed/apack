@@ -1,6 +1,7 @@
 // A file diff that needs content the partial clone was not given: the panel offers to download it, and the offer
 // asks for the same diff again, allowed to fetch. The answer it gets is the one that opens the tab.
 import { afterEach, expect, it } from 'vitest';
+import { within } from '@apackdev/state';
 import type { GhPullRequest } from '#generated/types.ts';
 import type { GitStatusFile } from '#features/code/fe/features/commit/state.ts';
 import { pullRequestState } from '#features/code/fe/features/pull-request/state.ts';
@@ -34,15 +35,22 @@ const asking = async () => {
 const refuseAsMissing = (h: Awaited<ReturnType<typeof asking>>, nth = 0) =>
   h.asksOf('pr.GET_BRANCH_FILE_DIFF')[nth]!.refuse('a.ts needs content this clone was not given', { kind: 'content-missing', ...missing });
 
+const missingOf = (h: Awaited<ReturnType<typeof asking>>) => {
+  const snap = h.read();
+  if (within(snap, 'open.selected')) return snap.data.missingFileDiff;
+  if (within(snap, 'open.branchCheck')) return snap.data.missingFileDiff;
+  return null;
+};
+
 it('offers to download what the diff lacks, and asks for it again, allowed to fetch, when taken up', async () => {
   const h = await asking();
 
   await refuseAsMissing(h);
-  expect(h.read().data.missingFileDiff).toEqual(missing);
+  expect(missingOf(h)).toEqual(missing);
 
   h.send({ type: 'pr.FETCH_MISSING_DIFF' });
   expect(h.latestAsk('pr.GET_BRANCH_FILE_DIFF').event).toEqual({ type: 'pr.GET_BRANCH_FILE_DIFF', ...missing, fetchMissing: true });
-  expect(h.read().data.missingFileDiff, 'and the offer is gone').toBeNull();
+  expect(missingOf(h), 'and the offer is gone').toBeNull();
 
   await h.asksOf('pr.GET_BRANCH_FILE_DIFF')[1]!.answer({ ...missing, staged: false });
   expect(h.reportsOf('PR_OPEN_DIFF_TAB'), 'the answer to the second ask opens the tab').toHaveLength(1);
@@ -54,7 +62,7 @@ it('offers nothing for a diff of a pull request since left', async () => {
 
   await refuseAsMissing(h);
 
-  expect(h.read().data.missingFileDiff).toBeNull();
+  expect(missingOf(h)).toBeNull();
 });
 
 it('drops the offer when the user moves to another file', async () => {
@@ -63,5 +71,5 @@ it('drops the offer when the user moves to another file', async () => {
 
   h.send({ type: 'pr.SELECT_FILE', file: file('b.ts') });
 
-  expect(h.read().data.missingFileDiff).toBeNull();
+  expect(missingOf(h)).toBeNull();
 });

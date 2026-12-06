@@ -1,5 +1,5 @@
-// The breadcrumbs and context menu of the surface open: derived from its `@apackdev/state` value and `chrome` table
-// each time its state changes.
+// The breadcrumbs and context menu of the surface open: derived purely from its `@apackdev/state` snapshot and
+// `chrome` table (consumed reactively by the renderer's `useSurfaceTrail` composable).
 import type { BreadcrumbItem, ContextMenuItem, SurfaceChrome } from '@apackdev/sdk/fe';
 import { splitRef } from '@apackdev/sdk/ids';
 import { computeTrail } from './chrome.ts';
@@ -30,39 +30,4 @@ export function computeCrumbs(surface: TrailSurfaceState): UpdateData {
     : (fallbackLabel ? [{ label: fallbackLabel, target: computed.target ?? '' }] : []);
   const target = computed.target ?? crumbs[crumbs.length - 1]?.target;
   return { crumbs, target, menuItems: [...computed.contextMenu] };
-}
-
-export interface SurfaceTrailer {
-  follow(id: string): void;
-  onSystemChange(changed: readonly string[]): void;
-  readTarget(id: string): string | undefined;
-}
-
-/** Tracks the active surface's breadcrumbs and context menu across `@apackdev/state` system commits. */
-export function createSurfaceTrailer(
-  readSurface: (id: string) => TrailSurfaceState | undefined,
-  onUpdate: (data: UpdateData) => void,
-): SurfaceTrailer {
-  let trackedId: string | undefined;
-
-  const emitFor = (id: string): void => {
-    const surface = readSurface(id);
-    if (!surface) return;
-    onUpdate(computeCrumbs(surface));
-  };
-
-  return {
-    follow(id: string): void {
-      trackedId = id;
-      emitFor(id);
-    },
-    onSystemChange(changed: readonly string[]): void {
-      if (!trackedId || !changed.includes(trackedId)) return;
-      emitFor(trackedId);
-    },
-    readTarget(id: string): string | undefined {
-      const surface = readSurface(id);
-      return surface ? (computeCrumbs(surface).target ?? '') : undefined;
-    },
-  };
 }

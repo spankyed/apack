@@ -1,5 +1,6 @@
 // Which answer a PR view takes: the one in its own slot, keyed by what it asked for.
 import { afterEach, describe, expect, it } from 'vitest';
+import { within } from '@apackdev/state';
 import type { GhPullRequest } from '#generated/types.ts';
 import type { GitStatusFile } from '#features/code/fe/features/commit/state.ts';
 import { pullRequestState, refKey } from '#features/code/fe/features/pull-request/state.ts';
@@ -37,9 +38,20 @@ const onBranchWithoutPR = async (h: Harness, base: string) => {
 const diffAnswer = (h: Harness, nth: number, files: GitStatusFile[], baseBranch: string, headBranch?: string) =>
   h.asksOf('pr.GET_BRANCH_DIFF')[nth]!.answer({ files, baseBranch, headBranch });
 
+const openData = (h: Harness) => {
+  const snap = h.read();
+  if (!within(snap, 'open')) throw new Error(`expected open state, got ${snap.at}`);
+  return snap.data;
+};
+
+const selectedPR = (h: Harness) => {
+  const snap = h.read();
+  return within(snap, 'open.selected') ? snap.data.selectedPR : null;
+};
+
 const shown = (h: Harness) => {
-  const { diffsByRef, prBaseBranch, selectedPR } = h.read().data;
-  return diffsByRef[refKey(prBaseBranch, selectedPR?.headRefName)];
+  const { diffsByRef, prBaseBranch } = openData(h);
+  return diffsByRef[refKey(prBaseBranch, selectedPR(h)?.headRefName)];
 };
 
 const selectPR = async (h: Harness, which: GhPullRequest) => {
@@ -56,7 +68,7 @@ describe('a branch diff', () => {
     await diffAnswer(h, 0, [file('branch-only.ts')], 'main');
 
     expect(shown(h), "the PR's comparison has no answer yet").toBeUndefined();
-    expect(h.read().data.diffsByRef[refKey('main')], 'the branch comparison has its own')
+    expect(openData(h).diffsByRef[refKey('main')], 'the branch comparison has its own')
       .toEqual([file('branch-only.ts')]);
   });
 
@@ -68,7 +80,7 @@ describe('a branch diff', () => {
     await diffAnswer(h, 1, [file('b.ts')], 'main', 'feature-b');
 
     expect(shown(h), 'the PR it is on').toEqual([file('b.ts')]);
-    expect(h.read().data.diffsByRef[refKey('main', 'feature-a')], 'and the other kept its own')
+    expect(openData(h).diffsByRef[refKey('main', 'feature-a')], 'and the other kept its own')
       .toEqual([file('a.ts')]);
   });
 
@@ -94,7 +106,7 @@ describe('a branch diff', () => {
 
     await diffAnswer(h, 0, [file('old.ts')], 'main', 'feature-a');
 
-    expect(h.read().data.prBaseBranch).toBe('develop');
+    expect(openData(h).prBaseBranch).toBe('develop');
     expect(shown(h), 'the view is on develop, and nothing has answered for it').toBeUndefined();
   });
 
@@ -175,8 +187,8 @@ describe('write cancellation and stale error isolation across repo switches', ()
     expect(closeAsk.stopped, 'close call from repo A is cancelled on repo switch').toBe(true);
 
     await selectPR(h, pr(20, 'main', 'repo-b-branch'));
-    expect(h.read().data.prError).toBeNull();
-    expect(h.read().data.selectedPR?.number).toBe(20);
+    expect(openData(h).prError).toBeNull();
+    expect(selectedPR(h)?.number).toBe(20);
 
     // Even if a repo-A failure somehow settled after switching PRs (e.g., comment write on PR 20 then switched to PR 21)
     h.send({ type: 'pr.CREATE_COMMENT', number: 20, body: 'comment on PR 20' });
@@ -184,7 +196,7 @@ describe('write cancellation and stale error isolation across repo switches', ()
     await selectPR(h, pr(21, 'main', 'repo-b-other'));
     await pr20Comment.refuse('repo/PR 20 write failed');
 
-    expect(h.read().data.prError, 'unrecorded write error must not clobber current PR state').toBeNull();
-    expect(h.read().data.selectedPR?.number).toBe(21);
+    expect(openData(h).prError, 'unrecorded write error must not clobber current PR state').toBeNull();
+    expect(selectedPR(h)?.number).toBe(21);
   });
 });

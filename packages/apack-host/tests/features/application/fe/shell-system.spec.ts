@@ -5,7 +5,8 @@ import { vueBinding } from '@apackdev/state/vue';
 import type { Surface, SurfaceChrome, SurfaceLifecycleEvent } from '@apackdev/sdk/fe';
 import type { ViewUpdate } from '@apackdev/sdk/framework';
 import { resolveName, type FeatureRef } from '@apackdev/sdk/ids';
-import { createShell, HOST, provideHostState, useHostState, type ShellRuntime } from '../../../../src/fe/index.ts';
+import { _currentDelivery } from '@apackdev/sdk/events';
+import { computeCrumbs, createShell, HOST, provideHostState, useHostState, type ShellRuntime } from '../../../../src/fe/index.ts';
 import { fakeShell, settle, surface as emptySurface } from './fakes.ts';
 
 const PACK_ID = 'notes-pack';
@@ -45,7 +46,7 @@ type NotesShape = {
     savedCount: number;
   };
   calls: {
-    save: { one: { id: string; title: string } };
+    save: { single: { id: string; title: string } };
   };
   states: {
     list: {};
@@ -98,8 +99,8 @@ function buildNotesState(hooks: { onExit?: () => void } = {}) {
         },
       }),
     }),
-    calls: ({ one }) => ({
-      save: one('notes', 'SAVE_NOTE', {
+    calls: ({ single }) => ({
+      save: single('notes', 'SAVE_NOTE', {
         done: (outcome, { data }) => {
           if (outcome.ok) return { data: { savedCount: data.savedCount + 1, saveError: null } };
           return { data: { saveError: `${outcome.failure.kind}:${outcome.failure.message}` } };
@@ -193,11 +194,9 @@ describe('frontend @apackdev/state shell system', () => {
     fake.client.connect();
     await settle();
 
-    const notesActor = shell.surface(NOTES_REF)!;
-    expect(notesActor.getSnapshot()).toMatchObject({
-      status: 'active',
-      value: 'list',
-      context: expect.objectContaining({ started: true, ownsAppLayout: true }),
+    expect(shell.readSurface(NOTES_REF)).toMatchObject({
+      at: 'list',
+      data: expect.objectContaining({ started: true, ownsAppLayout: true }),
     });
 
     // 1. `loads` issued LIST_NOTES over client.send
@@ -216,20 +215,20 @@ describe('frontend @apackdev/state shell system', () => {
     });
     await settle();
 
-    expect(notesActor.getSnapshot().context).toMatchObject({
+    expect(shell.readSurface(NOTES_REF)!.data).toMatchObject({
       items: ['alpha', 'beta'],
       progressChunks: [50],
     });
 
     // 2. `tell` routes to client.send
-    notesActor.send({ type: 'SEND_PING', noteId: 'n1' });
+    shell.sendToSurface(NOTES_REF, { type: 'SEND_PING', noteId: 'n1' });
     expect(fake.client.send).toHaveBeenCalledWith(expect.objectContaining({
       to: NOTES_REF,
       event: { type: 'PING', noteId: 'n1' },
     }));
 
     // 3. `calls` imperative ask + refusal + cancellation
-    notesActor.send({ type: 'SAVE', id: 'n1', title: '' });
+    shell.sendToSurface(NOTES_REF, { type: 'SAVE', id: 'n1', title: '' });
     const saveCall1 = fake.client.send.mock.calls.find(([m]) => m.event.type === 'SAVE_NOTE')?.[0];
     expect(saveCall1).toMatchObject({ to: NOTES_REF, event: { type: 'SAVE_NOTE', id: 'n1', title: '' } });
 
@@ -239,13 +238,13 @@ describe('frontend @apackdev/state shell system', () => {
       event: { type: 'ASK_FAILED', asked: 'SAVE_NOTE', failure: { kind: 'invalid', message: 'Title required' } },
     });
     await settle();
-    expect(notesActor.getSnapshot().context.saveError).toBe('invalid:Title required');
+    expect(shell.readSurface(NOTES_REF)!.data.saveError).toBe('invalid:Title required');
 
     // Start second save and cancel it
-    notesActor.send({ type: 'SAVE', id: 'n2', title: 'Draft' });
+    shell.sendToSurface(NOTES_REF, { type: 'SAVE', id: 'n2', title: 'Draft' });
     const saveCalls = fake.client.send.mock.calls.filter(([m]) => m.event.type === 'SAVE_NOTE');
     const saveCall2 = saveCalls[saveCalls.length - 1]![0];
-    notesActor.send({ type: 'CANCEL_SAVE' });
+    shell.sendToSurface(NOTES_REF, { type: 'CANCEL_SAVE' });
     expect(fake.client.send).toHaveBeenCalledWith(
       expect.objectContaining({ to: NOTES_REF, answering: saveCall2.call, event: { type: 'ASK_CANCELLED' } }),
       expect.any(Function),
@@ -255,11 +254,11 @@ describe('frontend @apackdev/state shell system', () => {
     expect(viewObservers).toHaveLength(1);
     viewObservers[0]!({ ok: true, value: { count: 7 }, commit: 1 });
     await settle();
-    expect(notesActor.getSnapshot().context).toMatchObject({ summaryCount: 7, summaryError: null });
+    expect(shell.readSurface(NOTES_REF)!.data).toMatchObject({ summaryCount: 7, summaryError: null });
 
     viewObservers[0]!({ ok: false, error: 'view failed', commit: 2 });
     await settle();
-    expect(notesActor.getSnapshot().context).toMatchObject({ summaryError: 'view failed' });
+    expect(shell.readSurface(NOTES_REF)!.data).toMatchObject({ summaryError: 'view failed' });
 
     shell.stop();
     expect(viewStops).toBe(1);
@@ -282,33 +281,42 @@ describe('frontend @apackdev/state shell system', () => {
     const { shell } = startFakeShell([notesSurface, plainSurface]);
     await settle();
 
+    const trailOf = (surface: Surface) => {
+      const snap = shell.readSurface(surface.id)!;
+      return computeCrumbs({ id: surface.id, at: snap.at, data: snap.data, chrome: surface.chrome });
+    };
+
     // Initial state: list
-    expect(shell.getSnapshot().context.breadcrumbs).toEqual([{ label: 'Notes', target: 'list' }]);
-    expect(shell.getSnapshot().context.contextMenuItems).toEqual([{ label: 'New Note', event: { type: 'NEW_NOTE' } }]);
-    expect(shell.getSnapshot().context.targetView).toBe('list');
+    expect(trailOf(notesSurface)).toEqual({
+      crumbs: [{ label: 'Notes', target: 'list' }],
+      menuItems: [{ label: 'New Note', event: { type: 'NEW_NOTE' } }],
+      target: 'list',
+    });
 
     // Move to detail: prepends default crumb and merges state menu with separator
-    shell.surface(NOTES_REF)!.send({ type: 'OPEN_DETAIL', id: '42' });
+    shell.sendToSurface(NOTES_REF, { type: 'OPEN_DETAIL', id: '42' });
     await settle();
-    expect(shell.getSnapshot().context.breadcrumbs).toEqual([
-      { label: 'Notes', target: 'list' },
-      { label: 'Note 42', target: 'detail' },
-    ]);
-    expect(shell.getSnapshot().context.contextMenuItems).toEqual([
-      { label: 'New Note', event: { type: 'NEW_NOTE' } },
-      { label: 'Delete Note', event: { type: 'DELETE_NOTE', id: '42' }, separator: true },
-    ]);
-    expect(shell.getSnapshot().context.targetView).toBe('detail');
+    expect(trailOf(notesSurface)).toEqual({
+      crumbs: [
+        { label: 'Notes', target: 'list' },
+        { label: 'Note 42', target: 'detail' },
+      ],
+      menuItems: [
+        { label: 'New Note', event: { type: 'NEW_NOTE' } },
+        { label: 'Delete Note', event: { type: 'DELETE_NOTE', id: '42' }, separator: true },
+      ],
+      target: 'detail',
+    });
 
-    // TRAIL_CLICK returns to list
+    // TRAIL_CLICK routes to the active surface and returns to list
     shell.send({ type: 'TRAIL_CLICK', target: 'list' });
     await settle();
-    expect(shell.getSnapshot().context.breadcrumbs).toEqual([{ label: 'Notes', target: 'list' }]);
+    expect(trailOf(notesSurface).crumbs).toEqual([{ label: 'Notes', target: 'list' }]);
 
     // Switching to a @apackdev/state surface without chrome falls back to capitalized featureId
     shell.send({ type: 'SELECT_SURFACE', surface: OTHER_REF });
     await settle();
-    expect(shell.getSnapshot().context.breadcrumbs).toEqual([{ label: 'Board', target: '' }]);
+    expect(trailOf(plainSurface).crumbs).toEqual([{ label: 'Board', target: '' }]);
   });
 
   it('works with @apackdev/state/vue vueBinding(resolve) provide/useState directly from shell.system', async () => {
@@ -389,9 +397,9 @@ describe('frontend @apackdev/state shell system', () => {
     expect(shell.system.read({ ref: OTHER_REF })).toBeDefined();
 
     // Mutate sibling board's in-memory state before unloading notes-pack
-    shell.surface(OTHER_REF)!.send({ type: 'SET_FILTER', filter: 'keep-me' });
+    shell.sendToSurface(OTHER_REF, { type: 'SET_FILTER', filter: 'keep-me' });
     await settle();
-    expect(shell.surface(OTHER_REF)!.getSnapshot().context).toEqual({ startedCount: 1, filter: 'keep-me' });
+    expect(shell.readSurface(OTHER_REF)!.data).toEqual({ startedCount: 1, filter: 'keep-me' });
 
     // Unload notes-pack: stops only notes via per-ref handle; sibling board stays running untouched
     shell.send({ type: 'PACK_SURFACES_UNLOADED', packId: PACK_ID });
@@ -402,17 +410,17 @@ describe('frontend @apackdev/state shell system', () => {
     expect(shell.system.read({ ref: OTHER_REF })).toMatchObject({
       data: { startedCount: 1, filter: 'keep-me' },
     });
-    expect(shell.surface(OTHER_REF)!.getSnapshot().context).toEqual({ startedCount: 1, filter: 'keep-me' });
+    expect(shell.readSurface(OTHER_REF)!.data).toEqual({ startedCount: 1, filter: 'keep-me' });
 
     // Reload notes-pack: starts fresh with no duplicate-ref collision and still does not disturb board
     const reloaded = makeNotesSurface();
     fake.acceptSurface(reloaded);
-    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaces: [reloaded] });
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaceIds: [reloaded.id] });
     await settle();
     expect(shell.system.read({ ref: NOTES_REF })).toBeDefined();
-    expect(shell.surface(NOTES_REF)!.getSnapshot()).toMatchObject({ status: 'active', value: 'list' });
+    expect(shell.readSurface(NOTES_REF)).toMatchObject({ at: 'list' });
     expect(boardExits).toBe(0);
-    expect(shell.surface(OTHER_REF)!.getSnapshot().context).toEqual({ startedCount: 1, filter: 'keep-me' });
+    expect(shell.readSurface(OTHER_REF)!.data).toEqual({ startedCount: 1, filter: 'keep-me' });
 
     // Stopping shell stops all remaining surfaces cleanly
     shell.stop();
@@ -433,25 +441,10 @@ describe('frontend @apackdev/state shell system', () => {
     fake.packFrontends.unload.mockImplementation(() => { order.push('packFrontends:unload'); });
     await settle();
 
-    // Wrap vueBinding identically to generated #generated/state-fe & useHostState
-    const rawBinding = vueBinding<{ notes: typeof notesState }>((name) => resolveName(name, PACK_ID));
-    const usePackState: typeof rawBinding.useState = ((source: unknown) => {
-      const bound = (rawBinding.useState as (s: unknown) => { readonly state: { readonly value: unknown } })(source);
-      if (typeof source !== 'string') return bound;
-      let last: unknown = bound.state.value;
-      return {
-        ...bound,
-        state: {
-          __v_isRef: true,
-          __v_isReadonly: true,
-          get value() {
-            const now = bound.state.value;
-            if (now !== undefined) last = now;
-            return now !== undefined ? now : last;
-          },
-        },
-      };
-    }) as typeof rawBinding.useState;
+    // Direct `@apackdev/state/vue` binding — no custom `__v_isRef` wrapper needed.
+    const { provide: providePackState, useState: usePackState } = vueBinding<{ notes: typeof notesState }>(
+      (name) => resolveName(name, PACK_ID),
+    );
 
     const { createApp } = createRenderer<object, object>({
       createElement: () => ({}),
@@ -486,14 +479,14 @@ describe('frontend @apackdev/state shell system', () => {
     const Root = defineComponent({
       setup() {
         const { state: appState } = useHostState('application');
-        return () => (appState.value.data.surfaces.some((s) => s.id === NOTES_REF) ? h(ChildSurface) : null);
+        return () => (appState.value.data.surfaceIds.includes(NOTES_REF) ? h(ChildSurface) : null);
       },
     });
 
     const app = createApp(Root);
     app.config.errorHandler = (err) => syncErrors.push(err);
     provideHostState(app, shell.system);
-    rawBinding.provide(app, shell.system);
+    providePackState(app, shell.system);
     app.mount({});
 
     // Unload pack: surface handle must stop synchronously BEFORE packFrontends.unload runs
@@ -506,5 +499,164 @@ describe('frontend @apackdev/state shell system', () => {
     expect(syncErrors).toEqual([]);
 
     app.unmount();
+  });
+
+  it('delivers SURFACE_STARTED before packClientReady fires and preserves _currentDelivery across backend replies', async () => {
+    const events: Array<{ step: string; receiver: string | undefined }> = [];
+    const probeState = forNet<{
+      systems: {};
+      surfaces: { probe: { events: SurfaceLifecycleEvent | { type: 'BACKEND_HELLO' } } };
+      views: {};
+    }>((name) => resolveName(name, PACK_ID))<{}, SurfaceLifecycleEvent | { type: 'BACKEND_HELLO' }>()({
+      on: {
+        SURFACE_STARTED: () => {
+          events.push({ step: 'SURFACE_STARTED', receiver: _currentDelivery()?.receiver });
+        },
+        BACKEND_HELLO: () => {
+          events.push({ step: 'BACKEND_HELLO', receiver: _currentDelivery()?.receiver });
+        },
+      },
+    });
+    const probeRef = `${PACK_ID}/probe` as FeatureRef;
+    const probeSurface: Surface = { id: probeRef, label: 'Probe', state: probeState, canvas: {} };
+
+    const { fake, shell } = startFakeShell([emptySurface('host/packs')]);
+    fake.client.connect();
+    await settle();
+
+    // Simulate a backend client whose packClientReady synchronously pushes a startup broadcast back to the surface
+    fake.client.packClientReady.mockImplementation(async () => {
+      events.push({ step: 'packClientReady', receiver: _currentDelivery()?.receiver });
+      fake.client.receive({ to: probeRef, event: { type: 'BACKEND_HELLO' } });
+    });
+    fake.client.loadedPacks.mockResolvedValue([{ id: PACK_ID, version: '1.0.0', registrationId: 'reg-1' }]);
+    fake.packFrontends.load.mockImplementation(async () => {
+      fake.acceptSurface(probeSurface);
+      return [probeSurface];
+    });
+
+    shell.send({ type: 'LOAD_PACK_FRONTENDS' });
+    await settle();
+
+    expect(events).toEqual([
+      { step: 'SURFACE_STARTED', receiver: probeRef },
+      { step: 'packClientReady', receiver: undefined },
+      { step: 'BACKEND_HELLO', receiver: probeRef },
+    ]);
+  });
+
+  it('preserves _currentDelivery when a surface sends to the shell peer during flush, observes sys.send via onEvent, and keeps surfaceGenerations monotonic across unload/reload', async () => {
+    const receivedDeliveries: Array<{ type: string; receiver: string | undefined }> = [];
+    const targetRef = `${PACK_ID}/target` as FeatureRef;
+    const senderRef = `${PACK_ID}/sender` as FeatureRef;
+
+    const targetState = forNet<{
+      systems: {};
+      surfaces: { target: { events: SurfaceLifecycleEvent | { type: 'PING' } } };
+      views: {};
+    }>((name) => resolveName(name, PACK_ID))<{}, SurfaceLifecycleEvent | { type: 'PING' }>()({
+      on: {
+        PING: () => {
+          receivedDeliveries.push({ type: 'PING', receiver: _currentDelivery()?.receiver });
+        },
+      },
+    });
+
+    const senderState = forNet<{
+      systems: {};
+      surfaces: { sender: { events: SurfaceLifecycleEvent | { type: 'TRIGGER' } } };
+      views: {};
+      peers: { shell: { events: { type: 'OPEN_SURFACE'; surface: string; events: Array<{ type: 'PING' }> } } };
+    }>((name) => resolveName(name, PACK_ID))<{}, SurfaceLifecycleEvent | { type: 'TRIGGER' }>()({
+      on: {
+        TRIGGER: (_event, { tell }) => {
+          tell({ peer: 'shell' }, { type: 'OPEN_SURFACE', surface: targetRef, events: [{ type: 'PING' }] });
+        },
+      },
+    });
+
+    const targetSurface: Surface = { id: targetRef, label: 'Target', state: targetState, canvas: {} };
+    const senderSurface: Surface = { id: senderRef, label: 'Sender', state: senderState, canvas: {} };
+
+    const { fake, shell } = startFakeShell([emptySurface('host/packs'), senderSurface, targetSurface]);
+    await settle();
+
+    const observed: Array<{ to: string; type: string }> = [];
+    const sub = shell.onEvent((record) => observed.push({ to: record.to, type: record.event.type }));
+
+    // Sending directly through shell.system.send must notify onEvent and preserve _currentDelivery on target
+    shell.system.send({ ref: senderRef }, { type: 'TRIGGER' });
+    await settle();
+
+    expect(receivedDeliveries).toEqual([{ type: 'PING', receiver: targetRef }]);
+    expect(observed).toEqual(expect.arrayContaining([
+      { to: senderRef, type: 'TRIGGER' },
+      { to: HOST.application, type: 'OPEN_SURFACE' },
+      { to: targetRef, type: 'PING' },
+    ]));
+    sub.unsubscribe();
+
+    // Unload and reload the pack: surfaceGenerations must monotonically increase (1 -> 2), never reset to 1
+    expect(shell.read()!.data.surfaceGenerations[targetRef]).toBe(1);
+    shell.send({ type: 'PACK_SURFACES_UNLOADED', packId: PACK_ID });
+    await settle();
+    expect(shell.read()!.data.surfaceGenerations[targetRef]).toBe(1);
+
+    const reloadedTarget: Surface = { id: targetRef, label: 'Target', state: targetState, canvas: {} };
+    fake.acceptSurface(reloadedTarget);
+    shell.send({ type: 'PACK_FRONTEND_LOADED', packId: PACK_ID, registrationId: 'reg-2', surfaceIds: [reloadedTarget.id] });
+    await settle();
+    expect(shell.read()!.data.surfaceGenerations[targetRef]).toBe(2);
+  });
+
+  it('keeps shell and entity-opening snapshot data free of Set, Map, functions, and class/Vue instances', async () => {
+    const assertPlainData = (value: unknown, path = 'root'): void => {
+      if (value === null || value === undefined) return;
+      const t = typeof value;
+      if (t === 'string' || t === 'number' || t === 'boolean') return;
+      if (t === 'function' || t === 'symbol') {
+        throw new Error(`Non-plain ${t} found at ${path}`);
+      }
+      if (value instanceof Set || value instanceof Map || value instanceof WeakSet || value instanceof WeakMap) {
+        throw new Error(`Non-plain collection ${value.constructor.name} found at ${path}`);
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => assertPlainData(item, `${path}[${index}]`));
+        return;
+      }
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        throw new Error(`Non-plain class instance (${proto?.constructor?.name ?? 'unknown'}) found at ${path}`);
+      }
+      for (const [k, v] of Object.entries(value)) {
+        assertPlainData(v, `${path}.${k}`);
+      }
+    };
+
+    const notesSurface = emptySurface(NOTES_REF);
+    const { fake, shell } = startFakeShell([emptySurface('host/packs'), notesSurface]);
+    fake.declarations.set(NOTES_REF, { ...fake.declarations.get(NOTES_REF)!, opens: ['Note'] });
+    fake.bindings.set(NOTES_REF, { ...fake.bindings.get(NOTES_REF)!, opens: ['Note'] });
+    fake.catalog.status.mockReturnValue('ready');
+    fake.client.connect();
+    fake.client.receive({ to: HOST.application, event: { type: 'CLIENT_CONNECTED', hasOnboarded: true, surfaceVisibility: {} } });
+
+    let releaseExists!: (exists: boolean) => void;
+    fake.client.entityExists.mockImplementation(() => new Promise((resolve) => { releaseExists = resolve; }));
+    shell.send({ type: 'OPEN_ENTITY', id: 'Note-123' });
+    await settle();
+
+    // Inspect both shell data and mid-flight entity-opening data (`checking` state with captured target binding identity)
+    assertPlainData(shell.read()!.data, 'shell.data');
+    assertPlainData(shell.entityOpening()!.data, 'entityOpening.data');
+    expect(() => JSON.stringify(shell.read()!.data)).not.toThrow();
+    expect(() => JSON.stringify(shell.entityOpening()!.data)).not.toThrow();
+    expect(shell.entityOpening()!.data.request?.target?.binding).toMatchObject({
+      token: expect.any(String),
+      packId: PACK_ID,
+    });
+
+    releaseExists(true);
+    await settle();
   });
 });

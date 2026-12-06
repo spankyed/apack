@@ -19,9 +19,9 @@ const wouldNestInItself = (noteId: EARS.EntityId, newParentId: EARS.EntityId) =>
 /**
  * A window's writes to its notes and its imports and exports, each answered to whoever asked: with the note it made,
  * what it imported or exported, or that it landed, or why it was refused. The surface applies its own edits at once
- * and holds the notes' views while any of its writes is unanswered (`ViewWrites`, `@apackdev/sdk/fe`), which the
- * table holds whichever way a handler ends. The write runs
- * whether or not anybody asked: an applier's or a migration's has none, and its refusal is reported.
+ * and buffers `follows` view updates while any of its writes is unanswered, which the table holds whichever way a
+ * handler ends. The write runs whether or not anybody asked: an applier's or a migration's has none, and its refusal
+ * is reported.
  */
 export const notesSystem = state<
   {},
@@ -41,9 +41,9 @@ export const notesSystem = state<
     logger.info(`Cleaned up ${expired.length} expired soft-deleted notes`);
   },
   on: {
-    VIEW_NOTE: (ev) => {
+    VIEW_NOTE: (ev, { now }) => {
       if (!repository.noteQueries.byId(ev.id as EARS.EntityId)) return;
-      repository.noteCommands.update(ev.id as EARS.EntityId, { lastSeen: Date.now() }, true);
+      repository.noteCommands.update(ev.id as EARS.EntityId, { lastSeen: now }, true);
     },
   },
   answers: {
@@ -72,10 +72,10 @@ export const notesSystem = state<
       // Only the window that asked opens it; every window's tree has it through the tree view
       return summary ? { note: summary } : {};
     },
-    UPDATE_NOTE: (args) => {
+    UPDATE_NOTE: (args, { refuse }) => {
       const noteId = args.id as EARS.EntityId;
       const noteBeforeUpdate = repository.noteQueries.byId(noteId) as NoteEntity | undefined;
-      if (!noteBeforeUpdate) throw new Error(`No note ${noteId}`);
+      if (!noteBeforeUpdate) throw refuse('not-found', `No note ${noteId}`);
       const updates: Record<string, any> = {};
 
       if (args.title !== undefined) updates.title = args.title;
@@ -227,9 +227,9 @@ export const notesSystem = state<
       }
     },
     EXPORT_NOTES: ({ directory, format }) => exportNotes(directory, format),
-    IMPORT_NOTES: ({ directory }) => {
+    IMPORT_NOTES: ({ directory }, { refuse }) => {
       const result = importNotes(directory);
-      if (result.created === 0 && result.errors.length > 0) throw new Error(result.errors.join('\n'));
+      if (result.created === 0 && result.errors.length > 0) throw refuse('invalid', result.errors.join('\n'));
       return { count: result.created, ...(result.errors.length > 0 ? { errors: result.errors } : {}) };
     },
   },

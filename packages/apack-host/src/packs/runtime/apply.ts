@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { createLogger } from '@apackdev/sdk/logger';
+import { boundEars } from '@apackdev/sdk/ears';
 import { PACK_LAYOUT, packContentFiles } from '../layout.ts';
 import { recordApplyOutcomes } from '../installed.ts';
 import type { PackManifest } from '@apackdev/pack-format';
@@ -133,7 +134,7 @@ export function applyPacks(packs: Iterable<PackContentTarget>, importContent: ty
     if (!currentHash) {
       // Nothing to apply: an earlier version's error no longer applies, and neither does what it faced
       outcomes.set(packId, undefined);
-      appState.updatePackEntry('failedAgainst', packId, undefined);
+      boundEars().transact(() => appState.updatePackEntry('failedAgainst', packId, undefined));
       continue;
     }
 
@@ -161,11 +162,11 @@ export function applyPacks(packs: Iterable<PackContentTarget>, importContent: ty
     try {
       // `replace-on-collision` is what the appliers do by default — they branch only on `keep-existing` and
       // `wipe-and-replace` — so naming it changes nothing and says what this is
-      errors = applyErrors(importContent({
+      errors = applyErrors(boundEars().transact(() => importContent({
         compiledDir: contentDir,
         mode: 'replace-on-collision',
         applied: record,
-      }));
+      })));
     } catch (err) {
       errors = [errorMessage(err)];
     }
@@ -179,22 +180,23 @@ export function applyPacks(packs: Iterable<PackContentTarget>, importContent: ty
      * a revision recorded without the items it describes, or the other way round, is the state in which
      * every item of a pack reads as the user's.
      */
-    appliedContent.record(packId, {
-      revision: currentHash,
-      wrote: record.written,
-      dropped: record.removed,
-      offers: record.offers,
-      reached: record.defined,
+    boundEars().transact(() => {
+      appliedContent.record(packId, {
+        revision: currentHash,
+        wrote: record.written,
+        dropped: record.removed,
+        offers: record.offers,
+        reached: record.defined,
+      });
+      appState.updatePackEntry('failedAgainst', packId, errors.length > 0 ? deps : undefined);
     });
     reportOffers(packId, record.offers);
     if (errors.length > 0) {
       logger.error(`Failed to apply pack ${packId}:\n  ${errors.join('\n  ')}`);
-      appState.updatePackEntry('failedAgainst', packId, deps);
       failures.push({ packId, errors });
       outcomes.set(packId, errors.join('\n'));
       continue;
     }
-    appState.updatePackEntry('failedAgainst', packId, undefined);
     outcomes.set(packId, undefined);
     logger.info(`Pack applied: ${packId}`);
   }

@@ -1,20 +1,71 @@
 // The watcher of open files reports a file that changed on disk since it was last seen. A file event only says
-// to look, so these cases ask it to look (`check`) and never wait on the platform delivering one.
+// to look, so these cases ask it to look (`CHECK`) and never wait on the platform delivering one.
 import { afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { OpenFileWatcher, type FileChangeInfo } from '../../../../../src/features/code/be/services/open-file-watcher.ts';
+import { state, system, type Clock } from '@apackdev/state';
+import {
+  openFileWatcherState,
+  type FileChangeInfo,
+  type OpenFileWatcherEvent,
+  type OpenFileWatcherReport,
+} from '../../../../../src/features/code/be/services/open-file-watcher.ts';
 
 const cleanups: Array<() => Promise<void> | void> = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const realClock: Clock = {
+  now: () => Date.now(),
+  after: (ms, fn) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
 
 function fixture() {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'apack-open-files-')));
   cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }));
   const changes: FileChangeInfo[] = [];
-  const watcher = new OpenFileWatcher(change => changes.push(change));
-  cleanups.push(() => watcher.stop());
+
+  const parent = state<
+    { starts: { fileWatcher: typeof openFileWatcherState } },
+    OpenFileWatcherEvent | (OpenFileWatcherReport & { from?: string })
+  >()({
+    starts: () => ({ fileWatcher: openFileWatcherState }),
+    on: {
+      OPEN: (event, { tell, child }) => {
+        tell(child('fileWatcher'), event);
+      },
+      CLOSE: (event, { tell, child }) => {
+        tell(child('fileWatcher'), event);
+      },
+      CHECK_ALL: (event, { tell, child }) => {
+        tell(child('fileWatcher'), event);
+      },
+      FILE_CHANGED: ({ change }) => {
+        changes.push(change);
+      },
+    },
+  });
+
+  const sys = system({ side: 'backend', clock: realClock });
+  const root = sys.start('open-file-watcher-test', parent);
+  const childHandle = sys.child(root, 'fileWatcher');
+  cleanups.push(() => sys.stop());
+
+  const watcher = {
+    open: (filePath: string) => sys.send(childHandle, { type: 'OPEN', path: filePath }),
+    close: (filePath: string) => sys.send(childHandle, { type: 'CLOSE', path: filePath }),
+    check: async () => {
+      const outcome = await sys.ask(childHandle, 'CHECK', {});
+      if (!outcome.ok) throw new Error(outcome.failure.message);
+    },
+    isOpen: (filePath: string) => path.resolve(filePath) in (sys.read(childHandle)?.data.files ?? {}),
+  };
+
   const file = path.join(directory, 'notes.txt');
   fs.writeFileSync(file, 'one\n');
   return { directory, watcher, file, changes };
@@ -59,7 +110,7 @@ it('reports a file under the path it was opened by', async () => {
 
   fs.writeFileSync(path.join(directory, 'notes.txt'), 'changed through the real path\n');
   await watcher.check();
-  expect(changes.map(change => change.path)).toEqual([opened]);
+  expect(changes.map((change) => change.path)).toEqual([opened]);
 });
 
 it('reports nothing for a file that was closed', async () => {

@@ -51,8 +51,9 @@ export async function createWarmScenario<F extends { identity: PerformanceManife
       await app.navigate('default-setup/threads');
       await app.send('default-setup/threads', { type: 'IMPORT_THREADS', directory });
       await appPage.waitForFunction(lastId => {
-        const context = (window as unknown as PerformanceWindow).applicationState.surface('default-setup/threads').getSnapshot().context as unknown as { threadMap: Record<string, unknown> };
-        return !!context.threadMap[lastId];
+        const sys = (window as unknown as PerformanceWindow).applicationState.system;
+        const catalog = sys.read(sys.child({ ref: 'default-setup/threads' }, 'catalog'))?.data as { threadMap?: Record<string, unknown> } | undefined;
+        return !!catalog?.threadMap?.[lastId];
       }, lastId);
     },
     async begin(entry: PerformanceScheduleEntry) {
