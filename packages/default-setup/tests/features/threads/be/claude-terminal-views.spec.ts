@@ -749,7 +749,7 @@ it('checks the original question at background handoff and owns controls only in
     await vi.waitFor(() => expect(f.openAttachment).toHaveBeenCalledOnce())
     const requestId = f.send.mock.calls.at(-1)![0].attachment.requestId
     f.views.handle({ ...mount, type: 'CLAUDE_BACKGROUND_CLOSE', requestId }, 'one', f.send)
-    expect(f.views.ownsBackgroundTerminal('one', mount.threadId)).toBe(false)
+    await vi.waitFor(() => expect(f.views.ownsBackgroundTerminal('one', mount.threadId)).toBe(false))
   } finally { f.views.clear() }
 })
 it('rejects a terminal handoff from a retired Rewind worker at the same job', async () => {
@@ -1759,9 +1759,10 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
   const link = {sessionId: 'parent', continuedInSessionId: 'child', timestamp: 'now'}
   const job = {id: 'abcdef12', sessionId: 'child', cwd: '/child', state: 'working' as const, pid: 119}
   const worker = {ownerId: 'worker', parentSessionId: 'parent', sessionId: 'child', jobSessionId: 'child', jobId: job.id, pid: job.pid, processStart: 'start'}
+  const detach = Promise.withResolvers<void>()
   const child = {snapshot: {id: 'attach', terminalSession: {id: 'broker', target: null}, jobId: job.id, sessionId: 'child',
     cwd: job.cwd, clientPid: 123, status: 'live' as const, output: []},
-    subscribe: vi.fn(() => () => {}), input: vi.fn(), resize: vi.fn(), close: vi.fn(async () => {})}
+    subscribe: vi.fn(() => () => {}), input: vi.fn(), resize: vi.fn(), close: vi.fn(() => detach.promise)}
   type Selection = NonNullable<import('#features/code/common/native-background.ts').ClaudeBackgroundUiTarget['agent']>
   let currentSelection: Selection | undefined
   const select = vi.fn(async (_thread: string, _worker: typeof worker, taskId: string, source?: Selection) => {
@@ -1812,7 +1813,15 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     views.handle(selectAgent, 'second', second)
     expect(select).toHaveBeenCalledTimes(count)
     views.handle({...mount, type: 'CLAUDE_BACKGROUND_CLOSE', requestId: firstState().attachment.requestId}, 'first', first)
-    expect(secondState()?.backgroundTerminalInUse).toBe(false)
+    expect(firstState()?.attachment?.status).toBe('closing')
+    expect(secondState()?.backgroundTerminalInUse).toBe(true)
+    views.handle({...mount, type: 'CLAUDE_BACKGROUND_INPUT', attachmentId: child.snapshot.id, text: '/rewind'}, 'first', first)
+    expect(child.input).not.toHaveBeenCalled()
+    views.handle(selectAgent, 'second', second)
+    expect(select).toHaveBeenCalledTimes(count)
+    detach.resolve()
+    await vi.waitFor(() => expect(secondState()?.backgroundTerminalInUse).toBe(false))
+    expect(child.close).toHaveBeenCalledOnce()
     views.handle(selectAgent, 'second', second)
     await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
     const reacquired = secondState().backgroundAgent.selection

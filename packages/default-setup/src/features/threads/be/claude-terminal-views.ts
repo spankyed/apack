@@ -112,7 +112,7 @@ export interface ClaudeBackgroundAttachmentView {
   sessionId: string
   continuedInSessionId: string
   teammate?: { ownerId: string; taskId: string; recoveryId?: string }
-  status: 'opening' | 'ready' | 'error'
+  status: 'opening' | 'ready' | 'closing' | 'error'
   state?: ClaudeBackgroundAttachmentSnapshot
   problem?: string
 }
@@ -385,7 +385,7 @@ export function createClaudeTerminalViews(dependencies: {
   function activeBackgroundTerminal(view: View) {
     const attachment = view.attachment
     return view.expires > Date.now() && attachment && !attachment.teammate && attachmentCurrent(view)
-      && (attachment.status === 'opening' || view.attachmentOwner?.snapshot.status === 'live')
+      && (attachment.status === 'opening' || attachment.status === 'closing' || view.attachmentOwner?.snapshot.status === 'live')
   }
   function backgroundTerminalInUse(threadId: string) {
     return [...views.values()].some(view => view.threadId === threadId && activeBackgroundTerminal(view))
@@ -895,7 +895,7 @@ export function createClaudeTerminalViews(dependencies: {
         const continuation = dependencies.continuation?.(event.threadId)
         if (!continuation || !dependencies.openAttachment || [...views.values()].some(view => view.threadId === event.threadId
           && view.expires > Date.now() && view.backgroundAgent?.status === 'pending') || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
-          || !Number.isSafeInteger(event.revision) || event.revision <= (target.attachmentRevision ?? 0) || target.attachment?.status === 'opening'
+          || !Number.isSafeInteger(event.revision) || event.revision <= (target.attachmentRevision ?? 0) || (target.attachment?.status === 'opening' || target.attachment?.status === 'closing')
           || target.background?.session?.id !== event.jobId || target.background.sessionId !== continuation.sessionId || target.background.continuedInSessionId !== continuation.continuedInSessionId) return
         const question = event.expectedQuestion
         const questionCurrent = () => {
@@ -945,15 +945,36 @@ export function createClaudeTerminalViews(dependencies: {
         return
       }
       if (event.type === 'CLAUDE_BACKGROUND_CLOSE') {
-        if (target.attachment?.requestId === event.requestId) {
-          const wasBackground = !target.attachment.teammate
-          retireAttachment(target); publish(key, target)
+        const attachment = target.attachment
+        if (!attachment || attachment.requestId !== event.requestId || attachment.status === 'closing') return
+        const wasBackground = !attachment.teammate
+        const client = target.attachmentOwner
+        if (wasBackground && client?.snapshot.status === 'live') {
+          attachment.status = 'closing'
+          publish(key, target)
+          const current = () => views.get(key) === target && target.attachment === attachment && target.attachmentOwner === client
+          // A departing raw client still owns the terminal view until the attach process exits.
+          void client.close().then(() => {
+            if (!current()) return
+            target.attachmentOwner = undefined
+            retireAttachment(target)
+            publish(key, target)
+            publishBackgroundPeers(target.threadId, key)
+          }, error => {
+            if (!current()) return
+            attachment.status = 'ready'
+            attachment.problem = error instanceof Error ? error.message : 'Could not close the background terminal'
+            publish(key, target)
+          })
+        } else {
+          retireAttachment(target)
+          publish(key, target)
           if (wasBackground) publishBackgroundPeers(target.threadId, key)
         }
         return
       }
       if (event.type === 'CLAUDE_BACKGROUND_INPUT' || event.type === 'CLAUDE_BACKGROUND_RESIZE') {
-        if (!attachmentCurrent(target)) return
+        if (!attachmentCurrent(target) || target.attachment?.status === 'closing') return
         const client = target.attachmentOwner
         const attachment = client?.snapshot
         if (!client || attachment?.id !== event.attachmentId || attachment.status !== 'live' || attachment.inputBlocked) return

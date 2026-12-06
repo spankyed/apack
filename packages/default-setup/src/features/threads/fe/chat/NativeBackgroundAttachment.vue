@@ -1,12 +1,12 @@
 <template>
   <section :aria-label="attachment.teammate ? 'Claude teammate terminals' : 'Background Claude terminal'" class="child-terminal">
     <header>
-      <div><h3>{{ attachment.teammate ? 'Teammate terminals' : 'Background session' }}</h3><p :title="attachment.state?.cwd">{{ attachment.status === 'opening' ? 'Opening connection…' : attachment.state?.status === 'exited' ? 'Connection ended' : attachment.status === 'error' ? 'Connection unavailable' : attachment.teammate?.recoveryId ? 'Teammate from the earlier Claude process' : attachment.teammate && parentDisconnected ? 'Parent disconnected. Teammate still connected.' : 'Connected to Claude' }}</p></div>
+      <div><h3>{{ attachment.teammate ? 'Teammate terminals' : 'Background session' }}</h3><p :title="attachment.state?.cwd">{{ attachment.status === 'opening' ? 'Opening connection…' : attachment.status === 'closing' ? 'Closing connection…' : attachment.state?.status === 'exited' ? 'Connection ended' : attachment.status === 'error' ? 'Connection unavailable' : attachment.teammate?.recoveryId ? 'Teammate from the earlier Claude process' : attachment.teammate && parentDisconnected ? 'Parent disconnected. Teammate still connected.' : 'Connected to Claude' }}</p></div>
       <div class="child-terminal__controls">
         <button v-if="canReopen && !attachment.teammate && (attachment.status === 'error' || attachment.state?.status === 'exited')"
           type="button" @click="emit('reopen', attachment.requestId)">Reopen session</button>
         <button type="button" :aria-expanded="expanded" @click="emit('toggle-expanded')">{{ expanded ? 'Minimize' : 'Expand' }}</button>
-        <button type="button" @click="emit('close', attachment.requestId)">{{ attachment.status === 'opening' ? 'Cancel' : 'Close connection' }}</button>
+        <button type="button" :disabled="attachment.status === 'closing'" @click="emit('close', attachment.requestId)">{{ attachment.status === 'opening' ? 'Cancel' : 'Close connection' }}</button>
       </div>
     </header>
     <p v-if="attachment.problem" role="alert">{{ attachment.problem }}</p>
@@ -36,7 +36,7 @@ const launcherRefusal = computed(() => {
 })
 const displayedTerminal = computed(() => {
   const state = props.attachment.state
-  if (launcherRefusal.value || props.attachment.teammate && state?.status === 'exited') return
+  if (launcherRefusal.value || props.attachment.status === 'closing' || props.attachment.teammate && state?.status === 'exited') return
   return state
 })
 watch(displayedTerminal, async state => {
