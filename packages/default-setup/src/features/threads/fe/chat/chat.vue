@@ -157,6 +157,18 @@
               @edit-workflow="nativeSession?.open()"
               @pause="pauseNativeDecision" />
           </div>
+          <div v-else-if="pendingPrintApproval && !focusedAgent" class="min-h-0 overflow-hidden px-4 py-2" :class="$style.approvalContainer">
+            <section :key="pendingPrintApproval.messageId" class="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-neutral-900"
+              aria-label="Claude Code tool approval" data-testid="claude-print-approval">
+              <h2 class="shrink-0 break-words px-3 py-2 text-sm font-medium text-neutral-100">Claude Code wants to run {{ pendingPrintApproval.toolName }}</h2>
+              <div class="min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 focus-visible:outline focus-visible:outline-blue-400"
+                tabindex="0" role="region" aria-label="Tool request details">
+                <InteractionContainer class="!mt-0" :blocks="pendingPrintApproval.details" :message-id="pendingPrintApproval.messageId" />
+              </div>
+              <InteractionContainer class="!mt-0 shrink-0 border-t border-white/10 px-3 py-2"
+                :blocks="pendingPrintApproval.choices" :message-id="pendingPrintApproval.messageId" />
+            </section>
+          </div>
           <div v-if="pendingNativePlan && !focusedAgent" class="flex-1 min-h-0 overflow-hidden px-4 py-2">
             <NativePlanPanel :key="nativePlanReviewKey" v-bind="pendingNativePlan" v-model:review="nativePlanReviewDraft"
               @respond="respondNativePlan"
@@ -171,7 +183,7 @@
           </div>
           <!-- Keep the draft/editor mounted while the native process needs a decision. -->
           <!-- Input -->
-          <div v-show="!nativeBackgroundReplyActive && !mainPanelActive && !mainOutputExpanded && !pendingNativeApproval && !pendingNativeQuestion && !pendingNativePlan" class="flex-shrink-0 w-full" :class="$style.inputContainer">
+          <div v-show="!nativeBackgroundReplyActive && !mainPanelActive && !mainOutputExpanded && !pendingNativeApproval && !pendingPrintApproval && !pendingNativeQuestion && !pendingNativePlan" class="flex-shrink-0 w-full" :class="$style.inputContainer">
             <ChatInput ref="mainComposer" @native-ui-reconnect="reconnectNativeUi" @native-tools-expanded="nativeToolsExpanded = $event"
               :disabled="!nativeSessionBackgrounded && (nativeAgentsDecisionPending || mainCommandActive || !!taskView?.[1].state && taskView[1].state.view?.kind !== 'main')"
               :disabled-reason="!nativeSessionBackgrounded && taskView?.[1].state ? taskView[1].state.view?.kind === 'agent' ? 'Return to the main conversation in the native interface' : taskView[1].state.view ? undefined : 'Connecting to Claude input' : undefined"
@@ -315,6 +327,8 @@ function rotateQuote() {
 import { claudeTaskControls } from '#extensions/blocks/display/native-task-controls.ts'
 import { claudeClientInput, claudeClientReturnFocus } from './native-client-input.ts'
 import ChatMessage from './message.vue'
+import InteractionContainer from './interactions/InteractionContainer.vue'
+import type { ClaudeNativeLaunch } from '#features/code/common/native-launch.ts'
 import NativeStatusText from '#extensions/blocks/display/NativeStatusText.vue'
 import ConversationViewer from '@apackdev/ui/components/tiptap/ConversationViewer'
 import { claudeUserMessageText } from './native-user-message-text.ts'
@@ -500,7 +514,7 @@ const nativePermissionMode = computed(() => nativeMainComposerOwner.value?.sessi
 const lastClaudePermissionMode = computed(() => {
   if (nativeComposerOwner.value) return
   const session = currentThread.value?.context?.claudeCode
-  const confirmed = session?.nativeLaunch
+  const confirmed = session?.nativeLaunch as ClaudeNativeLaunch | undefined
   if (confirmed?.sessionId === session?.sessionId) return confirmed?.permissionMode
 })
 const nativeGoalActive = computed(() => nativeMainComposerOwner.value?.goalActive === true)
@@ -528,7 +542,7 @@ watch(() => JSON.stringify([currentThread.value?.id, nativeUiMount.value?.mountI
 
 const messagesById = computed(() => new Map<string, MessageEntity>(visibleMessages.value.map(message => [message.id, message])));
 const conversationMessages = computed(() => visibleMessages.value
-  .filter(message => message.id !== pendingNativeApproval.value?.messageId)
+  .filter(message => message.id !== pendingNativeApproval.value?.messageId && message.id !== pendingPrintApproval.value?.messageId)
   .map(message => {
     const text = claudeUserMessageText(message)
     return {
@@ -936,6 +950,17 @@ const pendingNativeApproval = computed(() => {
     question: typeof native.question === 'string' ? native.question : 'Allow this read?',
     reason: typeof native.reason === 'string' ? native.reason : undefined,
     disabled: !!message.responseTimestamp }
+})
+
+const pendingPrintApproval = computed(() => {
+  const pending = currentThread.value?.context?.claudeCode?.pendingControlRequest as { approvalMessageId?: unknown; toolName?: unknown; nativeTerminal?: unknown } | undefined
+  if (!pending || pending.nativeTerminal || typeof pending.approvalMessageId !== 'string' || typeof pending.toolName !== 'string') return undefined
+  const message = allMessages.value.find(message => message.id === pending.approvalMessageId)
+  if (!message || message.responseTimestamp) return undefined
+  const details = message.blocks?.filter(block => block.type === 'note' || block.type === 'tool-input')
+  const choices = message.blocks?.filter(block => block.type === 'approval')
+  if (!choices?.length || !details?.some(block => block.type === 'tool-input')) return undefined
+  return { messageId: message.id, toolName: pending.toolName, details, choices }
 })
 
 const pendingNativePlan = computed(() => {
