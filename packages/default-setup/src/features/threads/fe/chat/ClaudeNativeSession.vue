@@ -6,7 +6,7 @@
         <NativeBackgroundComposer :key="composer.target.ownerId" @open-native="composer.openNative" @leave="composer.close" :thread-id="threadId" :target="composer.target" :active="composer.active" :draft="composer.draft" :draft-snapshot="composer.draftSnapshot" :disabled="composer.pending" :submit-label="composer.submitLabel" :send="composer.send" @draft="composer.updateDraft" @draft-snapshot="composer.saveSnapshot" />
       </template>
       <template #agent>
-        <NativeAgentView v-if="backgroundAgentTarget && view?.backgroundAgent?.selection" :key="JSON.stringify(backgroundAgentTarget)"
+        <NativeAgentView v-if="backgroundAgentTarget && inlineAgentDraft && view?.backgroundAgent?.selection" :key="JSON.stringify(backgroundAgentTarget)"
           :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="{ ...view.backgroundAgent.worker, agent: view.backgroundAgent.selection }" :background-returning="view.backgroundAgent.status === 'pending'"
           :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
           :approval-pending="!!(view.background?.question || view.background?.approval)" active
@@ -173,6 +173,8 @@ import NativeBackgroundSession from './NativeBackgroundSession.vue'
 import NativeAgentView from './NativeAgentView.vue'
 import { claudeWindowAgentDraftKey, claudeWindowAgentDrafts, claudeWindowBackgroundAgentDraftKey } from './native-window-draft.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
+import { claudeWindowStorageKey } from './native-window-storage.ts'
+import { readDurableClaudeWindowDraft, saveDurableClaudeWindowDraft } from './native-window-draft-storage.ts'
 import NativeBackgroundComposer from './NativeBackgroundComposer.vue'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
@@ -335,24 +337,40 @@ const active = computed(() => !!view.value?.state && !view.value.opening && requ
 const backgroundAgentTarget = computed(() => {
   const agent = view.value?.backgroundAgent
   if (!agent?.selection || agent.worker.ownerId !== view.value?.background?.desktop?.ownerId) return
-  return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection}
+  return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection, jobSessionId: agent.worker.jobSessionId}
 })
 const inlineAgentDrafts = ref(claudeWindowAgentDrafts)
-type InlineAgentTarget = NonNullable<typeof backgroundAgentTarget.value>
+type InlineAgentTarget = ClaudeNativeAgentUiTarget & {jobSessionId?: string}
 function inlineDraftKey(target: InlineAgentTarget) {
-  const worker = view.value?.backgroundAgent?.worker
-  return claudeWindowBackgroundAgentDraftKey(props.threadId, {taskId:target.taskId,
-    sessionId:worker?.ownerId === target.ownerId ? worker.jobSessionId : target.sessionId})
+  return claudeWindowBackgroundAgentDraftKey(props.threadId, {taskId:target.taskId, sessionId:target.jobSessionId ?? target.sessionId})
+}
+function persistInlineDraft(key: string, snapshot: ClaudeAgentDraftSnapshot | null) {
+  const storageKey = claudeWindowStorageKey('background-agent-draft', key)
+  if (storageKey && typeof indexedDB !== 'undefined') saveDurableClaudeWindowDraft(storageKey, snapshot)
 }
 function priorInlineDraft(target: InlineAgentTarget) {
   return inlineAgentDrafts.value[claudeWindowBackgroundAgentDraftKey(props.threadId, target)]
     ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
 }
-watch(backgroundAgentTarget, target => {
+watch(backgroundAgentTarget, (target, _previous, cleanup) => {
   if (!target) return
   const key = inlineDraftKey(target)
+  if (inlineAgentDrafts.value[key]) return
   const prior = priorInlineDraft(target)
-  if (!inlineAgentDrafts.value[key] && prior) inlineAgentDrafts.value[key] = prior
+  const storageKey = claudeWindowStorageKey('background-agent-draft', key)
+  if (prior || !storageKey || typeof indexedDB === 'undefined') {
+    inlineAgentDrafts.value[key] = prior ?? {text:''}
+    return
+  }
+  // Mount the editor with the saved document and selection together. Ignore a
+  // reply from storage after the user moves to a different owner or Agent.
+  let current = true
+  cleanup(() => { current = false })
+  const restore = (snapshot?: ClaudeAgentDraftSnapshot | null) => {
+    if (!current || inlineAgentDrafts.value[key]) return
+    inlineAgentDrafts.value[key] = snapshot ? {text:snapshot.text, snapshot} : {text:''}
+  }
+  void readDurableClaudeWindowDraft(storageKey).then(restore, () => restore())
 }, {immediate:true})
 const inlineAgentDraft = computed(() => {
   const target = backgroundAgentTarget.value
@@ -367,18 +385,24 @@ watch([() => view.value?.backgroundAgent?.completedClearCommandId, () => view.va
   const pending = pendingInlineSessionCommand
   if (!pending || pending.id !== (pending.kind === 'clear' ? clearId : rewindId)) return
   pendingInlineSessionCommand = undefined
-  if (inlineAgentDrafts.value[pending.key]?.text === pending.text) inlineAgentDrafts.value[pending.key] = {text:''}
+  if (inlineAgentDrafts.value[pending.key]?.text === pending.text) {
+    inlineAgentDrafts.value[pending.key] = {text:''}
+    persistInlineDraft(pending.key, null)
+  }
 })
 function saveInlineAgentDraft(target: InlineAgentTarget, text: string) {
   const key = inlineDraftKey(target)
   const snapshot = (inlineAgentDrafts.value[key] ?? priorInlineDraft(target))?.snapshot
   if (pendingInlineSessionCommand?.key === key && pendingInlineSessionCommand.text !== text) pendingInlineSessionCommand = undefined
   inlineAgentDrafts.value[key] = { text, ...(snapshot?.text === text && {snapshot}) }
+  if (!text) persistInlineDraft(key, null)
 }
 function saveInlineAgentSnapshot(target: InlineAgentTarget, snapshot: ClaudeAgentDraftSnapshot) {
   const key = inlineDraftKey(target)
   const draft = inlineAgentDrafts.value[key] ?? priorInlineDraft(target)
-  if (draft?.text === snapshot.text) inlineAgentDrafts.value[key] = {...draft, snapshot}
+  if (draft?.text !== snapshot.text) return
+  inlineAgentDrafts.value[key] = {...draft, snapshot}
+  if (snapshot.text) persistInlineDraft(key, snapshot)
 }
 const inlineBackgroundAgent = computed(() => !!backgroundAgentTarget.value && !view.value?.attachment && !active.value)
 const displayActive = computed(() => active.value || !!view.value?.attachment || inlineBackgroundAgent.value)

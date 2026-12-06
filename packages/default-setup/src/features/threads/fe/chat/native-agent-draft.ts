@@ -1,7 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/core'
 import { Selection } from '@tiptap/pm/state'
 
-/** In-memory app input state; native callbacks and presentation decorations are not saved. */
+/** App input state. Native callbacks and presentation decorations are excluded. */
 export interface ClaudeAgentDraftSnapshot {
   text: string
   doc: JSONContent

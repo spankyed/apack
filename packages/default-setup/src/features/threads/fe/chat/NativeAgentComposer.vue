@@ -51,7 +51,7 @@ import { setEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
 import { nativePromptEditors } from '#extensions/tiptap/native-prompt-scope.ts'
 import type { ClaudePromptHostRequest, ClaudePromptHostResponse, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow, ClaudeUiFieldEvent, ClaudeUiMountState, ClaudeUiFocusReply, ClaudeUiFocusEvent, ClaudeUiScrollEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ threadId?: string; audience?: 'background'; localDraft?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; confirmationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; submitLabel?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
+const props = defineProps<{ threadId?: string; audience?: 'background'; localDraft?: boolean; liveDraftSnapshot?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; confirmationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; submitLabel?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
 const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit, attachmentId: string]; complete: [value: ClaudePromptCompletionRequest, attachmentId: string]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
@@ -130,11 +130,28 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
     else { editor.on('create', adopt); cleanup(() => editor.off('create', adopt)) }
   }
 
-  const remember = () => { if (adoptedEditor === editor && !editor.view.composing) committedState = editor.state }
+  let snapshotQueued = false
+  const remember = () => {
+    if (adoptedEditor !== editor || editor.view.composing) return
+    const previous = committedState
+    committedState = editor.state
+    if (!props.liveDraftSnapshot || snapshotQueued || previous?.doc === committedState.doc
+      && previous.selection.eq(committedState.selection) && previous.storedMarks === committedState.storedMarks) return
+    snapshotQueued = true
+    queueMicrotask(() => {
+      snapshotQueued = false
+      if (!alive || editor.isDestroyed || editorRef.value?.editor !== editor) return
+      const snapshot = captureClaudeAgentDraft(editor)
+      if (snapshot) emit('draft-snapshot', snapshot)
+    })
+  }
   const composed = () => queueMicrotask(() => {
     if (!alive || editor.isDestroyed || adoptedEditor !== editor || editorRef.value?.editor !== editor) return
     const snapshot = captureClaudeAgentDraft(editor)
-    if (snapshot) { committedState = editor.state; emit('draft', snapshot.text) }
+    if (!snapshot) return
+    committedState = editor.state
+    emit('draft', snapshot.text)
+    if (props.liveDraftSnapshot) emit('draft-snapshot', snapshot)
   })
   const compositionDom = editor.view.dom
   let pointerFocus = false, focusActive = true
