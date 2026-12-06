@@ -23,7 +23,7 @@
           <span v-else-if="composerVimMode" class="text-[11px] text-neutral-400" role="status">Vim · {{ composerVimMode }}</span>
           <span v-else-if="audience !== 'background'" class="truncate text-[11px] text-neutral-500">{{ disabled ? (audience === 'background' ? 'Background input unavailable' : 'Agent input unavailable') : 'Enter to send · Shift+Enter for a new line' }}</span>
         </div>
-        <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || (!draft.trim() && !hasAttachments)">{{ submitting ? 'Sending…' : submitLabel ?? (audience === 'background' ? 'Send message' : 'Send to Agent') }}</button>
+        <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || (!draft.trim() && !hasAttachments)">{{ submitting ? (hasAttachments ? 'Opening terminal…' : 'Sending…') : submitLabel ?? (audience === 'background' ? 'Send message' : 'Send to Agent') }}</button>
       </div>
     </div>
   </form>
@@ -303,9 +303,11 @@ async function submit() {
   let submittedDraft: ReturnType<typeof trackNativeSubmittedDraft> | undefined
   submitting.value = true; emit('pending', true); problem.value = undefined
   try {
-    if (!await active.settle() || !current() || props.disabled) throw Error(props.audience === 'background' ? 'Background input changed. Send again.' : 'Agent input changed. Send again.')
+    const staging = !!props.hasAttachments
+    const settled = staging ? await active.settleLocalDraft() : await active.settle()
+    if (!settled || !current() || props.disabled || staging !== !!props.hasAttachments) throw Error(props.audience === 'background' ? 'Background input changed. Send again.' : 'Agent input changed. Send again.')
     const text = active.readDraft()?.text ?? ''
-    if (!text.trim() && !props.hasAttachments) return
+    if (!text.trim() && !staging) return
     const doc = editor.state.doc
     submittedDraft = trackNativeSubmittedDraft(editor, doc)
     const result = await props.send(text)

@@ -388,6 +388,11 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
       const current = () => pending?.done ?? Promise.resolve(settled && !disposed && !editor.isDestroyed && !editor.view.composing)
       return vim?.settle()?.then(current) ?? current()
     },
+    /** Staging keeps the local caption editable. Only the later native Send submits it. */
+    settleLocalDraft(): Promise<boolean> {
+      const current = () => Promise.resolve(!disposed && !editor.isDestroyed && !editor.view.composing)
+      return vim?.settle()?.then(current) ?? current()
+    },
     receive(reply: ClaudePromptReply) {
       if (disposed || !pending || reply.revision !== pending.revision || editor.isDestroyed) return
       if (editor.view.composing) { finishPending(false); return }
