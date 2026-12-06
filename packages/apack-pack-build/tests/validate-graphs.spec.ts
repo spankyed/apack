@@ -1034,6 +1034,20 @@ describe('validatePackGraphs', () => {
           ev['tell']('notes', { type: 'JOB_DONE' });
         }
 
+        export function makeFactoryCall<S extends (opts: {
+          args: () => Record<string, never>;
+          work: () => Promise<number>;
+          done: () => void;
+        }) => unknown>(single: S) {
+          return single({
+            args: () => ({}),
+            work: async () => 1,
+            done: () => {
+              ev['broadcast']('notes', { type: 'FACTORY_DONE' });
+            },
+          });
+        }
+
         export function onFailed() {
           const t = new Date();
           return t;
@@ -1056,23 +1070,27 @@ describe('validatePackGraphs', () => {
       `,
       'src/features/notes/be/system.ts': `
         import { state } from '@apackdev/state';
-        import { extraStates, onFailed, onJobDone, pickInitial, SAVE } from './handlers/extracted.ts';
+        import { extraStates, makeFactoryCall, onFailed, onJobDone, pickInitial, SAVE } from './handlers/extracted.ts';
         type Shape = {
           states: { idle: {}; active: {} };
-          calls: { job: { single: {} } };
+          calls: { job: { single: {} }; factoryJob: { single: {} } };
         };
         type Ev = { type: 'SAVE' } | { type: 'CONFIRM_DELETE' } | { type: 'UPDATE_STATE' };
         export default state<Shape, Ev>()({
           initial: pickInitial,
           on: { SAVE },
           failed: onFailed,
-          calls: ({ single }) => ({
-            job: single({
+          calls: ({ single }) => {
+            const job = single({
               args: () => ({}),
               work: async () => 1,
               done: onJobDone,
-            }),
-          }),
+            });
+            return {
+              job,
+              factoryJob: makeFactoryCall(single) as typeof job,
+            };
+          },
           states: {
             idle: {},
             ...extraStates,
@@ -1093,7 +1111,7 @@ describe('validatePackGraphs', () => {
     const extracted = result.diagnostics.filter(
       d => d.code === 'state-graph.defect' && d.source?.startsWith('src/features/notes/be/handlers/extracted.ts:'),
     );
-    expect(extracted.length).toBeGreaterThanOrEqual(9);
+    expect(extracted.length).toBeGreaterThanOrEqual(10);
     for (const diag of extracted) {
       expect(diag.path).toEqual(['features', 'notes', 'system', 'entry']);
     }
@@ -1104,6 +1122,7 @@ describe('validatePackGraphs', () => {
     expect(messages.some(m => m.includes('transact() (tx())'))).toBe(true);
     expect(messages.some(m => m.includes('getEars()?.transact()'))).toBe(true);
     expect(messages.filter(m => m.includes('module-level tell()')).length).toBeGreaterThanOrEqual(2);
+    expect(messages.some(m => m.includes('module-level broadcast()'))).toBe(true);
     expect(messages.some(m => m.includes('window.confirm()'))).toBe(true);
     expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('UPDATE_STATE'))).toBe(true);
   });
@@ -1134,17 +1153,23 @@ describe('validatePackGraphs', () => {
             deps.persist(ev.title);
           };
         }
+        function wrapTable(ref: unknown) {
+          return () => { void ref; };
+        }
+        export const cyclicHandlers: { PING: () => void } = {
+          PING: wrapTable(() => cyclicHandlers),
+        };
       `,
       'src/features/notes/be/system.ts': `
         import { forNet } from '@apackdev/state';
         import { savepoint } from './ears.ts';
         import { ledger, runAsyncSync, saveNote } from './services/repo.ts';
-        import { makeSaveHandler } from './handlers/factory.ts';
+        import { cyclicHandlers, makeSaveHandler } from './handlers/factory.ts';
         type Net = { systems: {}; surfaces: { notes: { type: 'SAVED'; iso: string } }; views: {} };
         type Shape = { calls: { sync: { single: {} } } };
         const netState = forNet<Net>();
         function transact(x: number) { return x + 1; }
-        export default netState<Shape, { type: 'SAVE'; title: string } | { type: 'RUN' }>()({
+        export default netState<Shape, { type: 'SAVE'; title: string } | { type: 'RUN' } | { type: 'PING' }>()({
           calls: ({ single }) => ({
             sync: single({
               args: () => ({}),
@@ -1155,6 +1180,7 @@ describe('validatePackGraphs', () => {
             }),
           }),
           on: {
+            ...cyclicHandlers,
             SAVE: makeSaveHandler({ persist: saveNote }),
             RUN: (_ev, { call }) => {
               const n = transact(ledger.transact(1));

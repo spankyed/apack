@@ -13,7 +13,7 @@ const EARS_FILE_PATH = /(?:(?:@elmdb|elmdb[\\/]packages)[\\/]ears[\\/]|(?:@apack
 const EARS_RECEIVER_TYPES: ReadonlySet<string> = new Set(['Ears', 'EarsEngine', 'TypedEars']);
 /** Synchronous step-callback keys on `@apackdev/state` builder options (`calls`/`follows`/`loads`/`arms`/`starts`); explicitly excludes async `work`. */
 const BUILDER_STEP_CALLBACK_KEYS: ReadonlySet<string> = new Set([
-  'args', 'done', 'progress', 'updated', 'failed', 'expired', 'given', 'after',
+  'args', 'done', 'progress', 'updated', 'failed', 'expired', 'given',
 ]);
 
 function toPosix(filePath: string): string {
@@ -285,6 +285,67 @@ function collectMachineHandlers(
     }
   };
 
+  /** Resolves a single builder entry (`single(...)`, local variable holding `single(...)`, or local factory returning `single(...)`). */
+  const collectBuilderEntry = (entryExpr: ts.Expression, seenEntries = new Set<ts.Node>()): void => {
+    const inner = unwrapExpr(entryExpr);
+    if (seenEntries.has(inner)) return;
+    seenEntries.add(inner);
+
+    if (ts.isObjectLiteralExpression(inner)) {
+      collectBuilderOptions(inner);
+      return;
+    }
+
+    if (ts.isCallExpression(inner)) {
+      const sig = checker.getResolvedSignature(inner);
+      const decl = sig?.getDeclaration();
+      if (
+        decl
+        && isInsideLocalPack(decl.getSourceFile().fileName, realPackRoot, canonicalOf)
+        && (ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl) || ts.isArrowFunction(decl) || ts.isMethodDeclaration(decl))
+        && decl.body
+      ) {
+        // Local user builder factory (e.g. `makeSyncCall(single)`): inspect its returned expression(s), never its DI arguments.
+        if (!ts.isBlock(decl.body)) {
+          collectBuilderEntry(decl.body, seenEntries);
+        } else {
+          const walkReturns = (node: ts.Node): void => {
+            if (node !== decl.body && ts.isFunctionLike(node)) return;
+            if (ts.isReturnStatement(node) && node.expression) {
+              collectBuilderEntry(node.expression, seenEntries);
+              return;
+            }
+            ts.forEachChild(node, walkReturns);
+          };
+          walkReturns(decl.body);
+        }
+        return;
+      }
+      // External `@apackdev/state` builder or builder callback parameter (`single`, `each`, `many`, `follow`, `load`, `start`):
+      // inspect its options object arguments.
+      for (const arg of inner.arguments) {
+        if (!ts.isSpreadElement(arg)) collectBuilderOptions(arg);
+      }
+      return;
+    }
+
+    if (ts.isIdentifier(inner) || ts.isPropertyAccessExpression(inner)) {
+      const sym = resolveAliasedSymbol(symbolAtExpr(inner, checker), checker);
+      for (const decl of sym?.declarations ?? []) {
+        if (!isInsideLocalPack(decl.getSourceFile().fileName, realPackRoot, canonicalOf)) continue;
+        if (ts.isVariableDeclaration(decl) && decl.initializer) {
+          collectBuilderEntry(decl.initializer, seenEntries);
+        } else if (ts.isPropertyAssignment(decl)) {
+          collectBuilderEntry(decl.initializer, seenEntries);
+        } else if (ts.isShorthandPropertyAssignment(decl)) {
+          collectBuilderEntry(decl.name, seenEntries);
+        } else if (ts.isExportAssignment(decl)) {
+          collectBuilderEntry(decl.expression, seenEntries);
+        }
+      }
+    }
+  };
+
   /** Collects entries of a `@apackdev/state` builder table (`calls`, `follows`, `loads`, `arms`, `starts`). */
   const collectBuilderEntries = (tableExpr: ts.Expression): void => {
     for (const node of resolveLocal(tableExpr)) {
@@ -297,15 +358,8 @@ function collectMachineHandlers(
           continue;
         }
         if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
-        const valueExpr = unwrapExpr(ts.isPropertyAssignment(prop) ? prop.initializer : prop.name);
-        if (ts.isCallExpression(valueExpr)) {
-          for (const arg of valueExpr.arguments) {
-            if (!ts.isSpreadElement(arg)) collectBuilderOptions(arg);
-          }
-        } else {
-          // Direct options/entry object or identifier (e.g. `starts: { child: myChild }`).
-          collectBuilderOptions(valueExpr);
-        }
+        const valueExpr = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
+        collectBuilderEntry(valueExpr);
       }
     }
   };
@@ -511,9 +565,13 @@ function importedAmbientEventSend(
   ) {
     if (isEventsNamespaceExpr(inner.expression, checker)) return inner.argumentExpression.text;
     const receiverType = checker.getTypeAtLocation(inner.expression);
-    const propSym = resolveAliasedSymbol(receiverType.getProperty(inner.argumentExpression.text), checker);
-    if (propSym?.declarations?.some(d => EVENTS_FILE_PATH.test(d.getSourceFile().fileName))) {
-      return inner.argumentExpression.text;
+    const constituents = receiverType.isUnion() ? receiverType.types : [receiverType];
+    for (const part of constituents) {
+      if (part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) continue;
+      const propSym = resolveAliasedSymbol(part.getProperty(inner.argumentExpression.text), checker);
+      if (propSym?.declarations?.some(d => EVENTS_FILE_PATH.test(d.getSourceFile().fileName))) {
+        return inner.argumentExpression.text;
+      }
     }
     return undefined;
   }
