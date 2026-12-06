@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="background-native-composer" @keydown.capture="event => actionKey(event, root ?? null)" @focusout="event => actionKey.leave(event, root ?? null)">
+  <div ref="root" class="background-native-composer" :class="{ 'flex-col': terminalRewindDraftRetained }" @keydown.capture="event => actionKey(event, root ?? null)" @focusout="event => actionKey.leave(event, root ?? null)">
     <NativeBackgroundApproval v-if="state?.approval" :key="state.approval.id" :frame="state.approval" :disabled="disabled" @answer="answerApproval" @leave="leaveApproval" @open-native="openApproval" />
     <NativeQuestionDrawing v-else-if="state?.question" :key="state.question.messageId" :frame="state.question" :disabled="disabled || !!state.question.pending" :error="state.question.problem" cancel-label="Back to parent notes" can-reject can-clarify @reject="rejectQuestion"
       @press="press" @field="field" @started="started" @respond="answer" @pause="leaveQuestion"
