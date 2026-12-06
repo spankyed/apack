@@ -5,7 +5,8 @@
       @keydown.shift.tab.prevent="cyclePhase"
       @keydown.ctrl.tab.prevent="cycleMode"
       data-composer-form
-      class="@container mx-auto w-full max-w-4xl flex-shrink-0 overflow-visible px-5 pb-4 pt-3"
+      class="@container mx-auto w-full flex-shrink-0 overflow-visible px-5 pb-4 pt-3"
+      :class="nativeUi?.panes ? 'max-w-5xl' : 'max-w-4xl'"
     >
       <div
         ref="inputCardRef"

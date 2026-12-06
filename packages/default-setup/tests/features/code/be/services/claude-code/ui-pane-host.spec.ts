@@ -28,8 +28,14 @@ afterEach(() => vi.useRealTimers())
 it('reads the roster on mount, draws the shown native site and forwards measured dimensions', async () => {
   const f = fixture(); await f.host.start(); await vi.advanceTimersByTimeAsync(50)
   expect(f.ui.panes).toHaveBeenCalledWith('view')
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.not.objectContaining({ viewport: expect.anything() }))
   await f.host.operate({ kind: 'layout', id: 'a', columns: 54, rows: 7, offset: 2 }); await vi.advanceTimersByTimeAsync(50)
-  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({ component: 'Pane', instance_id: 'a', props: expect.objectContaining({ bodyColumns: 54, scroll: { offset: 2, bodyRows: 7 } }) }))
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
+    component: 'Pane',
+    instance_id: 'a',
+    viewport: { columns: 54, rows: 7 },
+    props: expect.objectContaining({ bodyColumns: 54, scroll: { offset: 2, bodyRows: 7 } }),
+  }))
   f.host.dispose()
 })
 it('keeps a denied-close pane and retires its old action without retrying it', async () => {

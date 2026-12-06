@@ -64,10 +64,16 @@ export function createClaudePaneHost(options: {
     const settled = new Map(completed)
     try {
       if (!pane) return
-      const result = await ui.render({ ...client, component: 'Pane', instance_id: id, props: {
-        title: pane.title, isFocused: roster.focused_id === id, bodyColumns: layouts.get(id)?.columns ?? 80, placement: 'inline',
-        scroll: { offset: layouts.get(id)?.offset ?? 0, bodyRows: layouts.get(id)?.rows ?? pane.rows ?? 12 }, view: {},
-      } })
+      const layout = layouts.get(id)
+      const result = await ui.render({
+        ...client, component: 'Pane', instance_id: id,
+        // Built-in panes can gate content on viewport width independently of the body layout.
+        ...(layout ? { viewport: { columns: layout.columns, rows: layout.rows } } : {}),
+        props: {
+          title: pane.title, isFocused: roster.focused_id === id, bodyColumns: layout?.columns ?? 80, placement: 'inline',
+          scroll: { offset: layout?.offset ?? 0, bodyRows: layout?.rows ?? pane.rows ?? 12 }, view: {},
+        },
+      })
       if (!current() || epoch !== generation || roster.shown_id !== id) return
       drawing = createClaudeUiDrawing(result.tree, fields)
       function stamp(node: import('./ui-presentation.ts').ClaudeUiNode) {
