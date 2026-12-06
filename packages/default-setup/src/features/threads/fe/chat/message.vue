@@ -212,8 +212,8 @@
             :is-disabled="!!message.responseTimestamp" :response="message.blockResponse" />
         </template>
 
-        <p v-if="nativeQuestionClosed"
-          class="mb-1 text-xs text-neutral-400">Question closed</p>
+        <p v-if="closedInteractionLabel"
+          class="mb-1 text-xs text-neutral-400">{{ closedInteractionLabel }}</p>
 
         <!-- Message content -->
         <div data-chat-message-content class="min-w-0 leading-relaxed text-[15px]">
@@ -329,10 +329,13 @@ const props = withDefaults(defineProps<ChatMessageProps>(), {
   isClaudeCodeThread: false,
 })
 
-const nativeQuestionClosed = computed(() => {
-  const { context, responseTimestamp, blockResponse } = props.message
-  return !!context?.claudeNativeQuestion && !!responseTimestamp && typeof blockResponse === 'object'
-    && blockResponse !== null && 'cancelled' in blockResponse && blockResponse.cancelled === true
+const closedInteractionLabel = computed(() => {
+  const { context, responseTimestamp, blockResponse, blocks } = props.message
+  if (!responseTimestamp || !blockResponse || typeof blockResponse !== 'object'
+    || !('cancelled' in blockResponse) || blockResponse.cancelled !== true) return undefined
+  if (context?.claudeNativeQuestion) return 'Question closed'
+  if (props.isClaudeCodeThread && blocks?.some(block => block.type === 'approval')
+    && blocks.some(block => block.type === 'tool-input')) return 'Approval cancelled'
 })
 
 const emit = defineEmits<ChatMessageEmits>()
