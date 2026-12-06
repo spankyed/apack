@@ -115,3 +115,50 @@ it('reveals a focused Agent control after reflow and lets a reader scroll away',
     app.unmount();root.remove();vi.unstubAllGlobals()
   }
 })
+
+it('restores a background journal anchor after remount and keeps other journals at the latest reply', async () => {
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const flush = () => { const callback = frame; frame = undefined; callback?.(0) }
+  const root = document.createElement('div')
+  document.body.append(root)
+  let app: ReturnType<typeof createApp> | undefined
+  async function mount(journalKey: string, messageTop: number) {
+    app?.unmount()
+    const viewport = ref<HTMLElement>(), content = ref<HTMLElement>()
+    let scroll!: ReturnType<typeof useClaudeAgentScroll>
+    app = createApp({ setup() {
+      scroll = useClaudeAgentScroll({ viewport, content, active: () => true, journalKey, save() {} })
+      return () => h('div', { ref: viewport }, h('div', { ref: content }, h('article', { 'data-native-agent-message': 'saved-read' })))
+    } })
+    app.mount(root)
+    await nextTick()
+    const panel = viewport.value!, message = content.value!.firstElementChild!
+    Object.defineProperties(panel, { clientHeight: { value: 100 }, scrollHeight: { value: 800 } })
+    panel.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect
+    message.getBoundingClientRect = () => ({ top: messageTop - panel.scrollTop, bottom: 800 - panel.scrollTop }) as DOMRect
+    flush()
+    return { panel, scroll }
+  }
+  try {
+    const initial = await mount('journal-A', 220)
+    initial.panel.dispatchEvent(new WheelEvent('wheel', { deltaY: -480 }))
+    initial.panel.scrollTop = 235
+    initial.panel.dispatchEvent(new Event('scroll'))
+
+    const other = await mount('journal-B', 200)
+    expect(other.panel.scrollTop).toBe(700)
+    expect(other.scroll.following.value).toBe(true)
+
+    const returned = await mount('journal-A', 320)
+    expect(returned.panel.scrollTop).toBe(335)
+    expect(returned.scroll.following.value).toBe(false)
+    returned.scroll.latest()
+
+    const latest = await mount('journal-A', 320)
+    expect(latest.panel.scrollTop).toBe(700)
+    expect(latest.scroll.following.value).toBe(true)
+  } finally { app?.unmount(); root.remove(); vi.unstubAllGlobals() }
+})

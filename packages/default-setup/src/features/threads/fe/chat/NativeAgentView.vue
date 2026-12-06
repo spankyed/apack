@@ -142,7 +142,17 @@ const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget;
 const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; 'confirm-background-clear': [commandId: string, text: string]; 'confirm-background-rewind': [panelId: string, text: string]; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
-const transcriptScroll = useClaudeAgentScroll({ viewport: transcriptViewport, content: transcriptContent, active: () => props.active, initial: props.scrollPosition, save: position => emit('scrollPosition', scrollTarget, position) })
+const transcriptScroll = useClaudeAgentScroll({
+  viewport: transcriptViewport,
+  content: transcriptContent,
+  active: () => props.active,
+  initial: props.scrollPosition,
+  // The journal survives a worker reconnection, while Clear changes the active session.
+  journalKey: props.backgroundWorker && JSON.stringify([
+    props.threadId, props.backgroundWorker.jobSessionId, scrollTarget.sessionId, scrollTarget.taskId,
+  ]),
+  save: position => emit('scrollPosition', scrollTarget, position),
+})
 const actor: ThreadsState = useSurface(), uiMount = ref<string>(), terminalMount = crypto.randomUUID()
 const { state: threads, send: sendToThreads } = useState(actor)
 const unmountView = useClaudeViewUnmount(actor, sendToThreads)

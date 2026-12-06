@@ -6,15 +6,21 @@ export interface ClaudeAgentScrollPosition {
   anchor?: { uuid: string; offset: number }
 }
 
+// A window remembers only the journals the reader has intentionally scrolled away from.
+const readingPositions = new Map<string, ClaudeAgentScrollPosition>()
+
 /** Follow output until a reader scrolls away; retain a native message across layout changes. */
 export function useClaudeAgentScroll(options: {
   viewport: Ref<HTMLElement | undefined>
   content: Ref<HTMLElement | undefined>
   active: () => boolean
   initial?: ClaudeAgentScrollPosition
+  journalKey?: string
   save(position: ClaudeAgentScrollPosition): void
 }) {
-  let position: ClaudeAgentScrollPosition = options.initial ?? { following: true, top: 0 }
+  const journal = options.journalKey
+  let position: ClaudeAgentScrollPosition = options.initial ?? (journal ? readingPositions.get(journal) : undefined)
+    ?? { following: true, top: 0 }
   const following = ref(position.following)
   let frame: number | undefined, intentUntil = 0, pointer = false, intentRevision = 0
   let focusedControl: HTMLElement | undefined
@@ -27,6 +33,10 @@ export function useClaudeAgentScroll(options: {
       .find(item => item.getBoundingClientRect().bottom > bounds.top)
     position = { following: following.value, top: element.scrollTop,
       ...(first ? { anchor: { uuid: first.dataset.nativeAgentMessage!, offset: first.getBoundingClientRect().top - bounds.top } } : {}) }
+    if (journal) {
+      if (position.following) readingPositions.delete(journal)
+      else readingPositions.set(journal, position)
+    }
     options.save(position)
   }
   function reconcile() {
@@ -95,6 +105,7 @@ export function useClaudeAgentScroll(options: {
   function latest(expectedIntent?: number) {
     if (expectedIntent !== undefined && expectedIntent !== intentRevision) return
     focusedControl = undefined
+    if (journal) readingPositions.delete(journal)
     following.value = true; intentUntil = 0; pointer = false; schedule()
   }
   watch([options.viewport, options.content], ([viewport, content]) => {
