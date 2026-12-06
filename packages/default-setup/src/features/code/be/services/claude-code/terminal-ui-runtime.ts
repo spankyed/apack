@@ -1443,7 +1443,10 @@ async function control(request,abort){
   await prepareNativeHelperPolicy();
   const helper=nativeHelperPolicySnapshot(settings.ut(),settings.me('policySettings')??{});
   const pluginSuppressed=!!restrictions.xr('plugins')||helper.policy.allowManagedHooksOnly||helper.policy.disableAllHooks||helper.hooksDisabled;
-  const context=binding.toolContext(abort),usage=await n.runtime.Hco({},'apack native background owner');
+  const context=binding.toolContext(abort);
+  const {context:usageContext,...usage}=await n.runtime.Hco({},'apack native background owner');
+  // After compaction the native context window can be known before its token estimate is available.
+  if(typeof usageContext?.tokens==='number'&&typeof usageContext.percent==='number')usage.context=usageContext;
   if(sessionId!==String(n.questionOptions.q()))throw Error('Native background worker changed');
   abort.signal.throwIfAborted();
   const turns=binding.messages().filter(row=>row.type==='user'&&row.isMeta!==true&&row.isVirtual!==true&&!(Array.isArray(row.message?.content)&&row.message.content.some(block=>block.type==='tool_result'))).length;
