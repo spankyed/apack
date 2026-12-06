@@ -18,6 +18,12 @@ function installAgentCommandObserver(context){
    request.dialog=entry;agentCommandDialogs.set(entry.id,entry);
    entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel')agentCommandDialogs.delete(entry.id);});
    for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed)agentCommandDialogs.delete(id);
+   if(request.backgroundAgent){
+    try{request.current();}catch{
+     // The original callback can finish after its desktop host has detached.
+     entry.answered=true;agentCommandDialogs.delete(entry.id);entry.cancel();
+    }
+   }
    void entry.done.catch(()=>{});
   }
   return handle;
@@ -150,7 +156,8 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
  };
  const restore=async()=>{try{identityCurrent();const draft=await composer.read();identityCurrent();if(draft.text.trimEnd()===text)await writeDraft(original.text);}catch{} };
  if(parentTicket&&(command?.type==='local'||command?.type==='local-jsx'&&command.name==='ultraplan'))observeNativeParentCommand(command);
- const operation={native:n,parentTicket,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
+ const backgroundAgent=!main&&typeof config.jobSessionId==='string';
+ const operation={native:n,parentTicket,backgroundAgent,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
  agentDispatch=operation;installAgentCommandObserver(context);
  try{
   const fill=await writeDraft(text);current();
@@ -159,7 +166,7 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
   }
   if((await composer.read()).text!==text)throw Error('Original native draft preparation was not acknowledged');
   current();requireAddress();
-  if(!main&&typeof config.jobSessionId==='string')submitNativeBackgroundAgentDraft(n,binding,text);
+  if(backgroundAgent)submitNativeBackgroundAgentDraft(n,binding,text);
   else await ownerPost('/view-enter',{pid:process.pid,kind:facts.view.kind,taskId:facts.view.taskId,revision:facts.sequence});
   const deadline=Date.now()+4000;
   while(parentTicket&&!addressed||Date.now()<deadline){

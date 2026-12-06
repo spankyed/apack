@@ -1754,9 +1754,13 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     return currentSelection ??= {taskId, revision: 3, selectionId: randomUUID()}
   })
   const first = vi.fn(), second = vi.fn()
+  const retireMount = Promise.withResolvers<() => void>()
+  const beforeViewChange = vi.fn(() => retireMount.promise)
+  const openAttachment = vi.fn(async () => child)
+  const resume = vi.fn()
   const views = createClaudeTerminalViews({
     get: () => undefined, open: vi.fn(), continuation: () => link, background: async () => job,
-    desktop: async () => worker, desktopCurrent: () => true, openAttachment: async () => child,
+    desktop: async () => worker, desktopCurrent: () => true, beforeViewChange, openAttachment,
     selectBackgroundAgent: select, backgroundAgentCurrent: (_thread, _worker, source) => source.selectionId === currentSelection?.selectionId,
     retireBackgroundAgent: () => { currentSelection = undefined },
   })
@@ -1780,7 +1784,13 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
     const retired = secondState().backgroundAgent.selection
     views.handle({...mount, type: 'CLAUDE_BACKGROUND_OPEN', ...link, jobId: job.id, revision: 1}, 'first', first)
+    await vi.waitFor(() => expect(beforeViewChange).toHaveBeenCalledWith('first', mount.threadId))
+    expect(firstState()?.attachment?.status).toBe('opening')
+    expect(openAttachment).not.toHaveBeenCalled()
+    retireMount.resolve(resume)
     await vi.waitFor(() => expect(firstState()?.attachment?.status).toBe('ready'))
+    expect(openAttachment).toHaveBeenCalledOnce()
+    expect(resume).toHaveBeenCalledOnce()
     expect(secondState()?.backgroundTerminalInUse).toBe(true)
     expect(secondState()?.backgroundAgent?.selection).toBeUndefined()
     const count = select.mock.calls.length

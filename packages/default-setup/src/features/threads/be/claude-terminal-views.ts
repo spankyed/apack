@@ -896,11 +896,17 @@ export function createClaudeTerminalViews(dependencies: {
             && worker.jobSessionId === continuation.continuedInSessionId
             && dependencies.desktopCurrent?.(view.threadId, worker) ? [worker] : []
         })[0]
+        const selectedAgent = !!desktop && [...views.values()].some(view => view.threadId === target.threadId
+          && view.expires > Date.now() && view.backgroundAgent?.worker.ownerId === desktop.ownerId && view.backgroundAgent.selection)
         if (desktop) dependencies.retireBackgroundAgent?.(target.threadId, desktop)
         const operation: ClaudeBackgroundAttachmentView = {...continuation, requestId:randomUUID(), revision:event.revision, status:'opening'}
         openAttachment(key, target, operation, async signal => {
-          if (!questionCurrent()) throw Error('The background question changed. Close this connection to return to the conversation.')
-          return dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
+          const resume = selectedAgent ? await dependencies.beforeViewChange?.(target.client, event.threadId) : undefined
+          try {
+            signal.throwIfAborted()
+            if (!questionCurrent()) throw Error('The background question changed. Close this connection to return to the conversation.')
+            return await dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
+          } finally { resume?.() }
         }, 'Background attachment failed')
         publishBackgroundPeers(target.threadId, key)
         return
