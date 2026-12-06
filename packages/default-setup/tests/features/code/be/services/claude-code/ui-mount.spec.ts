@@ -596,8 +596,8 @@ it.each(['closed failure', 'unconfirmed timeout'] as const)('retires the previou
   const f = fixture()
   const panelId = '12345678-1234-1234-1234-123456789abc'
   const problem = 'Claude did not confirm the previous session in time. Your draft was kept.'
-  const readBackgroundAgentRewind = vi.fn(async () => outcome === 'closed failure' ? {problem} : undefined)
-  Object.assign(f.owner, { nativeView: { session_id: 'session', revision: 2, agent_id: 'agent' }, readBackgroundAgentRewind })
+  const readBackgroundRewind = vi.fn(async () => outcome === 'closed failure' ? {problem} : undefined)
+  Object.assign(f.owner, { nativeView: { session_id: 'session', revision: 2, agent_id: 'agent' }, readBackgroundRewind })
   f.ui.submitAgent.mockResolvedValueOnce({ kind: 'panel', id: panelId, commandName: 'rewind' })
   f.ui.agentPanel.mockResolvedValueOnce({ open: true, rewind: {
     stage: 'history', revision: 'history', disabled: false,
@@ -618,7 +618,7 @@ it.each(['closed failure', 'unconfirmed timeout'] as const)('retires the previou
       expect(f.states.at(-1)?.agentInput?.rewind).toEqual({status:'error',snapshot:undefined,problem})
     } else {
       await selection
-      expect(readBackgroundAgentRewind).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String), panel_id:panelId})
+      expect(readBackgroundRewind).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String), panel_id:panelId})
       expect(f.states.at(-1)?.agentInput).toEqual({revision:1,status:'error',problem})
     }
     await mount.agentPanel(1, panelId, undefined, select)
@@ -845,4 +845,30 @@ it('retires private IDE dismissal on redraw and routes only the current opaque a
   expect(await view.press(current)).toEqual({handled:false})
   expect(f.ui.dismissIde).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revision:second}));expect(f.ui.press).not.toHaveBeenCalled()
   await view.dispose();expect(f.states.at(-1)?.ide).toBeUndefined()
+})
+
+it('opens background main Rewind once and refuses delayed picker callbacks after cancellation', async () => {
+  const f = fixture(), id = '12345678-1234-1234-1234-123456789abc'
+  const prepared = Promise.withResolvers<{kind:'prepared'; id:string}>()
+  f.ui.prepareParentCommand.mockReturnValueOnce(prepared.promise)
+  f.ui.readParentCommand.mockResolvedValueOnce({kind:'finished',id,result:{kind:'panel',id,commandName:'rewind'}})
+  f.ui.agentPanel.mockResolvedValueOnce({open:true,rewind:{stage:'history',revision:'current',rows:[],disabled:false}})
+  const mount = f.mount()
+  await mount.ready
+  try {
+    const opened = mount.openBackgroundRewind(1)
+    await mount.openBackgroundRewind(2)
+    prepared.resolve({kind:'prepared',id})
+    await opened
+    expect(f.ui.prepareParentCommand).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String),text:'/rewind'})
+    expect(f.ui.startParentCommand).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(f.states.at(-1)?.agentInput).toMatchObject({status:'panel',rewind:{snapshot:{revision:'current'}}})
+    await mount.agentPanel(1,id,undefined,{kind:'cancel',revision:'stale'})
+    expect(f.ui.agentPanel).toHaveBeenCalledTimes(1)
+    await mount.agentPanel(1,id,undefined,{kind:'cancel',revision:'current'})
+    expect(f.states.at(-1)?.agentInput).toMatchObject({status:'command_done',decision:'cancel'})
+    await mount.agentPanel(1,id,undefined,{kind:'cancel',revision:'current'})
+    expect(f.ui.agentPanel).toHaveBeenCalledTimes(2)
+  } finally { await mount.dispose() }
 })
