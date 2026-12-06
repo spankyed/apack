@@ -75,8 +75,7 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
   const revealFocusedCaret = () => {
     if (!disposed && !editor.isDestroyed && editor.isFocused && dom.ownerDocument.hasFocus() && !editor.view.composing) {
       // Chromium may move the caret before its deferred selectionchange reaches ProseMirror.
-      synchronizeSelection()
-      editor.view.dispatch(editor.state.tr.scrollIntoView())
+      synchronizeSelection(true)
     }
   }
   const caretResize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
@@ -91,7 +90,7 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
   for (const event of events) dom.addEventListener(event, intent, true)
   // A native reply can arrive between browser caret movement and selectionchange delivery.
   // Adopt that visible selection before any acknowledgement transaction paints the old one.
-  function synchronizeSelection(): void {
+  function synchronizeSelection(reveal = false): void {
     if (disposed || applying || editor.isDestroyed || editor.view.composing || dom.ownerDocument.activeElement !== dom) return
     const selection = dom.ownerDocument.getSelection()
     if (!selection?.anchorNode || !selection.focusNode || !dom.contains(selection.anchorNode) || !dom.contains(selection.focusNode)) return
@@ -101,11 +100,18 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
       head = editor.view.posAtDOM(selection.focusNode, selection.focusOffset)
     } catch { return } // Leave an unfinished browser content mutation to ProseMirror's observer.
     if (anchor < 0 || head < 0 || anchor > editor.state.doc.content.size || head > editor.state.doc.content.size) return
-    if (anchor === editor.state.selection.anchor && head === editor.state.selection.head) return
-    const observedKey = selectionKey
-    intent(); key = observedKey; selectionKey = observedKey
-    const next = TextSelection.between(editor.state.doc.resolve(anchor), editor.state.doc.resolve(head))
-    editor.view.dispatch(editor.state.tr.setSelection(next).setMeta('claude-prompt-by', 'person'))
+    const { state } = editor
+    const changed = anchor !== state.selection.anchor || head !== state.selection.head
+    if (!changed && !reveal) return
+    const tr = state.tr
+    if (changed) {
+      const observedKey = selectionKey
+      intent(); key = observedKey; selectionKey = observedKey
+      const next = TextSelection.between(state.doc.resolve(anchor), state.doc.resolve(head))
+      tr.setSelection(next).setMeta('claude-prompt-by', 'person')
+    }
+    if (reveal) tr.scrollIntoView()
+    editor.view.dispatch(tr)
   }
   function currentCompletion(offerId: string) {
     const offer = completionOffer
@@ -127,7 +133,7 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
     if (!selection.isCollapsed) selection.collapse(selection.focusNode, selection.focusOffset)
     selection.modify('move', event.key === 'Home' ? 'backward' : 'forward', 'lineboundary')
     event.preventDefault()
-    synchronizeSelection()
+    synchronizeSelection(true)
   }
   dom.addEventListener('keydown', moveToLineBoundary, true)
   // ProseMirror's deferred focus repair can paint an earlier range before Chromium
