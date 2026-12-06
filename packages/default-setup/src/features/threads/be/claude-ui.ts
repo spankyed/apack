@@ -1,3 +1,4 @@
+import { claudeRewindAction } from '#features/code/common/native-rewind.ts'
 import { ClaudeQuestionPartialAnswerSchema, ClaudeQuestionImagesSchema } from '#features/code/common/native-question.ts'
 import { parseClaudeDecisionPauseScope } from '#features/code/common/native-decision-pause.ts'
 import { createLogger } from '@apackdev/sdk/logger'
@@ -348,7 +349,9 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   }
   if (event.type === 'CLAUDE_UI_COMMAND_PANEL') {
     if (!view || !validId(event.panelId) || event.text !== undefined && (view.backgroundView?.agent || typeof event.text !== 'string' || !event.text.length || event.text.length > 4096)) return
-    bind(view); void view.mount?.agentPanel(event.revision, event.panelId, event.text)
+    const rewind = event.rewind === undefined ? undefined : claudeRewindAction.safeParse(event.rewind)
+    if (rewind && (!rewind.success || event.text !== undefined)) return
+    bind(view); void view.mount?.agentPanel(event.revision, event.panelId, event.text, rewind?.data)
     return
   }
   if (event.type === 'CLAUDE_UI_COMMAND_DECISION') {

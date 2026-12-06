@@ -1,0 +1,74 @@
+<template>
+  <section ref="region" class="mx-4 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#202022]"
+    role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending'" @keydown.esc.stop.prevent="cancel">
+    <header class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+      <h3 class="text-sm font-medium text-neutral-100">Rewind</h3>
+      <button ref="cancelButton" type="button" class="rounded-md px-2 py-1 text-xs text-neutral-200 hover:bg-white/10"
+        :disabled="disabled || !snapshot" @click="cancel">{{ snapshot?.stage === 'options' ? 'Back' : 'Cancel' }}</button>
+    </header>
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" @keydown="moveFocus">
+      <p v-if="state?.problem" role="alert" class="mb-2 text-xs text-red-300">{{ state.problem }}</p>
+      <p v-if="!snapshot && !state?.problem" role="status" class="text-xs text-neutral-400">Opening Claude’s history…</p>
+      <template v-if="snapshot?.stage === 'history'">
+        <p class="mb-2 text-xs text-neutral-400">Choose a point in the main conversation.</p>
+        <ul class="space-y-1">
+          <li v-for="row in snapshot.rows" :key="row.id">
+            <button type="button" class="block w-full rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-neutral-200 enabled:hover:bg-white/10 focus-visible:border-blue-400"
+              :data-rewind-target="row.index" :disabled="disabled || row.kind === 'previous_session'" @click="chooseRow(row.id)">
+              <span class="block whitespace-pre-line [overflow-wrap:anywhere]">{{ row.text }}</span>
+              <span v-if="row.filesChanged !== undefined" class="mt-0.5 block text-neutral-400">{{ row.filesChanged === null ? 'No code restore' : row.filesChanged === 0 ? 'No code changes' : row.filesChanged === 1 ? '1 file changed' : row.filesChanged + ' files changed' }}</span>
+            </button>
+          </li>
+        </ul>
+      </template>
+      <template v-else-if="snapshot?.stage === 'options'">
+        <p class="text-xs text-neutral-400">Restore to the point before this message.</p>
+        <p class="my-2 rounded-md border border-white/10 px-2 py-1.5 text-xs text-neutral-200 [overflow-wrap:anywhere]">{{ snapshot.text }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white enabled:hover:bg-blue-500 disabled:opacity-50"
+            :disabled="disabled || !snapshot.options.some(option => option.value === 'conversation')" @click="restore">Restore conversation</button>
+        </div>
+        <p v-if="snapshot.options.some(option => !['conversation','nevermind'].includes(option.value))" class="mt-2 text-xs text-neutral-400">Open the expanded terminal to use Claude’s other restore options.</p>
+      </template>
+      <p v-else-if="snapshot?.stage === 'notice'" role="status" class="text-xs text-neutral-300">{{ snapshot.paragraphs.join(' ') }}</p>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import type { ClaudeRewindAction, ClaudeRewindSnapshot } from '#features/code/common/native-rewind.ts'
+
+const props = defineProps<{state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
+const emit = defineEmits<{action: [value: ClaudeRewindAction]}>()
+const snapshot = computed(() => props.state?.snapshot)
+const disabled = computed(() => props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))
+const region = ref<HTMLElement>()
+const cancelButton = ref<HTMLButtonElement>()
+function cancel() {
+  if (!disabled.value && snapshot.value) emit('action', {kind:'cancel',revision:snapshot.value.revision})
+}
+function chooseRow(id: string) {
+  if (!disabled.value && snapshot.value?.stage === 'history') emit('action',{kind:'row',id,revision:snapshot.value.revision})
+}
+function restore() {
+  if (!disabled.value && snapshot.value?.stage === 'options') emit('action',{kind:'restore',revision:snapshot.value.revision})
+}
+function moveFocus(event: KeyboardEvent) {
+  if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key) || snapshot.value?.stage !== 'history') return
+  const buttons = [...region.value?.querySelectorAll<HTMLButtonElement>('[data-rewind-target]:enabled') ?? []]
+  if (!buttons.length || !(event.target instanceof HTMLButtonElement) || !buttons.includes(event.target)) return
+  event.preventDefault()
+  const index = buttons.indexOf(event.target)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : index + (event.key === 'ArrowDown' ? 1 : -1)
+  buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus()
+}
+watch(() => snapshot.value?.stage, async (stage) => {
+  if (!stage) return
+  await nextTick()
+  const selected = snapshot.value?.stage === 'history' ? snapshot.value.selectedIndex : undefined
+  const row = selected === undefined ? undefined : region.value?.querySelector<HTMLButtonElement>(`[data-rewind-target="${selected}"]:enabled`)
+  const focusTarget = row ?? cancelButton.value
+  focusTarget?.focus()
+})
+</script>

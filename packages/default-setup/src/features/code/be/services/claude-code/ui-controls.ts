@@ -1,3 +1,4 @@
+import { claudeRewindAction, claudeRewindSnapshot, type ClaudeRewindAction } from '../../../common/native-rewind.ts'
 import { claudeSettingsSnapshot, claudeSettingsOperation, type ClaudeSettingsOperation } from '../../../common/native-settings.ts'
 import type { ClaudePrintClientProjection } from './print-client-bridge.ts'
 import { z } from 'zod'
@@ -617,13 +618,16 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
       const { action, ...identity } = valid
       return z.object({ snapshot: claudeSettingsSnapshot, savedKey: z.string().optional(), problem: z.string().optional() }).strict().parse(await request({subtype:'apack_ui_settings',...identity,operation:action.kind,...(action.kind==='permissions'?{revision:action.revision,command:action.command}:{}),...(action.kind==='ideSelect'?{revision:action.revision,value:action.value}:{}),...(action.kind==='stats'?{revision:action.revision,action:action.action}:{}),...(action.kind==='tab'||action.kind==='helpTab'?{revision:action.revision,tab:action.tab}:{}),...(action.kind==='write'?{revision:action.revision,key:action.key,value:action.value}:{}),...(action.kind==='open'?{revision:action.revision,key:action.key}:{}),...(action.kind==='editor'?{revision:action.revision,editor_revision:action.editorRevision,command:action.command}:{})}))
     },
-    async agentPanel(options: { client_id: string; panel_id: string } & ({ operation: 'read' | 'close' } | { operation: 'input'; text: string })) {
+    async agentPanel(options: { client_id: string; panel_id: string } & ({ operation: 'read' | 'close' } | { operation: 'input'; text: string } | { operation: 'rewind-read' } | { operation: 'rewind-action'; action: ClaudeRewindAction })) {
       const valid = z.discriminatedUnion('operation', [
         z.object({ client_id: clientId, panel_id: z.string().uuid(), operation: z.enum(['read', 'close']) }).strict(),
         z.object({ client_id: clientId, panel_id: z.string().uuid(), operation: z.literal('input'), text: z.string().min(1).max(4096) }).strict(),
+        z.object({ client_id: clientId, panel_id: z.string().uuid(), operation: z.literal('rewind-read') }).strict(),
+        z.object({ client_id: clientId, panel_id: z.string().uuid(), operation: z.literal('rewind-action'), action: claudeRewindAction }).strict(),
       ]).parse(options)
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) throw new ClaudeProtocolError('native Agent panel capability is unavailable')
-      return z.object({ open: z.boolean() }).strict().parse(await request({ subtype: 'apack_ui_agent_panel', ...valid }))
+      return z.object({open:z.boolean(),rewind:claudeRewindSnapshot.optional(),restored:z.literal(true).optional(),problem:z.string().optional()}).strict()
+        .parse(await request({ subtype: 'apack_ui_agent_panel', ...valid }))
     },
     async answerAgentCommand(options: { client_id: string; command_id: string } & ({ decision: 'confirm' | 'cancel' } | { operation: 'read'; source_session_id?: string })) {
       const identity = { client_id: clientId, command_id: z.string().uuid() }
@@ -636,6 +640,7 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
         z.object({ answered: z.literal(true), boundaryId: z.string().uuid().optional() }).strict(),
         z.object({ answered: z.literal(true), sessionId: z.string().uuid(), conversationId: z.string().uuid(), viewRevision: z.number().int().positive().safe() }).strict(),
         z.object({ pending: z.literal(true) }).strict(),
+        z.object({panel:z.object({id:z.string().uuid(),commandName:z.literal('rewind')}).strict()}).strict(),
       ]).parse(await request({ subtype: 'apack_ui_agent_command', ...valid }))
     },
     async clientEvent(options: {client_id:string;id:string;sequence:number;event:ClaudeUiClientInput}) {

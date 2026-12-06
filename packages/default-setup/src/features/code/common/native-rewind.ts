@@ -1,0 +1,27 @@
+import { z } from 'zod'
+
+const revision = z.string().uuid()
+const id = z.string().min(1).max(256)
+const text = z.string().max(2048)
+
+export const claudeRewindSnapshot = z.discriminatedUnion('stage', [
+  z.object({
+    stage: z.literal('history'), revision, disabled: z.boolean(), selectedIndex: z.number().int().nonnegative().optional(),
+    rows: z.array(z.object({
+      id, text, kind: z.enum(['message', 'current', 'previous_session']), index: z.number().int().nonnegative(),
+      timestamp: z.string().max(64).optional(), filesChanged: z.number().int().nonnegative().nullable().optional(),
+    }).strict()).max(4096),
+  }).strict(),
+  z.object({
+    stage: z.literal('options'), revision, disabled: z.boolean(), selectedId: id, text, defaultChoice: z.string().max(64).optional(),
+    options: z.array(z.object({value:z.string().max(64),label:z.string().max(256),input:z.boolean()}).strict()).max(8),
+  }).strict(),
+  z.object({stage:z.literal('notice'),revision,paragraphs:z.array(text).max(32)}).strict(),
+])
+export const claudeRewindAction = z.discriminatedUnion('kind', [
+  z.object({kind:z.literal('row'),revision,id}).strict(),
+  z.object({kind:z.literal('cancel'),revision}).strict(),
+  z.object({kind:z.literal('restore'),revision}).strict(),
+])
+export type ClaudeRewindAction = z.infer<typeof claudeRewindAction>
+export type ClaudeRewindSnapshot = z.infer<typeof claudeRewindSnapshot>

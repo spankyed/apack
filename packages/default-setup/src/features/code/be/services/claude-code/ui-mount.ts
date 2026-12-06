@@ -1,3 +1,4 @@
+import type { ClaudeRewindAction } from '../../../common/native-rewind.ts'
 import { readClaudeUiActionKeys, type ClaudeUiActionKeyState, type ClaudeUiActionKeyRequest } from './ui-controls.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '../../../common/native-prompt-limits.ts'
 import { readClaudePromptPalette } from '../../../common/native-prompt-theme.ts'
@@ -111,7 +112,9 @@ export function mountClaudeUi(options: {
       if (!current()) return
       agent = next && refreshAgentHistory(next); agentProblem = undefined
       const panelState = agentInput
-      if (panelState?.status === 'panel' && panelState.panel) {
+      if (panelState?.status === 'panel' && panelState.panel?.commandName === 'rewind') {
+        if (panelState.rewind?.status !== 'pending') await updateRewind(panelState)
+      } else if (panelState?.status === 'panel' && panelState.panel) {
         const result = await owner.handle.ui.agentPanel({ client_id: client.client_id, panel_id: panelState.panel.id, operation: 'read' })
         if (!current()) return
         if (agentInput === panelState && result.open && panelState.panel.commandName === 'background' && panelState.backgroundReview?.status !== 'pending') {
@@ -123,6 +126,29 @@ export function mountClaudeUi(options: {
       messages.refresh(); publish(lastState)
     } catch (error) { if (current()) { agentProblem = error instanceof Error ? error.message : 'Agent conversation could not refresh'; if (agentInput?.status === 'panel' && agentInput.panel?.commandName === 'background') agentInput.backgroundReview = { ...agentInput.backgroundReview, status: 'error', problem: agentProblem }; publish(lastState) } }
     finally { agentReading = false }
+  }
+
+  async function updateRewind(state: NonNullable<typeof agentInput>, action?: ClaudeRewindAction) {
+    const panel = state.panel
+    if (!current() || agentInput !== state || panel?.commandName !== 'rewind') return
+    const prior = state.rewind
+    if (prior?.status === 'pending') return
+    if (action) { state.rewind = {status:'pending',snapshot:prior?.snapshot}; publish(lastState) }
+    try {
+      const result = await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panel.id,
+        ...(action ? {operation:'rewind-action' as const,action} : {operation:'rewind-read' as const})})
+      if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
+      if (!result.open) agentInput = {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel'}
+      else {
+        if (!action && prior?.status === 'ready' && prior.snapshot?.revision === result.rewind?.revision && !result.problem) return
+        state.rewind = {status:result.problem ? 'error' : 'ready',snapshot:result.rewind,problem:result.problem}
+      }
+      publish(lastState)
+    } catch (error) {
+      if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
+      state.rewind = {status:'error',snapshot:prior?.snapshot,problem:error instanceof Error ? error.message : 'Native Rewind is unavailable'}
+      publish(lastState)
+    }
   }
 
   let panes: ReturnType<typeof createClaudePaneHost> | undefined
@@ -503,9 +529,13 @@ export function mountClaudeUi(options: {
         if (agentInput === panelState && panelState.settings?.requestId === requestId && policyAtStart !== managedModelRefresh) refreshManagedModel()
       }
     },
-    agentPanel(revision: number, panelId: string, text?: string) {
+    agentPanel(revision: number, panelId: string, text?: string, rewind?: ClaudeRewindAction) {
       panelQueue = panelQueue.then(async () => {
         if (!current() || agentInput?.status !== 'panel' || agentInput.revision !== revision || agentInput.panel?.id !== panelId) return
+        if (agentInput.panel.commandName === 'rewind') {
+          if (rewind) await updateRewind(agentInput, rewind)
+          return
+        }
         const result = await owner.handle.ui.agentPanel({ client_id: client.client_id, panel_id: panelId, ...(text !== undefined ? { operation: 'input' as const, text } : { operation: 'close' as const }) })
         if (!current()) return
         if (!result.open && agentInput?.panel?.id === panelId) { agentInput = { revision, status: 'panel_done' }; publish(lastState) }
@@ -539,7 +569,10 @@ export function mountClaudeUi(options: {
           if (!current()) return
           outcome = await owner.handle.ui.answerAgentCommand({ ...identity, operation: 'read' })
         }
-        if (current()) { agentInput = { revision, status: 'command_done', command, decision }; publish(lastState); void refreshAgent() }
+        if (current()) {
+          agentInput = 'panel' in outcome ? {revision,status:'panel',panel:outcome.panel} : {revision,status:'command_done',command,decision}
+          publish(lastState); void refreshAgent()
+        }
       } catch (error) { if (current()) { agentInput = { revision, status: 'error', problem: error instanceof Error ? error.message : 'Native command decision failed' }; publish(lastState) } }
     },
     stageQuestionPartial: question.stagePartial,

@@ -26,6 +26,7 @@
     <NativeIdePanel v-show="!panelDecisionPending" v-if="panelActive && state?.agentInput?.panel?.commandName === 'ide'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
     <NativeHelpPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
     <NativeSettingsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settings" @close="panelInput()" />
+    <NativeRewindPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'rewind'" :key="state.agentInput.panel.id" :state="state.agentInput.rewind" @action="rewind" />
     <NativeCommandPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && selectedOwner" :key="state.agentInput.panel.id" :name="state.agentInput.panel.commandName" :owner-label="`Agent · ${displayName}`" :owner-id="selectedOwner.ownerId" :terminal-session="terminal?.state?.terminalSession" :input-blocked="terminal?.state?.inputBlocked" @input="panelInput" @close="panelInput()" @resize="panelResize" />
     <div v-show="!panelActive && !outputActive && !panelDecisionPending" class="native-agent-messages flex min-h-[6.5rem] flex-1">
     <div ref="transcriptViewport" style="overflow-anchor: none" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3 pl-4 pr-1" role="region" tabindex="0" aria-label="Agent transcript">
@@ -120,6 +121,8 @@ import NativeSavedBashOutput from '#extensions/blocks/display/NativeSavedBashOut
 import NativeAgentComposer from './NativeAgentComposer.vue'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
+import NativeRewindPanel from './NativeRewindPanel.vue'
+import type { ClaudeRewindAction } from '#features/code/common/native-rewind.ts'
 import NativeCommandPanel from './NativeCommandPanel.vue'
 import NativeSettingsPanel from './NativeSettingsPanel.vue'
 import NativeHelpPanel from './NativeHelpPanel.vue'
@@ -259,6 +262,7 @@ const commandConfirmLabel = computed(() => {
   if (props.backgroundWorker && input?.status === 'deciding' && input.decision === 'confirm') {
     if (input.command?.commandName === 'compact') return 'Compacting conversation…'
     if (input.command?.commandName === 'clear') return 'Clearing conversation…'
+    if (input.command?.commandName === 'rewind') return 'Opening Rewind…'
   }
   return input?.command?.confirmLabel
 })
@@ -334,6 +338,7 @@ async function openSettings() {
   if (result && 'text' in result) throw Error('Claude requested input review before opening settings. Use /config to review it.')
 }
 watch(() => state.value?.agentInput, value => {
+  if (value?.status === 'panel' && value.panel?.commandName === 'rewind') commandSending.value = false
   if (value?.status === 'command_done' || value?.status === 'error') {
     commandSending.value = false
     const restoreFocus = commandFocusOwned || commandPanel.value?.contains(document.activeElement)
@@ -424,6 +429,11 @@ function decideCommand(decision: 'confirm' | 'cancel') {
   sendToThreads({ type: 'CLAUDE_UI_COMMAND_DECISION', ...identity(), revision: input.revision, commandId: input.command.id, decision })
 }
 watch(panelActive, (value, previous) => { if (previous && !value) void nextTick(() => { if (props.active) agentComposer.value?.focus() }) })
+function rewind(action: ClaudeRewindAction) {
+  const input = state.value?.agentInput
+  if (uiMount.value && input?.status === 'panel' && input.panel?.commandName === 'rewind')
+    sendToThreads({type:'CLAUDE_UI_COMMAND_PANEL',...identity(),revision:input.revision,panelId:input.panel.id,rewind:action})
+}
 function panelInput(text?: string) {
   const input = state.value?.agentInput
   if (uiMount.value && input?.status === 'panel' && input.panel) sendToThreads({ type: 'CLAUDE_UI_COMMAND_PANEL', ...identity(), revision: input.revision, panelId: input.panel.id, ...(text !== undefined ? { text } : {}) })

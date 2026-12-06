@@ -647,7 +647,7 @@ export type ClaudeUiViewRequest =
   | { type: 'CLAUDE_UI_AGENTS_GESTURE'; threadId: string; mountId: string; sequence: number; revision: number }
   | { type: 'CLAUDE_UI_BACKGROUND_REVIEW'; threadId: string; mountId: string; revision: number; panelId: string; sourceRevision: string; decision: 'confirm' | 'cancel' }
   | { type: 'CLAUDE_UI_SETTINGS'; threadId: string; mountId: string; revision: number; panelId: string; requestId: string; action: import('#features/code/common/native-settings.ts').ClaudeSettingsOperation }
-  | { type: 'CLAUDE_UI_COMMAND_PANEL'; threadId: string; mountId: string; revision: number; panelId: string; text?: string }
+  | { type: 'CLAUDE_UI_COMMAND_PANEL'; threadId: string; mountId: string; revision: number; panelId: string; text?: string; rewind?: import('#features/code/common/native-rewind.ts').ClaudeRewindAction }
   | { type: 'CLAUDE_UI_COMMAND_DECISION'; threadId: string; mountId: string; revision: number; commandId: string; decision: 'confirm' | 'cancel' }
   | { type: 'CLAUDE_UI_AGENT_HISTORY'; threadId: string; mountId: string; before: string }
   | { type: 'CLAUDE_UI_AGENT_INPUT'; threadId: string; mountId: string; attachmentId: string; revision: number; text: string }
