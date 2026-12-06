@@ -24,6 +24,29 @@ it('keeps native values authoritative, explains locks and allows Close while a s
   } finally { app.unmount(); root.remove() }
 })
 
+it('describes Apack permission precedence without changing the saved native value', async () => {
+  const state: ClaudeSettingsView = { requestId: 'permissions', status: 'ready', snapshot: {
+    revision: 'b'.repeat(64),
+    rows: [{ key: 'permissionMode', label: 'Default permission mode', kind: 'choice', value: 'default', options: ['default', 'plan'], isLocked: false }],
+  } }
+  const operations: ClaudeSettingsOperation[] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp(NativeSettingsPanel, { state, onOperate: (action: ClaudeSettingsOperation) => operations.push(action) })
+  app.mount(root)
+  try {
+    const mode = root.querySelector<HTMLSelectElement>('select')!
+    const help = document.getElementById(mode.getAttribute('aria-describedby')!)
+    expect(help?.textContent).toContain('choose Plan in the composer')
+    expect(mode.value).toBe('default')
+    mode.value = 'plan'
+    mode.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(operations.at(-1)).toEqual({ kind: 'write', revision: 'b'.repeat(64), key: 'permissionMode', value: 'plan' })
+    expect(mode.value).toBe('default')
+  } finally { app.unmount(); root.remove() }
+})
+
 it('shows the current native output style and its safe-mode restriction beside Change', async () => {
   const view = reactive<ClaudeSettingsView>({
     requestId: 'output-style', status: 'ready',

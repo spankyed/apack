@@ -16,19 +16,24 @@
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4" aria-label="Claude Code settings list" tabindex="0">
       <p v-if="!state?.snapshot && state?.status !== 'error'" role="status" class="py-6 text-sm text-neutral-400">Loading settings…</p>
       <p v-else-if="!rows.length" class="py-6 text-sm text-neutral-500">No matching settings.</p>
-      <div v-for="row in rows" :key="row.key" class="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 py-3" :data-native-setting="row.key">
-        <label :for="controlId(row.key)" class="min-w-0 flex-1 basis-40">
-          <span class="text-sm text-neutral-200">{{ row.label }}</span>
-          <span v-if="row.key === 'outputStyle' && row.editorAvailable && typeof row.value === 'string'" class="mt-1 block break-words text-xs text-neutral-400">{{ row.value }}</span>
-          <span v-if="row.description" class="mt-1 block text-xs leading-relaxed text-neutral-500">{{ row.description }}</span>
-          <span v-if="row.isLocked" class="mt-1 block text-xs text-amber-200/80">{{ row.lockReason || 'Managed by Claude Code policy' }}</span>
-        </label>
+      <div v-for="row in rows" :key="row.key" class="flex flex-wrap items-center justify-between gap-3 border-b border-white/5" :class="row.key === 'permissionMode' ? 'py-1.5' : 'py-3'" :data-native-setting="row.key">
+        <div class="min-w-0 flex-1 basis-40">
+          <label :for="controlId(row.key)" class="block">
+            <span class="text-sm text-neutral-200">{{ row.label }}</span>
+            <span v-if="row.key === 'outputStyle' && row.editorAvailable && typeof row.value === 'string'" class="mt-1 block break-words text-xs text-neutral-400">{{ row.value }}</span>
+            <span v-if="row.description" class="mt-1 block text-xs leading-relaxed text-neutral-500">{{ row.description }}</span>
+            <span v-if="row.isLocked" class="mt-1 block text-xs text-amber-200/80">{{ row.lockReason || 'Managed by Claude Code policy' }}</span>
+          </label>
+          <p v-if="row.key === 'permissionMode'" :id="permissionModeHelpId" class="text-xs text-neutral-400">
+            In Apack, choose Plan in the composer to start in Plan.
+          </p>
+        </div>
         <span v-if="row.key === 'autoUpdatesChannel'" class="text-xs text-neutral-400">{{ row.value }}</span>
         <span v-if="row.key === 'showExternalIncludesDialog'" class="text-xs text-neutral-400">{{ row.value === 'true' ? 'Allowed' : 'Not allowed' }}</span>
         <span v-if="row.key === 'remoteHomeSettings' && row.editorAvailable" class="text-xs text-neutral-400">Not forwarding</span>
         <button v-if="row.editorAvailable" type="button" :disabled="pending || row.isLocked" class="rounded-lg border border-white/10 px-3 py-2 text-xs text-neutral-200 disabled:opacity-40" @click="openEditor(row.key)">{{ row.key === 'remoteHomeSettings' ? 'Review cloud settings…' : row.key === 'showExternalIncludesDialog' ? row.value === 'true' ? 'Disable external imports' : 'Review external imports…' : 'Change…' }}</button>
         <input v-else-if="row.kind === 'boolean'" :id="controlId(row.key)" type="checkbox" :checked="row.value === true" :disabled="pending || row.isLocked" class="size-4 shrink-0 accent-blue-500 disabled:opacity-40" @change="changeBoolean(row.key, row.value, $event)" />
-        <select v-else-if="row.kind === 'choice' && row.options?.length" :id="controlId(row.key)" :value="row.value" :disabled="pending || row.isLocked" class="max-w-full rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 disabled:opacity-40" @change="changeChoice(row.key, row.value, $event)">
+        <select v-else-if="row.kind === 'choice' && row.options?.length" :id="controlId(row.key)" :aria-describedby="row.key === 'permissionMode' ? permissionModeHelpId : undefined" :value="row.value" :disabled="pending || row.isLocked" class="max-w-full rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 disabled:opacity-40" @change="changeChoice(row.key, row.value, $event)">
           <option v-if="row.value === null" value="" disabled>Select a value</option>
           <option v-for="option in row.options" :key="option" :value="option">{{ option }}</option>
         </select>
@@ -81,6 +86,7 @@ import { useNativeSettingsForm } from './native-settings-form.ts'
 import type { ClaudeSettingsOperation, ClaudeSettingsView, ClaudeSettingValue } from '#features/code/common/native-settings.ts'
 const props = withDefaults(defineProps<{ state?: ClaudeSettingsView; ownerLabel?: string; subject?: 'settings' | 'model' | 'theme' | 'credits' }>(), {subject:'settings'})
 const editorFormId = useId()
+const permissionModeHelpId = useId()
 const panelTitle = computed(() => props.subject === 'credits' ? 'Claude Code usage credits' : props.subject === 'model' ? 'Claude Code model' : props.subject === 'theme' ? 'Claude Code theme' : 'Claude Code settings')
 const closeLabel = computed(() => {
   if(props.subject==='settings')return 'Close settings'
