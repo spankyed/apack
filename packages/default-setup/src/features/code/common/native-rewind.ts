@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+// Pinned Claude registers these three spellings for Rewind.
+const rewindCommands = new Set(['/rewind', '/checkpoint', '/undo'])
+export function isClaudeRewindCommand(text: string) { return rewindCommands.has(text.trim()) }
+
 const revision = z.string().uuid()
 const id = z.string().min(1).max(256)
 const text = z.string().max(2048)

@@ -713,7 +713,7 @@ export function createClaudeTerminalViews(dependencies: {
   return {
     completeBackgroundSessionTransfer(client: string, threadId: string, source: ClaudeBackgroundUiTarget, command: {kind:'clear' | 'rewind'; id:string},
       {worker, selection}: import('#features/code/be/services/claude-code/ui-mount.ts').ClaudeBackgroundSessionTransfer) {
-      if (!source.agent || command.kind === 'clear' && !selection || selection && selection.taskId !== source.agent.taskId
+      if (command.kind === 'clear' && (!source.agent || !selection) || selection && selection.taskId !== source.agent?.taskId
         || source.sessionId === worker.sessionId
         || source.parentSessionId !== worker.parentSessionId || source.jobSessionId !== worker.jobSessionId
         || source.jobId !== worker.jobId || source.pid !== worker.pid || source.processStart !== worker.processStart
@@ -726,7 +726,7 @@ export function createClaudeTerminalViews(dependencies: {
           || background.sessionId !== worker.parentSessionId || background.continuedInSessionId !== worker.jobSessionId
           || background.session?.id !== worker.jobId || background.session.pid !== worker.pid
           || background.desktop && background.desktop.ownerId !== source.ownerId && background.desktop.ownerId !== worker.ownerId
-          || prior?.selection && (prior.selection.taskId !== source.agent.taskId || prior.status === 'pending'
+          || prior?.selection && (!source.agent || prior.selection.taskId !== source.agent.taskId || prior.status === 'pending'
             || prior.worker.ownerId === source.ownerId && prior.selection.selectionId !== source.agent.selectionId)) continue
         background.desktop = worker
         view.backgroundAgent = {worker, selection, roster: prior?.roster, status:'done',

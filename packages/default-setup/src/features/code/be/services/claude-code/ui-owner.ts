@@ -48,23 +48,45 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
     if (!matchesClaudeBackgroundUiTarget(desktop, background)) return
     const initialized = nativeUiMetadata(desktop.transport)
     const agent = background.agent
+    const current = () => getNativeBackgroundDesktopOwner(threadId, {
+      sessionId: background.parentSessionId, continuedInSessionId: background.jobSessionId,
+    })
+    const replacementWorker = () => {
+      const replacement = current()
+      if (!replacement) return
+      const before = desktop.identity, after = replacement.identity
+      if (before.jobId !== after.jobId || before.sessionId !== after.sessionId || before.pid !== after.pid
+        || before.start !== after.start || before.hostPid !== after.hostPid || before.hostStart !== after.hostStart || before.cwd !== after.cwd)
+        throw Error('Native session worker changed. Your draft was kept.')
+      return replacement
+    }
+    const readBackgroundRewind: NonNullable<ClaudeUiOwner['readBackgroundRewind']> = async panel => {
+      const replacement = replacementWorker()
+      if (!replacement) return
+      const controls = createClaudeUiControls(nativeUiMetadata(replacement.transport), replacement.transport)
+      let response
+      try {
+        response = await controls.agentPanel({...panel, operation:'rewind-resume-result', source_session_id:background.sessionId})
+      } catch (error) {
+        if (current() !== replacement || error instanceof Error && /owner changed/.test(error.message)) return
+        throw error
+      }
+      if (!response.open && response.problem) return {problem: response.problem}
+      const outcome = response.resumed
+      // The native process can answer before the authenticated background status transport rotates.
+      if (!outcome || replacement.identity.activeSessionId === background.sessionId) return
+      if (replacement.identity.activeSessionId !== outcome.sessionId
+        || outcome.taskId !== undefined && outcome.taskId !== agent?.taskId)
+        throw Error('Native Rewind did not transfer to the expected session. Your draft was kept.')
+      const selection = await adoptClaudeBackgroundView(replacement, outcome.viewRevision, outcome.taskId)
+      if (current() !== replacement) return
+      return {worker: snapshotClaudeBackgroundUiTarget(replacement), selection}
+    }
     if (agent) {
       if (!matchesClaudeBackgroundAgent(desktop, agent)) return
       const key = agent.selectionId
       const cached = backgroundAgentOwners.get(desktop)
       if (cached?.key === key) return cached.owner
-      const current = () => getNativeBackgroundDesktopOwner(threadId, {
-        sessionId: background.parentSessionId, continuedInSessionId: background.jobSessionId,
-      })
-      const replacementWorker = () => {
-        const replacement = current()
-        if (!replacement) return
-        const before = desktop.identity, after = replacement.identity
-        if (before.jobId !== after.jobId || before.sessionId !== after.sessionId || before.pid !== after.pid
-          || before.start !== after.start || before.hostPid !== after.hostPid || before.hostStart !== after.hostStart || before.cwd !== after.cwd)
-          throw Error('Native session worker changed. Your draft was kept.')
-        return replacement
-      }
       const owner: ClaudeUiOwner = {
         done: desktop.done, sessionId: background.sessionId,
         nativeView: { session_id: background.sessionId, revision: agent.revision, agent_id: agent.taskId },
@@ -88,28 +110,7 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
           if (current() !== replacement || !selection) return
           return {worker: snapshotClaudeBackgroundUiTarget(replacement), selection}
         },
-        async readBackgroundAgentRewind(panel) {
-          const replacement = replacementWorker()
-          if (!replacement) return
-          const controls = createClaudeUiControls(nativeUiMetadata(replacement.transport), replacement.transport)
-          let response
-          try {
-            response = await controls.agentPanel({...panel, operation:'rewind-resume-result', source_session_id:background.sessionId})
-          } catch (error) {
-            if (current() !== replacement || error instanceof Error && /owner changed/.test(error.message)) return
-            throw error
-          }
-          if (!response.open && response.problem) return {problem: response.problem}
-          const outcome = response.resumed
-          // The native process can answer before the authenticated background status transport rotates.
-          if (!outcome || replacement.identity.activeSessionId === background.sessionId) return
-          if (replacement.identity.activeSessionId !== outcome.sessionId
-            || outcome.taskId !== undefined && outcome.taskId !== agent.taskId)
-            throw Error('Native Rewind did not transfer to the expected session. Your draft was kept.')
-          const selection = await adoptClaudeBackgroundView(replacement, outcome.viewRevision, outcome.taskId)
-          if (current() !== replacement) return
-          return {worker: snapshotClaudeBackgroundUiTarget(replacement), selection}
-        },
+        readBackgroundRewind,
         readAgentHistory: before => readClaudeBackgroundAgent(desktop, agent, before),
         subscribe: listener => desktop.transport.subscribe(listener),
         handle: {ui: createClaudeUiControls(initialized, desktop.transport, desktop.transport.promptHosts)},
@@ -121,6 +122,7 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
     if (cached) return cached
     const owner: ClaudeUiOwner = {
       done: desktop.done, sessionId: desktop.identity.activeSessionId, subscribe: listener => desktop.transport.subscribe(listener),
+      readBackgroundRewind,
       approval: createClaudeChildApprovalSource(desktop),
       question: {
         ownerId: desktop.id,

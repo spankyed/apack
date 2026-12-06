@@ -25,28 +25,18 @@ it('keeps composing ownership and its bounded layout when active session changes
  }finally{app.unmount();root.remove()}
 })
 
-const rewindReplyCases = (['plain', 'rich'] as const).flatMap(kind =>
-  ['/rewind', '/checkpoint', '/undo'].map(command => ({kind, command})))
-it.each(rewindReplyCases)('opens the addressed terminal for $command in the $kind reply', async ({kind, command}) => {
+it.each(['/rewind', '/checkpoint', '/undo'])('opens the addressed terminal for %s in plain Reply', async command => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const jobId = '11111111'
   const state: ClaudeBackgroundSessionState = {
     ...continuation, revision: 1, operation: 'refresh', status: 'done',
     session: { id: jobId, sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
   }
-  if (kind === 'rich') state.desktop = { ownerId: 'first', parentSessionId: 'parent', sessionId: 'root', jobSessionId: 'root', jobId, pid: 119, processStart: 'start' }
   const onOpen = vi.fn(), onOperate = vi.fn(), attached = ref(false)
   const root = document.createElement('div')
   document.body.append(root)
   const app = createApp({
-    render: () => h(NativeBackgroundSession, { continuation, state, canReply: true, attached: attached.value, onOpen, onOperate }, {
-      composer: ({ draft, updateDraft, submitLabel, send }) => h('form', {
-        onSubmit: (event: Event) => { event.preventDefault(); void send(draft).catch(() => {}) },
-      }, [
-        h('textarea', { value: draft, onInput: (event: Event) => updateDraft((event.target as HTMLTextAreaElement).value) }),
-        h('button', { type: 'submit' }, submitLabel ?? 'Send message'),
-      ]),
-    }),
+    render: () => h(NativeBackgroundSession, { continuation, state, canReply: true, attached: attached.value, onOpen, onOperate }),
   })
   try {
     app.mount(root)

@@ -26,7 +26,7 @@ export interface ClaudeBackgroundSessionTransfer {
 export interface ClaudeUiOwner {
   readAgent?(): Promise<ClaudeNativeTaskDetails>
   readBackgroundAgentClear?(confirmation: {client_id: string; command_id: string}): Promise<ClaudeBackgroundSessionTransfer | undefined>
-  readBackgroundAgentRewind?(panel: {client_id: string; panel_id: string}): Promise<ClaudeBackgroundSessionTransfer | {problem: string} | undefined>
+  readBackgroundRewind?(panel: {client_id: string; panel_id: string}): Promise<ClaudeBackgroundSessionTransfer | {problem: string} | undefined>
   readAgentHistory?(before: string): Promise<ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
@@ -144,7 +144,7 @@ export function mountClaudeUi(options: {
     if (action) { state.rewind = {status:'pending',snapshot:snapshotWhilePending}; publish(lastState) }
     try {
       const identity = {client_id:client.client_id,panel_id:panel.id}
-      const readResume = resumePrevious ? owner.readBackgroundAgentRewind : undefined
+      const readResume = resumePrevious ? owner.readBackgroundRewind : undefined
       const result = await owner.handle.ui.agentPanel({...identity,
         ...(action ? {operation:'rewind-action' as const,action} : {operation:'rewind-read' as const})}).catch((error: unknown) => {
           if (!readResume || !(error instanceof Error) || !/owner changed|belongs to a different selected view|identity does not match/.test(error.message)) throw error
@@ -418,6 +418,50 @@ export function mountClaudeUi(options: {
   void owner.done.then(() => dispose(), () => dispose()).catch(() => {})
 
   let promptHostRefresh = Promise.resolve()
+  let openingBackgroundRewind = false
+  async function submitParentCommand(revision: number, text: string, hasReferences: boolean): Promise<import('./ui-controls.ts').ClaudeParentCommandResult> {
+    await ready
+    if (owner.nativeView || !attached || !current()) throw new Error('Claude composer is not attached')
+    if (!Number.isSafeInteger(revision) || revision <= (agentInput?.revision ?? 0) || ['pending', 'confirmation', 'deciding', 'panel'].includes(agentInput?.status ?? '')) throw new Error('A native command is pending')
+    const prepared = await owner.handle.ui.prepareParentCommand({ client_id: client.client_id, text })
+    if (!current()) throw new Error('Claude composer changed before command execution')
+    if (prepared.kind !== 'prepared') {
+      agentInput = undefined; messages.refresh(); publish(lastState)
+      return prepared
+    }
+    if (hasReferences) throw new Error('Remove attachments or references before running a native command')
+    agentInput = { revision, status: 'pending' }; messages.refresh(); publish(lastState)
+    const ticket = { client_id: client.client_id, command_id: prepared.id }
+    try {
+      let startError: unknown
+      try { await owner.handle.ui.startParentCommand(ticket) } catch (error) { startError = error }
+      // Execution is single-use. Read the held ticket even if reset invalidates this drawing.
+      let retryUntil = Date.now() + 2000
+      for (;;) {
+        let outcome
+        try { outcome = await owner.handle.ui.readParentCommand(ticket) }
+        catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (Date.now() >= retryUntil || !/owner changed before its reply|reply identity does not match|session changed during UI request/.test(message)) throw error
+          await new Promise(resolve => setTimeout(resolve, 50)); continue
+        }
+        retryUntil = Date.now() + 2000
+        if (outcome.kind === 'running') { await new Promise(resolve => setTimeout(resolve, 50)); continue }
+        if (outcome.kind === 'failed') throw new Error(outcome.message)
+        if (outcome.kind === 'prepared') throw startError ?? new Error('Native command did not start')
+        const result = outcome.result
+        if (current()) {
+          if (result.kind === 'panel') agentInput = { revision, status: 'panel', panel: { id: result.id, commandName: result.commandName } }
+          else if (result.kind === 'command_output') agentInput = { revision, status: 'command_output', output: result }
+          else if (result.kind === 'confirmation') agentInput = { revision, status: 'confirmation', command: result }
+          else agentInput = { revision, status: 'done' }
+          messages.refresh(); publish(lastState)
+        }
+        return result
+      }
+      } catch (error) { if (current()) { agentInput = { revision, status: 'error', problem: error instanceof Error ? error.message : 'Native command failed' }; publish(lastState) } throw error }
+  }
+
   return {
     async loadEarlierAgentMessages(before: string) {
       const read = owner.readAgentHistory
@@ -455,47 +499,23 @@ export function mountClaudeUi(options: {
       return agentInput?.status === 'panel' && agentInput.panel?.commandName === 'theme'
         && editor?.kind === 'choice' && editor.canPreview === true
     },
-    async submitParentCommand(revision: number, text: string, hasReferences: boolean): Promise<import('./ui-controls.ts').ClaudeParentCommandResult> {
-      await ready
-      if (owner.nativeView || !attached || !current()) throw new Error('Claude composer is not attached')
-      if (!Number.isSafeInteger(revision) || revision <= (agentInput?.revision ?? 0) || ['pending', 'confirmation', 'deciding', 'panel'].includes(agentInput?.status ?? '')) throw new Error('A native command is pending')
-      const prepared = await owner.handle.ui.prepareParentCommand({ client_id: client.client_id, text })
-      if (!current()) throw new Error('Claude composer changed before command execution')
-      if (prepared.kind !== 'prepared') {
-        agentInput = undefined; messages.refresh(); publish(lastState)
-        return prepared
-      }
-      if (hasReferences) throw new Error('Remove attachments or references before running a native command')
-      agentInput = { revision, status: 'pending' }; messages.refresh(); publish(lastState)
-      const ticket = { client_id: client.client_id, command_id: prepared.id }
+    submitParentCommand,
+    async openBackgroundRewind(revision: number) {
+      if (openingBackgroundRewind || !Number.isSafeInteger(revision) || revision <= (agentInput?.revision ?? 0)
+        || ['pending', 'confirmation', 'deciding', 'panel'].includes(agentInput?.status ?? '')) return
+      openingBackgroundRewind = true
       try {
-      let startError: unknown
-      try { await owner.handle.ui.startParentCommand(ticket) } catch (error) { startError = error }
-      // Execution is single-use. Read the held ticket even if reset invalidates this drawing.
-      let retryUntil = Date.now() + 2000
-      for (;;) {
-        let outcome
-        try { outcome = await owner.handle.ui.readParentCommand(ticket) }
-        catch (error) {
-          const message = error instanceof Error ? error.message : ''
-          if (Date.now() >= retryUntil || !/owner changed before its reply|reply identity does not match|session changed during UI request/.test(message)) throw error
-          await new Promise(resolve => setTimeout(resolve, 50)); continue
+        const result = await submitParentCommand(revision, '/rewind', false)
+        if (current() && result.kind !== 'panel') {
+          agentInput = {revision,status:'error',problem:'Claude did not open Rewind. Your draft was kept.'}
+          publish(lastState)
         }
-        retryUntil = Date.now() + 2000
-        if (outcome.kind === 'running') { await new Promise(resolve => setTimeout(resolve, 50)); continue }
-        if (outcome.kind === 'failed') throw new Error(outcome.message)
-        if (outcome.kind === 'prepared') throw startError ?? new Error('Native command did not start')
-        const result = outcome.result
-        if (current()) {
-          if (result.kind === 'panel') agentInput = { revision, status: 'panel', panel: { id: result.id, commandName: result.commandName } }
-          else if (result.kind === 'command_output') agentInput = { revision, status: 'command_output', output: result }
-          else if (result.kind === 'confirmation') agentInput = { revision, status: 'confirmation', command: result }
-          else agentInput = { revision, status: 'done' }
-          messages.refresh(); publish(lastState)
+      } catch (error) {
+        if (current() && revision >= (agentInput?.revision ?? 0)) {
+          agentInput = {revision,status:'error',problem:error instanceof Error ? error.message : 'Native Rewind could not open'}
+          publish(lastState)
         }
-        return result
-      }
-      } catch (error) { if (current()) { agentInput = { revision, status: 'error', problem: error instanceof Error ? error.message : 'Native command failed' }; publish(lastState) } throw error }
+      } finally { openingBackgroundRewind = false }
     },
     async submitAgent(revision: number, text: string) {
       if (!owner.nativeView || !current() || !Number.isSafeInteger(revision) || revision <= (agentInput?.revision ?? 0) || ['pending', 'confirmation', 'deciding', 'panel'].includes(agentInput?.status ?? '')) return

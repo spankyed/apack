@@ -354,7 +354,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     bind(view)
     const source = view.backgroundView
     void view.mount?.agentPanel(event.revision, event.panelId, event.text, rewind?.data).then(transfer => {
-      if (transfer && source?.agent) completeBackgroundSessionTransfer?.(client, event.threadId, source, {kind:'rewind', id:event.panelId}, transfer)
+      if (transfer && source) completeBackgroundSessionTransfer?.(client, event.threadId, source, {kind:'rewind', id:event.panelId}, transfer)
     })
     return
   }
@@ -371,6 +371,12 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     if ((!view?.nativeView && !view?.backgroundView?.agent) || typeof event.before !== 'string' || !event.before || event.before.length > 256) return
     bind(view)
     void view.mount?.loadEarlierAgentMessages(event.before)
+    return
+  }
+  if (event.type === 'CLAUDE_UI_BACKGROUND_REWIND') {
+    if (!view?.backgroundView || view.backgroundView.agent || !validId(event.attachmentId)) return
+    bind(view)
+    if (view.attachmentId === event.attachmentId) void view.mount?.openBackgroundRewind(event.revision)
     return
   }
   if (event.type === 'CLAUDE_UI_AGENT_INPUT') {

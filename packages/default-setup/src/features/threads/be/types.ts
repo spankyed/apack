@@ -650,6 +650,7 @@ export type ClaudeUiViewRequest =
   | { type: 'CLAUDE_UI_COMMAND_PANEL'; threadId: string; mountId: string; revision: number; panelId: string; text?: string; rewind?: import('#features/code/common/native-rewind.ts').ClaudeRewindAction }
   | { type: 'CLAUDE_UI_COMMAND_DECISION'; threadId: string; mountId: string; revision: number; commandId: string; decision: 'confirm' | 'cancel' }
   | { type: 'CLAUDE_UI_AGENT_HISTORY'; threadId: string; mountId: string; before: string }
+  | { type: 'CLAUDE_UI_BACKGROUND_REWIND'; threadId: string; mountId: string; attachmentId: string; revision: number }
   | { type: 'CLAUDE_UI_AGENT_INPUT'; threadId: string; mountId: string; attachmentId: string; revision: number; text: string }
   | ({ type: 'CLAUDE_PROMPT_HOST_RESPONSE'; threadId: string; mountId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudePromptHostResponse)
   | ({ type: 'CLAUDE_UI_FOCUS'; threadId: string; mountId: string; attachmentId: string } & import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiFocusEvent)

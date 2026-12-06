@@ -38,7 +38,6 @@
     <div v-if="canReply && !viewingAgent && agentState?.status !== 'pending' && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"
       :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending"
-      :submit-label="rewindDraft ? 'Open terminal' : undefined"
       :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
     </div>
     <form v-else-if="plainReplyAvailable && panel.session && !viewingAgent" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
@@ -52,7 +51,7 @@
       <p v-if="replyVimProblem" role="status" class="background-session__reply-hint">{{ replyVimProblem }}</p>
       <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
-    <p v-if="rewindDraft && replyComposing && !hasRequest" role="status" class="background-session__detail">
+    <p v-if="rewindDraft && replyComposing && !hasRequest && plainReplyAvailable" role="status" class="background-session__detail">
       Run the Rewind command in the terminal. Your draft stays here.
     </p>
   </section>
@@ -68,6 +67,7 @@ import { applyPlainReplyVim, readPlainReplySelection } from './native-plain-repl
 import { ref as featureRef } from '#generated/ref.ts'
 import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
+import { isClaudeRewindCommand } from '#features/code/common/native-rewind.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
 import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
@@ -77,10 +77,7 @@ const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; co
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean]; 'open-agent': [taskId: string]; 'list-agents': [] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
-// The pinned Rewind descriptor also registers checkpoint and undo.
-const rewindCommands = new Set(['/rewind', '/checkpoint', '/undo'])
-function isRewindCommand(text: string) { return rewindCommands.has(text.trim()) }
-const rewindDraft = computed(() => isRewindCommand(draft.value))
+const rewindDraft = computed(() => isClaudeRewindCommand(draft.value))
 const replyAttachmentRefused = ref(false)
 const slots = useSlots()
 const viewingAgent = computed(() => !!props.agentState?.selection)
@@ -237,7 +234,7 @@ function sendReply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSe
     || !draftCurrent(target) || current?.sessionId !== target.sessionId || current.continuedInSessionId !== target.continuedInSessionId
     || current.session?.id !== session.id || current.session.pid !== pid || !['working','blocked'].includes(session.state)) return Promise.reject(Error('Background input changed. Refresh and send again.'))
   // Claude’s background reply queue skips slash parsing. Use the addressed native terminal.
-  if (isRewindCommand(text)) {
+  if (isClaudeRewindCommand(text)) {
     if (!replyOpen.value || viewingAgent.value || props.agentState?.status === 'pending' || hasRequest.value)
       return Promise.reject(Error('Background input changed. Open the session again.'))
     openSession(target, session.id)

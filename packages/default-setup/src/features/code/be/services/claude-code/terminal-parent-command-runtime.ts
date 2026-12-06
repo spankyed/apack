@@ -67,6 +67,9 @@ async function nativeParentCommand(n,request){
   if(facts.view.kind!=='main')throw Error('Return to the native main view before running a parent command');
   if(typeof request.text!=='string'||!request.text.trim()||request.text.length>nativeUiTextMaxLength)throw Error('Native input is empty or too long');
   const prepared=n.runtime.GYt(request.text,{}),parsed=n.commandInput.IS(prepared.input.trimEnd()),command=parsed&&n.engine.Rs(parsed.commandName,binding.commands());
+  // Background Reply only admits the dedicated Rewind form through this command route.
+  if(typeof config.jobSessionId==='string'&&(prepared.input.trimEnd()!=='/rewind'||command?.name!=='rewind'))
+   return {kind:'not_command'};
   const addressed=nativeTeamAddress(n,binding.toolContext(new AbortController()),prepared.input.trimEnd());
   if(!addressed&&(!command||!['local','local-jsx'].includes(command.type)))return {kind:'not_command'};
   if(request.text.length>32768)throw Error('Native command input exceeds 32,768 UTF-16 units');

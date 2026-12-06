@@ -1,12 +1,12 @@
 import {createApp, h, nextTick, reactive, type App} from 'vue'
 import NativeBackgroundSession from '#features/threads/fe/chat/NativeBackgroundSession.vue'
 import NativeBackgroundComposer from '#features/threads/fe/chat/NativeBackgroundComposer.vue'
-import type {ClaudeUiQuestionFrame} from '#features/code/be/services/claude-code/ui-presentation.ts'
+import type {ClaudeUiMountState, ClaudeUiQuestionFrame} from '#features/code/be/services/claude-code/ui-presentation.ts'
 import type {ClaudeBackgroundUiTarget} from '#features/code/common/native-background.ts'
 const send=vi.fn()
-let context:{nativeUiViews:Record<string,{threadId:string;attachmentId?:string;state:{status:string; question?: ClaudeUiQuestionFrame}}>} , app:App|undefined
+let context:{nativeUiViews:Record<string,{threadId:string;attachmentId?:string;state:{status:string; question?: ClaudeUiQuestionFrame; agentInput?: ClaudeUiMountState['agentInput']}}>} , app:App|undefined
 vi.mock('@apackdev/sdk/fe',async()=>{const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }), surfaceStorage:()=>({get:()=>null,set:()=>{},remove:()=>{}}),useSurface:()=>({send,getSnapshot:()=>({context,status:'active'})})}) })
-vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue',()=>({default:{props:['disabled','draft','audience'],emits:['field','host','draft','leave'],template:`<section><textarea aria-label="Draft" :value="draft" :disabled="disabled" @input="$emit('draft',$event.target.value)"/><button @click="$emit('field',{actionId:'action',text:'child value'})">Field</button><button @click="$emit('host',{requestId:'request',kind:'read',text:'draft',cursor:5})">Host</button><button @click="$emit('leave')">Close</button></section>`}}))
+vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue',()=>({default:{props:['disabled','draft','audience','submit','send','submitLabel'],emits:['field','host','draft','leave'],template:`<section><textarea aria-label="Draft" :value="draft" :disabled="disabled" @input="$emit('draft',$event.target.value)"/><button @click="$emit('field',{actionId:'action',text:'child value'})">Field</button><button @click="$emit('host',{requestId:'request',kind:'read',text:'draft',cursor:5})">Host</button><button @click="$emit('leave')">Close</button><button v-if="submitLabel" @click="send(draft)">{{ submitLabel }}</button></section>`}}))
 beforeEach(()=>{send.mockClear();context=reactive({nativeUiViews:{}})})
 afterEach(()=>{app?.unmount();app=undefined;document.body.replaceChildren()})
 it('routes controls through its child mount and retires that mount on worker replacement and collapse',async()=>{
@@ -70,4 +70,30 @@ it('keeps an opened question mounted while returning to notes and retires it on 
  close();await nextTick()
  state.desktop.ownerId='replacement';await nextTick()
  expect(root.querySelector('input')).toBeNull()
+})
+
+
+it.each(['/rewind', '/checkpoint', '/undo'])('routes %s through the rich Reply mount and waits for native cancellation before opening the terminal', async draft => {
+ const target:ClaudeBackgroundUiTarget={ownerId:'child',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'}
+ const root=document.createElement('div');document.body.append(root)
+ const sendReply=vi.fn(), openNative=vi.fn()
+ app=createApp({render:()=>h(NativeBackgroundComposer,{threadId:'thread',target,draft,active:true,disabled:false,send:sendReply,onOpenNative:openNative})});app.mount(root)
+ const mount=send.mock.calls.find(([event])=>event.type==='CLAUDE_UI_MOUNT')![0]
+ context.nativeUiViews[mount.mountId]={threadId:'thread',attachmentId:'attachment',state:{status:'live'}};await nextTick()
+ const button=(name:string)=>[...root.querySelectorAll('button')].find(item=>item.textContent?.trim()===name)!
+ button('Review Rewind').click()
+ expect(send).toHaveBeenCalledWith({type:'CLAUDE_UI_BACKGROUND_REWIND',threadId:'thread',mountId:mount.mountId,attachmentId:'attachment',revision:1})
+ expect(sendReply).not.toHaveBeenCalled()
+ const view=context.nativeUiViews[mount.mountId]!
+ view.state.agentInput={status:'panel',revision:1,panel:{id:'rewind',commandName:'rewind'},
+   rewind:{status:'ready',snapshot:{stage:'history',revision:'frame',disabled:false,rows:[]}}}
+ await nextTick()
+ expect(root.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Claude Code Rewind')
+ button('Open terminal').click()
+ expect(send).toHaveBeenCalledWith({type:'CLAUDE_UI_COMMAND_PANEL',threadId:'thread',mountId:mount.mountId,
+   revision:1,panelId:'rewind',rewind:{kind:'cancel',revision:'frame'}})
+ expect(openNative).not.toHaveBeenCalled()
+ view.state.agentInput={status:'command_done',revision:1,decision:'cancel'};await nextTick()
+ expect(openNative).toHaveBeenCalledOnce()
+ expect(root.querySelector('textarea')?.value).toBe(draft)
 })

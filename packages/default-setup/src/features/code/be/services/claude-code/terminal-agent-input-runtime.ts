@@ -15,8 +15,9 @@ function installAgentCommandObserver(context){
  host.show=function(element,options,...rest){
   const request=agentDispatch,props=element?.props,matching=request?.commandName!==undefined&&request.commandName===options?.commandName;
   const confirmation=request?.dialog;
-  const rewindPicker=matching&&options.commandName==='rewind'&&confirmation?.kind==='confirmation'
-    &&confirmation.effectOutcome?.pending&&!request.successor&&nativeRewindPicker(element?.type);
+  const directRewind=request?.backgroundMainRewind&&!request.dialog;
+  const confirmedRewind=confirmation?.kind==='confirmation'&&confirmation.effectOutcome?.pending&&!request.successor;
+  const rewindPicker=matching&&options.commandName==='rewind'&&(directRewind||confirmedRewind)&&nativeRewindPicker(element?.type);
   const capture=matching&&!request.dialog&&typeof props?.title==='string'&&typeof props?.confirmLabel==='string'&&typeof props?.onConfirm==='function'&&typeof props?.onCancel==='function';
   const model=matching&&!request.dialog&&options.commandName==='model'&&nativeModelPanelHashes.root.includes(nativeModelFunctionHash(element?.type));
   let mountedElement=element,rewindEntry;
@@ -40,14 +41,14 @@ function installAgentCommandObserver(context){
    if(capture&&request.effectTicket)entry.effectOperation=request;
    if(rewindPicker){
     rewindEntry=entry;
-    request.successor=entry;
-    entry.restore=async()=>{};
-    entry.rewindBinding=request.effectTicket.binding;
+    entry.rewindBinding=request.binding;
+    if(confirmedRewind){request.successor=entry;entry.restore=async()=>{};}
+    else request.dialog=entry;
    }else request.dialog=entry;
    agentCommandDialogs.set(entry.id,entry);
    entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel'&&!entry.effectOutcome)agentCommandDialogs.delete(entry.id);});
    for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.effectOutcome?.pending&&!(old.rewindResume&&Date.now()<old.rewindResume.deadline))agentCommandDialogs.delete(id);
-   if(request.backgroundAgent){
+   if(request.backgroundAgent||request.backgroundMainRewind){
     try{request.current();}catch{
      // The original callback can finish after its desktop host has detached.
      entry.answered=true;agentCommandDialogs.delete(entry.id);entry.cancel();
@@ -207,11 +208,11 @@ function inlineParentCommandOutput(n,rows,before,run){
  }
  return result;
 }
-function submitNativeBackgroundAgentDraft(n,binding,text){
+function submitNativeBackgroundDraft(n,binding,text){
  const seen=new Set(),pending=[n.themeRoots.ai().get(process.stdout)?.container?.current],drafts=[];
  while(pending.length){
   const fiber=pending.pop();if(!fiber||seen.has(fiber))continue;
-  if(seen.size>=4096)throw Error('The native Agent prompt is unavailable');
+  if(seen.size>=4096)throw Error('The native background prompt is unavailable');
   seen.add(fiber);
   const {type,memoizedProps:props}=fiber;
   if(typeof type==='function'&&type.name==='kXe'&&props?.scope?.sessionBinding===binding){
@@ -225,7 +226,7 @@ function submitNativeBackgroundAgentDraft(n,binding,text){
  }
  const [draft]=drafts;
  if(drafts.length!==1||draft.mode!=='prompt'||draft.value!==text||typeof draft.submit!=='function'||draft.submit(text)!==true)
-  throw Error('Claude did not acknowledge the selected Agent prompt');
+  throw Error('Claude did not acknowledge the background prompt');
 }
 async function dispatchNativeAgentInput(n,request,abort){return dispatchNativeInput(n,request,abort,false);}
 async function dispatchNativeInput(n,request,abort,main,parentTicket){
@@ -265,9 +266,10 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
  };
  const restore=async()=>{try{identityCurrent();const draft=await composer.read();identityCurrent();if(draft.text.trimEnd()===text)await writeDraft(original.text);}catch{} };
  const backgroundAgent=!main&&typeof config.jobSessionId==='string';
+ const backgroundMainRewind=main&&typeof config.jobSessionId==='string'&&text==='/rewind'&&command?.name==='rewind';
  const effectTicket=backgroundAgent&&command?.type==='local'&&['compact','clear','rewind'].includes(command.name)?{binding}:undefined;
  if(effectTicket||parentTicket&&(command?.type==='local'||command?.type==='local-jsx'&&command.name==='ultraplan'))observeNativeParentCommand(command);
- const operation={native:n,parentTicket,effectTicket,backgroundAgent,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
+ const operation={native:n,binding,parentTicket,effectTicket,backgroundAgent,backgroundMainRewind,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
  agentDispatch=operation;installAgentCommandObserver(context);
  try{
   const fill=await writeDraft(text);current();
@@ -276,7 +278,7 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
   }
   if((await composer.read()).text!==text)throw Error('Original native draft preparation was not acknowledged');
   current();requireAddress();
-  if(backgroundAgent)submitNativeBackgroundAgentDraft(n,binding,text);
+  if(backgroundAgent||backgroundMainRewind)submitNativeBackgroundDraft(n,binding,text);
   else await ownerPost('/view-enter',{pid:process.pid,kind:facts.view.kind,taskId:facts.view.taskId,revision:facts.sequence});
   const deadline=Date.now()+4000;
   while(parentTicket&&!addressed||Date.now()<deadline){

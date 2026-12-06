@@ -4,10 +4,18 @@
     <NativeQuestionDrawing v-else-if="state?.question" :key="state.question.messageId" :frame="state.question" :disabled="disabled || !!state.question.pending" :error="state.question.problem" cancel-label="Back to parent notes" can-reject can-clarify @reject="rejectQuestion"
       @press="press" @field="field" @started="started" @respond="answer" @pause="leaveQuestion"
       :can-open-native-editor="active !== false" @open-native-editor="openQuestion" />
-    <NativeAgentComposer v-show="!state?.question && !state?.approval" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
+    <NativeRewindPanel v-else-if="rewindPanel" :key="rewindPanel.panel?.id" :state="rewindPanel.rewind"
+      can-resume-previous :can-open-terminal="active !== false && !disabled" :opening-terminal="!!terminalHandoff"
+      @action="runRewindAction" @dismiss="dismissRewind" @open-terminal="handoffRewind" />
+    <NativeAgentComposer v-show="!state?.question && !state?.approval && !rewindPanel" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled || !!openingRewind" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
-      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :submit-label="submitLabel" :send="send"
+      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :submit-label="rewindDraft ? 'Review Rewind' : undefined" :send="submit"
       @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
+    <div v-if="rewindProblem && !state?.approval && !state?.question" class="flex items-center gap-2 px-3 py-2 text-xs">
+      <p role="alert" class="min-w-0 text-red-300">{{ rewindProblem }}</p>
+      <button v-if="!rewindPanel && rewindDraft && active !== false && !disabled" type="button"
+        class="shrink-0 rounded border border-white/15 px-2 py-1 text-white hover:bg-white/10" @click="emit('open-native')">Open terminal</button>
+    </div>
     <p v-if="state?.status === 'error'" role="alert" class="text-xs text-red-300">{{ state.message }}</p>
   </div>
 </template>
@@ -19,6 +27,8 @@ import type {ClaudeUiApprovalAnswer} from '#features/code/common/native-approval
 import NativeQuestionDrawing from './NativeQuestionDrawing.vue'
 import type {ClaudeQuestionAnswer} from '#features/code/common/native-question.ts'
 import NativeAgentComposer from './NativeAgentComposer.vue'
+import NativeRewindPanel from './NativeRewindPanel.vue'
+import { isClaudeRewindCommand, type ClaudeRewindAction } from '#features/code/common/native-rewind.ts'
 import {provideClaudeUiSelection} from './native-ui-selection.ts'
 import {provideClaudeHoverGroups} from './native-ui-hover.ts'
 import {claudeTranscriptLayout} from './native-transcript-layout.ts'
@@ -29,7 +39,7 @@ import type {ClaudeAgentDraftSnapshot} from './native-agent-draft.ts'
 import type {ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget} from '#features/code/common/native-background.ts'
 import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent} from '#generated/types.ts'
 import type {ThreadsState} from '../state.ts'
-const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; submitLabel?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
+const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
 const emit = defineEmits<{leave: []; 'open-native': [question?: ClaudeBackgroundQuestionTarget]; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]}>()
 const actor: ThreadsState = useSurface(), root = ref<HTMLElement>(), mountId = ref<string>()
 const { state: threads, send: sendToThreads } = useState(actor)
@@ -37,14 +47,77 @@ const unmountView = useClaudeViewUnmount(actor, sendToThreads)
 const context = computed(() => threads.value.data)
 const attachment = computed(() => mountId.value ? context.value.nativeUiViews[mountId.value] : undefined)
 const state = computed(() => attachment.value?.state)
+const rewindDraft = computed(() => isClaudeRewindCommand(props.draft))
+const rewindInput = computed(() => state.value?.agentInput)
+const rewindPanel = computed(() => {
+  const input = rewindInput.value
+  return input?.status === 'panel' && input.panel?.commandName === 'rewind' ? input : undefined
+})
+const openingRewind = ref<number>()
+const terminalHandoff = ref<{revision: number; panelId: string}>()
+const rewindProblem = ref<string>()
+let commandRevision = 0
 const selection = provideClaudeUiSelection(() => root.value ?? null)
 watch(() => attachment.value?.attachmentId, selection.clear)
 provideClaudeHoverGroups(() => mountId.value && attachment.value?.attachmentId && ['live', 'rendering'].includes(state.value?.status ?? '')
   ? JSON.stringify([props.threadId, mountId.value, attachment.value.attachmentId, props.target.ownerId]) : undefined)
 const identity = () => ({threadId: props.threadId, mountId: mountId.value!})
 let heartbeat: ReturnType<typeof setInterval> | undefined
-function renew() { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_MOUNT', ...identity(), promptFocused: props.active !== false && !state.value?.question && !state.value?.approval && document.hasFocus(), backgroundView: {...props.target}}) }
-watch([() => props.active, () => !!state.value?.question, () => !!state.value?.approval], renew)
+function renew() { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_MOUNT', ...identity(), promptFocused: props.active !== false && !state.value?.question && !state.value?.approval && !rewindPanel.value && document.hasFocus(), backgroundView: {...props.target}}) }
+watch([() => props.active, () => !!state.value?.question, () => !!state.value?.approval, () => !!rewindPanel.value], renew)
+async function submit(text: string): Promise<ClaudeAgentComposerSubmitResult> {
+  if (!isClaudeRewindCommand(text)) return props.send(text)
+  const attachmentId = attachment.value?.attachmentId
+  if (!mountId.value || !attachmentId || props.active === false || props.disabled
+    || state.value?.approval || state.value?.question || rewindPanel.value || openingRewind.value)
+    throw Error('Background input changed. Refresh and try again.')
+  const revision = Math.max(commandRevision, rewindInput.value?.revision ?? 0) + 1
+  commandRevision = revision
+  openingRewind.value = revision
+  rewindProblem.value = undefined
+  sendToThreads({type:'CLAUDE_UI_BACKGROUND_REWIND',...identity(),attachmentId,revision})
+  return {draftRetained:true}
+}
+function sendRewindPanel(action?: ClaudeRewindAction) {
+  const panel = rewindPanel.value
+  if (!mountId.value || !panel?.panel || props.active === false || props.disabled
+    || state.value?.question || state.value?.approval) return
+  sendToThreads({type:'CLAUDE_UI_COMMAND_PANEL',...identity(),revision:panel.revision,panelId:panel.panel.id,
+    ...(action && {rewind:action})})
+}
+function runRewindAction(action: ClaudeRewindAction) {
+  if (!terminalHandoff.value) sendRewindPanel(action)
+}
+function dismissRewind() { if (!terminalHandoff.value) sendRewindPanel() }
+function handoffRewind() {
+  const panel = rewindPanel.value, history = panel?.rewind?.snapshot
+  if (!panel?.panel || terminalHandoff.value || props.active === false || props.disabled
+    || panel.rewind?.status === 'pending' || history && (history.stage !== 'history' || history.disabled)) return
+  terminalHandoff.value = {revision:panel.revision,panelId:panel.panel.id}
+  sendRewindPanel(history ? {kind:'cancel',revision:history.revision} : undefined)
+}
+watch(rewindInput, input => {
+  if (input && input.revision === commandRevision) {
+    if (input.status !== 'pending') openingRewind.value = undefined
+    if (input.status === 'error') rewindProblem.value = input.problem
+  }
+  const handoff = terminalHandoff.value
+  if (!handoff) return
+  if (input?.revision === handoff.revision && input.status === 'command_done' && input.decision === 'cancel') {
+    terminalHandoff.value = undefined
+    if (props.active !== false && !props.disabled && !state.value?.approval && !state.value?.question) emit('open-native')
+  } else if (input?.revision !== handoff.revision || input.panel?.id !== handoff.panelId) terminalHandoff.value = undefined
+})
+watch([openingRewind, terminalHandoff], ([opening, handoff], _previous, cleanup) => {
+  if (!opening && !handoff) return
+  const timer = setTimeout(() => {
+    openingRewind.value = undefined
+    terminalHandoff.value = undefined
+    rewindProblem.value = opening ? 'Claude did not open Rewind in time. Your draft was kept.' : 'Claude did not close Rewind. Your draft was kept.'
+  }, opening ? 12000 : 8000)
+  cleanup(() => clearTimeout(timer))
+})
+watch(rewindDraft, value => { if (!value) rewindProblem.value = undefined })
 function detach() {
   if (heartbeat) clearInterval(heartbeat); heartbeat = undefined
   if (mountId.value) {
@@ -53,6 +126,9 @@ function detach() {
     unmountView('CLAUDE_UI_UNMOUNT', identity())
   }
   mountId.value = undefined
+  openingRewind.value = undefined
+  terminalHandoff.value = undefined
+  rewindProblem.value = undefined
 }
 watch(() => JSON.stringify([props.threadId, props.target]), () => {
   detach(); mountId.value = crypto.randomUUID(); renew(); heartbeat = setInterval(renew, 10000)
@@ -106,7 +182,8 @@ onBeforeUnmount(() => { window.removeEventListener('focus', renew); window.remov
 </script>
 <style scoped>
 .background-native-composer {display:flex;flex:1;min-height:0;min-width:0;--agent-available-height:100%;--agent-composer-history-reserve:0px}
-.background-native-composer > :deep(.question-drawing) {flex:1;min-width:0;width:100%}
+.background-native-composer > :deep(.question-drawing),
+.background-native-composer > :deep([aria-label="Claude Code Rewind"]) {flex:1;min-width:0;width:100%}
 .background-native-composer :deep(.native-agent-composer) {flex:1;min-height:7rem;margin:0;max-height:min(24rem,100%)}
 @media (max-width:720px), (max-height:700px) {
   .background-native-composer :deep(.native-question-panel .option) {padding-block:6px}
