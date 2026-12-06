@@ -1,5 +1,5 @@
 <template>
-  <section ref="panel" data-native-pane-panel @keydown="panelKey" class="min-h-0 shrink-0 border-b border-white/[0.06] bg-[#202022] px-5 py-3" aria-label="Claude panes">
+  <section ref="panel" data-native-pane-panel @keydown="panelKey" class="native-pane-panel min-h-0 shrink-0 border-b border-white/[0.06] bg-[#202022] px-5 py-3" aria-label="Claude panes">
     <header ref="header" class="native-pane-header mb-3 flex items-center gap-2 border-b border-white/[0.05] pb-2">
       <div v-if="panes.roster.panes.length > 1" class="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="tablist" aria-label="Claude pane tabs">
         <button v-for="pane in panes.roster.panes" :key="pane.id" type="button" role="tab" :aria-selected="pane.id === shown" :tabindex="pane.id === shown ? 0 : -1"
@@ -19,7 +19,7 @@
     </div>
     <div role="separator" aria-label="Resize Claude pane" aria-orientation="horizontal" tabindex="0"
       :aria-valuemin="minRows" :aria-valuemax="maxRows" :aria-valuenow="bodyRows" :aria-valuetext="`${bodyRows} rows`"
-      class="group -mx-5 -mb-3 mt-2 flex h-3 touch-none select-none items-center justify-center cursor-row-resize rounded-sm outline-none focus-visible:bg-blue-400/10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-400/60"
+      class="native-pane-resize group -mx-5 -mb-3 mt-2 flex h-3 touch-none select-none items-center justify-center cursor-row-resize rounded-sm outline-none focus-visible:bg-blue-400/10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-400/60"
       @pointerdown="startResize" @pointermove="moveResize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown="resizeKey">
       <span aria-hidden="true" class="h-0.5 w-8 rounded-full bg-white/10 transition-colors group-hover:bg-white/30 group-focus-visible:bg-blue-400/60" />
     </div>
@@ -203,11 +203,15 @@ watch(() => props.focus, reply => {
 
 <style scoped>
 @media (max-height: 700px) {
+  .native-pane-panel { padding-block: 6px; }
   .native-pane-header {
     position: sticky;
     top: 0;
     z-index: 1;
     background: #202022;
+    margin-bottom: 4px;
+    padding-bottom: 6px;
   }
+  .native-pane-resize { margin-bottom: -6px; }
 }
 </style>
