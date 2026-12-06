@@ -16,8 +16,8 @@ async function prepareNativePreviousRewindPersistence(entry){
  const directory=env.CLAUDE_JOB_DIR, sourceSessionId=entry.sessionId;
  if(env.CLAUDE_CODE_SESSION_KIND!=='bg'||typeof directory!=='string'||!directory)
   throw Error('Claude’s background Rewind job environment is unavailable. Your draft was kept.');
+ // Stock Clear passes optional StorageV5. Its job writer uses the native filesystem route when absent.
  const {storageV5:storage}=entry.rewindBinding.toolContext(new AbortController());
- if(!storage)throw Error('Claude’s background Rewind journal storage is unavailable. Your draft was kept.');
  const jobs=await import('/$bunfs/root/chunk-tj6zgtfh.js');
  const journal=await import('/$bunfs/root/chunk-5mp833nq.js');
  if(nativeModelFunctionHash(jobs.nho)!=='63eb369d914db40fdf0cfd0f6409a7835044d21f313641c247014d6214a08213'
