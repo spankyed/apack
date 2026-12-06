@@ -184,7 +184,16 @@ it('preserves native assistant rows when one provider reply becomes several tran
 });
 
 
-it.each([['Plan','acceptEdits',undefined,'plan','acceptEdits'],['Edit','plan','acceptEdits','acceptEdits',undefined],[undefined,'plan','acceptEdits','plan','acceptEdits']] as const)('acknowledges print phase %s and preserves the original pre-Plan choice',async(phase,priorMode,priorPrePlan,target,expectedPrePlan)=>{
+it.each([
+ ['Plan','acceptEdits',undefined,'plan','acceptEdits','acceptEdits'],
+ ['Edit','plan','acceptEdits','acceptEdits',undefined,'acceptEdits'],
+ [undefined,'plan','acceptEdits','plan','acceptEdits','acceptEdits'],
+ ['Claude default','acceptEdits',undefined,'acceptEdits',undefined,'acceptEdits'],
+ ['Claude default',undefined,undefined,'plan',undefined,undefined],
+ ['Claude default',undefined,undefined,'default',undefined,undefined],
+ ['Claude default',undefined,undefined,'bypassPermissions',undefined,undefined],
+ ['Claude default',undefined,undefined,undefined,undefined,undefined],
+] as const)('applies print phase %s with stored mode %s, mode acknowledgement %s/%s',async(phase,priorMode,priorPrePlan,target,expectedPrePlan,startup)=>{
  const {id}=repository.threadCommands.create({topic:'Print phase transition',instructions:'',tags:[]})
  repository.threadCommands.update(id,{context:{claudeCode:{cwd:'/fixture',permissionMode:priorMode,prePlanMode:priorPrePlan}}})
  const events=new PassThrough({objectMode:true})
@@ -196,9 +205,24 @@ it.each([['Plan','acceptEdits',undefined,'plan','acceptEdits'],['Edit','plan','a
  mockService<Services,'logger'>('logger',{debug:vi.fn(),info:vi.fn(),warn:vi.fn(),error:vi.fn()})
  mockService<Services,'emitter'>('emitter',{tell:vi.fn(),broadcast:vi.fn()})
  const user=repository.chatCommands.addMessage({threadId:id,sender:'user',text:'Phase review'})
- expect(await chat({threadId:id,text:'Phase review',messageId:user.id,phase},services)).toMatchObject({streaming:true})
- expect(opened.mock.calls[0]![2].permissionMode).toBe('acceptEdits')
- if(target==='plan')expect(native.setPermissionMode).toHaveBeenCalledWith('plan')
+ const result=await chat({threadId:id,text:'Phase review',messageId:user.id,phase},services)
+ const options=opened.mock.calls[0]![2]
+ if(startup===undefined){
+   expect(options).not.toHaveProperty('permissionMode')
+   expect(options).not.toHaveProperty('allowDangerouslySkipPermissions')
+   expect(native.getPermissionMode).toHaveBeenCalledOnce()
+   expect(native.setPermissionMode).not.toHaveBeenCalled()
+ } else {
+   expect(options.permissionMode).toBe(startup)
+   if(target==='plan')expect(native.setPermissionMode).toHaveBeenCalledWith('plan')
+ }
+ if(target===undefined||target==='bypassPermissions'){
+   expect(result).toMatchObject({success:false})
+   expect(store.getConversation(id)).toBeUndefined()
+   expect(native.send).not.toHaveBeenCalled()
+   return
+ }
+ expect(result).toMatchObject({streaming:true})
  expect(repository.threadQueries.byId(id)?.context?.claudeCode).toMatchObject({permissionMode:target})
  expect(repository.threadQueries.byId(id)?.context?.claudeCode?.prePlanMode).toBe(expectedPrePlan)
  expect(native.send).toHaveBeenCalledOnce()

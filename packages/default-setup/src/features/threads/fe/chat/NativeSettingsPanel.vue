@@ -25,7 +25,7 @@
             <span v-if="row.isLocked" class="mt-1 block text-xs text-amber-200/80">{{ row.lockReason || 'Managed by Claude Code policy' }}</span>
           </label>
           <p v-if="row.key === 'permissionMode'" :id="permissionModeHelpId" class="text-xs text-neutral-400">
-            In Apack, choose Plan in the composer to start in Plan.
+            Choose Claude default in the composer to use this setting for a new conversation.
           </p>
         </div>
         <span v-if="row.key === 'autoUpdatesChannel'" class="text-xs text-neutral-400">{{ row.value }}</span>

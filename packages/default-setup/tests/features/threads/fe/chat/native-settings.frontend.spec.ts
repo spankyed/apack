@@ -37,7 +37,7 @@ it('describes Apack permission precedence without changing the saved native valu
   try {
     const mode = root.querySelector<HTMLSelectElement>('select')!
     const help = document.getElementById(mode.getAttribute('aria-describedby')!)
-    expect(help?.textContent).toContain('choose Plan in the composer')
+    expect(help?.textContent).toContain('Choose Claude default in the composer')
     expect(mode.value).toBe('default')
     mode.value = 'plan'
     mode.dispatchEvent(new Event('change'))

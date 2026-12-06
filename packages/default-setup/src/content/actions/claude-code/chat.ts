@@ -325,8 +325,9 @@ export async function action(
   persistClaudeState(services, threadId, { startedAt: prior?.startedAt ?? Date.now(), sessionError: undefined });
   updateChatState(services, threadId, 'working');
 
-  // Read the user's current permission-mode and worktree choices.
-  const activePermissionMode = prior?.permissionMode ?? 'acceptEdits';
+  // An existing session keeps its acknowledged mode. The fresh default is resolved by Claude.
+  const inheritPermissionDefault = phase === 'Claude default' && !prior?.sessionId && !prior?.permissionMode;
+  const activePermissionMode = prior?.permissionMode ?? (inheritPermissionDefault ? undefined : 'acceptEdits');
   const effectivePermissionMode = phase === 'Plan' ? 'plan' : phase === 'Edit' && activePermissionMode === 'plan' ? prior?.prePlanMode ?? 'default' : activePermissionMode;
   const prePlanMode = effectivePermissionMode === 'plan' ? activePermissionMode === 'plan' ? prior?.prePlanMode : activePermissionMode : undefined;
   const startupPermissionMode = effectivePermissionMode === 'plan' ? prePlanMode ?? 'default' : effectivePermissionMode;
@@ -405,9 +406,9 @@ export async function action(
       revertTo: revertTo?.cliUuid ?? null,
       forkFrom: forkFrom?.cliUuid ?? null,
       forkSession: !!(forkFrom || revertTo),
-      permissionMode: startupPermissionMode,
-      // Make the user's live bypass toggle available; this does not select bypass mode.
-      allowDangerouslySkipPermissions: true,
+      ...(startupPermissionMode !== undefined && { permissionMode: startupPermissionMode }),
+      // Inherited settings cannot opt this launch into bypass.
+      ...(!inheritPermissionDefault && { allowDangerouslySkipPermissions: true }),
       hasSystemPrompt: !!composedSystemPrompt,
       imageCount: resolved.imageBlocks.filter((b: any) => b.type === 'image').length,
       fileCount: references?.files?.length ?? 0,
@@ -498,9 +499,9 @@ export async function action(
       model,
       ...profile,
       includePartialMessages: true,
-      permissionMode: startupPermissionMode,
-      // Make the user's live bypass toggle available; this does not select bypass mode.
-      allowDangerouslySkipPermissions: true,
+      ...(startupPermissionMode !== undefined && { permissionMode: startupPermissionMode }),
+      // Inherited settings cannot opt this launch into bypass.
+      ...(!inheritPermissionDefault && { allowDangerouslySkipPermissions: true }),
       allowedTools: allowedTools ?? DEFAULT_ALLOWED_TOOLS,
       disallowedTools,
       channels,
@@ -545,10 +546,18 @@ export async function action(
       turn => consumeConversationTurn(turn, { services, threadId, text: '',
         sessionCwd: services.cli.claudeCode.getConversation(threadId)?.owner.sessionCwd ?? sessionCwd, useWorktree,
         phase: getClaudeState(services, threadId)?.permissionMode === 'plan' ? 'Plan' : undefined }));
-    const acknowledgedMode = conversation || effectivePermissionMode === 'plan'
+    const acknowledgedMode = effectivePermissionMode !== undefined && (conversation || effectivePermissionMode === 'plan')
       ? await owner.handle.setPermissionMode(effectivePermissionMode)
       : await owner.handle.getPermissionMode();
-    if (acknowledgedMode !== effectivePermissionMode) throw new Error('Native composer permission mode was not acknowledged');
+    if (inheritPermissionDefault && (!acknowledgedMode || acknowledgedMode === 'bypassPermissions')) {
+      if (services.cli.claudeCode.getConversation(threadId)?.owner === owner) {
+        await services.cli.claudeCode.closeIdleConversation(threadId);
+      }
+      throw new Error('Claude did not confirm a permission mode eligible for inheritance');
+    }
+    if (!inheritPermissionDefault && acknowledgedMode !== effectivePermissionMode) {
+      throw new Error('Native composer permission mode was not acknowledged');
+    }
     const turnCheckpoint = owner.busy ? undefined : await checkpointTurn(services);
     if (services.cli.claudeCode.getConversation(threadId)?.owner !== owner || owner.closing) throw new Error('Claude conversation changed while applying composer phase');
     persistClaudeState(services, threadId, { permissionMode: acknowledgedMode, prePlanMode: acknowledgedMode === 'plan' ? prePlanMode : undefined });
@@ -562,7 +571,7 @@ export async function action(
     }
     persistClaudeState(services, threadId, { turnCheckpoint });
     owner.start(prompt, turn => consumeConversationTurn(turn, {
-      services, threadId, text, phase, userMessageId, submittedPrompt: promptText,
+      services, threadId, text, phase: acknowledgedMode === 'plan' ? 'Plan' : phase, userMessageId, submittedPrompt: promptText,
       resumeSessionId: resumeSessionId ?? undefined, sessionCwd,
       isFork: !!(forkFrom || revertTo), revertCliUuid: revertTo?.cliUuid,
       forkCliUuid: forkFrom?.cliUuid, useWorktree,

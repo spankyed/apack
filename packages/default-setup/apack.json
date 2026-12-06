@@ -313,6 +313,12 @@
                     "name": "Edit",
                     "description": "Implementation and development",
                     "color": "#6B7280"
+                  },
+                  {
+                    "id": "claude-default",
+                    "name": "Claude default",
+                    "description": "Use Claude Code’s saved permission default when starting a conversation",
+                    "color": "#6B7280"
                   }
                 ]
               },
