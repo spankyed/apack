@@ -99,7 +99,7 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
             if (current() !== replacement || error instanceof Error && /owner changed/.test(error.message)) return
             throw error
           }
-          if (response.problem) throw Error(response.problem)
+          if (!response.open && response.problem) return {problem: response.problem}
           const outcome = response.resumed
           // The native process can answer before the authenticated background status transport rotates.
           if (!outcome || replacement.identity.activeSessionId === background.sessionId) return

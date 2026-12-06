@@ -26,7 +26,7 @@ export interface ClaudeBackgroundSessionTransfer {
 export interface ClaudeUiOwner {
   readAgent?(): Promise<ClaudeNativeTaskDetails>
   readBackgroundAgentClear?(confirmation: {client_id: string; command_id: string}): Promise<ClaudeBackgroundSessionTransfer | undefined>
-  readBackgroundAgentRewind?(panel: {client_id: string; panel_id: string}): Promise<ClaudeBackgroundSessionTransfer | undefined>
+  readBackgroundAgentRewind?(panel: {client_id: string; panel_id: string}): Promise<ClaudeBackgroundSessionTransfer | {problem: string} | undefined>
   readAgentHistory?(before: string): Promise<ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
@@ -152,8 +152,15 @@ export function mountClaudeUi(options: {
       if (readResume && (result?.open || !result)) {
         const deadline = Date.now() + 30000
         do {
-          const transfer = await readResume(identity)
-          if (transfer) return transfer
+          const outcome = await readResume(identity)
+          if (outcome && 'problem' in outcome) {
+            if (current() && agentInput === state) {
+              agentInput = {revision:state.revision,status:'error',problem:outcome.problem}
+              publish(lastState)
+            }
+            return
+          }
+          if (outcome) return outcome
           await new Promise(resolve => setTimeout(resolve, 250))
         } while (Date.now() < deadline)
         throw Error('Claude did not confirm the previous session in time. Your draft was kept.')

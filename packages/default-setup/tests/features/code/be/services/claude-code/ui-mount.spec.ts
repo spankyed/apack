@@ -16,7 +16,7 @@ function fixture() {
   const states: ClaudeUiMountState[] = []
   const focusRequests: string[] = []
   const listeners = new Set<(event: StreamLine) => void>()
-  const ui = { dismissIde:vi.fn(async()=>({handled:true})), agentsGesture: vi.fn(async (_options: { client_id: string; sequence: number }) => ({ handled: true })), backgroundReview: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['backgroundReview']>(async () => ({ open: false })), settings: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['settings']>(async () => ({snapshot:{revision:'a'.repeat(64),rows:[]}})), managedSettingsDiagnostics:vi.fn(async()=>[] as import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeManagedSettingsDiagnostic[]),diagnostics:vi.fn(async()=>[]), terminalPlacements:vi.fn(async()=>[] as import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiTerminalPlacement[]),composerPlacements:vi.fn(async()=>[]), toolGroups:vi.fn(async()=>[]), releaseInstance: vi.fn(async () => ({ released: true })), prepareParentCommand: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['prepareParentCommand']>(async () => ({ kind: 'not_command' })), startParentCommand: vi.fn(async () => ({ kind: 'running' as const, id: '12345678-1234-1234-1234-123456789abc' })), readParentCommand: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['readParentCommand']>(async () => ({ kind: 'finished', id: '12345678-1234-1234-1234-123456789abc', result: { kind: 'command_complete', commandName: 'clear', messageId: '12345678-1234-1234-1234-123456789abc' } })), agentPanel: vi.fn(async (_options: unknown) => ({ open: false })), answerAgentCommand: vi.fn(async (_options: unknown) => ({ answered: true as const })), submitAgent: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['submitAgent']>(async () => ({ kind: 'input' as const, messageId: '12345678-1234-1234-1234-123456789abc', previousStatus: 'running' })), clientEvent: vi.fn(async () => ({handled:true})), scroll: vi.fn(async () => ({ moved: true, offset: 0 })), panes: vi.fn(async () => ({ panes: [], shown_id: null, focused_id: null, focus_requested_id: null })), showPane: vi.fn(async () => ({ shown_id: null })), focusPane: vi.fn(async () => ({ focused_id: null })), closePane: vi.fn(async () => ({ closed: true })), servePrompt: vi.fn(() => () => {}), focus: vi.fn(async (_options: unknown) => ({ moved: true, element: null as { plugin: string; key: string } | null })), promptAutocomplete: vi.fn(async () => ({ suggestions: [{ text: 'native', label: 'Native row' }], start: 0 })), promptEdit: vi.fn(async () => ({ text: 'native draft', cursor: 12 })), input: vi.fn(async () => ({ handled: true })), select: vi.fn(async () => ({ handled: true })), attach: vi.fn(async (_options:{client_id:string}) => ({ surfaces: ['desktop' as const] })),
+  const ui = { dismissIde:vi.fn(async()=>({handled:true})), agentsGesture: vi.fn(async (_options: { client_id: string; sequence: number }) => ({ handled: true })), backgroundReview: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['backgroundReview']>(async () => ({ open: false })), settings: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['settings']>(async () => ({snapshot:{revision:'a'.repeat(64),rows:[]}})), managedSettingsDiagnostics:vi.fn(async()=>[] as import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeManagedSettingsDiagnostic[]),diagnostics:vi.fn(async()=>[]), terminalPlacements:vi.fn(async()=>[] as import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiTerminalPlacement[]),composerPlacements:vi.fn(async()=>[]), toolGroups:vi.fn(async()=>[]), releaseInstance: vi.fn(async () => ({ released: true })), prepareParentCommand: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['prepareParentCommand']>(async () => ({ kind: 'not_command' })), startParentCommand: vi.fn(async () => ({ kind: 'running' as const, id: '12345678-1234-1234-1234-123456789abc' })), readParentCommand: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['readParentCommand']>(async () => ({ kind: 'finished', id: '12345678-1234-1234-1234-123456789abc', result: { kind: 'command_complete', commandName: 'clear', messageId: '12345678-1234-1234-1234-123456789abc' } })), agentPanel: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['agentPanel']>(async () => ({ open: false })), answerAgentCommand: vi.fn(async (_options: unknown) => ({ answered: true as const })), submitAgent: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['submitAgent']>(async () => ({ kind: 'input' as const, messageId: '12345678-1234-1234-1234-123456789abc', previousStatus: 'running' })), clientEvent: vi.fn(async () => ({handled:true})), scroll: vi.fn(async () => ({ moved: true, offset: 0 })), panes: vi.fn(async () => ({ panes: [], shown_id: null, focused_id: null, focus_requested_id: null })), showPane: vi.fn(async () => ({ shown_id: null })), focusPane: vi.fn(async () => ({ focused_id: null })), closePane: vi.fn(async () => ({ closed: true })), servePrompt: vi.fn(() => () => {}), focus: vi.fn(async (_options: unknown) => ({ moved: true, element: null as { plugin: string; key: string } | null })), promptAutocomplete: vi.fn(async () => ({ suggestions: [{ text: 'native', label: 'Native row' }], start: 0 })), promptEdit: vi.fn(async () => ({ text: 'native draft', cursor: 12 })), input: vi.fn(async () => ({ handled: true })), select: vi.fn(async () => ({ handled: true })), attach: vi.fn(async (_options:{client_id:string}) => ({ surfaces: ['desktop' as const] })),
     detach: vi.fn(async () => ({ detached: true, surfaces: [] })),
     key: vi.fn<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiControls['key']>(async (_request: unknown) => ({ handled: true, action_keys: { revision: 'a'.repeat(64), bindings: [], continuations: [], pending: null as import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiActionKeyState['pending'] } })),
     render: vi.fn<() => Promise<import('#features/code/be/services/claude-code/ui-controls.ts').ClaudeUiRenderResult>>(async () => rendered()), press: vi.fn(async () => ({ handled: true })) }
@@ -590,6 +590,35 @@ it('can cancel a registered Rewind picker while waiting for its native controls'
   expect(f.ui.agentPanel).toHaveBeenLastCalledWith(expect.objectContaining({ panel_id: panelId, operation: 'close' }))
   expect(f.states.at(-1)?.agentInput).toEqual({ revision: 1, status: 'command_done', decision: 'cancel' })
   await mount.dispose()
+})
+
+it('retires the previous-session Rewind controls when Claude reports a closed failure', async () => {
+  const f = fixture()
+  const panelId = '12345678-1234-1234-1234-123456789abc'
+  const problem = 'Claude did not confirm the previous session in time. Your draft was kept.'
+  const readBackgroundAgentRewind = vi.fn(async () => ({problem}))
+  Object.assign(f.owner, { nativeView: { session_id: 'session', revision: 2, agent_id: 'agent' }, readBackgroundAgentRewind })
+  f.ui.submitAgent.mockResolvedValueOnce({ kind: 'panel', id: panelId, commandName: 'rewind' })
+  f.ui.agentPanel.mockResolvedValueOnce({ open: true, rewind: {
+    stage: 'history', revision: 'history', disabled: false,
+    rows: [{ id: 'previous', index: 0, kind: 'previous_session', text: 'Previous session' }],
+  } }).mockResolvedValueOnce({open: true})
+  const mount = f.mount()
+  await mount.ready
+  try {
+    await mount.submitAgent(1, '/rewind')
+    await vi.advanceTimersByTimeAsync(1000)
+    const select = {kind:'row', revision:'history', id:'previous'} as const
+    await mount.agentPanel(1, panelId, undefined, select)
+    expect(readBackgroundAgentRewind).toHaveBeenCalledExactlyOnceWith({client_id:expect.any(String), panel_id:panelId})
+    expect(f.states.at(-1)?.agentInput).toEqual({revision:1,status:'error',problem})
+    await mount.agentPanel(1, panelId, undefined, select)
+    expect(f.ui.agentPanel).toHaveBeenCalledTimes(2)
+    await mount.submitAgent(2, '/rewind')
+    expect(f.ui.submitAgent).toHaveBeenCalledTimes(2)
+  } finally {
+    await mount.dispose()
+  }
 })
 
 it('classifies ordinary main input without execution and refuses to discard command references', async () => {
