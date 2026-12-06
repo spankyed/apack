@@ -17,11 +17,33 @@ export const claudeRewindSnapshot = z.discriminatedUnion('stage', [
     options: z.array(z.object({value:z.string().max(64),label:z.string().max(256),input:z.boolean()}).strict()).max(8),
   }).strict(),
   z.object({stage:z.literal('notice'),revision,paragraphs:z.array(text).max(32)}).strict(),
-])
+]) satisfies z.ZodType<ClaudeRewindSnapshot>
 export const claudeRewindAction = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('row'),revision,id}).strict(),
   z.object({kind:z.literal('cancel'),revision}).strict(),
   z.object({kind:z.literal('restore'),revision}).strict(),
-])
-export type ClaudeRewindAction = z.infer<typeof claudeRewindAction>
-export type ClaudeRewindSnapshot = z.infer<typeof claudeRewindSnapshot>
+]) satisfies z.ZodType<ClaudeRewindAction>
+
+// Pack consumers use these types without loading the runtime validator.
+export type ClaudeRewindAction =
+  | {kind:'row';revision:string;id:string}
+  | {kind:'cancel';revision:string}
+  | {kind:'restore';revision:string}
+export type ClaudeRewindSnapshot =
+  | {
+    stage:'history'
+    revision:string
+    disabled:boolean
+    selectedIndex?:number
+    rows:{id:string;text:string;kind:'message'|'current'|'previous_session';index:number;timestamp?:string;filesChanged?:number|null}[]
+  }
+  | {
+    stage:'options'
+    revision:string
+    disabled:boolean
+    selectedId:string
+    text:string
+    defaultChoice?:string
+    options:{value:string;label:string;input:boolean}[]
+  }
+  | {stage:'notice';revision:string;paragraphs:string[]}
