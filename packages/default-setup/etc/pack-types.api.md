@@ -2889,6 +2889,11 @@ type ClaudeRewindAction = {
     kind: 'restore';
     revision: string;
     choice?: 'both' | 'code' | 'conversation';
+} | {
+    kind: 'summarize';
+    revision: string;
+    direction: 'from' | 'up_to';
+    context: string;
 };
 
 type ClaudeRewindSnapshot = {
