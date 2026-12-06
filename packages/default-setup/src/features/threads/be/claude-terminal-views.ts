@@ -101,6 +101,7 @@ export interface ClaudeBackgroundAgentState {
   worker: ClaudeBackgroundUiTarget
   selection?: ClaudeBackgroundAgentView
   roster?: ClaudeBackgroundAgentListItem[]
+  completedClearCommandId?: string
   status: 'pending' | 'done' | 'error'
   problem?: string
 }
@@ -705,6 +706,24 @@ export function createClaudeTerminalViews(dependencies: {
     })
   }
   return {
+    completeBackgroundAgentClear(client: string, threadId: string, source: ClaudeBackgroundUiTarget, commandId: string,
+      {worker, selection}: {worker: ClaudeBackgroundUiTarget; selection: ClaudeBackgroundAgentView}) {
+      if (source.agent?.taskId !== selection.taskId || source.sessionId === worker.sessionId
+        || source.parentSessionId !== worker.parentSessionId || source.jobSessionId !== worker.jobSessionId
+        || source.jobId !== worker.jobId || source.pid !== worker.pid || source.processStart !== worker.processStart
+        || !dependencies.desktopCurrent?.(threadId, worker) || !dependencies.backgroundAgentCurrent?.(threadId, worker, selection)
+        || backgroundTerminalInUse(threadId)) return
+      for (const [key, view] of views) {
+        const background = view.background, prior = view.backgroundAgent
+        if (view.client !== client || view.threadId !== threadId || view.expires <= Date.now() || !background || view.attachment
+          || background.sessionId !== worker.parentSessionId || background.continuedInSessionId !== worker.jobSessionId
+          || background.session?.id !== worker.jobId || background.session.pid !== worker.pid
+          || prior?.selection && (prior.selection.taskId !== selection.taskId || prior.status === 'pending')) continue
+        background.desktop = worker
+        view.backgroundAgent = {worker, selection, roster: prior?.roster, status:'done', completedClearCommandId:commandId}
+        publish(key, view)
+      }
+    },
     plainBackgroundReplyCwd(client: string, target: {
       mountId: string; threadId: string; sessionId: string; continuedInSessionId: string; jobId: string; pid: number
     }) {

@@ -93,7 +93,7 @@
       <p class="text-sm text-neutral-200 [overflow-wrap:anywhere]">{{ state.agentInput.command.title }}</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button ref="cancelCommand" type="button" :disabled="commandSending" class="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" @click="decideCommand('cancel')">Cancel</button>
-        <button type="button" :disabled="commandSending" class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" @click="decideCommand('confirm')">{{ backgroundWorker && state.agentInput.command.commandName === 'compact' && state.agentInput.status === 'deciding' && state.agentInput.decision === 'confirm' ? 'Compacting conversation…' : state.agentInput.command.confirmLabel }}</button>
+        <button type="button" :disabled="commandSending" class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" @click="decideCommand('confirm')">{{ commandConfirmLabel }}</button>
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
@@ -134,7 +134,7 @@ import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#featu
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
 import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
 const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget & {agent: ClaudeBackgroundAgentView}; backgroundReturning?: boolean }>()
-const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
+const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; 'confirm-background-clear': [commandId: string, text: string]; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
 const transcriptScroll = useClaudeAgentScroll({ viewport: transcriptViewport, content: transcriptContent, active: () => props.active, initial: props.scrollPosition, save: position => emit('scrollPosition', scrollTarget, position) })
@@ -254,6 +254,14 @@ function jumpToLatest() {
 }
 function dismissOutput() { dismissedOutput.value = state.value?.agentInput?.output?.messageId; void nextTick(() => transcriptViewport.value?.focus({ preventScroll: true })) }
 const panelActive = computed(() => state.value?.agentInput?.status === 'panel')
+const commandConfirmLabel = computed(() => {
+  const input = state.value?.agentInput
+  if (props.backgroundWorker && input?.status === 'deciding' && input.decision === 'confirm') {
+    if (input.command?.commandName === 'compact') return 'Compacting conversation…'
+    if (input.command?.commandName === 'clear') return 'Clearing conversation…'
+  }
+  return input?.command?.confirmLabel
+})
 const commandActive = computed(() => panelActive.value || commandSending.value || state.value?.agentInput?.status === 'confirmation' || state.value?.agentInput?.status === 'deciding')
 let commandFocusOwned = false
 let commandDraft: { revision: number; text: string } | undefined
@@ -411,6 +419,8 @@ function decideCommand(decision: 'confirm' | 'cancel') {
   if (!uiMount.value || commandSending.value || input?.status !== 'confirmation' || !input.command) return
   commandFocusOwned = !!commandPanel.value?.contains(document.activeElement)
   commandSending.value = true; emit('pending', true); problem.value = undefined
+  if (props.backgroundWorker && decision === 'confirm' && input.command.commandName === 'clear' && commandDraft)
+    emit('confirm-background-clear', input.command.id, commandDraft.text)
   sendToThreads({ type: 'CLAUDE_UI_COMMAND_DECISION', ...identity(), revision: input.revision, commandId: input.command.id, decision })
 }
 watch(panelActive, (value, previous) => { if (previous && !value) void nextTick(() => { if (props.active) agentComposer.value?.focus() }) })

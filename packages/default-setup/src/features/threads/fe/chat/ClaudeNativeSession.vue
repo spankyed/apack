@@ -10,7 +10,7 @@
           :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="{ ...view.backgroundAgent.worker, agent: view.backgroundAgent.selection }" :background-returning="view.backgroundAgent.status === 'pending'"
           :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
           :approval-pending="!!(view.background?.question || view.background?.approval)" active
-          @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" />
+          @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" @confirm-background-clear="confirmInlineClear" />
       </template>
       <template #parent-interface>
         <button v-if="!active && !view?.attachment && !inlineBackgroundAgent && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
@@ -337,19 +337,46 @@ const backgroundAgentTarget = computed(() => {
   return {ownerId: agent.worker.ownerId, sessionId: agent.worker.sessionId, ...agent.selection}
 })
 const inlineAgentDrafts = ref(claudeWindowAgentDrafts)
+type InlineAgentTarget = NonNullable<typeof backgroundAgentTarget.value>
+function inlineDraftKey(target: InlineAgentTarget) {
+  const worker = view.value?.backgroundAgent?.worker
+  return claudeWindowBackgroundAgentDraftKey(props.threadId, {taskId:target.taskId,
+    sessionId:worker?.ownerId === target.ownerId ? worker.jobSessionId : target.sessionId})
+}
+function priorInlineDraft(target: InlineAgentTarget) {
+  return inlineAgentDrafts.value[claudeWindowBackgroundAgentDraftKey(props.threadId, target)]
+    ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
+}
+watch(backgroundAgentTarget, target => {
+  if (!target) return
+  const key = inlineDraftKey(target)
+  const prior = priorInlineDraft(target)
+  if (!inlineAgentDrafts.value[key] && prior) inlineAgentDrafts.value[key] = prior
+}, {immediate:true})
 const inlineAgentDraft = computed(() => {
   const target = backgroundAgentTarget.value
-  return target && (inlineAgentDrafts.value[claudeWindowBackgroundAgentDraftKey(props.threadId, target)]
-    ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)])
+  return target && (inlineAgentDrafts.value[inlineDraftKey(target)] ?? priorInlineDraft(target))
 })
-function saveInlineAgentDraft(target: NonNullable<typeof backgroundAgentTarget.value>, text: string) {
-  const key = claudeWindowBackgroundAgentDraftKey(props.threadId, target)
-  const snapshot = (inlineAgentDrafts.value[key] ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)])?.snapshot
+let pendingInlineClear: {commandId:string; key:string; text:string} | undefined
+function confirmInlineClear(commandId: string, text: string) {
+  const target = backgroundAgentTarget.value
+  if (target) pendingInlineClear = {commandId, key:inlineDraftKey(target), text}
+}
+watch(() => view.value?.backgroundAgent?.completedClearCommandId, commandId => {
+  const pending = pendingInlineClear
+  if (!pending || !commandId || pending.commandId !== commandId) return
+  pendingInlineClear = undefined
+  if (inlineAgentDrafts.value[pending.key]?.text === pending.text) inlineAgentDrafts.value[pending.key] = {text:''}
+})
+function saveInlineAgentDraft(target: InlineAgentTarget, text: string) {
+  const key = inlineDraftKey(target)
+  const snapshot = (inlineAgentDrafts.value[key] ?? priorInlineDraft(target))?.snapshot
+  if (pendingInlineClear?.key === key && pendingInlineClear.text !== text) pendingInlineClear = undefined
   inlineAgentDrafts.value[key] = { text, ...(snapshot?.text === text && {snapshot}) }
 }
-function saveInlineAgentSnapshot(target: NonNullable<typeof backgroundAgentTarget.value>, snapshot: ClaudeAgentDraftSnapshot) {
-  const key = claudeWindowBackgroundAgentDraftKey(props.threadId, target)
-  const draft = inlineAgentDrafts.value[key] ?? inlineAgentDrafts.value[claudeWindowAgentDraftKey(target)]
+function saveInlineAgentSnapshot(target: InlineAgentTarget, snapshot: ClaudeAgentDraftSnapshot) {
+  const key = inlineDraftKey(target)
+  const draft = inlineAgentDrafts.value[key] ?? priorInlineDraft(target)
   if (draft?.text === snapshot.text) inlineAgentDrafts.value[key] = {...draft, snapshot}
 }
 const inlineBackgroundAgent = computed(() => !!backgroundAgentTarget.value && !view.value?.attachment && !active.value)

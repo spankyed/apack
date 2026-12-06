@@ -65,14 +65,26 @@ export async function selectClaudeBackgroundAgent(owner: ClaudeBackgroundDesktop
       ? await requestAgent(owner, 'foreground', {taskId, revision: current.sequence})
       : current
     if (facts.view.kind !== 'agent' || facts.view.taskId !== taskId) throw Error('A different Agent is selected in the background session')
-    const prior = selections.get(owner)
-    if (prior?.taskId === taskId && prior.revision === facts.sequence) return prior
-    const selected = {taskId, revision: facts.sequence, selectionId: randomUUID()}
-    selections.set(owner, selected)
-    return selected
+    return retainSelection(owner, taskId, facts.sequence)
   } finally {
     operating.delete(owner)
   }
+}
+
+function retainSelection(owner: ClaudeBackgroundDesktopOwner, taskId: string, revision: number) {
+  const prior = selections.get(owner)
+  if (prior?.taskId === taskId && prior.revision === revision) return prior
+  const selected = {taskId, revision, selectionId: randomUUID()}
+  selections.set(owner, selected)
+  return selected
+}
+
+/** Re-observe the retained Agent without changing the worker's view. */
+export async function adoptClaudeBackgroundAgentAfterClear(owner: ClaudeBackgroundDesktopOwner, taskId: string, revision: number) {
+  const current = await requestAgent(owner, 'view')
+  if (current.sequence !== revision || current.view.kind !== 'agent' || current.view.taskId !== taskId)
+    throw Error('Native reset selection changed')
+  return retainSelection(owner, taskId, revision)
 }
 
 export async function readClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, target: ClaudeBackgroundAgentView, before?: string) {

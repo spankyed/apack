@@ -18,6 +18,10 @@ import type { ClaudeUiNode, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocu
 
 export interface ClaudeUiOwner {
   readAgent?(): Promise<ClaudeNativeTaskDetails>
+  readBackgroundAgentClear?(confirmation: {client_id: string; command_id: string}): Promise<{
+    worker: import('../../../common/native-background.ts').ClaudeBackgroundUiTarget
+    selection: import('../../../common/native-background.ts').ClaudeBackgroundAgentView
+  } | undefined>
   readAgentHistory?(before: string): Promise<ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
@@ -514,7 +518,22 @@ export function mountClaudeUi(options: {
       agentInput = { revision, status: 'deciding', command, decision }; publish(lastState)
       try {
         const identity = { client_id: client.client_id, command_id: commandId }
-        let outcome = await owner.handle.ui.answerAgentCommand({ ...identity, decision })
+        const readClear = command.commandName === 'clear' && decision === 'confirm' ? owner.readBackgroundAgentClear : undefined
+        let outcome
+        try { outcome = await owner.handle.ui.answerAgentCommand({ ...identity, decision }) }
+        catch (error) {
+          if (!readClear || !(error instanceof Error) || !/owner changed|belongs to a different selected view|identity does not match/.test(error.message)) throw error
+          outcome = {pending: true as const}
+        }
+        if (readClear && 'pending' in outcome) {
+          const deadline = Date.now() + 90000
+          do {
+            const reset = await readClear(identity)
+            if (reset) return reset
+            await new Promise(resolve => setTimeout(resolve, 250))
+          } while (Date.now() < deadline)
+          throw Error('Claude did not confirm the new conversation in time. Your draft was kept.')
+        }
         while ('pending' in outcome && current()) {
           await new Promise(resolve => setTimeout(resolve, 250))
           if (!current()) return

@@ -268,7 +268,9 @@ export async function operateClaudeMemory(request: ClaudeMemoryRequest, client: 
 
 /** Delivery identity owns each mount. A heartbeat renews its lease without launching a process. */
 export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, reply?: Reply<OutgoingThreadsEvents>,
-  ownsBackgroundTerminal?: (client: string, threadId: string) => boolean): void {
+  ownsBackgroundTerminal?: (client: string, threadId: string) => boolean,
+  completeBackgroundAgentClear?: (client: string, threadId: string, source: NonNullable<ClaudeUiView['backgroundView']>, commandId: string,
+    reset: NonNullable<Awaited<ReturnType<NonNullable<ClaudeUiOwner['readBackgroundAgentClear']>>>>) => void): void {
   if (event.type === 'CLAUDE_UI_KEY') logger.debug('Native action key received', { mountId: event.mountId, sequence: event.sequence, client: !!client, reply: !!reply })
   if (!client || !validId(event.mountId) || !event.threadId || event.threadId.length > 256) return
   // A replaced frontend actor cannot receive replies. Its view can still retire its own
@@ -351,7 +353,11 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   }
   if (event.type === 'CLAUDE_UI_COMMAND_DECISION') {
     if (!view || !validId(event.commandId) || !['confirm', 'cancel'].includes(event.decision)) return
-    bind(view); void view.mount?.answerAgentCommand(event.revision, event.commandId, event.decision)
+    bind(view)
+    const source = view.backgroundView
+    void view.mount?.answerAgentCommand(event.revision, event.commandId, event.decision).then(reset => {
+      if (reset && source?.agent) completeBackgroundAgentClear?.(client, event.threadId, source, event.commandId, reset)
+    })
     return
   }
   if (event.type === 'CLAUDE_UI_AGENT_HISTORY') {

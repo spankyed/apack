@@ -189,7 +189,7 @@ it('keeps a native Clear receipt during attachment retirement without reviving t
 
   release.resolve()
   await vi.waitFor(async () => {
-    await expect(f.controller.answer(f.native, receipt)).resolves.toEqual({answered: true, sessionId: newSession, conversationId})
+    await expect(f.controller.answer(f.native, receipt)).resolves.toEqual({answered: true, sessionId: newSession, conversationId, viewRevision: 2})
   })
   expect(f.confirm).toHaveBeenCalledOnce()
   expect(f.cancel).not.toHaveBeenCalled()

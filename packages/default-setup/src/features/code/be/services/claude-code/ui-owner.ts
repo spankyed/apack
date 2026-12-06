@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { matchesClaudeBackgroundAgent, readClaudeBackgroundAgent } from './background-agent.ts'
+import { adoptClaudeBackgroundAgentAfterClear, matchesClaudeBackgroundAgent, readClaudeBackgroundAgent } from './background-agent.ts'
 import { createClaudeChildApprovalSource } from './ui-approval-source.ts'
 import { ClaudeNativeQuestionRenderSchema } from './terminal-dialogs.ts'
 import { getConversation, getNativeTerminal, getNativeBackgroundDesktopOwner } from './handle-store.ts'
@@ -57,6 +57,30 @@ export function getClaudeUiOwner(threadId: string, target?: ClaudeNativeAgentUiT
         done: desktop.done, sessionId: background.sessionId,
         nativeView: { session_id: background.sessionId, revision: agent.revision, agent_id: agent.taskId },
         readAgent: () => readClaudeBackgroundAgent(desktop, agent),
+        async readBackgroundAgentClear(confirmation) {
+          const continuation = {sessionId: background.parentSessionId, continuedInSessionId: background.jobSessionId}
+          const current = () => getNativeBackgroundDesktopOwner(threadId, continuation)
+          const replacement = current()
+          if (!replacement) return
+          const before = desktop.identity, after = replacement.identity
+          if (before.jobId !== after.jobId || before.sessionId !== after.sessionId || before.pid !== after.pid
+            || before.start !== after.start || before.hostPid !== after.hostPid || before.hostStart !== after.hostStart || before.cwd !== after.cwd)
+            throw Error('Native Clear worker changed. Your draft was kept.')
+          const controls = createClaudeUiControls(nativeUiMetadata(replacement.transport), replacement.transport)
+          let outcome
+          try {
+            outcome = await controls.answerAgentCommand({...confirmation, operation:'read', source_session_id: before.activeSessionId})
+          } catch (error) {
+            if (current() !== replacement || error instanceof Error && /owner changed|belongs to a different selected view/.test(error.message)) return
+            throw error
+          }
+          if ('pending' in outcome) return
+          if (!('sessionId' in outcome) || after.activeSessionId === before.activeSessionId || after.activeSessionId !== outcome.sessionId)
+            throw Error('Native Clear did not transfer to the expected session. Your draft was kept.')
+          const selection = await adoptClaudeBackgroundAgentAfterClear(replacement, agent.taskId, outcome.viewRevision)
+          if (current() !== replacement) return
+          return {worker: snapshotClaudeBackgroundUiTarget(replacement), selection}
+        },
         readAgentHistory: before => readClaudeBackgroundAgent(desktop, agent, before),
         subscribe: listener => desktop.transport.subscribe(listener),
         handle: {ui: createClaudeUiControls(initialized, desktop.transport, desktop.transport.promptHosts)},

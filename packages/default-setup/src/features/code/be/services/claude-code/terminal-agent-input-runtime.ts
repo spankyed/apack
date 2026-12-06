@@ -73,7 +73,7 @@ async function settleNativeAgentCommand(entry){
     if(run?.failed||run?.returned&&(!run.reset||run.sessionAfter===entry.sessionId||!run.emptyText))throw Error('Claude did not clear the conversation. Your draft was kept.');
     if(run?.returned&&run.reset){
      entry.resetSequence=run.sequenceAfter;
-     entry.effectOutcome={answered:true,sessionId:run.sessionAfter,conversationId:run.reset.conversationId};return;
+     entry.effectOutcome={answered:true,sessionId:run.sessionAfter,conversationId:run.reset.conversationId,viewRevision:run.sequenceAfter};return;
     }
     if(!run)entry.current();
    }else{
