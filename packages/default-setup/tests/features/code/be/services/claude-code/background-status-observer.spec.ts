@@ -222,7 +222,7 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
    cachedMainStatus=startupMain.stdout
   }
   let lease=(await post('/background-register',{sessionId:child,pid:119})).value.token
-  let [transport,parallelTransport]=await Promise.all([observer.desktopTransport(),observer.desktopTransport()]);expect(transport).toBeDefined();expect(parallelTransport).toBe(transport)
+  const [transport,parallelTransport]=await Promise.all([observer.desktopTransport(),observer.desktopTransport()]);expect(transport).toBeDefined();expect(parallelTransport).toBe(transport)
   const desktop=observer.desktopOwner!
   expect(desktop).toMatchObject({parentSessionId:parent,identity:original,transport})
   expect(await observer.desktopTransport()).toBe(transport);expect(observer.desktopOwner).toBe(desktop)
@@ -232,12 +232,26 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect((await post('/background-status',helperSnapshot(2))).code).toBe(200)
   expect(observer.value?.statusLine).toBe('Original startup caption')
   cachedMainStatus='Original startup caption'
+  const readWorkerConfig = async () => JSON.parse(await readFile(join(worker,'observer.json'),'utf8'))
+  const beforeRenewal = await readWorkerConfig()
+  let draft='Owned child draft あ🙂'
+  transport!.promptHosts.register('child-view',{read:async()=>({text:draft,cursor:draft.length}),fill:async input=>{draft=input.text;return true}})
+  await expect(transport!.request({subtype:'ui_attach',client_id:'child-view',surface:'desktop'})).resolves.toEqual({attached:true})
+  const readPrompt={subtype:'ui_prompt_read',client_id:'child-view',surface:'desktop'}
+  const priorPrompt={pid:119,sessionId:child,request_id:randomUUID(),sequence:1,request:readPrompt}
+  expect((await post('/ui-host',priorPrompt,token)).code).toBe(200)
+  const oldReport = helperSnapshot(3)
   lease=(await post('/background-register',{sessionId:child,pid:119})).value.token
-  await desktop.done
+  expect(lease).not.toBe(oldReport.token)
+  expect(observer.desktopOwner).toBe(desktop)
   expect(observer.value?.statusLine).toBeUndefined()
+  expect((await post('/background-status',oldReport)).code).toBe(409)
   configured=await post('/background-status',helperSnapshot(1));expect(configured.code).toBe(200)
-  transport=observer.desktopOwner!.transport
-  expect(observer.desktopOwner).not.toBe(desktop)
+  expect(await observer.desktopTransport()).toBe(transport)
+  const afterRenewal = await readWorkerConfig()
+  expect(afterRenewal.transportEpoch).toBe(beforeRenewal.transportEpoch)
+  expect(afterRenewal.generations.main).not.toBe(beforeRenewal.generations.main)
+  expect(afterRenewal.generations.subagent).not.toBe(beforeRenewal.generations.subagent)
   expect(observer.value?.statusLine).toBe(cachedMainStatus)
   expect((await post('/native-status',startupMain,token)).code).toBe(409)
   expect((await post('/background-status',helperSnapshot(2))).code).toBe(200)
@@ -246,8 +260,9 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(observer.value?.statusLine).toBe('Fresh same-cost caption')
   expect((await post('/background-formatter',{...formatterConfig,startedAt:'11',totalCostUsd:0.00042,code:1,stdout:''})).code).toBe(200)
   expect(observer.value?.statusLine).toBeUndefined()
-  const helperOutput={sessionId:child,parentPid:119,kind:'subagent',generation:'subagent-generation',policyKey:'[false,false,false]',command:'caption-helper',startedAt:'10',code:0,truncated:false,tasks:[{id:'reviewer',status:'running'}],stdout:JSON.stringify({id:'reviewer',content:'Release review caption'})}
+  const helperOutput={sessionId:child,parentPid:119,kind:'subagent',generation:afterRenewal.generations.subagent,policyKey:'[false,false,false]',command:'caption-helper',startedAt:'10',code:0,truncated:false,tasks:[{id:'reviewer',status:'running'}],stdout:JSON.stringify({id:'reviewer',content:'Release review caption'})}
   expect((await post('/native-status',helperOutput)).code).toBe(403)
+  expect((await post('/native-status',{...helperOutput,generation:beforeRenewal.generations.subagent},token)).code).toBe(409)
   expect((await post('/native-status',helperOutput,token)).code).toBe(200)
   expect(observer.value?.agents).toMatchObject([{id:'reviewer',statusText:'Release review caption'}])
   expect((await post('/native-status',{...helperOutput,kind:'main',command:'root-helper',startedAt:'11'},token)).code).toBe(409)
@@ -306,20 +321,18 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
    helperPolicy.allowManagedHooksOnly=false
    directBackgroundSnapshot=null
   }
-  let draft='Owned child draft あ🙂'
-  transport!.promptHosts.register('child-view',{read:async()=>({text:draft,cursor:draft.length}),fill:async input=>{draft=input.text;return true}})
-  await expect(transport!.request({subtype:'ui_attach',client_id:'child-view',surface:'desktop'})).resolves.toEqual({attached:true})
   const events=vi.fn();transport!.subscribe(events)
   const event={type:'system',subtype:'ui_invalidate',event:'ui.render',client_id:'child-view'}
   expect((await post('/ui-event',{pid:119,sessionId:child,event})).code).toBe(403)
   expect((await post('/ui-event',{pid:119,sessionId:child,event},token)).code).toBe(200)
   expect(events).toHaveBeenCalledWith(event)
   expect((await post('/ui-event',{pid:120,sessionId:child,event},token)).code).toBe(409)
-  const reverse=await post('/ui-host',{pid:119,sessionId:child,request_id:randomUUID(),sequence:1,request:{subtype:'ui_prompt_read',client_id:'child-view',surface:'desktop'}},token)
+  expect((await post('/ui-host',{...priorPrompt,request_id:randomUUID()},token)).code).toBe(409)
+  const reverse=await post('/ui-host',{...priorPrompt,request_id:randomUUID(),sequence:2},token)
   expect(reverse.code).toBe(200);expect(JSON.stringify(reverse.value)).toContain('Owned child draft あ🙂')
-  const filled=await post('/ui-host',{pid:119,sessionId:child,request_id:randomUUID(),sequence:2,request:{subtype:'ui_prompt_fill',client_id:'child-view',surface:'desktop',text:'Child replacement 🙂',mode:'replace'}},token)
+  const filled=await post('/ui-host',{...priorPrompt,request_id:randomUUID(),sequence:3,request:{...readPrompt,subtype:'ui_prompt_fill',text:'Child replacement 🙂',mode:'replace'}},token)
   expect(filled.code).toBe(200)
-  const after=await post('/ui-host',{pid:119,sessionId:child,request_id:randomUUID(),sequence:3,request:{subtype:'ui_prompt_read',client_id:'child-view',surface:'desktop'}},token)
+  const after=await post('/ui-host',{...priorPrompt,request_id:randomUUID(),sequence:4},token)
   expect(after.value.result).toEqual({text:'Child replacement 🙂',cursor:'Child replacement 🙂'.length})
   const nextSession='72fd7bf0-568f-490d-9917-ded54c2014b0'
   identity={...identity,activeSessionId:nextSession}
@@ -343,9 +356,9 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(replacement.id).not.toBe(desktop.id)
   expect(replacement.identity.start).toBe('replacement-worker')
   await post('/background-register',{sessionId:child,pid:119})
-  await replacement.done;expect(observer.desktopOwner).toBeUndefined()
-  await observer.desktopTransport();const finalOwner=observer.desktopOwner!
-  await observer.close();await finalOwner.done;expect(observer.desktopOwner).toBeUndefined()
+  expect(observer.desktopOwner).toBe(replacement)
+  expect(await observer.desktopTransport()).toBe(replacement.transport)
+  await observer.close();await replacement.done;expect(observer.desktopOwner).toBeUndefined()
  } finally {native.closeAllConnections();await new Promise<void>(resolve=>native.close(()=>resolve()));await observer.close();await rm(profile,{recursive:true,force:true})}
 })
 

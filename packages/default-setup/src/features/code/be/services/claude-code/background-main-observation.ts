@@ -95,6 +95,7 @@ export function createClaudeBackgroundMainObservation(options: {configPath: stri
     value(cost: number | undefined) { return result?.cost === cost ? result?.text : undefined },
     // A policy handoff hides output; only fresh native cache validation may reuse the private receipt.
     withdraw,
+    renew() { withdraw(); recoverObservedMain = true },
     clear() { withdraw(); cached = undefined; recoverObservedMain=false },
   }
 }

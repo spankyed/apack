@@ -21,7 +21,6 @@ export interface ClaudeBackgroundDesktopOwner {
   readonly id: string
   readonly parentSessionId: string
   readonly identity: Readonly<ClaudeBackgroundStatusIdentity>
-  readonly registration: number
   readonly transport: ClaudeTerminalUiTransport
   readonly controls: ReturnType<typeof createClaudeBackgroundControls>
   readonly done: Promise<void>
@@ -55,8 +54,14 @@ export async function createClaudeBackgroundStatusObserver(options: {
   let nativeStatusTimer: ReturnType<typeof setInterval> | undefined
   const changed = (force = false): void => {
     const identity = JSON.stringify(status.identity)
-    if (recovery && recovery.identity !== identity) recovery = undefined
-    if (childUi && (childUi.registration !== status.registration || childUi.identity !== identity)) retireChildUi(childUi.identity === identity)
+    if (childUi && childUi.identity !== identity) retireChildUi()
+    if (childUi && childUi.statusRegistration !== status.registration) {
+      // Renew the reporter and helper scopes without withdrawing the verified worker's desktop.
+      childUi.statusRegistration = status.registration
+      childUi.helperNeedsGeneration = true
+      childUi.helper.clear()
+      childUi.main.renew()
+    }
     if (!force && statusUpdates && status.value) return
     parentChanged()
     for (const listener of listeners) { try { listener() } catch { /* Isolate windows. */ } }
@@ -76,22 +81,28 @@ export async function createClaudeBackgroundStatusObserver(options: {
   let formatter: ReturnType<typeof createClaudeBackgroundFormatter> | undefined
   let launcher: Promise<string> | undefined
   let formatterRegistration = -1, formatterSequence = -1
-  let childUi: {registration: number; identity: string; token: string; transport: ClaudeTerminalUiTransport; bridge: ReturnType<typeof createClaudeTerminalUiTransport>; owner: ClaudeBackgroundDesktopOwner; helper: ReturnType<typeof createClaudeBackgroundHelperProjection>; main: ReturnType<typeof createClaudeBackgroundMainObservation>; helperConfigPath: string; helperGeneration: string; helperKey?: string; finish(): void} | undefined
-  let recovery: {identity: string; receipt: NonNullable<ReturnType<typeof createClaudeBackgroundMainObservation>['recovery']>} | undefined
-  const retireChildUi = (preserveReceipt = false) => {
+  let childUi: {statusRegistration: number; identity: string; token: string; transport: ClaudeTerminalUiTransport; bridge: ReturnType<typeof createClaudeTerminalUiTransport>; owner: ClaudeBackgroundDesktopOwner; helper: ReturnType<typeof createClaudeBackgroundHelperProjection>; main: ReturnType<typeof createClaudeBackgroundMainObservation>; helperConfigPath: string; helperGeneration: string; helperNeedsGeneration?: boolean; helperKey?: string; finish(): void} | undefined
+  function retireChildUi() {
     const held = childUi
-    if (held) {
-      const receipt = preserveReceipt ? held.main.recovery : undefined
-      recovery = receipt ? {identity: held.identity, receipt} : undefined
-    }
-    childUi = undefined; held?.helper.clear(); held?.main.clear(); held?.owner.controls.close(); held?.bridge.close(); held?.finish() }
+    childUi = undefined
+    if (!held) return
+    held.helper.clear()
+    held.main.clear()
+    held.owner.controls.close()
+    held.bridge.close()
+    held.finish()
+  }
+  function currentChildUi() {
+    return !closed && childUi?.identity === JSON.stringify(status.identity) ? childUi : undefined
+  }
   async function childUiCurrent() {
-    const held = childUi, identity = status.identity
-    if (!held || !identity || closed || held.registration !== status.registration || held.identity !== JSON.stringify(identity)) return
+    const held = currentChildUi()
+    if (!held) return
+    const {sessionId, pid, cwd} = held.owner.identity
     try {
-      const fresh = await authority.identify(identity.sessionId, identity.pid, identity.cwd)
-      if (childUi !== held) return
-      if (held.registration !== status.registration || held.identity !== JSON.stringify(fresh)) {
+      const fresh = await authority.identify(sessionId, pid, cwd)
+      if (currentChildUi() !== held) return
+      if (held.identity !== JSON.stringify(fresh)) {
         retireChildUi(); changed(true); return
       }
     } catch (error) {
@@ -110,7 +121,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
     if (!childUiPrepared || closed || !identity) return
     const fresh = await authority.identify(identity.sessionId, identity.pid, identity.cwd)
     if (closed || registration !== status.registration || JSON.stringify(fresh) !== JSON.stringify(identity)) throw new Error('Background UI owner changed')
-    if (childUi?.registration === registration && childUi.identity === JSON.stringify(identity)) return childUi.transport
+    const current = currentChildUi()
+    if (current) return current.transport
     const marker = join(directory, 'worker-' + identity.pid + '.json'), info = await lstat(marker)
     if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 || info.size > 65536) throw new Error('Unowned background UI startup marker')
     const proof = JSON.parse(await readFile(marker, 'utf8'))
@@ -134,9 +146,9 @@ export async function createClaudeBackgroundStatusObserver(options: {
     const temporary = proof.configPath + '.' + randomBytes(8).toString('hex')
     writeFileSync(temporary, JSON.stringify({...config, sessionId: identity.activeSessionId, transportEpoch}), {mode: 0o600, flag: 'wx'})
     renameSync(temporary, proof.configPath)
-    const scope = JSON.stringify(identity)
+    const scope = JSON.stringify(identity), ownerId = randomBytes(16).toString('hex')
     const bridge = createClaudeTerminalUiTransport({socketPath: config.uiSocketPath, token: config.token, transportEpoch,
-      current: () => !closed && registration === status.registration && JSON.stringify(status.identity) === scope ? {pid: identity.pid, sessionId: identity.activeSessionId} : undefined})
+      current: () => currentChildUi()?.owner.id === ownerId ? {pid: identity.pid, sessionId: identity.activeSessionId} : undefined})
     const transport: ClaudeTerminalUiTransport = { ...bridge.transport, async request(value) {
       const held = await childUiCurrent()
       if (held?.bridge !== bridge) throw new Error('Background UI owner changed')
@@ -146,9 +158,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
     } }
     let finish!: () => void
     const done = new Promise<void>(resolve => { finish = resolve })
-    const owner: ClaudeBackgroundDesktopOwner = {id: randomBytes(16).toString('hex'), parentSessionId, identity: Object.freeze({...identity}), registration, transport, done, get controls() { return controls }}
-    childUi = {registration, identity: scope, token: config.token, bridge, transport, owner, helper: createClaudeBackgroundHelperProjection(), main: createClaudeBackgroundMainObservation({configPath: proof.configPath, sessionId: identity.activeSessionId, pid: identity.pid, recovery: recovery?.identity === scope ? recovery.receipt : undefined, recoverObservedMain: true}), helperConfigPath: proof.configPath, helperGeneration: config.generations.subagent, finish}
-    recovery = undefined
+    const owner: ClaudeBackgroundDesktopOwner = {id: ownerId, parentSessionId, identity: Object.freeze({...identity}), transport, done, get controls() { return controls }}
+    childUi = {statusRegistration: registration, identity: scope, token: config.token, bridge, transport, owner, helper: createClaudeBackgroundHelperProjection(), main: createClaudeBackgroundMainObservation({configPath: proof.configPath, sessionId: identity.activeSessionId, pid: identity.pid, recoverObservedMain: true}), helperConfigPath: proof.configPath, helperGeneration: config.generations.subagent, finish}
     const controls = createClaudeBackgroundControls({sessionId: identity.activeSessionId, transport, changed: () => changed(true)})
     // Native authority can restore the desktop before there is a status sample to publish.
     changed(true)
@@ -188,7 +199,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       || typeof snapshot.policyKey !== 'string' || !/^\[(true|false),(true|false),(true|false)\]$/.test(snapshot.policyKey)
       || !Array.isArray(snapshot.agents) || snapshot.agents.length > 256) return null
     const key = JSON.stringify([identity.sessionId, identity.pid, snapshot.command, snapshot.policyKey])
-    if (held.helperKey !== undefined && held.helperKey !== key) {
+    if (held.helperNeedsGeneration || held.helperKey !== undefined && held.helperKey !== key) {
       const raw = await readFile(held.helperConfigPath, 'utf8')
       // Revalidate before persisting a generation; a newer status may have won during I/O.
       if (!current()) return false
@@ -198,6 +209,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       writeFileSync(temporary, JSON.stringify({...config, generations: {...config.generations, subagent: generation}}), {mode: 0o600, flag: 'wx'})
       renameSync(temporary, held.helperConfigPath)
       held.helperGeneration = generation
+      held.helperNeedsGeneration = false
     }
     if (!current()) return false
     held.helperKey = key
@@ -297,7 +309,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       if (request.url === '/background-register') {
         const lease = await status.register(value.sessionId, value.pid)
         clearTimeout(workerLookupTimeout); workerLookupTimeout = undefined
-        retireChildUi(); formatter?.reset(); changed(true)
+        formatter?.reset(); changed(true)
         if (releaseTimer) clearTimeout(releaseTimer); releaseTimer = undefined
         reply(200, lease); return
       }
@@ -361,7 +373,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
     closed = true; if (releaseTimer) clearTimeout(releaseTimer); if (monitor) clearInterval(monitor)
     if (nativeStatusTimer) clearInterval(nativeStatusTimer)
     clearTimeout(workerLookupTimeout)
-    recovery = undefined; retireChildUi(); status.close(); formatter?.reset(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
+    retireChildUi(); status.close(); formatter?.reset(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
     await authority.close(); await checkpoint?.retire(); await rm(directory, { recursive: true, force: true }); changed(); listeners.clear()
   })()
   async function checkReleasedChild() {
@@ -375,7 +387,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
     } catch {
       if (!closed && status.registration === registration && authority === current) {
         // Retire the process lease, retaining the small listener/plugin for a later original restart.
-        recovery = undefined; retireChildUi(); status.reset(); formatter?.reset(); const retiring = current.close(); authority = options.authority(parentSessionId); await retiring
+        retireChildUi(); status.reset(); formatter?.reset(); const retiring = current.close(); authority = options.authority(parentSessionId); await retiring
       }
     } finally { checking = false }
   }
@@ -390,7 +402,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
   return {
     directory, socketPath, token,
     get desktopOwner(): ClaudeBackgroundDesktopOwner | undefined {
-      return childUi && !closed && childUi.registration === status.registration && childUi.identity === JSON.stringify(status.identity) ? childUi.owner : undefined
+      return currentChildUi()?.owner
     },
     /** Original identity and a fresh per-worker socket/token scope every desktop attachment. */
     desktopTransport,
@@ -398,7 +410,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
     get value(): ClaudeBackgroundStatus | undefined {
       const value = status.value
       if (!value) return
-      const current = childUi && childUi.registration === status.registration && childUi.identity === JSON.stringify(status.identity) ? childUi : undefined
+      const current = currentChildUi()
       const formatted = formatterRegistration === status.registration && formatterSequence === status.sequence && formatter?.matchesCost(value.totalCostUsd)
       // Both producers use the same host monotonic clock. A later execution, including a failed
       // one, supersedes startup text even when its input cost has not changed.
@@ -429,7 +441,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       clearTimeout(workerLookupTimeout); workerLookupTimeout = undefined
       await checkpoint?.retire()
       checkpoint = options.profile ? await claimClaudeBackgroundCheckpoint({profile:options.profile,parentSessionId:sessionId,endpoint:{directory,token}}) : undefined
-      recovery = undefined; retireChildUi(); parentSessionId = sessionId; status.reset(); formatter?.reset()
+      retireChildUi(); parentSessionId = sessionId; status.reset(); formatter?.reset()
       const retiring = authority.close(); authority = options.authority(parentSessionId); await retiring
     },
     adoptParent(nextTarget: typeof options.target, changed: () => void) {
