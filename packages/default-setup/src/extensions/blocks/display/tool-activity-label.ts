@@ -1,19 +1,4 @@
-/**
- * Frontend copy of `computeLabel` / `computeBadge` for the tool-activity block.
- *
- * This is a duplicate of the backend helper at
- * `packages/default-setup/src/actions/claude-code/_helpers/tool-activity-label.ts`
- * — the plan explicitly accepts duplication because:
- *   1. The default-setup package uses an esbuild sandbox that can't import
- *      from the renderer package.
- *   2. The label logic is ~30 lines of pure functions with no deps.
- *   3. The backend writer is the source of truth for live labels; the
- *      frontend only re-computes them as a fallback if `props.label`
- *      is missing or to keep tooltips/badges in sync with late-arriving
- *      prop updates.
- *
- * Keep in sync if the copy rules change.
- */
+/** Labels for the settled and in-progress tool activity shown in chat. */
 
 export interface ToolActivityEntry {
   id: string
@@ -100,22 +85,23 @@ export function computeLabel(
 
   const running = entries.filter(e => e.status === 'running')
   if (state === 'done' || state === 'error') {
-    const settled = entries.filter(entry => entry.status !== 'interrupted')
-    const interrupted = entries.length - settled.length
-    const interruption = interrupted === 1 ? '1 tool interrupted' : `${interrupted} tools interrupted`
-    if (settled.length === 0) return interruption
-
-    const errors = settled.filter(entry => entry.status === 'error').length
-    const errSuffix = errors > 0 ? ` · ${errors} error${errors === 1 ? '' : 's'}` : ''
-    const interruptedSuffix = interrupted > 0 ? ` · ${interruption}` : ''
-    const groups = groupByTool(settled)
+    const completed = entries.filter(entry => entry.status === 'ok')
+    const groups = groupByTool(completed)
     const label = groups.length <= 2
       ? groups.map(({ tool, count }, index) => {
         const verb = pastVerb(tool)
         return `${index === 0 ? verb : verb.toLowerCase()} ${count} ${noun(tool, count)}`
       }).join(', ')
-      : `Ran ${settled.length} tools`
-    return label + errSuffix + interruptedSuffix
+      : `Ran ${completed.length} tools`
+    const errors = entries.filter(entry => entry.status === 'error').length
+    const denied = entries.filter(entry => entry.status === 'denied').length
+    const interrupted = entries.filter(entry => entry.status === 'interrupted').length
+    return [
+      label,
+      errors && `${errors} error${errors === 1 ? '' : 's'}`,
+      denied && `${denied} tool${denied === 1 ? '' : 's'} denied`,
+      interrupted && `${interrupted} tool${interrupted === 1 ? '' : 's'} interrupted`,
+    ].filter(Boolean).join(' · ') || 'No completed tools'
   }
 
   const groups = groupByTool(entries)

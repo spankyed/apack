@@ -122,6 +122,15 @@ describe('what the tool-activity writer writes', () => {
     ], 'done')).toBe('Read 1 file · 1 tool interrupted');
   });
 
+  it('uses completed tool counts and reports errors and denials separately', () => {
+    const failed = entry('failed-write', { status: 'error', tool: 'Write' });
+    const denied = entry('denied-write', { status: 'denied', tool: 'Write' });
+    const completed = entry('actual-write', { status: 'ok', tool: 'Write' });
+    expect(computeLabel([failed], 'done')).toBe('1 error');
+    expect(computeLabel([denied], 'done')).toBe('1 tool denied');
+    expect(computeLabel([failed, denied, completed], 'done')).toBe('Wrote 1 file · 1 error · 1 tool denied');
+  });
+
   /**
    * The bound, in the terms every turn writer is held in: what reached storage against what it keeps.
    *
