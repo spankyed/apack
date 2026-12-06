@@ -384,3 +384,40 @@ it('shows the failed launcher diagnostic only on its addressed background card',
     expect(root.textContent).not.toContain(failureDetail)
   } finally { app.unmount(); root.remove() }
 })
+
+it('shows a recalled terminal draft only for the matching worker and preserves Reply', async () => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const jobId = '11111111'
+  const state: ClaudeBackgroundSessionState = {
+    ...continuation, revision: 1, operation: 'refresh', status: 'done',
+    session: { id: jobId, sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
+  }
+  const info = reactive({ jobId, sessionId: 'root', pid: 119, model: 'sonnet', turns: 2, startedAt: 1, observedAt: 2, terminalRewindDraft: true as true | undefined })
+  const onOpen = vi.fn(), attached = ref(false)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, info, canReply: true, attached: attached.value, onOpen }) })
+  try {
+    app.mount(root)
+    root.querySelector<HTMLButtonElement>('button[aria-label="Reply"]')!.click()
+    await nextTick()
+    const draft = root.querySelector('textarea')!
+    draft.value = 'Keep my Reply'
+    draft.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    const recalled = () => Array.from(root.querySelectorAll('button')).find(button => button.textContent === 'Open recalled draft')
+    recalled()!.click()
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(continuation, jobId, undefined)
+    expect(draft.value).toBe('Keep my Reply')
+    attached.value = true
+    await nextTick()
+    expect(recalled()).toBeUndefined()
+    attached.value = false
+    info.pid = 201
+    await nextTick()
+    expect(recalled()).toBeUndefined()
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})

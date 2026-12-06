@@ -1430,6 +1430,10 @@ async function control(request,abort){
   const globals=await import('/$bunfs/root/chunk-hdxpvbx1.js');
   return nativeTurnControl(n,request,abort.signal,String(globals.q()));
  }
+ if(request.subtype==='apack_background_rewind_draft'){
+  if(typeof config.jobSessionId!=='string')throw Error('Native background worker is not owned');
+  return readRetiredBackgroundRewindDraft(n,abort);
+ }
  if(request.subtype==='apack_background_status_snapshot'){
   const config=JSON.parse(readFileSync(configUrl,'utf8'));
   if(typeof config.jobSessionId!=='string')throw Error('Native background worker is not owned');

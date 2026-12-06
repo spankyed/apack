@@ -178,7 +178,13 @@ function nativeAgentPanelCancel(n,entry){
 }
 async function retireNativeAgentCommands(n,clientId){
  const retired=[];
- for(const entry of agentCommandDialogs.values())if((clientId===undefined||entry.clientId===clientId)&&!entry.answered&&!entry.closed){
+ for(const entry of agentCommandDialogs.values()){
+  if(clientId!==undefined&&entry.clientId!==clientId)continue;
+  if(clientId!==undefined&&entry.rewindAttempt?.summary?.accepted){
+   entry.rewindClientRetired=true;
+   void publishRetiredBackgroundRewindDraft(n,entry,entry.rewindAttempt).catch(()=>{});
+  }
+  if(entry.answered||entry.closed)continue;
   const cancel=nativeAgentPanelCancel(n,entry);
   entry.answered=true;
   try{cancel();retired.push(entry.done);}catch{entry.closed=true;agentCommandDialogs.delete(entry.id);}

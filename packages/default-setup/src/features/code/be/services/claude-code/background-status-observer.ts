@@ -81,7 +81,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
   let formatter: ReturnType<typeof createClaudeBackgroundFormatter> | undefined
   let launcher: Promise<string> | undefined
   let formatterRegistration = -1, formatterSequence = -1
-  let childUi: {statusRegistration: number; identity: string; token: string; transport: ClaudeTerminalUiTransport; bridge: ReturnType<typeof createClaudeTerminalUiTransport>; owner: ClaudeBackgroundDesktopOwner; helper: ReturnType<typeof createClaudeBackgroundHelperProjection>; main: ReturnType<typeof createClaudeBackgroundMainObservation>; helperConfigPath: string; helperGeneration: string; helperNeedsGeneration?: boolean; helperKey?: string; finish(): void} | undefined
+  let childUi: {statusRegistration: number; identity: string; token: string; transport: ClaudeTerminalUiTransport; bridge: ReturnType<typeof createClaudeTerminalUiTransport>; owner: ClaudeBackgroundDesktopOwner; helper: ReturnType<typeof createClaudeBackgroundHelperProjection>; main: ReturnType<typeof createClaudeBackgroundMainObservation>; helperConfigPath: string; helperGeneration: string; helperNeedsGeneration?: boolean; helperKey?: string; rewindDraft?: boolean; rewindDraftRead?: number; finish(): void} | undefined
   function retireChildUi() {
     const held = childUi
     childUi = undefined
@@ -238,6 +238,17 @@ export async function createClaudeBackgroundStatusObserver(options: {
       status.claimNative(candidates[0], registration)
     }
   }
+  async function refreshRewindDraft(held: NonNullable<typeof childUi>) {
+    const revision = (held.rewindDraftRead ?? 0) + 1
+    held.rewindDraftRead = revision
+    try {
+      const result = await held.transport.request({subtype:'apack_background_rewind_draft'}) as {available?: unknown}
+      if (currentChildUi() !== held || held.rewindDraftRead !== revision || typeof result?.available !== 'boolean'
+        || held.rewindDraft === result.available) return
+      held.rewindDraft = result.available
+      changed(true)
+    } catch { /* Scoped native reads may be refused while its process or view changes. */ }
+  }
   async function observeReleasedNativeStatus() {
     if (closed || !released || statusUpdates || Date.now() - lastPluginReport < 2000) return
     statusUpdates++
@@ -247,6 +258,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
       const held = childUi, registration = status.registration, sequence = status.sequence
       if (!held || !released) return
       const current = () => !closed && released && childUi === held && registration === status.registration && sequence === status.sequence
+      if (held.rewindDraft) await refreshRewindDraft(held)
+      if (!current()) return
       const observed = await held.transport.request({subtype: 'apack_background_status_snapshot'}) as Record<string, unknown> | null
       if (!observed || !current() || observed.sessionId !== held.owner.identity.activeSessionId) return
       const helpers = observed.helpers
@@ -300,7 +313,11 @@ export async function createClaudeBackgroundStatusObserver(options: {
         if (request.url === '/ui-event') {
           const event = value.event
           if (value.pid !== status.identity?.pid || value.sessionId !== status.identity?.activeSessionId || !event || typeof event !== 'object' || Array.isArray(event) || event.type !== 'system') return reply(409, {})
-          held.bridge.receive(event); return reply(200, {})
+          if (event.subtype === 'apack_background_rewind_draft') {
+            reply(200, {})
+            void refreshRewindDraft(held)
+          } else { held.bridge.receive(event); reply(200, {}) }
+          return
         }
         if (!held.bridge.receiveHost(value, (result, current) => { void childUiCurrent().then(fresh => reply(current && fresh === held ? 200 : 409, {request_id: value.request_id, pid: value.pid, sessionId: value.sessionId, result})).catch(() => reply(409, {})) })) return reply(409, {})
         response.once('close', () => held.bridge.cancelHost(String(value.request_id)))
@@ -354,6 +371,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
             if (!reportCurrent()) return pending()
             formatter ??= createClaudeBackgroundFormatter({launcher: path, socketPath, brokerToken: token, changed})
           }
+          if (childUi?.rewindDraft && reportCurrent()) void refreshRewindDraft(childUi)
           const result = formatter?.configure(value)
           formatterRegistration = status.registration; formatterSequence = status.sequence
           changed(); reply(200, result ?? {}); return
@@ -417,6 +435,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
       const nativeLatest = current?.main.matchesCost(value.totalCostUsd) && (!formatted || formatter?.startedAt === undefined || current.main.startedAt! >= formatter.startedAt)
       const text = nativeLatest ? current?.main.value(value.totalCostUsd) : formatted ? formatter?.value : undefined
       return {...value, ...(text !== undefined ? {statusLine: text} : {}),
+        ...(current?.rewindDraft ? {terminalRewindDraft: true} : {}),
         ...(current ? {agents: current.helper.tasks.filter(task => task.statusText !== undefined)} : {})}
     },
     get available() { return !closed },

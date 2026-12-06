@@ -22,6 +22,11 @@
     <div v-for="caption in panel.captions" v-show="!viewingAgent" :key="caption.id" :data-background-caption="caption.id" data-background-status-focus :aria-label="caption.label" class="background-session__detail background-session__formatter" tabindex="0"><NativeStatusText terminal-links :text="caption.text" /></div>
     <p v-if="state?.question && !replyOpen && !attached" role="status" class="background-session__detail">Claude has a question. {{ viewingAgent ? 'Open the session to answer it.' : 'Open Answer question to continue.' }}</p>
     <p v-if="state?.approval && !replyOpen && !attached" role="status" class="background-session__detail">Claude needs permission. {{ viewingAgent ? 'Open the session to review it.' : 'Open Review request to continue.' }}</p>
+    <div v-if="panel.info?.terminalRewindDraft && !attached && !viewingAgent" class="flex flex-wrap items-center justify-between gap-2">
+      <p role="status">Claude restored a draft in the terminal.</p>
+      <button type="button" class="rounded border border-white/15 px-2 py-1 text-xs text-white hover:bg-white/10 disabled:opacity-50"
+        :disabled="panel.pending || agentState?.status === 'pending'" @click="openSession(panel.target, panel.session!.id)">Open recalled draft</button>
+    </div>
     <p v-if="panel.session?.waitingFor && !hasRequest" class="background-session__detail">{{ panel.session.waitingFor }}</p>
     <p v-if="panel.session?.failureDetail" class="background-session__detail">{{ panel.session.failureDetail }}</p>
     <p v-if="agentState?.problem" role="alert" class="background-session__problem">{{ agentState.problem }}</p>

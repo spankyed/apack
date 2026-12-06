@@ -12,6 +12,7 @@ export interface ClaudeBackgroundStatus {
   context?: { tokens: number; window: number; percent: number }
   totalCostUsd?: number
   statusLine?: string
+  terminalRewindDraft?: true
   agents?: ClaudeNativeTerminalTask[]
 }
 

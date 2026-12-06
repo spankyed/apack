@@ -919,6 +919,7 @@ interface ClaudeBackgroundStatus {
     };
     totalCostUsd?: number;
     statusLine?: string;
+    terminalRewindDraft?: true;
     agents?: ClaudeNativeTerminalTask[];
 }
 

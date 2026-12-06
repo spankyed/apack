@@ -5,6 +5,7 @@ const nativeRewindChoiceHash='e4dae558e89660907f9bba0c9481fcbc49b0b2efb6c32e5695
 const nativeRewindFilePreviewHash='11c4d20ee35e0d15576f6215bb91d34acb16054c09bde8dbe64a0113d6253a2a';
 const nativeRewindNoticeHash='3afc606b945d902d4132bf278be6489d1a5533fcf64f4fabafe9c35dd0dca5db';
 const nativeRewindCloseScope=new AsyncLocalStorage();
+let retiredBackgroundRewindDraft;
 const nativeRewindResumeUnconfirmed='Claude did not confirm the previous session in time. Your draft was kept.';
 const nativeRewindRestoreLabels=new Map([
  ['conversation','Restore conversation'],['code','Restore code'],['both','Restore code and conversation'],
@@ -56,7 +57,10 @@ function observeNativeRewindController(n,controller,getEntry){
      entry.current();
      attempt.summary.accepted=true;
     }
-    return Reflect.apply(value,owner,arguments);
+    const result=Reflect.apply(value,owner,arguments);
+    if(attempt?.summary&&attempt===entry?.rewindAttempt&&entry.backgroundMainRewind&&direction==='from')
+     void Promise.resolve(result).then(()=>publishRetiredBackgroundRewindDraft(n,entry,attempt)).catch(()=>{});
+    return result;
    }:key==='handleRestoreMessage'?async function(message,source){
     const entry=getEntry(),attempt=nativeRewindCloseScope.getStore();
     if(!attempt?.direct||attempt!==entry?.rewindAttempt)return Reflect.apply(value,owner,arguments);
@@ -234,6 +238,33 @@ async function selectNativePreviousRewindSession(entry,frame,row){
  entry.rewindResume=attempt;
  await nativeRewindCloseScope.run(attempt,()=>frame.control.onSelect(row.index));
  return {open:true};
+}
+async function publishRetiredBackgroundRewindDraft(n,entry,attempt){
+ if(!entry.backgroundMainRewind||!entry.rewindClientRetired||entry.retiredRecallPublished||attempt.summary.direction!=='from'
+  ||!nativeRewindSummaryApplied(entry,attempt,nativeRewindTargetPresent(entry,attempt.target)))return;
+ const binding=entry.rewindBinding;
+ const current=()=>{const facts=nativeViewFacts(n,binding,new AbortController());return facts.sessionId===entry.sessionId&&facts.view.kind==='main';};
+ if(!current())return;
+ const draft=await binding.composer.read();
+ if(!current()||entry.retiredRecallPublished||!draft.text||attempt.recallText!==undefined&&draft.text!==attempt.recallText)return;
+ entry.retiredRecallPublished=true;
+ retiredBackgroundRewindDraft={binding,sessionId:entry.sessionId,hash:createHash('sha256').update(draft.text).digest('hex')};
+ publish({type:'system',subtype:'apack_background_rewind_draft'});
+}
+async function readRetiredBackgroundRewindDraft(n,abort){
+ const recall=retiredBackgroundRewindDraft;
+ if(!recall)return {available:false};
+ const current=()=>nativeViewFacts(n,recall.binding,abort);
+ const before=current();
+ if(before.sessionId!==recall.sessionId){retiredBackgroundRewindDraft=undefined;return {available:false};}
+ // A selected Agent has its own composer. Leave the main draft with the native terminal.
+ if(before.view.kind!=='main')return {};
+ const draft=await recall.binding.composer.read();
+ abort.signal.throwIfAborted();
+ if(retiredBackgroundRewindDraft!==recall||current().sequence!==before.sequence)return {};
+ if(createHash('sha256').update(draft.text).digest('hex')===recall.hash)return {available:true};
+ retiredBackgroundRewindDraft=undefined;
+ return {available:false};
 }
 function nativeRewindRecallText(entry,target){
  if(!entry.backgroundMainRewind||!target)return;
