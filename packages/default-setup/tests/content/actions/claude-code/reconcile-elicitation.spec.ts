@@ -61,7 +61,9 @@ it.each(['original', 'replacement', 'closed'] as const)(
     } });
     const approval = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: 'Approve Write?' });
     const pending = { requestId: 'print-write', approvalMessageId: approval.id, toolName: 'Write' };
-    repository.threadCommands.update(id, { chatState: 'paused', context: { claudeCode: { sessionId: 'saved', pendingControlRequest: pending } } });
+    repository.threadCommands.update(id, { chatState: 'paused', context: { claudeCode: { sessionId: 'saved', chatState: 'paused', pendingControlRequest: pending } } });
+    repository.chatCommands.createArtifact({ threadId: id, artifactType: 'claude-session', title: 'Claude Code session',
+      content: { sessionId: 'saved', turns: 2, chatState: 'paused' } });
     const update = vi.fn();
     const live = ownerState === 'original';
     mockService<Services, 'chat'>('chat', {
@@ -81,6 +83,10 @@ it.each(['original', 'replacement', 'closed'] as const)(
     expect(thread?.context?.claudeCode?.sessionId).toBe('saved');
     expect(thread?.context?.claudeCode?.pendingControlRequest).toEqual(live ? pending : undefined);
     expect(thread?.chatState).toBe(live ? 'paused' : 'idle');
+    expect(thread?.context?.claudeCode?.chatState).toBe(live ? 'paused' : 'idle');
+    expect(repository.chatCommands.findArtifactByType(id, 'claude-session')?.content).toEqual({
+      sessionId: 'saved', turns: 2, chatState: live ? 'paused' : 'idle',
+    });
     expect(update).toHaveBeenCalledTimes(live ? 0 : 1);
     expect(repository.chatQueries.blocksOf(activity.id)[0]?.props).toMatchObject({
       state: live ? 'awaiting-response' : 'done',
@@ -89,3 +95,17 @@ it.each(['original', 'replacement', 'closed'] as const)(
     expect(repository.chatQueries.entryDetails(activityBlock)).toMatchObject({ write: { input: { file_path: 'release.md' } } });
   },
 );
+
+it.each(['idle', 'paused'] as const)('keeps the saved session card consistent with a %s thread', async chatState => {
+  const { id } = repository.threadCommands.create({ topic: 'Restored Claude session', instructions: '', tags: [] });
+  repository.threadCommands.update(id, { chatState, context: { claudeCode: { sessionId: 'saved', chatState: 'paused' } } });
+  repository.chatCommands.createArtifact({ threadId: id, artifactType: 'claude-session', title: 'Claude Code session',
+    content: { sessionId: 'saved', turns: 2, chatState: 'paused' } });
+
+  await action({}, services);
+
+  expect(repository.threadQueries.byId(id)?.context?.claudeCode?.chatState).toBe(chatState);
+  expect(repository.chatCommands.findArtifactByType(id, 'claude-session')?.content).toEqual({
+    sessionId: 'saved', turns: 2, chatState,
+  });
+});

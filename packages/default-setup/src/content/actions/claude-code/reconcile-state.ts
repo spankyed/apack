@@ -73,19 +73,30 @@ export async function action(_params: Record<string, any>, services: Services) {
       const answered = !native && services.repository.chatQueries.messageById(pending.approvalMessageId)?.responseTimestamp;
       if (!answered) cancelPendingControlRequest(services, thread.id, pending.requestId);
     }
+    const staleChatState = thread.chatState === 'working' || isPaused && (!!pending || !!elicitation);
+    const idleAfterReconcile = staleChatState || thread.chatState === 'idle';
+    const staleContextChatState = idleAfterReconcile && (cc?.chatState === 'working' || cc?.chatState === 'paused');
     const needsContextRepair = cc && (
       cc.pendingElicitation !== undefined ||
       cc.isRunning === true ||
       cc.autoAcceptEdits !== undefined ||
       cc.queuedMessage !== undefined ||
-      pending !== undefined
+      pending !== undefined ||
+      staleContextChatState
     );
-    const staleChatState = thread.chatState === 'working' || isPaused && (!!pending || !!elicitation);
+
+    // The session card keeps a separate copy of the run state. Also repair cards left behind by an older startup.
+    if (cc && idleAfterReconcile) {
+      const artifact = services.repository.chatCommands.findArtifactByType(thread.id, 'claude-session');
+      const content = artifact?.content as { chatState?: string } | undefined;
+      if (artifact && (content?.chatState === 'working' || content?.chatState === 'paused')) {
+        services.repository.chatCommands.updateArtifact(artifact.id, { content: { ...content, chatState: 'idle' } });
+        artifactsFixed++;
+      }
+    }
 
     if (!needsContextRepair && !staleChatState) continue;
-
     const updates: Record<string, any> = {};
-
     if (needsContextRepair) {
       const nextCc = {
         ...cc,
@@ -94,26 +105,11 @@ export async function action(_params: Record<string, any>, services: Services) {
         autoAcceptEdits: undefined,
         queuedMessage: undefined,
         pendingControlRequest: undefined,
+        ...(idleAfterReconcile && { chatState: 'idle' }),
       };
       updates.context = { ...thread.context, claudeCode: nextCc };
     }
-
-    if (staleChatState) {
-      updates.chatState = 'idle';
-    }
-
-    if (needsContextRepair) {
-      // Also fix stale claude-session artifact chatState on this thread
-      const artifact = services.repository.chatCommands.findArtifactByType(thread.id, 'claude-session' as any);
-      if (artifact) {
-        const content = artifact.content as any;
-        if (content?.chatState === 'working') {
-          services.repository.chatCommands.updateArtifact(artifact.id, { content: { ...content, chatState: 'idle' } });
-          artifactsFixed++;
-        }
-      }
-    }
-
+    if (staleChatState) updates.chatState = 'idle';
     services.repository.threadCommands.update(thread.id, updates);
     threadsFixed++;
   }
