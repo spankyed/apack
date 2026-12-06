@@ -94,7 +94,6 @@
               {{ desktopMcpImport.status === 'opening' ? 'Cancel import' : 'Dismiss' }}
             </button>
           </div>
-          <p v-if="desktopMcpImportProblem" role="alert" class="mx-4 mb-2 text-sm text-amber-200">{{ desktopMcpImportProblem }}</p>
           <NativeMainCommand v-if="nativeComposerOwner && desktopMcpImport?.status !== 'live'" :state="mainCommand" :frame="nativeUiDrawing?.transcriptMessages?.find(frame => frame.component === 'CommandOutput' && frame.uuid === mainCommand?.output?.messageId)" @press="pressNativeUi" @field="editNativeUi" :owner-id="nativeComposerOwner.ownerId" :mcp-input-required="mcpTaskInputRequired" :terminal-session="nativeComposerView?.state?.terminalSession" :input-blocked="nativeComposerView?.state?.inputBlocked" :dismissed="mainOutputDismissed" :expanded="mainOutputExpanded" @panel="mainPanel" @settings="mainSettings" @background="mainBackgroundReview" @resize="mainPanelResize" @decide="mainCommandDecision" @dismiss="dismissMainOutput" @expand="mainOutputExpanded = $event" @open-native-voice="nativeSession?.open()" />
           <p v-if="nativeComposerView?.submission?.status === 'accepted' && nativeComposerView.submission.command?.kind === 'command_complete'" role="status" class="mx-4 mb-2 shrink-0 text-xs text-neutral-400">/{{ nativeComposerView.submission.command.commandName }} completed<span v-if="nativeComposerView.submission.command.sessionId"> · New conversation ready</span></p>
           <p v-if="nativeComposerView?.submission?.status === 'accepted' && nativeComposerView.submission.command?.kind === 'direct_message'" role="status" class="mx-4 mb-2 shrink-0 text-xs text-neutral-400">Sent to @{{ nativeComposerView.submission.command.recipient }}</p>
@@ -361,7 +360,6 @@ import NativeMainCommand from './NativeMainCommand.vue'
 import NativeManagedTasks from './NativeManagedTasks.vue'
 import NativeMcpForm from './NativeMcpForm.vue'
 import NativeCommandPanel from './NativeCommandPanel.vue'
-import { desktopMcpImportRequest } from '#features/code/common/desktop-mcp-import.ts'
 import NativeMcpUrl from './NativeMcpUrl.vue'
 import { ClaudeSendUnconfirmedError, type ClaudeComposerSubmitResult } from './native-submit.ts'
 import { CLAUDE_STALE_DRAFT_MESSAGE } from '#features/code/common/native-terminal.ts'
@@ -446,7 +444,6 @@ const presentedTerminalViews = computed(() => Object.entries(nativeTerminalViews
   .filter(([mountId, view]) => !view.queueComposer || mountId === nativeUiMount.value?.mountId).map(([, view]) => view))
 const nativeComposerView = computed(() => { const mount = nativeUiMount.value; return mount ? nativeTerminalViews.value[mount.mountId] : undefined })
 const desktopMcpImport = computed(() => nativeComposerView.value?.desktopMcpImport)
-const desktopMcpImportProblem = ref('')
 function resizeDesktopMcpImport(size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize) {
   const mount = nativeUiMount.value, picker = desktopMcpImport.value
   if (mount && picker?.status === 'live') send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE', ...mount, importId: picker.id, ...size })
@@ -720,7 +717,6 @@ function editNativePrompt(edit: import('#generated/types.ts').ClaudePromptEdit, 
 let heartbeat: ReturnType<typeof setInterval> | undefined
 let stopNativeUiWatch: (() => void) | undefined
 function detachNativeUi() {
-  desktopMcpImportProblem.value = ''
   const picker = desktopMcpImport.value, pickerMount = nativeUiMount.value
   if (pickerMount && (picker?.status === 'opening' || picker?.status === 'live')) {
     send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE', ...pickerMount, importId: picker.id })
@@ -1323,16 +1319,6 @@ function handleResend(messageId: string, text: string, references?: any) {
 }
 
 function handleSendCommand(command: string, text: string, references?: MessageReferences) {
-  desktopMcpImportProblem.value = ''
-  const mount = nativeUiMount.value
-  if (command === 'cc-mcp' && mount?.threadId === currentThread.value?.id) {
-    const request = desktopMcpImportRequest(text)
-    if (request && mount) {
-      if ('error' in request) desktopMcpImportProblem.value = request.error
-      else send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT', ...mount, scope: request.scope })
-      return
-    }
-  }
   send({ type: 'SEND_COMMAND', command, text, references })
   pendingScrollOnSend.value = true
 }

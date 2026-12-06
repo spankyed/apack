@@ -255,7 +255,9 @@ function createCliService(): CliServiceType {
     },
     claudeCode: {
       async openDesktopMcpImport(scope, options, listeners) {
-        if (process.platform !== 'darwin' && !(process.platform === 'linux' && /microsoft/i.test(os.release()))) {
+        const wsl = process.platform === 'linux'
+          && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP || /microsoft/i.test(os.release()))
+        if (process.platform !== 'darwin' && !wsl) {
           throw new Error('Claude Desktop import is available on macOS and WSL.')
         }
         const cwd = options.cwd ?? resolveCwd()

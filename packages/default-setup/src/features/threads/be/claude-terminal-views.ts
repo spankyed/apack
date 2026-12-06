@@ -257,6 +257,7 @@ export function createClaudeTerminalViews(dependencies: {
 }) {
   const views = new Map<string, View>()
   const desktopImports = new Map<string, { view: View; id: string; abort: AbortController; session?: TerminalSession }>()
+  const pendingDesktopImports = new Map<string, {threadId: string; scope: DesktopMcpImportScope; expires: number}>()
 
   function stopDesktopMcpImport(view: View) {
     const active = desktopImports.get(view.threadId)
@@ -842,6 +843,13 @@ export function createClaudeTerminalViews(dependencies: {
         || (owner ? owner.canReplyBackground !== true : !dependencies.replyBackground)) return undefined
       return worker.cwd
     },
+    requestDesktopMcpImport(client: string, threadId: string, scope: DesktopMcpImportScope) {
+      pendingDesktopImports.delete(client)
+      const mounted = [...views].findLast(([, view]) => view.client === client && view.threadId === threadId
+        && view.queueComposer && view.expires > Date.now())
+      if (mounted) openDesktopMcpImport(...mounted, scope)
+      else pendingDesktopImports.set(client, {threadId, scope, expires: Date.now() + 30_000})
+    },
     handle(event: ClaudeTerminalViewRequest | (ClaudeQueuedPromptEdit & {type: 'EDIT_CLAUDE_QUEUED_PROMPT'}),
       client: string | undefined, send: ((reply: ClaudeTerminalViewReply) => void) | undefined, signal?: AbortSignal) {
       if (!client || !send || !/^[0-9a-f-]{36}$/i.test(event.mountId) || !event.threadId || event.threadId.length > 256) return
@@ -865,6 +873,11 @@ export function createClaudeTerminalViews(dependencies: {
           void dependencies.restoreBackground?.(event.threadId).then(()=>publish(key,mounted),error=>{if(views.get(key)===mounted){mounted.problem=error instanceof Error?error.message:'Background status recovery failed';publish(key,mounted)}})
         }
         view.send = send; view.expires = Date.now() + 30000
+        const pendingImport = pendingDesktopImports.get(client)
+        if (pendingImport && (pendingImport.expires <= Date.now() || view.queueComposer && pendingImport.threadId === view.threadId)) {
+          pendingDesktopImports.delete(client)
+          if (pendingImport.expires > Date.now()) openDesktopMcpImport(key, view, pendingImport.scope)
+        }
         const owner = dependencies.get(event.threadId)
         if (owner) {
           attach(key, view, owner)
@@ -885,10 +898,6 @@ export function createClaudeTerminalViews(dependencies: {
       }
       if (!view) return
       const target = view
-      if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT') {
-        openDesktopMcpImport(key, view, event.scope)
-        return
-      }
       if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE' || event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE') {
         const snapshot = view.desktopMcpImport
         if (!snapshot || snapshot.id !== event.importId) return
@@ -1430,9 +1439,13 @@ export function createClaudeTerminalViews(dependencies: {
         && view.expires > Date.now() && view.attachment && !view.attachment.teammate && attachmentCurrent(view))
     },
     disconnect(client: string) {
+      pendingDesktopImports.delete(client)
       for (const [key, view] of views) if (view.client === client) drop(key)
     },
     clear(threadId?: string) {
+      for (const [client, pending] of pendingDesktopImports) {
+        if (threadId === undefined || threadId === pending.threadId) pendingDesktopImports.delete(client)
+      }
       for (const [key, view] of views) if (threadId === undefined || view.threadId === threadId) drop(key, false)
       for (const [key, tasks] of parkedTeammates) {
         if (threadId === undefined || key === threadId) for (const taskId of tasks.keys()) removeParkedTeammate(key, taskId)

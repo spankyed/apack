@@ -1,6 +1,7 @@
 import { stageBackgroundAttachment } from '#features/code/be/services/claude-code/background-media-attachment.ts';
 import { createClaudeDraftVim } from './claude-draft-vim.ts';
 import { operateClaudePrintMcp, retireClaudePrintMcpThread, retireClaudePrintMcpWindow } from './claude-print-mcp.ts';
+import { desktopMcpImportRequest } from '#features/code/common/desktop-mcp-import.ts';
 import { claudeProfileOptions, sameClaudeProfile } from '#features/code/common/native-profile.ts';
 import { getNativeBackgroundStatus, subscribeNativeBackgroundStatus, restoreNativeBackgroundStatus, prepareNativeBackgroundDesktop, getNativeBackgroundDesktopOwner } from '#features/code/be/services/claude-code/handle-store.ts';
 import { parseClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts';
@@ -476,6 +477,8 @@ export const answers = threadsSpec.answers({
   USER_COMMAND: ({ args, client }) => {
       try {
       const { command, text, mode, phase, threadId: providedThreadId, references, cwdOverride } = args;
+      const desktopImport = client && mode === 'Claude Code' && command === 'cc-mcp'
+        ? desktopMcpImportRequest(text ?? '') : undefined;
 
       const sanitizedRefs = references ? {
         ...references,
@@ -518,6 +521,23 @@ export const answers = threadsSpec.answers({
       });
 
       if (started && !client) broadcast('threads', { type: 'SHOW_THREAD', threadId });
+
+      if (client && desktopImport) {
+        if ('error' in desktopImport) services.chat.sendBlockMessage({threadId, text: desktopImport.error, blocks: []});
+        else {
+          const saved = repository.threadQueries.byId(threadId)?.context?.claudeCode;
+          try {
+            if (!saved) {
+              const cwd = cwdOverride || services.cli.claudeCode.getWorkingDir();
+              repository.threadCommands.update(threadId, { context: { claudeCode: { cwd } } });
+            }
+            terminalViews.requestDesktopMcpImport(client, threadId, desktopImport.scope);
+          } catch (error) {
+            services.chat.sendBlockMessage({threadId, text: errorMessage(error), blocks: []});
+          }
+        }
+        return { threadId, started };
+      }
 
       tell('brain', {
         type: 'TRIGGER_BRAIN_EVENT',
@@ -643,7 +663,7 @@ export const threadsSystem = setup({
         reconcileDisconnectedClaudeTerminal(threadId, () => !!services.cli.claudeCode.getNativeTerminal(threadId)
           || services.cli.claudeCode.isConversationBusy(threadId))
       }
-      if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT' || event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE' || event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE' || event.type === 'CLAUDE_TEAMMATE_TERMINAL_OPEN' || event.type === 'CLAUDE_BACKGROUND_OPEN' || event.type === 'CLAUDE_BACKGROUND_AGENT' || event.type === 'CLAUDE_BACKGROUND_INPUT' || event.type === 'CLAUDE_BACKGROUND_RESIZE' || event.type === 'CLAUDE_BACKGROUND_CLOSE' || event.type === 'CLAUDE_TERMINAL_MOUNT' || event.type === 'CLAUDE_TERMINAL_UNMOUNT' || event.type === 'CLAUDE_TERMINAL_OPEN' || event.type === 'CLAUDE_TERMINAL_CANCEL_OPEN' || event.type === 'CLAUDE_TERMINAL_SUBMIT' || event.type === 'CLAUDE_TERMINAL_INPUT' || event.type === 'CLAUDE_TERMINAL_RESIZE' || event.type === 'CLAUDE_TERMINAL_CLOSE' || event.type === 'CLAUDE_TERMINAL_BACKGROUND' || event.type === 'CLAUDE_TERMINAL_TASK' || event.type === 'CLAUDE_TERMINAL_QUEUE_CANCEL' || event.type === 'CLAUDE_TERMINAL_QUEUE_EDIT_APPLIED' || event.type === 'CLAUDE_TERMINAL_QUEUE_SEND_NOW' || event.type === 'CLAUDE_TERMINAL_POLICY_RECHECK' || event.type === 'CLAUDE_TERMINAL_NOTICE' || event.type === 'CLAUDE_TERMINAL_MCP_FORM' || event.type === 'CLAUDE_TERMINAL_MCP_URL') terminalViews.handle(event, client, client ? result => sendToWindow(client, 'threads', result) : undefined);
+      if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE' || event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE' || event.type === 'CLAUDE_TEAMMATE_TERMINAL_OPEN' || event.type === 'CLAUDE_BACKGROUND_OPEN' || event.type === 'CLAUDE_BACKGROUND_AGENT' || event.type === 'CLAUDE_BACKGROUND_INPUT' || event.type === 'CLAUDE_BACKGROUND_RESIZE' || event.type === 'CLAUDE_BACKGROUND_CLOSE' || event.type === 'CLAUDE_TERMINAL_MOUNT' || event.type === 'CLAUDE_TERMINAL_UNMOUNT' || event.type === 'CLAUDE_TERMINAL_OPEN' || event.type === 'CLAUDE_TERMINAL_CANCEL_OPEN' || event.type === 'CLAUDE_TERMINAL_SUBMIT' || event.type === 'CLAUDE_TERMINAL_INPUT' || event.type === 'CLAUDE_TERMINAL_RESIZE' || event.type === 'CLAUDE_TERMINAL_CLOSE' || event.type === 'CLAUDE_TERMINAL_BACKGROUND' || event.type === 'CLAUDE_TERMINAL_TASK' || event.type === 'CLAUDE_TERMINAL_QUEUE_CANCEL' || event.type === 'CLAUDE_TERMINAL_QUEUE_EDIT_APPLIED' || event.type === 'CLAUDE_TERMINAL_QUEUE_SEND_NOW' || event.type === 'CLAUDE_TERMINAL_POLICY_RECHECK' || event.type === 'CLAUDE_TERMINAL_NOTICE' || event.type === 'CLAUDE_TERMINAL_MCP_FORM' || event.type === 'CLAUDE_TERMINAL_MCP_URL') terminalViews.handle(event, client, client ? result => sendToWindow(client, 'threads', result) : undefined);
     },
     claudeUiView: ({ event, client }) => {
       if (event.type === 'CLAUDE_UI_TRANSCRIPT_LAYOUT' || event.type === 'CLAUDE_UI_AGENTS_GESTURE' || event.type === 'CLAUDE_UI_BACKGROUND_REVIEW' || event.type === 'CLAUDE_UI_SETTINGS' || event.type === 'CLAUDE_UI_COMMAND_PANEL' || event.type === 'CLAUDE_UI_COMMAND_DECISION' || event.type === 'CLAUDE_UI_AGENT_HISTORY' || event.type === 'CLAUDE_UI_AGENT_INPUT' || event.type === 'CLAUDE_UI_BACKGROUND_REWIND' || event.type === 'CLAUDE_UI_CLIENT' || event.type === 'CLAUDE_UI_NOTICE' || event.type === 'CLAUDE_UI_SCROLL' || event.type === 'CLAUDE_UI_PANE' || event.type === 'CLAUDE_UI_MOUNT' || event.type === 'CLAUDE_UI_UNMOUNT' || event.type === 'CLAUDE_UI_KEY' || event.type === 'CLAUDE_UI_APPROVAL_ANSWER' || event.type === 'CLAUDE_UI_DECISION_PAUSE' || event.type === 'CLAUDE_UI_QUESTION_PAUSE' || event.type === 'CLAUDE_UI_QUESTION_REJECT' || event.type === 'CLAUDE_UI_QUESTION_PARTIAL' || event.type === 'CLAUDE_UI_QUESTION_ANSWER' || event.type === 'CLAUDE_UI_PRESS' || event.type === 'CLAUDE_UI_FIELD' || event.type === 'CLAUDE_UI_FOCUS' || event.type === 'CLAUDE_PROMPT_HOST_RESPONSE' || event.type === 'CLAUDE_PROMPT_EDIT' || event.type === 'CLAUDE_PROMPT_AUTOCOMPLETE') handleClaudeUiView(event, client, client ? result => sendToWindow(client, 'threads', result) : undefined, terminalViews.ownsBackgroundTerminal, terminalViews.completeBackgroundSessionTransfer);
@@ -853,7 +873,6 @@ export const threadsSystem = setup({
     context: () => ({}),
     on: {
       CLAUDE_TERMINAL_MOUNT: { actions: 'claudeTerminalView' },
-      CLAUDE_DESKTOP_MCP_IMPORT: { actions: 'claudeTerminalView' },
       CLAUDE_DESKTOP_MCP_IMPORT_CLOSE: { actions: 'claudeTerminalView' },
       CLAUDE_DESKTOP_MCP_IMPORT_RESIZE: { actions: 'claudeTerminalView' },
       CLAUDE_TERMINAL_UNMOUNT: { actions: 'claudeTerminalView' },

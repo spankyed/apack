@@ -1829,7 +1829,6 @@ const threadsState = setup({
     CLAUDE_TERMINAL_UNMOUNT: { actions: [({ event }) => {
       if (!event.localOnly) tell(id, { type: event.type, threadId: event.threadId, mountId: event.mountId })
     }, assign(({ context, event }) => { const views = { ...context.nativeTerminalViews }; delete views[event.mountId]; return { nativeTerminalViews: views } })] },
-    CLAUDE_DESKTOP_MCP_IMPORT: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_DESKTOP_MCP_IMPORT_CLOSE: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_DESKTOP_MCP_IMPORT_RESIZE: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },
     CLAUDE_TERMINAL_OPEN: { actions: ({ context, event }) => { if (context.nativeTerminalViews[event.mountId]?.threadId === event.threadId) tell(id, event) } },

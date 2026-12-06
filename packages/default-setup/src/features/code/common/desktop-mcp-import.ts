@@ -11,7 +11,6 @@ export type DesktopMcpImportView = { id: string; scope: DesktopMcpImportScope } 
 )
 
 export type DesktopMcpImportOperation =
-  | { type: 'CLAUDE_DESKTOP_MCP_IMPORT'; scope: DesktopMcpImportScope }
   | { type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE'; importId: string }
   | ({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE'; importId: string } & ClaudeNativeTerminalSize)
 

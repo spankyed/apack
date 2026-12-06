@@ -6262,9 +6262,6 @@ interface DatabaseSchemaInfo {
 type DatabaseSettings = SettingsOf<'database'>;
 
 type DesktopMcpImportOperation = {
-    type: 'CLAUDE_DESKTOP_MCP_IMPORT';
-    scope: DesktopMcpImportScope;
-} | {
     type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE';
     importId: string;
 } | ({

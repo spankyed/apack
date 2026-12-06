@@ -1887,7 +1887,6 @@ it('restores both desktop cards from a proven same-process rebound while status 
 
 describe('Claude Desktop MCP import', () => {
   const composer = { ...mount, queueComposer: true }
-  const openRequest = { ...composer, type: 'CLAUDE_DESKTOP_MCP_IMPORT', scope: 'project' } as const
 
   function picker() {
     let report: TerminalListeners | undefined, resolve!: (session: TerminalSession) => void
@@ -1911,9 +1910,9 @@ describe('Claude Desktop MCP import', () => {
     try {
       f.views.handle(composer, 'one', f.send)
       f.views.handle(composer, 'two', peer)
-      f.views.handle(openRequest, 'one', f.send)
+      f.views.requestDesktopMcpImport('one', 'thread', 'project')
       expect(f.current()).toMatchObject({ scope: 'project', status: 'opening' })
-      f.views.handle(openRequest, 'two', peer)
+      f.views.requestDesktopMcpImport('two', 'thread', 'project')
       expect(f.openDesktopMcpImport).toHaveBeenCalledExactlyOnceWith('thread', 'project', expect.any(AbortSignal), expect.any(Object))
       expect(peer.mock.lastCall?.[0].desktopMcpImport).toMatchObject({ status: 'error' })
       const importId = f.current()!.id
@@ -1926,7 +1925,7 @@ describe('Claude Desktop MCP import', () => {
       expect(f.terminal.resize).toHaveBeenCalledExactlyOnceWith(57, 16, undefined)
       f.exit('\r\n\x1b[32mSuccessfully imported 1 MCP server to project config.\x1b[39m\r\n')
       expect(f.current()).toMatchObject({ status: 'exited', message: 'Successfully imported 1 MCP server to project config.' })
-      f.views.handle(openRequest, 'one', f.send)
+      f.views.requestDesktopMcpImport('one', 'thread', 'project')
       f.ready()
       await vi.waitFor(() => expect(f.current()?.status).toBe('live'))
       f.exit('\r\nNo servers were imported.\x1b[?25h')
@@ -1937,8 +1936,11 @@ describe('Claude Desktop MCP import', () => {
   it('terminates a late broker open after its window disconnects and ignores its eventual exit', async () => {
     const f = picker()
     try {
+      f.views.requestDesktopMcpImport('one', 'thread', 'project')
+      expect(f.openDesktopMcpImport).not.toHaveBeenCalled()
+      f.views.handle(composer, 'other', vi.fn())
+      expect(f.openDesktopMcpImport).not.toHaveBeenCalled()
       f.views.handle(composer, 'one', f.send)
-      f.views.handle(openRequest, 'one', f.send)
       const signal = f.openDesktopMcpImport.mock.calls[0]![2] as AbortSignal
       f.views.disconnect('one')
       expect(signal.aborted).toBe(true)
