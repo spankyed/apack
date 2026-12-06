@@ -21,13 +21,15 @@ it('publishes the original journal without classic hooks and deduplicates only s
 it('invalidates mounted warnings only for native managed policy changes', () => {
  const clients = new Set<string>()
  const publish = vi.fn()
+ const refreshPolicy = vi.fn()
  let onChange!: (source: string) => void
  const detector = { subscribe: (listener: typeof onChange) => { onChange = listener } }
  vm.runInNewContext(`${claudeManagedSettingsDiagnosticRuntime}
-observeNativeManagedSettings(detector)`, { clients, detector, publish })
+observeNativeManagedSettings(detector, refreshPolicy)`, { clients, detector, publish, refreshPolicy })
  onChange('policySettings')
  clients.add('mounted')
  onChange('userSettings')
+ expect(refreshPolicy).toHaveBeenCalledTimes(1)
  expect(publish).not.toHaveBeenCalled()
  onChange('policySettings')
  expect(publish).toHaveBeenCalledExactlyOnceWith({
@@ -36,4 +38,5 @@ observeNativeManagedSettings(detector)`, { clients, detector, publish })
  clients.clear()
  onChange('policySettings')
  expect(publish).toHaveBeenCalledTimes(1)
+ expect(refreshPolicy).toHaveBeenCalledTimes(3)
 })
