@@ -284,6 +284,12 @@ type AvailableSettings = PackFeatureSettings & {
     [K in keyof PackFeatureSettings & string as `default-setup/${K}`]: PackFeatureSettings[K];
 };
 
+type BackgroundMediaDraft = {
+    worker: ClaudeBackgroundUiTarget;
+    text: string;
+    images: NonNullable<MessageReferences['images']>;
+};
+
 type BaseEntity = _apackdev_sdk_ears.BaseEntity;
 
 /** Who last changed one line of a file, as `git blame` answers it */
@@ -736,6 +742,7 @@ interface ClaudeBackgroundAttachment {
     readonly endedTeammate?: boolean;
     subscribe(listener: () => void): () => void;
     input(id: string, text: string): boolean;
+    pasteImage?(id: string, path: string): Promise<void>;
     resize(id: string, columns: number, rows: number, cell?: {
         width: number;
         height: number;
@@ -775,6 +782,8 @@ interface ClaudeBackgroundAttachmentView {
         recoveryId?: string;
     };
     status: 'closing' | 'error' | 'opening' | 'ready';
+    stagingMedia?: true;
+    mediaStaged?: true;
     state?: ClaudeBackgroundAttachmentSnapshot;
     problem?: string;
 }
@@ -3504,6 +3513,7 @@ type ClaudeTerminalViewRequest = {
     reopenRequestId?: string;
     expectedQuestion?: ClaudeBackgroundQuestionTarget;
     expectedDesktopOwnerId?: string;
+    mediaDraft?: BackgroundMediaDraft;
 } | ({
     type: 'CLAUDE_BACKGROUND_AGENT';
     worker: ClaudeBackgroundUiTarget;
