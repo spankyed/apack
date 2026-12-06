@@ -60,7 +60,9 @@ export function createClaudeBackgroundStatus(options: {
       const identity = await options.identify(current.identity.activeSessionId, current.identity.pid)
       if (closed || lease !== current || value.sequence <= current.sequence || JSON.stringify(identity) !== JSON.stringify(current.identity)) throw new Error('Background status worker replaced')
       current.sequence = value.sequence
+      const accepted = { registration: acceptedRegistration, sequence: current.sequence }
       publish(current, observation)
+      return accepted
     },
     // The caller has already revalidated the authenticated worker that answered the native snapshot.
     observe(value: Record<string, unknown>, registration: number, sequence: number) {

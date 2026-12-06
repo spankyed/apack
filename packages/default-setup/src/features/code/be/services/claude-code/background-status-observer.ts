@@ -304,17 +304,27 @@ export async function createClaudeBackgroundStatusObserver(options: {
       if (request.url === '/background-status') {
         statusUpdates++
         try {
-          await status.accept(value)
+          const {registration, sequence} = await status.accept(value)
+          const leaseCurrent = () => !closed && registration === status.registration
+          const reportCurrent = () => leaseCurrent() && sequence === status.sequence
+          // A verified report can outlive its desktop setup. Only a changed lease needs registration.
+          const pending = () => reply(leaseCurrent() ? 202 : 409, {})
+          if (!reportCurrent()) return pending()
           lastPluginReport = Date.now()
-          const registration = status.registration, sequence = status.sequence
           if (childUiPrepared && value.helpers !== undefined) {
-            await desktopTransport()
-            const held = await childUiCurrent(), helpers = value.helpers
-            if (!held || !helpers || typeof helpers !== 'object' || Array.isArray(helpers)) return reply(409, {})
+            const helpers = value.helpers
+            if (!helpers || typeof helpers !== 'object' || Array.isArray(helpers)) return reply(400, {})
+            let held: typeof childUi
+            try {
+              await desktopTransport()
+              held = await childUiCurrent()
+            } catch { return pending() }
+            if (!held || !reportCurrent()) return pending()
             const snapshot = helpers as Record<string, unknown>
-            const current = () => !closed && childUi === held && registration === status.registration && sequence === status.sequence
+            const current = () => childUi === held && reportCurrent()
             const configured = await configureHelperScope(held, value, snapshot, current)
-            if (!configured) return reply(configured === null ? 400 : 409, {})
+            if (!current()) return pending()
+            if (!configured) return reply(400, {})
             const main = value.formatter as {command?: unknown} | undefined
             const mainCommand = main?.command ?? null
             if (mainCommand !== null && (typeof mainCommand !== 'string' || mainCommand.length > 32768)) return reply(400, {})
@@ -324,12 +334,12 @@ export async function createClaudeBackgroundStatusObserver(options: {
               catch { /* Native UI binding may still be starting. This same lease retries on its next status report. */ }
             }
             try { await restoreMain(held, registration, sequence) } catch { /* A still-starting native cache is retried by the next status report. */ }
-            if (closed || childUi !== held || registration !== status.registration || sequence !== status.sequence) return reply(409, {})
+            if (!current()) return pending()
           }
           if (value.formatter && !formatter) {
             launcher ??= installClaudeBackgroundFormatterLauncher()
             const path = await launcher
-            if (closed || registration !== status.registration || sequence !== status.sequence) return reply(409, {})
+            if (!reportCurrent()) return pending()
             formatter ??= createClaudeBackgroundFormatter({launcher: path, socketPath, brokerToken: token, changed})
           }
           const result = formatter?.configure(value)

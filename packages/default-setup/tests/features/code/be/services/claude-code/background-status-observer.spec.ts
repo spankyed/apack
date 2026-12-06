@@ -6,7 +6,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {tmpdir} from 'node:os'
 import {claimClaudeBackgroundCheckpoint} from '#features/code/be/services/claude-code/background-observer-checkpoint.ts'
 import { request } from 'node:http'
-import { writeFile, access } from 'node:fs/promises'
+import { writeFile, access, mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createClaudeBackgroundStatusObserver } from '#features/code/be/services/claude-code/background-status-observer.ts'
 const parent='24be904a-3c35-4981-9793-cbe7a6c19d46',child='05ff1d31-597d-4537-8737-4407191add6e'
@@ -349,6 +349,64 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
  } finally {native.closeAllConnections();await new Promise<void>(resolve=>native.close(()=>resolve()));await observer.close();await rm(profile,{recursive:true,force:true})}
 })
 
+
+it('keeps an accepted worker lease while its native desktop marker is pending', async () => {
+  const profile = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'cc-ui-profile-'))
+  const observer = await createClaudeBackgroundStatusObserver({
+    profile,
+    parentSessionId: parent,
+    childUiLaunch: {configDir: join(profile, 'claude-code-profile', 'config'), executable: process.execPath, cwd: '/owned', searchPath: process.env.PATH},
+    target: () => ({sessionId: child, cwd: '/owned'}),
+    changed() {},
+    authority: () => ({prepare: async () => {}, identify: async () => ({...original}), close: async () => {}}),
+  })
+  const post = (path: string, value: unknown) => new Promise<{code: number; value: {token: string}}>((resolve, reject) => {
+    const req = request({socketPath: observer.socketPath, path, method: 'POST', headers: {'x-apack-native-token': observer.token}}, response => {
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', chunk => { body += chunk })
+      response.on('end', () => resolve({code: response.statusCode!, value: JSON.parse(body)}))
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify(value))
+  })
+  try {
+    const registered = await post('/background-register', {sessionId: child, pid: original.pid})
+    expect(registered.code).toBe(200)
+    const report = (sequence: number, token = registered.value.token) => post('/background-status', {
+      sessionId: child, pid: original.pid, token, sequence,
+      metadata: {model: 'sonnet', turns: sequence}, usage: {startedAt: 1},
+      helpers: {command: null, policyKey: '[false,false,false]', agents: []},
+    })
+    expect(await report(1)).toEqual({code: 202, value: {}})
+    expect((await report(2)).code).toBe(202)
+    expect(observer.value?.turns).toBe(2)
+    expect(observer.desktopOwner).toBeUndefined()
+    expect((await report(3, 'retired')).code).toBe(409)
+    expect(observer.value?.turns).toBe(2)
+    const worker = join(observer.directory, 'workers', 'w-119-abcdef')
+    await mkdir(join(observer.directory, 'workers'), {mode: 0o700})
+    await mkdir(worker, {mode: 0o700})
+    const configPath = join(worker, 'observer.json')
+    await writeFile(join(observer.directory, 'worker-119.json'), JSON.stringify({
+      pid: original.pid, sessionId: child, start: original.start, configPath,
+    }), {mode: 0o600})
+    await writeFile(configPath, JSON.stringify({
+      sessionId: child, jobSessionId: child, token: 'b'.repeat(64), uiSocketPath: join(worker, 'ui.sock'),
+      mainObservationClaimed: false, transportEpoch: 'a'.repeat(32), generations: {main: 'main', subagent: 'subagent'},
+    }), {mode: 0o600})
+    expect((await report(3)).code).toBe(200)
+    const desktop = observer.desktopOwner
+    expect(desktop?.identity).toEqual(original)
+    const epoch = JSON.parse(await readFile(configPath, 'utf8')).transportEpoch
+    expect((await report(4)).code).toBe(200)
+    expect(observer.desktopOwner).toBe(desktop)
+    expect(JSON.parse(await readFile(configPath, 'utf8')).transportEpoch).toBe(epoch)
+    const replacement = await post('/background-register', {sessionId: child, pid: original.pid})
+    expect(replacement.code).toBe(200)
+    expect((await report(5)).code).toBe(409)
+  } finally { await observer.close(); await rm(profile,{recursive:true,force:true}) }
+})
 
 it('preserves child startup files when parent exit precedes the canonical continuation',async()=>{
  let target:{sessionId:string;cwd:string}|undefined
