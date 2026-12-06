@@ -1,3 +1,4 @@
+import { isClaudeCompactionUuid, readClaudeCompactionSummaryUuid } from '../../../../features/code/common/native-compaction.ts';
 import { createClaudeStreamReconciler } from './stream-reconciliation.ts';
 import { projectClaudeUiLog } from './native-ui-log.ts';
 import { presentMcpElicitation } from './mcp-elicitation.ts';
@@ -143,6 +144,8 @@ export async function consumeStream(
   let nativeMessages = createClaudeNativeMessageTracker({ completePartial: true });
   let nativeSessionId = ctx.resumeSessionId;
   const nativeLogIds = new Set<string>();
+  let compactBoundary: { uuid: string; sessionId: string; summaryUuid?: string } | undefined;
+  let recordedCompactions: Set<string> | undefined;
   const printToolCalls = new Map<string, { uuid: string; sessionId: string; mcp: boolean }>();
   const activity = ctx.activity;
   let nestedToolCount = 0;
@@ -245,6 +248,56 @@ export async function consumeStream(
   }
 
   const ownedElicitations = new Set<string>();
+  function publishCompaction(summaryText?: string) {
+    const boundary = compactBoundary;
+    compactBoundary = undefined;
+    if (!boundary) return;
+    const { uuid, sessionId, summaryUuid } = boundary;
+    const key = (id: string) => JSON.stringify([sessionId, id]);
+    recordedCompactions ??= new Set((services.repository.chatQueries.threadData(threadId)?.messages ?? [])
+      .flatMap(({ context }) => {
+        if (!context?.claudeNativeCompaction || typeof context.cliUuid !== 'string') return [];
+        const native = context.claudeTerminalMessage;
+        return native && typeof native === 'object' && 'sessionId' in native && native.sessionId === sessionId
+          ? [key(context.cliUuid)] : [];
+      }));
+    const newBoundary = !recordedCompactions.has(key(uuid));
+    const newSummary = summaryUuid && summaryText && !recordedCompactions.has(key(summaryUuid));
+    if (!newBoundary && !newSummary) return;
+
+    const boundaryContext = {
+      cliUuid: uuid,
+      claudeTerminalMessage: { uuid, sessionId },
+      claudeNativeCompaction: 'boundary',
+      ...(summaryUuid ? { claudeNativeCompactionSummaryUuid: summaryUuid } : {}),
+    };
+    const label = 'Conversation compacted';
+    if (newBoundary) {
+      if (!writer.text && !thinking.hasContent && !toolActivity.entries.length && !currentMessageHasCliUuid) {
+        // The empty reply placeholder becomes the divider. The post-compaction response gets its own writer.
+        writer.finalize(label);
+        services.chat.updateMessageState(currentMessageId, { sender: 'system', forkable: false, context: boundaryContext });
+      } else {
+        services.repository.chatCommands.addMessage({ threadId, sender: 'system', text: label, forkable: false, context: boundaryContext });
+      }
+      recordedCompactions.add(key(uuid));
+    }
+    if (newSummary && summaryUuid && summaryText) {
+      services.repository.chatCommands.addMessage({
+        threadId, sender: 'system', text: summaryText, forkable: false,
+        context: { cliUuid: summaryUuid, claudeTerminalMessage: { uuid: summaryUuid, sessionId },
+          claudeNativeCompaction: 'summary', claudeNativeCompactionAnchor: uuid },
+      });
+      recordedCompactions.add(key(summaryUuid));
+    }
+
+    splitOnNextMessageStart = false;
+    currentMessageCliUuid = undefined;
+    streamApiMessageId = undefined;
+    nativeMessages = createClaudeNativeMessageTracker({ completePartial: true });
+    ({ currentMessageId, writer, toolActivity, thinking, currentMessageHasCliUuid } = splitMessage());
+  }
+
   try {
     // ─── Drain the event stream ──────────────────────────────────────────
     let eventCount = 0;
@@ -272,6 +325,7 @@ export async function consumeStream(
       // intermediate events (tool results, text deltas) that may arrive
       // between the approval and the stream resuming.
       const isMessageStart = line.type === 'assistant' || (line.type === 'stream_event' && (line as any).event?.type === 'message_start');
+      if (compactBoundary && (isMessageStart || line.type === 'result')) publishCompaction();
       if (splitOnNextMessageStart && isMessageStart) {
         splitOnNextMessageStart = false;
         nativeMessages = createClaudeNativeMessageTracker({ completePartial: true });
@@ -305,6 +359,25 @@ export async function consumeStream(
             cwd: line.cwd || '',
           },
         });
+        continue;
+      }
+
+      if (line.type === 'system' && line.subtype === 'compact_boundary') {
+        if (nativeSessionId && line.session_id === nativeSessionId && isClaudeCompactionUuid(line.uuid)
+          && !line.parent_tool_use_id && line.isReplay !== true && line.uuid !== compactBoundary?.uuid) {
+          publishCompaction();
+          compactBoundary = { uuid: line.uuid, sessionId: nativeSessionId, summaryUuid: readClaudeCompactionSummaryUuid(line.compact_metadata) };
+        }
+        continue;
+      }
+
+      if (line.type === 'user' && line.isSynthetic === true && !line.parent_tool_use_id && line.isReplay !== true
+        && compactBoundary?.summaryUuid && line.uuid === compactBoundary.summaryUuid && line.session_id === compactBoundary.sessionId) {
+        const content = line.message?.content;
+        const text = typeof content === 'string' ? content : Array.isArray(content)
+          ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+          : '';
+        if (text.trim()) publishCompaction(text);
         continue;
       }
 
@@ -755,6 +828,7 @@ export async function consumeStream(
     }
 
     if (!stillCurrent()) throw new Error('Claude turn was superseded before finalization');
+    publishCompaction();
 
     // ─── Stream drained — check for silent failures ─────────────────────
     // If no events arrived, the CLI likely failed immediately (wrong binary,

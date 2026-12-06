@@ -1,3 +1,4 @@
+import { readClaudeCompactionSummaryUuid } from '#features/code/common/native-compaction.ts'
 import { isClaudeNativeInterruption } from '#features/code/common/native-interruption.ts'
 import { presentClaudeCommandHistory } from '#features/code/be/services/claude-code/command-history.ts'
 import type { ClaudeNativeJournalEntry } from '#features/code/be/services/claude-code/terminal-journal.ts'
@@ -108,17 +109,12 @@ export function projectClaudeTerminalHistory(entry: ClaudeNativeJournalEntry): {
       : ''
     if (!text.trim()) return
     const timestamp = typeof source.timestamp === 'string' ? Date.parse(source.timestamp) : Number.NaN
-    const metadata = compaction === 'boundary' ? object(source.compactMetadata) : undefined
-    const segmentAnchor = object(metadata?.preservedSegment)?.anchorUuid
-    const messagesAnchor = object(metadata?.preservedMessages)?.anchorUuid
-    const summaryUuid = segmentAnchor ?? messagesAnchor
-    const hasSummaryUuid = typeof summaryUuid === 'string' && /^[a-f0-9-]{36}$/i.test(summaryUuid)
-      && (messagesAnchor === undefined || messagesAnchor === summaryUuid)
+    const summaryUuid = compaction === 'boundary' ? readClaudeCompactionSummaryUuid(source.compactMetadata) : undefined
     return { uuid: source.uuid, sessionId: entry.sessionId, sender: 'system', text, blocks: [],
       ...(Number.isFinite(timestamp) ? { timestamp } : {}),
       context: { cliUuid: source.uuid, claudeTerminalMessage: { uuid: source.uuid, sessionId: entry.sessionId },
         claudeNativeCompaction: compaction,
-        ...(hasSummaryUuid ? { claudeNativeCompactionSummaryUuid: summaryUuid } : {}),
+        ...(summaryUuid ? { claudeNativeCompactionSummaryUuid: summaryUuid } : {}),
         ...(compaction === 'summary' && typeof source.parentUuid === 'string'
           ? { claudeNativeCompactionAnchor: source.parentUuid } : {}) } }
   }

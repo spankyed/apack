@@ -136,6 +136,42 @@ it('applies an auto-compact window only to the explicitly requested process', as
   await fixture.idle();
 });
 
+it('renders the exact print compaction summary before the next reply and ignores duplicate or unrelated rows', async () => {
+  const fixture = setup();
+  const sessionId = '11111111-1111-4111-8111-111111111111';
+  const boundaryId = '22222222-2222-4222-8222-222222222222';
+  const summaryId = '33333333-3333-4333-8333-333333333333';
+  const boundary = {type: 'system', subtype: 'compact_boundary', uuid: boundaryId, session_id: sessionId,
+    compact_metadata: {trigger: 'auto', preserved_segment: {anchor_uuid: summaryId}, preserved_messages: {anchor_uuid: summaryId}}};
+  const summary = {type: 'user', isSynthetic: true, uuid: summaryId, session_id: sessionId,
+    message: {role: 'user', content: [{type: 'text', text: 'Exact native compact summary'}]}};
+  for (const prompt of ['Review the release', 'Continue the review']) {
+    const {id: messageId} = repository.chatCommands.addMessage({threadId: fixture.id, sender: 'user', text: prompt});
+    expect(await chat({threadId: fixture.id, text: prompt, messageId}, services)).toMatchObject({streaming: true});
+    const active = fixture.writers.at(-1)!;
+    active.events.write({type: 'command_lifecycle', state: 'started', command_uuid: active.input});
+    active.events.write({type: 'system', subtype: 'init', session_id: sessionId, cwd: '/fixture'});
+    active.events.write(boundary);
+    active.events.write({...summary, session_id: '44444444-4444-4444-8444-444444444444'});
+    active.events.write({...summary, isSynthetic: false});
+    active.events.write(summary);
+    active.events.write(boundary);
+    active.events.write(summary);
+    active.events.write({type: 'result', subtype: 'success', session_id: sessionId, user_message_uuid: active.input, result: 'Reviewed'});
+    await fixture.idle();
+  }
+  const rows = repository.chatQueries.threadData(fixture.id)!.messages!;
+  expect(rows.map(row => [row.sender, row.text])).toEqual([
+    ['user', 'Review the release'],
+    ['system', 'Conversation compacted'],
+    ['system', 'Exact native compact summary'],
+    ['assistant', 'Reviewed'],
+    ['user', 'Continue the review'],
+    ['assistant', 'Reviewed'],
+  ]);
+  expect(rows[2].context).toMatchObject({cliUuid: summaryId, claudeNativeCompactionAnchor: boundaryId});
+});
+
 it('snapshots a queued schema and forwards it when replayed', async () => {
   const fixture = setup({ cwd: '/fixture', forkPending: true });
   const requested = structuredClone(schema);
