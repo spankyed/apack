@@ -58,7 +58,7 @@ import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostRe
 import {useAttachments} from './composables/useAttachments.ts'
 import type {ImageReference} from '#generated/types.ts'
 import type {ThreadsState} from '../state.ts'
-const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; captureMediaCaption?(text: string): () => void; stageMedia?(worker: ClaudeBackgroundUiTarget, text: string, images: ImageReference[]): Promise<void>; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
+const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; terminalAttached?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; captureMediaCaption?(text: string): () => void; stageMedia?(worker: ClaudeBackgroundUiTarget, text: string, images: ImageReference[]): Promise<void>; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
 const emit = defineEmits<{leave: []; 'open-native': [question?: ClaudeBackgroundQuestionTarget]; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]}>()
 const actor: ThreadsState = useSurface(), root = ref<HTMLElement>(), mountId = ref<string>()
 const { state: threads, send: sendToThreads } = useState(actor)
@@ -201,8 +201,13 @@ function detach() {
   terminalHandoff.value = undefined
   rewindProblem.value = undefined
 }
-watch(() => JSON.stringify([props.threadId, props.target]), () => {
-  detach(); mountId.value = crypto.randomUUID(); renew(); heartbeat = setInterval(renew, 10000)
+watch([() => JSON.stringify([props.threadId, props.target]), () => props.terminalAttached], ([, attached]) => {
+  detach()
+  // The backend drops edits while raw input owns the worker. Return with a fresh binding.
+  if (attached) return
+  mountId.value = crypto.randomUUID()
+  renew()
+  heartbeat = setInterval(renew, 10000)
 }, {immediate: true})
 const actionKey = createClaudeActionKeyHandler(() => ({
   scope: props.active !== false && !props.disabled && attachment.value?.attachmentId ? `${mountId.value}:${attachment.value.attachmentId}` : undefined,

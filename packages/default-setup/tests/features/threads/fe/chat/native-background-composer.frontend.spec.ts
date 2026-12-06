@@ -31,6 +31,37 @@ it('routes controls through its child mount and retires that mount on worker rep
  expect(send.mock.calls.some(([event])=>event.type==='CLAUDE_TERMINAL_INPUT')).toBe(false)
 })
 
+it('retires prompt edits while the raw terminal is attached and keeps the same draft editor on return', async () => {
+ const target:ClaudeBackgroundUiTarget={ownerId:'child',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'}
+ const root=document.createElement('div')
+ document.body.append(root)
+ const terminalAttached=ref(false)
+ app=createApp({render:()=>h(NativeBackgroundComposer,{threadId:'thread',target,terminalAttached:terminalAttached.value,
+   draft:'Saved child draft',disabled:false,send:async()=>{}})})
+ app.mount(root)
+ const original=send.mock.calls.find(([event])=>event.type==='CLAUDE_UI_MOUNT')![0]
+ context.nativeUiViews[original.mountId]={threadId:'thread',attachmentId:'before',state:{status:'live'}}
+ await nextTick()
+ const editor=root.querySelector('textarea')!
+ expect(editor.disabled).toBe(false)
+
+ terminalAttached.value=true
+ await nextTick()
+ expect(editor.disabled).toBe(true)
+ expect(send).toHaveBeenLastCalledWith({type:'CLAUDE_UI_UNMOUNT',threadId:'thread',mountId:original.mountId})
+
+ terminalAttached.value=false
+ await nextTick()
+ const resumed=send.mock.calls.filter(([event])=>event.type==='CLAUDE_UI_MOUNT').at(-1)![0]
+ expect(resumed.mountId).not.toBe(original.mountId)
+ expect(resumed.backgroundView).toEqual(target)
+ expect(root.querySelector('textarea')).toBe(editor)
+ expect(editor.value).toBe('Saved child draft')
+ context.nativeUiViews[resumed.mountId]={threadId:'thread',attachmentId:'after',state:{status:'live'}}
+ await nextTick()
+ expect(editor.disabled).toBe(false)
+})
+
 it('renders the original child question and routes answers without changing the retained composer draft', async () => {
  const target:ClaudeBackgroundUiTarget={ownerId:'child',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'}
  const root=document.createElement('div');document.body.append(root);const leave=vi.fn()
