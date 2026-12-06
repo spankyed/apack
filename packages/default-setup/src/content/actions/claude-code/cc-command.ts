@@ -396,6 +396,12 @@ async function handleMcp(args: string[], services: Services, threadId?: string, 
   const argv = config
     ? [...parseCommandArguments(config[1]!), config[2]!, ...parseCommandArguments(config[3] ?? '')]
     : parseCommandArguments(rawText);
+  if (argv[0] === 'add-from-claude-desktop') {
+    const options = argv.slice(1, argv.includes('--') ? argv.indexOf('--') : undefined);
+    if (!options.some(option => option === '--help' || option === '-h')) {
+      return { text: 'Claude Desktop import opens an interactive picker on macOS or WSL. To import, run `claude mcp add-from-claude-desktop` in a terminal set to the intended project and Claude profile.' };
+    }
+  }
   const result = await services.cli.claudeCode.exec(['mcp', ...(argv.length ? argv : ['list'])], {
     ...(cwd && { cwd }), ...claudeProfileOptions(prior),
   });

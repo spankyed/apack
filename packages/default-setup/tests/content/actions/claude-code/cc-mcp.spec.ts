@@ -68,3 +68,20 @@ it('uses the saved session directory for both configuration reads and standalone
   [['mcp', 'reset-project-choices'], { cwd: '/projects/remembered' }],
  ])
 })
+
+
+it('returns terminal guidance for Desktop import without starting a piped CLI process', async () => {
+ const f = fixture()
+ for (const command of ['add-from-claude-desktop --scope project', 'add-from-claude-desktop -- --help']) {
+  const result = await f.run(command)
+  expect(result.text).toContain('interactive picker')
+  expect(result.text).toContain('intended project and Claude profile')
+ }
+ expect(f.exec).not.toHaveBeenCalled()
+})
+
+it('passes a Desktop import help request through to the native CLI', async () => {
+ const f = fixture()
+ await f.run('add-from-claude-desktop --help')
+ expect(f.exec).toHaveBeenCalledExactlyOnceWith(['mcp', 'add-from-claude-desktop', '--help'], {})
+})
