@@ -16,13 +16,14 @@
         :class="{ 'rotate-90': isOpen }"
       />
       <Wrench class="w-4 h-4 text-neutral-400 flex-shrink-0 self-center" />
-      <span class="text-sm text-neutral-200 truncate shrink min-w-[8rem]">{{ label }}</span>
+      <span class="text-sm text-neutral-200"
+        :class="state === 'awaiting-response' ? 'max-w-[55%] shrink-0 break-words' : 'min-w-[8rem] shrink truncate'">{{ label }}</span>
       <span v-if="state === 'streaming'" class="flex gap-1 flex-shrink-0 self-baseline" aria-hidden>
         <span class="w-1 h-1 rounded-full bg-neutral-500 streaming-dot" style="animation-delay: 0ms" />
         <span class="w-1 h-1 rounded-full bg-neutral-500 streaming-dot" style="animation-delay: 150ms" />
         <span class="w-1 h-1 rounded-full bg-neutral-500 streaming-dot" style="animation-delay: 300ms" />
       </span>
-      <span class="flex-1 min-w-8" />
+      <span class="flex-1" :class="state === 'awaiting-response' ? 'min-w-0' : 'min-w-8'" />
       <template v-if="previewEntry">
         <span class="text-[11px] text-neutral-500 flex-shrink-0">{{ previewEntry.tool }}</span>
         <span class="text-[11px] text-neutral-600 truncate font-mono text-right min-w-0">{{ toolInputSummary(previewEntry, detailsFor(previewEntry)) }}</span>
