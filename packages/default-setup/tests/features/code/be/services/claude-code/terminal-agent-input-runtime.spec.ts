@@ -62,7 +62,7 @@ function fixture(main = false, background = false) {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
-    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
+    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
   return { controller, native, picker, selector, choices, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
@@ -270,16 +270,26 @@ it('requires the original delayed Rewind picker and projects its mounted history
     {id:currentId,text:'(current)',kind:'current'},
   ]}})
   expect(await f.controller.panel(f.native,request)).toEqual(history)
-  const choices = {onChange:vi.fn(),defaultFocusValue:'conversation',options:[
+  const selectedMessage = {memoizedProps:{userMessage:message,isCurrent:false}}
+  const choices = {onChange:vi.fn(() => {
+    mount(selectedMessage,{type:f.choices,memoizedProps:{...choices,isDisabled:true}})
+    setTimeout(() => { f.parentRows.length = 0; f.closePanel() }, 80)
+  }),defaultFocusValue:'conversation',options:[
     {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
   ]}
-  mount({memoizedProps:{userMessage:message,isCurrent:false}},
-    {type:f.choices,memoizedProps:choices,children:[{memoizedProps:{...choices}}]})
+  mount(selectedMessage,{type:f.choices,memoizedProps:choices,children:[{memoizedProps:{...choices}}]})
   await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',selectedId,options:[
     {value:'conversation',label:'Restore conversation',input:false},
     {value:'summarize',label:'Summarize from here',input:true},
   ]}})
   await expect(f.controller.panel(f.native,{...request,client_id:'other-window'})).rejects.toThrow('panel expired')
+  const previous = (await f.controller.panel(f.native,request)).rewind!.revision
+  f.parentRows.push(message)
+  await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:randomUUID()}}))
+    .rejects.toThrow('controls changed')
+  await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:{kind:'restore',revision:previous}}))
+    .resolves.toEqual({open:false,restored:true})
+  expect(choices.onChange).toHaveBeenCalledExactlyOnceWith('conversation')
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
 })

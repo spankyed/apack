@@ -67,7 +67,7 @@ function nativeRewindFrame(n,entry){
  return entry.rewindFrame;
 }
 async function nativeRewindPanel(n,entry,request){
- if(entry.closed)return {open:false};
+ if(entry.closed)return {open:false,...(entry.rewindRestored?{restored:true}:{})};
  const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
  if(request.operation==='rewind-read')return {open:true,rewind:snapshot};
  if(!action||action.revision!==snapshot.revision||snapshot.disabled||before.consumed)throw Error('Native Rewind controls changed; refresh before choosing.');
@@ -88,10 +88,11 @@ async function nativeRewindPanel(n,entry,request){
   entry.current();
   if(entry.closed){
    if(!target)return {open:false};
-   if(!containsTarget())return {open:false,restored:true};
+   if(!containsTarget()){entry.rewindRestored=true;return {open:false,restored:true};}
   }else{
    const after=nativeRewindFrame(n,entry);
-   if(after!==before)return {open:true,rewind:after.snapshot};
+   // Restore briefly changes the mounted controls before the deferred native cut closes the picker.
+   if(after!==before&&(!choice||after.snapshot.stage==='notice'))return {open:true,rewind:after.snapshot};
   }
   await new Promise(resolve=>setTimeout(resolve,50));
  }
