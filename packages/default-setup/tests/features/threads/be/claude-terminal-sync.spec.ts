@@ -362,6 +362,39 @@ it('refreshes original generic previews in place and retires the message when it
   } finally { await release() }
 })
 
+it('reconciles a paused print input by its exact native journal identity', async () => {
+  const uuid = '22222222-2222-4222-8222-222222222222'
+  const otherUuid = '33333333-3333-4333-8333-333333333333'
+  const text = 'Keep the original composer text'
+  const references = { files: [{ name: 'release.md' }] }
+  fake.messages.push({ id: 'original', sender: 'user', text, references, context: {
+    agent: 'Claude Code', claudeNativePendingPrintInput: { uuid, sessionId },
+  } })
+  const nativeEntry = (id: string, content: string) => ({ sessionId, row: {
+    sessionId, uuid: id, type: 'user', turnOrigin: 'sdk', message: { role: 'user', content },
+  } })
+  const entries = [nativeEntry(uuid, 'Injected session prefix: ' + text), nativeEntry(otherUuid, text)]
+  let release!: () => Promise<void>
+  const owner = {
+    state: { ownerId: 'native', sessionId, cwd: directory, status: 'live', busy: false, tasks: [] },
+    busy: false, beforeRelease(listener: () => Promise<void>) { release = listener },
+    readJournal: async () => ({ entries, pending: false, problems: [] }),
+    refreshNotice: async () => {}, refreshMcpInput: async () => {},
+    getGenericToolPermissionDialogs: async () => [], getToolPermissionDialogs: async () => [],
+    getWorkflowDialogs: async () => [], getFileDialogs: async () => [], getBashDialogs: async () => [],
+    getQuestionDialogs: async () => [], getPlanDialogs: async () => [],
+  } as unknown as ClaudeNativeTerminalOwner
+  const { syncClaudeTerminalThread } = await import('#features/threads/be/claude-terminal-sync.ts')
+  syncClaudeTerminalThread('thread' as EntityId, owner, () => true, readLaunch)
+  await release()
+  expect(fake.messages).toHaveLength(2)
+  expect(fake.messages[0]).toMatchObject({ id: 'original', text, references, context: {
+    agent: 'Claude Code', cliUuid: uuid, claudeNativeUserMessage: { uuid, sessionId, text },
+  } })
+  expect(fake.messages[0].context).not.toHaveProperty('claudeNativePendingPrintInput')
+  expect(fake.messages[1].context).toMatchObject({ cliUuid: otherUuid })
+})
+
 it('persists original retirements, removes only matching assistant rows and refuses replay under a new owner', async () => {
   const session='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc',humanUuid='dddddddd-dddd-4ddd-8ddd-dddddddddddd'
   const row={sessionId:session,uuid,type:'assistant',message:{content:[{type:'text',text:'Retired original response'}]}}

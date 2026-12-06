@@ -72,9 +72,14 @@ export function syncClaudeTerminalThread(threadId: EntityId, owner: ClaudeNative
   const toolIds = new Set<string>(), toolCounts = new Map<string, number>()
   if (initial?.context?.claudeCode?.sessionId) toolCounts.set(initial.context.claudeCode.sessionId, initial.context.claudeCode.toolCallCount ?? 0)
   let lastTurnAt = initial?.context?.claudeCode?.lastTurnAt as number | undefined
+  const pendingPrintInputs = new Map<string, EntityId>()
   for (const message of initial?.messages ?? []) {
     if (!message.id) continue
     const context = object(message.context), terminal = object(context?.claudeTerminalMessage)
+    const pending = object(context?.claudeNativePendingPrintInput)
+    if (message.sender === 'user' && typeof pending?.uuid === 'string' && typeof pending.sessionId === 'string') {
+      pendingPrintInputs.set(JSON.stringify([pending.sessionId, pending.uuid]), message.id)
+    }
     const sessionId = typeof terminal?.sessionId === 'string' ? terminal.sessionId : initial?.context?.claudeCode?.sessionId
     for (const block of message.blocks ?? []) {
       if (block.type !== 'tool-activity' || !sessionId) continue
@@ -112,6 +117,22 @@ export function syncClaudeTerminalThread(threadId: EntityId, owner: ClaudeNative
     const row = projectClaudeTerminalHistory(entry)
     if (!row || row.sender === 'assistant' && retired.has(JSON.stringify([row.sessionId, row.uuid])) || row.sender === 'user' && rewoundUsers.has(JSON.stringify([row.sessionId, row.uuid])) || isRetiredRefusalNotice(row, JSON.stringify([row.sessionId, row.uuid]))) return
     const key = JSON.stringify([row.sessionId, row.uuid]), existing = nativeMessages.get(key)
+    const pendingId = row.sender === 'user' ? pendingPrintInputs.get(key) : undefined
+    if (pendingId) {
+      // A placeholder queue row can precede the journal's authored input.
+      if (row.context.claudeNativeQueuedPrompt) return
+      pendingPrintInputs.delete(key)
+      const held = repository.chatQueries.messageById(pendingId)
+      const input = object(row.context.claudeNativeUserMessage)
+      if (held?.sender === 'user' && input) {
+        const context = { ...held.context }
+        delete context.claudeNativePendingPrintInput
+        updateMessageState(pendingId, { context: { ...context, cliUuid: row.uuid,
+          claudeNativeUserMessage: { ...input, text: held.text ?? row.text } } })
+        nativeMessages.set(key, { id: pendingId, terminal: false })
+        return
+      }
+    }
     const references = row.sender === 'user' ? acceptedReferences.get(key) ?? row.references : row.references
     const queuedPrompt = row.context.claudeNativeQueuedPrompt === true
     if (existing && (!existing.terminal || (queuedPrompt && !existing.queuedPrompt))) return

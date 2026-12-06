@@ -342,6 +342,15 @@ export async function consumeStream(
       if (line.type === 'system' && line.subtype === 'init') {
         if (line.session_id) {
           nativeSessionId = line.session_id;
+          if (ctx.userMessageId && ctx.nativeInputId && !userUuidTracked) {
+            const message = services.repository.chatQueries.messageById(ctx.userMessageId as EntityId);
+            // The journal may keep an input even if Pause cancels its stream before the replay acknowledgement.
+            if (message?.sender === 'user' && !message.context?.cliUuid) {
+              services.chat.updateMessageState(ctx.userMessageId as EntityId, { context: {
+                ...message.context, claudeNativePendingPrintInput: { uuid: ctx.nativeInputId, sessionId: line.session_id },
+              } });
+            }
+          }
           log.debug('[stream] persisting sessionId from system/init', {
             threadId, sessionId: line.session_id, cwd: line.cwd || 'NONE',
           });
@@ -567,9 +576,11 @@ export async function consumeStream(
             userUuidTracked = true;
           } else if (line.uuid) {
             const accepted = projectClaudeInputReplay(line.message?.content, ctx.text, ctx.submittedPrompt, { uuid: line.uuid, sessionId: line.session_id || nativeSessionId });
+            const context = { ...services.repository.chatQueries.messageById(ctx.userMessageId as EntityId)?.context };
+            delete context.claudeNativePendingPrintInput;
             services.chat.updateMessageState(ctx.userMessageId as any, {
               ...(accepted.text !== undefined ? { text: accepted.text } : {}),
-              context: { cliUuid: line.uuid, ...(accepted.claudeNativeUserMessage ? { claudeNativeUserMessage: accepted.claudeNativeUserMessage } : {}), ...(accepted.claudeSubmittedText !== undefined ? { claudeSubmittedText: accepted.claudeSubmittedText } : {}) },
+              context: { ...context, cliUuid: line.uuid, ...(accepted.claudeNativeUserMessage ? { claudeNativeUserMessage: accepted.claudeNativeUserMessage } : {}), ...(accepted.claudeSubmittedText !== undefined ? { claudeSubmittedText: accepted.claudeSubmittedText } : {}) },
             } as any);
             userUuidTracked = true;
           }

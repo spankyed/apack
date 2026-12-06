@@ -175,7 +175,8 @@ it('renders the exact print compaction summary before the next reply and ignores
 
 it.each([false, true])('finishes a paused print response without leaving a Thinking placeholder (partial: %s)', async partial => {
   const fixture = setup();
-  expect(await chat({threadId: fixture.id, text: 'Review the release'}, services)).toMatchObject({streaming: true});
+  const human = repository.chatCommands.addMessage({threadId: fixture.id, sender: 'user', text: 'Review the release'});
+  expect(await chat({threadId: fixture.id, text: human.text, messageId: human.id}, services)).toMatchObject({streaming: true});
   const active = fixture.writers.at(-1)!;
   active.events.write({type: 'command_lifecycle', state: 'started', command_uuid: active.input});
   active.events.write({type: 'system', subtype: 'init', session_id: 'fixture-session', cwd: '/fixture'});
@@ -194,6 +195,9 @@ it.each([false, true])('finishes a paused print response without leaving a Think
     expect(reply?.responseTimestamp).toBeDefined();
   });
   expect(rows().some(row => row.text === 'Thinking…')).toBe(false);
+  const retained = rows().find(row => row.id === human.id);
+  expect(retained?.context).toMatchObject({claudeNativePendingPrintInput: {uuid: active.input, sessionId: 'fixture-session'}});
+  expect(retained?.context?.cliUuid).toBeUndefined();
 });
 
 it('snapshots a queued schema and forwards it when replayed', async () => {
