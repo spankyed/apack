@@ -80,6 +80,10 @@ const terminalViews = createClaudeTerminalViews({
     const question = control?.kind === 'question' ? control.dialog : undefined
     return question ? {id: question.id, revision: question.revision} : undefined
   },
+  backgroundRewindDraft(key, target) {
+    const owner = getNativeBackgroundDesktopOwner(key, {sessionId: target.parentSessionId, continuedInSessionId: target.jobSessionId})
+    return matchesClaudeBackgroundUiTarget(owner, target) ? owner?.terminalRewindDraft : undefined
+  },
   backgroundTurn(key, target) {
     const owner = getNativeBackgroundDesktopOwner(key, {sessionId: target.parentSessionId, continuedInSessionId: target.jobSessionId})
     return matchesClaudeBackgroundUiTarget(owner, target) ? owner?.controls.turn : undefined

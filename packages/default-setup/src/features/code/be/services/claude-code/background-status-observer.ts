@@ -21,6 +21,7 @@ export interface ClaudeBackgroundDesktopOwner {
   readonly id: string
   readonly parentSessionId: string
   readonly identity: Readonly<ClaudeBackgroundStatusIdentity>
+  readonly terminalRewindDraft?: true
   readonly transport: ClaudeTerminalUiTransport
   readonly controls: ReturnType<typeof createClaudeBackgroundControls>
   readonly done: Promise<void>
@@ -158,10 +159,14 @@ export async function createClaudeBackgroundStatusObserver(options: {
     } }
     let finish!: () => void
     const done = new Promise<void>(resolve => { finish = resolve })
-    const owner: ClaudeBackgroundDesktopOwner = {id: ownerId, parentSessionId, identity: Object.freeze({...identity}), transport, done, get controls() { return controls }}
+    const owner: ClaudeBackgroundDesktopOwner = {id: ownerId, parentSessionId, identity: Object.freeze({...identity}), transport, done,
+      get terminalRewindDraft() { return currentChildUi()?.owner === owner && childUi?.rewindDraft ? true : undefined },
+      get controls() { return controls },
+    }
     childUi = {statusRegistration: registration, identity: scope, token: config.token, bridge, transport, owner, helper: createClaudeBackgroundHelperProjection(), main: createClaudeBackgroundMainObservation({configPath: proof.configPath, sessionId: identity.activeSessionId, pid: identity.pid, recoverObservedMain: true}), helperConfigPath: proof.configPath, helperGeneration: config.generations.subagent, finish}
     const controls = createClaudeBackgroundControls({sessionId: identity.activeSessionId, transport, changed: () => changed(true)})
     // Native authority can restore the desktop before there is a status sample to publish.
+    void refreshRewindDraft(childUi)
     changed(true)
     return transport
   }
@@ -436,7 +441,6 @@ export async function createClaudeBackgroundStatusObserver(options: {
       const nativeLatest = current?.main.matchesCost(value.totalCostUsd) && (!formatted || formatter?.startedAt === undefined || current.main.startedAt! >= formatter.startedAt)
       const text = nativeLatest ? current?.main.value(value.totalCostUsd) : formatted ? formatter?.value : undefined
       return {...value, ...(text !== undefined ? {statusLine: text} : {}),
-        ...(current?.rewindDraft ? {terminalRewindDraft: true} : {}),
         ...(current ? {agents: current.helper.tasks.filter(task => task.statusText !== undefined)} : {})}
     },
     get available() { return !closed },

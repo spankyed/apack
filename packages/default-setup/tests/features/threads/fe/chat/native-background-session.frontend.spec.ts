@@ -388,15 +388,14 @@ it('shows the failed launcher diagnostic only on its addressed background card',
 it('shows a recalled terminal draft only for the matching worker and preserves Reply', async () => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const jobId = '11111111'
-  const state: ClaudeBackgroundSessionState = {
+  const state = reactive<ClaudeBackgroundSessionState>({
     ...continuation, revision: 1, operation: 'refresh', status: 'done',
     session: { id: jobId, sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
-  }
-  const info = reactive({ jobId, sessionId: 'root', pid: 119, model: 'sonnet', turns: 2, startedAt: 1, observedAt: 2, terminalRewindDraft: true as true | undefined })
+  })
   const onOpen = vi.fn(), attached = ref(false)
   const root = document.createElement('div')
   document.body.append(root)
-  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, info, canReply: true, attached: attached.value, onOpen }) })
+  const app = createApp({ render: () => h(NativeBackgroundSession, { continuation, state, canReply: true, attached: attached.value, onOpen }) })
   try {
     app.mount(root)
     root.querySelector<HTMLButtonElement>('button[aria-label="Reply"]')!.click()
@@ -406,14 +405,18 @@ it('shows a recalled terminal draft only for the matching worker and preserves R
     draft.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick()
     const recalled = () => Array.from(root.querySelectorAll('button')).find(button => button.textContent === 'Open recalled draft')
+    // A revived desktop worker can report its draft independently of model and usage status.
+    state.desktop = { ownerId: 'worker', parentSessionId: 'parent', sessionId: 'root', jobSessionId: 'root', jobId, pid: 119, processStart: 'started' }
+    state.terminalRewindDraft = true
+    await nextTick()
     recalled()!.click()
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(continuation, jobId, undefined)
-    expect(draft.value).toBe('Keep my Reply')
+    expect(root.querySelector('textarea')?.value).toBe('Keep my Reply')
     attached.value = true
     await nextTick()
     expect(recalled()).toBeUndefined()
     attached.value = false
-    info.pid = 201
+    state.session = { ...state.session!, pid: 201 }
     await nextTick()
     expect(recalled()).toBeUndefined()
   } finally {

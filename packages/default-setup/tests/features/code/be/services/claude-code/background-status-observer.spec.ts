@@ -232,7 +232,7 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(observer.value?.statusLine).toBeUndefined();policyReady=true
   expect((await post('/background-status',helperSnapshot(2))).code).toBe(200)
   expect(observer.value?.statusLine).toBe('Original startup caption')
-  await vi.waitFor(()=>expect(observer.value?.terminalRewindDraft).toBe(true))
+  await vi.waitFor(()=>expect(observer.desktopOwner?.terminalRewindDraft).toBe(true))
   recalledDraftAvailable=false
   cachedMainStatus='Original startup caption'
   const readWorkerConfig = async () => JSON.parse(await readFile(join(worker,'observer.json'),'utf8'))
@@ -250,7 +250,7 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(observer.value?.statusLine).toBeUndefined()
   expect((await post('/background-status',oldReport)).code).toBe(409)
   configured=await post('/background-status',helperSnapshot(1));expect(configured.code).toBe(200)
-  await vi.waitFor(()=>expect(observer.value?.terminalRewindDraft).toBeUndefined())
+  await vi.waitFor(()=>expect(observer.desktopOwner?.terminalRewindDraft).toBeUndefined())
   expect(await observer.desktopTransport()).toBe(transport)
   const afterRenewal = await readWorkerConfig()
   expect(afterRenewal.transportEpoch).toBe(beforeRenewal.transportEpoch)

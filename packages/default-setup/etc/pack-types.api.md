@@ -824,6 +824,7 @@ interface ClaudeBackgroundDesktopOwner {
     readonly id: string;
     readonly parentSessionId: string;
     readonly identity: Readonly<ClaudeBackgroundStatusIdentity>;
+    readonly terminalRewindDraft?: true;
     readonly transport: ClaudeTerminalUiTransport;
     readonly controls: ReturnType<typeof createClaudeBackgroundControls>;
     readonly done: Promise<void>;
@@ -898,6 +899,7 @@ interface ClaudeBackgroundSessionState {
         revision: string;
     };
     desktop?: ClaudeBackgroundUiTarget;
+    terminalRewindDraft?: true;
     status: 'done' | 'error' | 'pending';
     session?: ClaudeBackgroundSession;
     problem?: string;
@@ -919,7 +921,6 @@ interface ClaudeBackgroundStatus {
     };
     totalCostUsd?: number;
     statusLine?: string;
-    terminalRewindDraft?: true;
     agents?: ClaudeNativeTerminalTask[];
 }
 

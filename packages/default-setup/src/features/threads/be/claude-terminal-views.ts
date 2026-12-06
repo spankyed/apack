@@ -93,6 +93,7 @@ export interface ClaudeBackgroundSessionState {
   question?: {id: string; revision: string}
   approval?: {id: string; revision: string}
   desktop?: ClaudeBackgroundUiTarget
+  terminalRewindDraft?: true
   status: 'pending' | 'done' | 'error'
   session?: ClaudeBackgroundSession
   problem?: string
@@ -221,6 +222,7 @@ export function createClaudeTerminalViews(dependencies: {
   retireBackgroundAgent?(threadId: string, worker: ClaudeBackgroundUiTarget): void
   backgroundApproval?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; revision: string} | undefined
   backgroundQuestion?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; revision: string} | undefined
+  backgroundRewindDraft?(threadId: string, target: ClaudeBackgroundUiTarget): true | undefined
   backgroundTurn?(threadId: string, target: ClaudeBackgroundUiTarget): {id: string; cancelled: boolean} | undefined
   interruptBackground?(threadId: string, request: ClaudeBackgroundTurnInterruptRequest): Promise<void>
   desktopCurrent?(threadId: string, target: ClaudeBackgroundUiTarget): boolean
@@ -553,8 +555,10 @@ export function createClaudeTerminalViews(dependencies: {
       mcpOperation = { sequence, status, ...(problem !== undefined && { problem }) }
     }
     try {
+      const background = view.background, desktop = background?.desktop
+      const terminalRewindDraft = desktop && dependencies.backgroundRewindDraft?.(view.threadId, desktop)
       view.send({ type: 'CLAUDE_TERMINAL_STATE', backgroundInfo: dependencies.backgroundInfo?.(view.threadId), canReplyBackground: dependencies.get(view.threadId) ? dependencies.get(view.threadId)?.canReplyBackground === true : !!dependencies.replyBackground && !!dependencies.continuation?.(view.threadId), threadId: view.threadId, mountId: view.mountId,
-        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: view.background, backgroundAgent: view.backgroundAgent, backgroundTerminalInUse: view.background?.desktop ? backgroundTerminalInUse(view.threadId) : undefined, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
+        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: background && terminalRewindDraft ? {...background, terminalRewindDraft} : background, backgroundAgent: view.backgroundAgent, backgroundTerminalInUse: view.background?.desktop ? backgroundTerminalInUse(view.threadId) : undefined, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
       if (output.length) view.sequence = output.at(-1)!.sequence
     } catch { drop(key) }
   }
