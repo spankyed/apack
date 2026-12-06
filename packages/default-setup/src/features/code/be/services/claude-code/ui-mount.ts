@@ -513,7 +513,13 @@ export function mountClaudeUi(options: {
       const command = agentInput.command
       agentInput = { revision, status: 'deciding', command, decision }; publish(lastState)
       try {
-        await owner.handle.ui.answerAgentCommand({ client_id: client.client_id, command_id: commandId, decision })
+        const identity = { client_id: client.client_id, command_id: commandId }
+        let outcome = await owner.handle.ui.answerAgentCommand({ ...identity, decision })
+        while ('pending' in outcome && current()) {
+          await new Promise(resolve => setTimeout(resolve, 250))
+          if (!current()) return
+          outcome = await owner.handle.ui.answerAgentCommand({ ...identity, operation: 'read' })
+        }
         if (current()) { agentInput = { revision, status: 'command_done', command, decision }; publish(lastState); void refreshAgent() }
       } catch (error) { if (current()) { agentInput = { revision, status: 'error', problem: error instanceof Error ? error.message : 'Native command decision failed' }; publish(lastState) } }
     },

@@ -34,7 +34,7 @@ function fixture() {
     Ldt: (task?: typeof tasks[number]) => task?.type === 'local_agent' && !task.forkWorker && task.evictAfter !== 0,
     xp: (task?: typeof tasks[number]) => task?.type === 'in_process_teammate',
   }
-  const { run, background } = vm.runInNewContext(claudeTerminalTaskRuntime + ';({run: nativeTaskControl, background: nativeBackgroundAgentControl})', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands }) as {
+  const { run, background } = vm.runInNewContext(claudeTerminalTaskRuntime + ';({run: nativeTaskControl, background: nativeBackgroundAgentControl})', { nativeViewFacts, randomUUID: () => '12345678-1234-1234-1234-123456789abc', retireNativeAgentCommands: retireCommands, nativeAgentCompacting: () => false }) as {
     run: (n: unknown, binding: unknown, request: unknown, abort: unknown, current: () => void) => Promise<any>
     background: (n: unknown, binding: unknown, request: unknown, abort: AbortController, config: () => unknown, hasClients: () => boolean, inputClientCurrent?: () => boolean) => Promise<any>
   }

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { claudeTerminalAgentInputRuntime } from '#features/code/be/services/claude-code/terminal-agent-input-runtime.ts'
 import { CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/be/services/claude-code/ui-text-limits.ts'
 
-function fixture(main = false) {
+function fixture(main = false, background = false) {
   let draft = '', sequence = 1, sessionId = 'session', panelShown = false, finish!: () => void
   const messageId = randomUUID(), rows: unknown[] = [], parentRows: unknown[] = [], notices: { current?: unknown } = {}
   const cancel = vi.fn(() => finish()), confirm = vi.fn(() => finish())
@@ -43,15 +43,15 @@ function fixture(main = false) {
     else { rows.push({ uuid: messageId, type: 'user', origin: { kind: 'human' }, message: { content: draft } }); draft = '' }
     return { entered: true }
   })
-  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nreturn { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
-  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
+  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nif(config.jobSessionId)submitNativeBackgroundAgentDraft=()=>ownerPost();return { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
+  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
-    answer(n: unknown, request: { client_id: string; command_id: string; decision: string }): Promise<unknown>
+    answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read' }): Promise<unknown>
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, module, command, task, changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -119,6 +119,42 @@ it('rejects a pending Confirm if Cancel closes the original dialog first', async
   await pending
   expect(f.cancel).toHaveBeenCalledOnce()
   expect(f.confirm).not.toHaveBeenCalled()
+})
+
+it('holds an inline background Compact decision until its exact manual boundary is visible', async () => {
+  const f = fixture(false, true)
+  const boundaryId = randomUUID()
+  const boundary = { type: 'system', subtype: 'compact_boundary', uuid: boundaryId, compactMetadata: { trigger: 'manual' } } as const
+  const original = Promise.withResolvers<unknown>()
+  const returned = Promise.withResolvers<void>()
+  f.module.call.mockImplementationOnce(() => original.promise)
+  f.confirm.mockImplementationOnce(() => {
+    f.closePanel()
+    void f.command('compact').load().then(async module => {
+      await module.call('', { commandMessageUuid: f.messageId })
+      returned.resolve()
+    })
+  })
+  const request = { client_id: 'client', text: '/compact' }
+  const dialog = await f.controller.dispatch(f.native, request, new AbortController())
+  expect(dialog.kind).toBe('confirmation')
+  const ticket = { client_id: 'client', command_id: dialog.id }
+  const read = () => f.controller.answer(f.native, { ...ticket, operation: 'read' })
+
+  await expect(f.controller.answer(f.native, { ...ticket, decision: 'confirm' })).resolves.toEqual({ pending: true })
+  await expect(f.controller.answer(f.native, { ...ticket, decision: 'confirm' })).rejects.toThrow('confirmation expired')
+  await expect(f.controller.answer(f.native, { ...ticket, client_id: 'other-window', operation: 'read' })).rejects.toThrow('confirmation expired')
+  await expect(read()).resolves.toEqual({ pending: true })
+  f.parentRows.push({ ...boundary, uuid: randomUUID() })
+  f.rows.push(boundary)
+  original.resolve({ type: 'compact', compactionResult: { boundaryMarker: boundary } })
+  await returned.promise
+  await expect(read()).resolves.toEqual({ pending: true })
+
+  f.parentRows.push(boundary)
+  await vi.waitFor(async () => { await expect(read()).resolves.toEqual({ answered: true, boundaryId }) })
+  f.move()
+  await expect(read()).rejects.toThrow('selection changed')
 })
 
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {

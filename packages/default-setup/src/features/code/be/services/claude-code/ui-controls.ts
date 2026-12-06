@@ -625,10 +625,17 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) throw new ClaudeProtocolError('native Agent panel capability is unavailable')
       return z.object({ open: z.boolean() }).strict().parse(await request({ subtype: 'apack_ui_agent_panel', ...valid }))
     },
-    async answerAgentCommand(options: { client_id: string; command_id: string; decision: 'confirm' | 'cancel' }) {
-      const valid = z.object({ client_id: clientId, command_id: z.string().uuid(), decision: z.enum(['confirm', 'cancel']) }).strict().parse(options)
+    async answerAgentCommand(options: { client_id: string; command_id: string } & ({ decision: 'confirm' | 'cancel' } | { operation: 'read' })) {
+      const identity = { client_id: clientId, command_id: z.string().uuid() }
+      const valid = z.union([
+        z.object({ ...identity, decision: z.enum(['confirm', 'cancel']) }).strict(),
+        z.object({ ...identity, operation: z.literal('read') }).strict(),
+      ]).parse(options)
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) throw new ClaudeProtocolError('native Agent command capability is unavailable')
-      return z.object({ answered: z.literal(true) }).strict().parse(await request({ subtype: 'apack_ui_agent_command', ...valid }))
+      return z.union([
+        z.object({ answered: z.literal(true), boundaryId: z.string().uuid().optional() }).strict(),
+        z.object({ pending: z.literal(true) }).strict(),
+      ]).parse(await request({ subtype: 'apack_ui_agent_command', ...valid }))
     },
     async clientEvent(options: {client_id:string;id:string;sequence:number;event:ClaudeUiClientInput}) {
       const valid=z.object({client_id:clientId,id:z.string().uuid(),sequence:z.number().int().positive().safe(),event:clientInput}).strict().parse(options)

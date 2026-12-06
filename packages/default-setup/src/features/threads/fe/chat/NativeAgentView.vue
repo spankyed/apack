@@ -93,7 +93,7 @@
       <p class="text-sm text-neutral-200 [overflow-wrap:anywhere]">{{ state.agentInput.command.title }}</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button ref="cancelCommand" type="button" :disabled="commandSending" class="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" @click="decideCommand('cancel')">Cancel</button>
-        <button type="button" :disabled="commandSending" class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" @click="decideCommand('confirm')">{{ state.agentInput.command.confirmLabel }}</button>
+        <button type="button" :disabled="commandSending" class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" @click="decideCommand('confirm')">{{ backgroundWorker && state.agentInput.command.commandName === 'compact' && state.agentInput.status === 'deciding' && state.agentInput.decision === 'confirm' ? 'Compacting conversation…' : state.agentInput.command.confirmLabel }}</button>
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>

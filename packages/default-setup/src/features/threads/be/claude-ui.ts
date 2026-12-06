@@ -321,7 +321,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
   if (view?.backgroundView && event.type !== 'CLAUDE_UI_MOUNT' && event.type !== 'CLAUDE_UI_UNMOUNT'
     && ownsBackgroundTerminal?.(client, view.threadId)) return
   if (view?.backgroundView?.agent && !['CLAUDE_UI_MOUNT', 'CLAUDE_UI_UNMOUNT', 'CLAUDE_UI_AGENT_HISTORY',
-    'CLAUDE_UI_AGENT_INPUT', 'CLAUDE_UI_SETTINGS', 'CLAUDE_UI_COMMAND_PANEL',
+    'CLAUDE_UI_AGENT_INPUT', 'CLAUDE_UI_SETTINGS', 'CLAUDE_UI_COMMAND_PANEL', 'CLAUDE_UI_COMMAND_DECISION',
     'CLAUDE_UI_PRESS', 'CLAUDE_UI_FIELD', 'CLAUDE_UI_SCROLL', 'CLAUDE_UI_TRANSCRIPT_LAYOUT'].includes(event.type)) return
   if (event.type === 'CLAUDE_PROMPT_HOST_RESPONSE') {
     if (!view) return

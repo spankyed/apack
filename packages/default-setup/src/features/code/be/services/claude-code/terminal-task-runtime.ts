@@ -193,7 +193,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
  };
  requireSource();
  if(request.operation==='input'){
-  if(backgroundAgentInputPending)throw Error('A background Agent message is already pending');
+  if(backgroundAgentInputPending||nativeAgentCompacting())throw Error('A background Agent submission is already pending');
   const requireInputOwner=()=>{
    requireSource();
    if(inputClientCurrent?.()!==true)throw Error('Native background Agent UI client is detached');
@@ -210,9 +210,10 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
   backgroundAgentInputPending=true;
   try{
    if(parsed){
+    if(typeof request.client_id!=='string')throw Error('Open the native session to run this Agent command.');
     const command=n.engine.Rs(parsed.commandName,binding.commands());
-    // These panels already have a structured host. The original prompt owns the Model and Fast guards.
-    if(!command||!['local','local-jsx'].includes(command.type)||!['status','help','usage','model','fast'].includes(command.name)||typeof request.client_id!=='string')
+    // The original prompt owns the Model and Fast guards and the Compact confirmation.
+    if(!command||!['local','local-jsx'].includes(command.type)||!['status','help','usage','model','fast','compact'].includes(command.name))
      throw Error('Open the native session to run this Agent command.');
     return await dispatchNativeAgentInput(n,{client_id:request.client_id,text:prepared.input},abort);
    }
@@ -221,7 +222,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
    return {kind:'input',messageId:input.messageId,previousStatus};
   }finally{backgroundAgentInputPending=false;}
  }
- if(request.operation==='background'&&backgroundAgentInputPending)throw Error('Wait for the background Agent message before returning.');
+ if(request.operation==='background'&&(backgroundAgentInputPending||nativeAgentCompacting()))throw Error('Wait for the background Agent submission before returning.');
  if(request.operation==='foreground'){
   const context=binding.toolContext(abort);
   if(hasDesktopClients()||context.dialogStore.getState().open.length)throw Error('Finish the background prompt or dialog before opening an Agent');

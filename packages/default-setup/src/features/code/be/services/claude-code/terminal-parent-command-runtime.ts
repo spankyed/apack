@@ -12,6 +12,9 @@ function parentCommandScope(n,entry,transition=false){
  if(transition&&run?.returned&&run.reset&&run.sessionAfter!==entry.sessionId&&facts.sessionId===run.sessionAfter&&facts.sequence===run.sequenceAfter)return facts;
  throw Error('Native parent command session or selection changed');
 }
+function nativeManualCompactBoundary(binding,id){
+ return (binding.messages?.()??[]).some(row=>row.uuid===id&&row.type==='system'&&row.subtype==='compact_boundary');
+}
 function observeNativeParentCommand(command){
  if(parentCommandLoaders.has(command))return;
  const descriptor=Object.getOwnPropertyDescriptor(command,'load');
@@ -24,7 +27,7 @@ function observeNativeParentCommand(command){
   if(descriptor&&!descriptor.configurable&&descriptor.writable===false)throw Error('Original native command call cannot be observed');
   const original=module.call;let proxy;
   const call=function(...args){
-   const operation=agentDispatch,entry=operation?.parentTicket;
+   const operation=agentDispatch,entry=operation?.parentTicket??operation?.compactTicket;
    if(!entry||operation.commandDefinition!==command||entry.lifecycle)return Reflect.apply(original,this===proxy?module:this,args);
    const run=entry.lifecycle={started:true},context=args[1],query=context&&Object.getOwnPropertyDescriptor(context,'onQueryEvent');
    run.commandMessageId=typeof context?.commandMessageUuid==='string'?context.commandMessageUuid:undefined;
