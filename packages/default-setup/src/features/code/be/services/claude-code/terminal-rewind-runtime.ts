@@ -7,6 +7,31 @@ const nativeRewindCloseScope=new AsyncLocalStorage();
 const nativeRewindRestoreLabels=new Map([
  ['conversation','Restore conversation'],['code','Restore code'],['both','Restore code and conversation'],
 ]);
+const nativeRewindSummaryChoices=new Map([
+ ['from',{value:'summarize',label:'Summarize from here'}],['up_to',{value:'summarize_up_to',label:'Summarize up to here'}],
+]);
+function observeNativeRewindController(controller,getEntry){
+ if(!controller||typeof controller!=='object')return controller;
+ const methods=new WeakMap();
+ return new Proxy(controller,{get(owner,key){
+  const value=Reflect.get(owner,key,owner);
+  if(typeof value!=='function')return value;
+  if(!methods.has(value)){
+   const forwarded=key==='handleSummarize'?function(message,context,direction){
+    const attempt=nativeRewindCloseScope.getStore(), entry=getEntry();
+    if(attempt?.summary&&attempt===entry?.rewindAttempt){
+     if(attempt.summary.accepted||message?.uuid!==attempt.target||direction!==attempt.summary.direction||context!==attempt.summary.context)
+      throw Error('Claude’s summary selection or context changed. Your draft was kept.');
+     entry.current();
+     attempt.summary.accepted=true;
+    }
+    return Reflect.apply(value,owner,arguments);
+   }:value.bind(owner);
+   methods.set(value,forwarded);
+  }
+  return methods.get(value);
+ }});
+}
 function nativeRewindMessageLabel(message){
  const input=message?.stackedOriginalInput??message?.message?.content;
  if(typeof input==='string')return input.trim().slice(0,2048)||'(no prompt)';
@@ -92,11 +117,26 @@ function nativeRewindClosed(entry){
  const attempt=entry.rewindAttempt;
  if(!attempt)return {open:false};
  const targetPresent=nativeRewindTargetPresent(entry,attempt.target);
- const correctHistory=targetPresent===(attempt.choice==='code');
- const fileResult=attempt.choice==='conversation'||attempt.nativeClosed&&attempt.returned;
- if(correctHistory&&fileResult){entry.rewindRestored=true;return {open:false,restored:true};}
+ const nativeComplete=attempt.nativeClosed&&attempt.returned;
+ const correctHistory=attempt.summary
+  ?nativeComplete&&nativeRewindSummaryApplied(entry,attempt,targetPresent)
+  :targetPresent===(attempt.choice==='code')&&(attempt.choice==='conversation'||nativeComplete);
+ if(correctHistory){entry.rewindRestored=true;return {open:false,restored:true};}
  if(!nativeRewindActionPending(attempt))return {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'};
  return {open:true,rewind:attempt.waiting};
+}
+function nativeRewindSummaryApplied(entry,attempt,targetPresent){
+ const {accepted,direction,context,before}=attempt.summary;
+ const messages=entry.rewindBinding.messages?.();
+ return accepted&&Array.isArray(messages)&&targetPresent===(direction==='up_to')
+  &&messages.some(row=>row.type==='system'&&row.subtype==='compact_boundary'&&row.compactMetadata?.trigger==='manual'&&!before.has(row.uuid))
+  &&messages.some(row=>row.type==='user'&&row.isCompactSummary===true&&!before.has(row.uuid)
+   &&(!row.summarizeMetadata||row.summarizeMetadata.direction===direction&&row.summarizeMetadata.userContext===context));
+}
+function nativeRewindSummaryOption(frame,direction){
+ const expected=nativeRewindSummaryChoices.get(direction);
+ if(!expected||frame.snapshot.stage!=='options')return;
+ return frame.control.options.find(option=>option.type==='input'&&option.value===expected.value&&option.label===expected.label&&typeof option.onChange==='function');
 }
 function nativeRewindActionPending(attempt){
  return attempt&&(Date.now()<attempt.deadline||attempt.choice!=='conversation'&&!attempt.settled);
@@ -117,21 +157,36 @@ async function nativeRewindPanel(n,entry,request){
  const requestedChoice=action.kind==='restore'?action.choice??'conversation':undefined;
  const choice=snapshot.stage==='options'&&nativeRewindRestoreLabels.has(requestedChoice)
   ?snapshot.options.find(option=>option.value===requestedChoice&&option.label===nativeRewindRestoreLabels.get(requestedChoice)&&!option.input):undefined;
- if(action.kind!=='cancel'&&!row&&!choice)throw Error('Native Rewind action is unavailable');
+ const summaryOption=action.kind==='summarize'?nativeRewindSummaryOption(before,action.direction):undefined;
+ if(action.kind!=='cancel'&&!row&&!choice&&!summaryOption)throw Error('Native Rewind action is unavailable');
  if(choice&&choice.value!=='conversation'&&!snapshot.files)throw Error('Claude’s file restore preview is unavailable.');
  if(row?.kind==='previous_session')throw Error('Open the native terminal to resume the previous session.');
- const target=choice?snapshot.selectedId:row?.kind==='message'?row.id:undefined;
+ const target=choice||summaryOption?snapshot.selectedId:row?.kind==='message'?row.id:undefined;
  if(target&&nativeRewindTargetPresent(entry,target)!==true)throw Error('Native Rewind history changed; refresh before choosing.');
  entry.current();
  before.consumed=true;
  entry.rewindAttempt=undefined;
  const deadline=Date.now()+2500;
  if(row)await before.control.onSelect(row.index);
- else if(choice){
-  const attempt={target,deadline,choice:choice.value,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+ else if(choice||summaryOption){
+  const attempt={target,deadline,choice:choice?.value??summaryOption.value,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
   entry.rewindAttempt=attempt;
   try{
-   await nativeRewindCloseScope.run(attempt,()=>before.control.onChange(choice.value));
+   let controls=before.control;
+   if(summaryOption){
+    if(typeof action.context!=='string'||action.context.length>2048)throw Error('Invalid native summary context');
+    const context=action.context.trim();
+    const messages=entry.rewindBinding.messages?.();
+    if(!Array.isArray(messages))throw Error('Claude’s summary history is unavailable.');
+    attempt.summary={direction:action.direction,context:context||undefined,before:new Set(messages.map(row=>row.uuid))};
+    summaryOption.onChange(context);
+    await new Promise(resolve=>setImmediate(resolve));
+    const afterEdit=nativeRewindFrame(n,entry);
+    if(afterEdit.snapshot.selectedId!==target||afterEdit.snapshot.disabled||!nativeRewindSummaryOption(afterEdit,action.direction))
+     throw Error('Claude’s summary controls changed. Your draft was kept.');
+    controls=afterEdit.control;
+   }
+   await nativeRewindCloseScope.run(attempt,()=>controls.onChange(attempt.choice));
    attempt.returned=true;
   }finally{attempt.settled=true;}
  }else await before.cancel();
@@ -143,7 +198,7 @@ async function nativeRewindPanel(n,entry,request){
     if(!result.open)return result;
    }else if(!target)return {open:false};
    else if(nativeRewindTargetPresent(entry,target)===false){entry.rewindRestored=true;return {open:false,restored:true};}
-  }else if(!choice){
+  }else if(!choice&&!summaryOption){
    const after=nativeRewindFrame(n,entry);
    if(after!==before)return {open:true,rewind:after.snapshot};
   }

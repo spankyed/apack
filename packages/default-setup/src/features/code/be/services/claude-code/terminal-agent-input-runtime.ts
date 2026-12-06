@@ -28,7 +28,8 @@ function installAgentCommandObserver(context){
     if(attempt&&attempt===rewindEntry?.rewindAttempt)attempt.nativeClosed=true;
     return result;
    }
-   mountedElement=request.native.jsx.e(element.type,{...props,onClose:observeRewindClose},element.key??undefined);
+   mountedElement=request.native.jsx.e(element.type,{...props,onClose:observeRewindClose,
+    sessionController:observeNativeRewindController(props.sessionController,()=>rewindEntry)},element.key??undefined);
   }else if(model)mountedElement=wrapNativeModelPolicy(request.native,element);
   const handle=Reflect.apply(original,this,mountedElement===element?arguments:[mountedElement,options,...rest]);
   const dialog=context.dialogStore?.getState?.().open?.find(item=>item.kind==='local_jsx'&&item.payload?.nodeId===handle?.nodeId);

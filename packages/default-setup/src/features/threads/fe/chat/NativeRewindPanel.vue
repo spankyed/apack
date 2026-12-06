@@ -36,6 +36,24 @@
           </p>
           <p class="mt-1 text-xs text-neutral-400">Rewind leaves files edited manually or through Bash untouched.</p>
         </template>
+        <template v-if="summaryChoices.length">
+          <div class="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
+            <button v-for="option in summaryChoices" :key="option.direction" type="button"
+              class="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white aria-pressed:bg-white/15 enabled:hover:bg-white/10 disabled:opacity-50"
+              :aria-pressed="summaryDirection === option.direction" :disabled="disabled"
+              @click="selectSummary(option.direction)">{{ option.label }}</button>
+          </div>
+          <form v-if="summaryDirection" class="mt-2 flex flex-wrap items-end gap-2" @submit.prevent="summarize">
+            <label class="min-w-44 flex-1 text-xs text-neutral-300">
+              Summary context (optional)
+              <input ref="summaryInput" v-model="summaryContexts[summaryDirection]" :disabled="disabled" maxlength="2048"
+                type="text" class="mt-1 w-full rounded-md border border-white/15 bg-black/20 px-2 py-1.5 text-neutral-100" />
+            </label>
+            <button type="submit" :disabled="disabled" class="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white enabled:hover:bg-white/10 disabled:opacity-50">
+              Summarize
+            </button>
+          </form>
+        </template>
         <p v-if="hasTerminalOnlyChoices" class="mt-2 text-xs text-neutral-400">Open the expanded terminal for the other Rewind options.</p>
       </template>
       <p v-else-if="snapshot?.stage === 'notice'" role="status" class="text-xs text-neutral-300">{{ snapshot.paragraphs.join(' ') }}</p>
@@ -61,7 +79,40 @@ const restoreChoices = computed(() => {
 const hasTerminalOnlyChoices = computed(() => {
   const current = snapshot.value
   return current?.stage === 'options' && current.options.some(option =>
-    option.input || (!current.files && (option.value === 'code' || option.value === 'both')))
+    (!current.files && (option.value === 'code' || option.value === 'both')) || (option.input && !summaryDirectionFor(option.value)))
+})
+type SummaryDirection = Extract<ClaudeRewindAction, {kind:'summarize'}>['direction']
+function summaryDirectionFor(value: string): SummaryDirection | undefined {
+  if (value === 'summarize') return 'from'
+  if (value === 'summarize_up_to') return 'up_to'
+}
+const summaryChoices = computed(() => {
+  const current = snapshot.value
+  if (current?.stage !== 'options') return []
+  return current.options.flatMap(({value,label,input}) => {
+    const direction = summaryDirectionFor(value)
+    return input && direction ? [{direction,label}] : []
+  })
+})
+const summaryDirection = ref<SummaryDirection>()
+const summaryContexts = ref<Record<SummaryDirection,string>>({from:'',up_to:''})
+const summaryInput = ref<HTMLInputElement>()
+async function selectSummary(direction: SummaryDirection) {
+  summaryDirection.value = direction
+  await nextTick()
+  summaryInput.value?.focus()
+}
+function summarize() {
+  const direction = summaryDirection.value
+  if (!disabled.value && direction && snapshot.value?.stage === 'options' && summaryChoices.value.some(option => option.direction === direction)) {
+    emit('action',{kind:'summarize',revision:snapshot.value.revision,direction,context:summaryContexts.value[direction]})
+  }
+}
+watch(() => snapshot.value?.stage === 'options' ? snapshot.value.selectedId : undefined, (id, previous) => {
+  if (id && id !== previous) {
+    summaryDirection.value = undefined
+    summaryContexts.value = {from:'',up_to:''}
+  }
 })
 const region = ref<HTMLElement>()
 const cancelButton = ref<HTMLButtonElement>()

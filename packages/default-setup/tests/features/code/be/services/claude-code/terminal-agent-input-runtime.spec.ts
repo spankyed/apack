@@ -66,7 +66,7 @@ function fixture(main = false, background = false) {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
-    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;choice?:'conversation'|'code'|'both'} }): Promise<{open:boolean;rewind?:{revision:string}}>
+    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
   return { controller, native, picker, selector, choices, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
@@ -231,10 +231,10 @@ it('refuses to report a Clear that returned without changing the native conversa
   expect(f.confirm).toHaveBeenCalledOnce()
 })
 
-async function openRewindPicker(f: ReturnType<typeof fixture>) {
+async function openRewindPicker(f: ReturnType<typeof fixture>, sessionController?: object) {
   const mountPicker = Promise.withResolvers<void>()
   const onClose = () => f.closePanel()
-  const pickerProps = {onClose}
+  const pickerProps = {onClose,sessionController}
   f.confirm.mockImplementationOnce(() => {
     f.closePanel()
     void mountPicker.promise.then(() => f.localJsx.show({type:f.picker, props:pickerProps}, {commandName:'rewind'}))
@@ -255,7 +255,7 @@ async function openRewindPicker(f: ReturnType<typeof fixture>) {
     expect(value.panel?.commandName).toBe('rewind')
     panelId = value.panel!.id
   })
-  const mounted = f.show.mock.lastCall![0] as {props:{onClose:()=>void}}
+  const mounted = f.show.mock.lastCall![0] as {props:{onClose:()=>void;sessionController?:{handleSummarize:(message:object,context:string|undefined,direction:string)=>Promise<void>}}}
   return { request: {client_id:'client', panel_id:panelId, operation:'rewind-read'}, pickerProps:mounted.props }
 }
 
@@ -371,6 +371,57 @@ it.each([
   await expect(restore).resolves.toEqual(outcome)
   expect(onChange).toHaveBeenCalledExactlyOnceWith(mode)
   expect(f.parentRows.includes(message)).toBe(mode === 'code')
+})
+
+it.each([
+  {direction:'from', context:'  Keep the approval decision.  ', result:'accepted'},
+  {direction:'up_to', context:'', result:'accepted'},
+  {direction:'from', context:'  Keep the approval decision.  ', result:'stale-context'},
+  {direction:'up_to', context:'Retain the release date.', result:'no-boundary'},
+] as const)('requires the native summary context and new boundary ($direction, $result)', async ({direction,context,result}) => {
+  const f = fixture(false, true)
+  const message = {uuid:randomUUID(), type:'user', message:{content:'Write release notes'}}
+  const existingBoundary = {uuid:randomUUID(),type:'system',subtype:'compact_boundary',compactMetadata:{trigger:'manual'}}
+  const existingSummary = {uuid:randomUUID(),type:'user',isCompactSummary:true}
+  f.parentRows.push(existingBoundary,existingSummary,message)
+  const handleSummarize = vi.fn(async (_message: object, seenContext: string | undefined, seenDirection: string) => {
+    const rows = f.parentRows
+    if (seenDirection==='from') rows.splice(rows.indexOf(message),1)
+    if (result==='no-boundary') return
+    rows.push({uuid:randomUUID(),type:'system',subtype:'compact_boundary',compactMetadata:{trigger:'manual'}})
+    rows.push({uuid:randomUUID(),type:'user',isCompactSummary:true,summarizeMetadata:{direction:seenDirection,userContext:seenContext}})
+  })
+  const { request, pickerProps } = await openRewindPicker(f,{handleSummarize})
+  let mountedContext: string | undefined
+  const option = direction==='from'
+    ? {value:'summarize',label:'Summarize from here'}
+    : {value:'summarize_up_to',label:'Summarize up to here'}
+  const onChange = vi.fn(async () => {
+    await pickerProps.sessionController!.handleSummarize(message,mountedContext,direction)
+    pickerProps.onClose()
+  })
+  f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[{type:f.selector,children:[
+    {memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[
+      {memoizedProps:{userMessage:message,isCurrent:false}},
+      {type:f.choices,memoizedProps:{onChange,options:[
+        {value:'conversation',label:'Restore conversation'},
+        {...option,type:'input',onChange:(value: string)=>{mountedContext=result==='stale-context'?'stale':value||undefined}},
+      ]}},
+    ]},
+  ]}]})
+  const frame = await f.controller.panel(f.native,request)
+  const action = {kind:'summarize',revision:frame.rewind!.revision,direction,context}
+  const execution=f.controller.panel(f.native,{...request,operation:'rewind-action',action})
+  if (result==='stale-context') {
+    await expect(execution).rejects.toThrow('summary selection or context changed')
+    expect(handleSummarize).not.toHaveBeenCalled()
+    return
+  }
+  const outcome=result==='accepted'
+    ? {open:false,restored:true}
+    : {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'}
+  await expect(execution).resolves.toEqual(outcome)
+  expect(handleSummarize).toHaveBeenCalledExactlyOnceWith(message,context.trim()||undefined,direction)
 })
 
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {

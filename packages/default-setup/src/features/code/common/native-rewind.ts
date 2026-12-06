@@ -26,6 +26,7 @@ export const claudeRewindAction = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('row'),revision,id}).strict(),
   z.object({kind:z.literal('cancel'),revision}).strict(),
   z.object({kind:z.literal('restore'),revision,choice:z.enum(['conversation','code','both']).optional()}).strict(),
+  z.object({kind:z.literal('summarize'),revision,direction:z.enum(['from','up_to']),context:text}).strict(),
 ]) satisfies z.ZodType<ClaudeRewindAction>
 
 // Pack consumers use these types without loading the runtime validator.
@@ -33,6 +34,7 @@ export type ClaudeRewindAction =
   | {kind:'row';revision:string;id:string}
   | {kind:'cancel';revision:string}
   | {kind:'restore';revision:string;choice?:'conversation'|'code'|'both'}
+  | {kind:'summarize';revision:string;direction:'from'|'up_to';context:string}
 export type ClaudeRewindSnapshot =
   | {
     stage:'history'
