@@ -762,7 +762,7 @@ const threadMap = computed(() => threads.value.data.threadMap)
 const recentThreads = computed(() => threadsFromStore(threadMap.value, recentThreadIds.value) as ThreadEntity[])
 const currentPhase = computed(() => threads.value.data.phase)
 function setComposerPhase(phase: string) {
-  if (nativeComposerOwner.value && currentThread.value?.context?.claudeCode && (phase === 'Plan' || phase === 'Edit')) send({ type: 'STAGE_CLAUDE_PHASE', phase })
+  if (currentThread.value?.context?.claudeCode && (phase === 'Plan' || phase === 'Edit')) send({ type: 'STAGE_CLAUDE_PHASE', phase })
   else send({ type: 'SET_PHASE', phase })
 }
 const quickPrompts = computed(() => (threads.value.data.chatSettings?.quickPrompts || []) as QuickPrompt[])
@@ -1082,10 +1082,13 @@ function submitNativeMessage(text: string, references: MessageReferences): Promi
   if (!mount || !owner || pendingNativeSend.value) return Promise.reject(new Error('Claude input is not ready'))
   const attachmentId = nativeUiViews.value[mount.mountId]?.attachmentId
   if (text.trim() && !attachmentId) return Promise.reject(new Error('Claude input is not ready'))
+  const stage = readClaudeComposerPhase(mount.threadId)
+  const keepsPlan = currentPhase.value === 'Claude default' && owner.session?.permissionMode === 'plan'
+  const phase = stage?.phase ?? (currentPhase.value === 'Plan' || keepsPlan ? 'Plan' : 'Edit')
   return new Promise((resolve, reject) => {
     const revision = ++nativeSendRevision
-    pendingNativeSends.set(mount.threadId, { ownerId: owner.ownerId, sessionId: owner.sessionId, revision, mount, stageRevision: readClaudeComposerPhase(mount.threadId)?.revision, resolve, reject })
-    send({ type: 'CLAUDE_TERMINAL_SUBMIT', ...mount, ownerId: owner.ownerId, sessionId: owner.sessionId, attachmentId, revision, text, references, phase: currentPhase.value === 'Plan' ? 'Plan' : 'Edit' })
+    pendingNativeSends.set(mount.threadId, { ownerId: owner.ownerId, sessionId: owner.sessionId, revision, mount, stageRevision: stage?.revision, resolve, reject })
+    send({ type: 'CLAUDE_TERMINAL_SUBMIT', ...mount, ownerId: owner.ownerId, sessionId: owner.sessionId, attachmentId, revision, text, references, phase })
     pendingScrollOnSend.value = true
   })
 }

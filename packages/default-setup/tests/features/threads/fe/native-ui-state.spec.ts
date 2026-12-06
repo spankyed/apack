@@ -253,6 +253,27 @@ it('loads native permission phase on cold thread selection without overwriting a
 })
 
 
+it('restores each saved Claude phase across thread switches and sends in the restored phase', () => {
+  const edit = repository.threadCommands.create({topic:'Previous Edit conversation',instructions:''})
+  repository.threadCommands.update(edit.id,{context:{claudeCode:{sessionId:'saved-edit',permissionMode:'acceptEdits'}}})
+  const plan = repository.threadCommands.create({topic:'Inherited Plan conversation',instructions:''})
+  repository.threadCommands.update(plan.id,{context:{claudeCode:{sessionId:'saved-plan',permissionMode:'plan'}}})
+  const actor=createActor(nativeState).start()
+  try {
+    loadChat(actor,edit.id,{forcedMode:'Claude Code'})
+    actor.send({type:'SET_PHASE',phase:'Edit'})
+    loadChat(actor,plan.id,{forcedMode:'Claude Code'})
+    expect(actor.getSnapshot().context.phase).toBe('Plan')
+    sent.mockClear()
+    actor.send({type:'SEND_MESSAGE',text:'Continue the restored plan'})
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({
+      event:expect.objectContaining({type:'USER_MSG',threadId:plan.id,phase:'Plan'}),
+    }),expect.any(Function))
+    loadChat(actor,edit.id,{forcedMode:'Claude Code'})
+    expect(actor.getSnapshot().context.phase).toBe('Edit')
+  } finally { actor.stop() }
+})
+
 it('keeps a loaded native phase when startup hydration arrives later', () => {
   const thread = repository.threadCommands.create({topic:'Cold native',instructions:''})
   repository.threadCommands.update(thread.id,{context:{claudeCode:{sessionId:'saved',permissionMode:'default'}}})
