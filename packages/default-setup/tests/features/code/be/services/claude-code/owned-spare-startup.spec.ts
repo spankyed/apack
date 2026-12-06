@@ -27,7 +27,7 @@ test('binds on claim before any helper runs and preserves unclaimed child I/O an
  await writeFile(helper,`import{appendFileSync}from'node:fs';let input='';for await(const chunk of process.stdin)input+=chunk;appendFileSync(${JSON.stringify(executions)},input+'\\n');process.stdout.write('Claimed Ω🙂\\n');`,{mode:0o600})
  const payload={session_id:sessionId,version:'2.1.302',cost:{total_cost_usd:0.00042},context_window:{}}
  const code=`
- const fs=await import('node:fs/promises'),url=await import('node:url'),{spawn}=await import('node:child_process');
+ const fs=await import('node:fs/promises'),url=await import('node:url'),{execFileSync,spawn}=await import('node:child_process');
  const launcher=await import(${JSON.stringify(pathToFileURL(join(bin,'launch.mjs')).href)});
  process.argv=[process.execPath,'authored-spare','--bg-spare',${JSON.stringify(join(root,'claim.sock'))}];
  const preload=launcher.prepareClaudeOwnedWarmSpareStartup({configDir:${JSON.stringify(profile.configDir)},pid:process.pid,argv:[process.execPath,'--bg-spare',${JSON.stringify(join(root,'claim.sock'))}]});
@@ -47,12 +47,14 @@ test('binds on claim before any helper runs and preserves unclaimed child I/O an
  if(!identity)throw Error('The claimed observer did not bind before child I/O');
  const after=await run();
  const config=JSON.parse(await fs.readFile(identity.configPath,'utf8')),cached=JSON.parse(await fs.readFile(url.fileURLToPath(new URL('./startup-main.json',url.pathToFileURL(identity.configPath))),'utf8'));
- console.log(JSON.stringify({pid:process.pid,before,after,beforeFiles,identity,config,cached,bun:process.env.BUN_OPTIONS}));`
- const {stdout}=await execFileWhileWorking(process.execPath,['--input-type=module','-e',code],{timeout:10000,env:{...process.env,CLAUDE_CONFIG_DIR:profile.configDir,CLAUDE_CODE_SESSION_KIND:'bg',CLAUDE_BG_RENDEZVOUS_SOCK:undefined,BUN_OPTIONS:'caller-options'}})
+ const originalStart=process.platform==='darwin'?execFileSync('/bin/ps',['-o','lstart=','-p',String(process.pid)],{encoding:'utf8',env:{...process.env,LC_ALL:'C',TZ:'UTC'}}).trim():undefined;
+ console.log(JSON.stringify({pid:process.pid,before,after,beforeFiles,identity,config,cached,bun:process.env.BUN_OPTIONS,originalStart}));`
+ const {stdout}=await execFileWhileWorking(process.execPath,['--input-type=module','-e',code],{timeout:10000,env:{...process.env,CLAUDE_CONFIG_DIR:profile.configDir,CLAUDE_CODE_SESSION_KIND:'bg',CLAUDE_BG_RENDEZVOUS_SOCK:undefined,BUN_OPTIONS:'caller-options',TZ:'Pacific/Honolulu'}})
  const receipt=JSON.parse(stdout)
  expect(receipt.before).toEqual({text:'Claimed Ω🙂\n',exit:0});expect(receipt.after).toEqual(receipt.before)
  expect(receipt.beforeFiles.some((name:string)=>name.startsWith('worker-')||name==='workers')).toBe(false)
  expect(receipt.identity).toMatchObject({pid:receipt.pid,sessionId})
+ if(process.platform==='darwin')expect(receipt.identity.start).toBe(receipt.originalStart)
  expect(receipt.cached).toMatchObject({kind:'main',sessionId,parentPid:receipt.pid,policyKey:'[false,false,false]',totalCostUsd:0.00042,stdout:receipt.after.text,code:0})
  expect(receipt.cached.generation).toBe(receipt.config.generations.main)
  expect(receipt.bun).toBe('caller-options')

@@ -4,7 +4,14 @@ import {basename,join,dirname} from 'node:path';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-export function processStart(pid){if(process.platform==='linux'){const value=readFileSync('/proc/'+pid+'/stat','utf8');return value.slice(value.lastIndexOf(')')+2).split(' ')[19];}return execFileSync('/bin/ps',['-p',String(pid),'-o','lstart='],{encoding:'utf8',timeout:1000}).trim();}
+export function processStart(pid){
+ if(process.platform==='linux'){
+  const value=readFileSync('/proc/'+pid+'/stat','utf8');
+  return value.slice(value.lastIndexOf(')')+2).split(' ')[19];
+ }
+ // Claude compares the original ps start-time text with the roster value.
+ return execFileSync('/bin/ps',['-o','lstart=','-p',String(pid)],{encoding:'utf8',timeout:1000,env:{...process.env,LC_ALL:'C',TZ:'UTC'}}).trim();
+}
 function privateFile(path,maxBytes){const s=lstatSync(path);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.size>maxBytes)throw Error('Unowned Claude child startup input');return readFileSync(path,'utf8');}
 const sessionUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function workerLaunchIdentity(configDir,argv,env){
