@@ -105,6 +105,8 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-ysbnj2tj.js": {"module": "chunk-289kmxz3.js", "exports": {"ekt": "KEt"}},
   },
   functionNames: {
+    "kXe": "p3e",
+    "zG": "pQ",
     "Hve": "Kve",
     "Fve": "qve",
     "QK": "SG",
@@ -184,6 +186,8 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe",
   },
   functionHashes: {
+    "fcb880428b48a7fdab71b3ed98bb9d9318d9fcce63640d79836ee5ecaa2c267d": "94e05f140890566bdba4fafd75312936de918d0743663e3f0ac8aa201cdb70bb",
+    "c0082689cd3824513d6a348d4e40988de563671bf052d880f382f483f72771f3": "c8d220237507b28024162caa718ad4652bc63a903aec7eb0b90582c18ec50bf0",
     "9d5b60c63cb27ddbdd81de54229222d828a6594abac38aa0e9ca4f2088cfbd32": "1439fc081dac2f4841f7687dc1b8a6353be703aa17fd15ff650fde7e830b810b",
     "c5acf89f8fe4e33025ba8218fd1efa085a47b70968bb168524eba0d65f035037": "420da31974d8e695b42a19ff9bb7144739f2397b4a33da1a67ce8ef79293e347",
     "e4c66f2a69905f7004ce8ccb86fbda43f2720d7e134bcec30030f8e41ab6deed": "a222bc5df4663d11c8263a924f9799a5d1cc64b6d687cd176ebd135add5719ff",

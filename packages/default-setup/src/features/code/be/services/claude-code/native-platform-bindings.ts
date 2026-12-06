@@ -599,6 +599,8 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     }
   },
   "functionNames": {
+    "kXe": "ZXe",
+    "zG": "pQ",
     "Hve": "Jve",
     "Fve": "zve",
     "QK": "SG",
@@ -678,6 +680,8 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe"
   },
   "functionHashes": {
+    "fcb880428b48a7fdab71b3ed98bb9d9318d9fcce63640d79836ee5ecaa2c267d": "80af56f9422055c58e809b79e10c8e6e0eb814fce5adb9d3619ce274bc742212",
+    "c0082689cd3824513d6a348d4e40988de563671bf052d880f382f483f72771f3": "60c633799e81568bf8ec1293fa38b2ce23077beab8d56851f18b17e89b6456f7",
     "9d5b60c63cb27ddbdd81de54229222d828a6594abac38aa0e9ca4f2088cfbd32": "05fa15dde08db464c2ae0720ec498386dea2a2bd8db3a485cef9390a1debd435",
     "c5acf89f8fe4e33025ba8218fd1efa085a47b70968bb168524eba0d65f035037": "17755baeb87894a04f11a426abc4695577d27ba8c77846db63c24a1321b44f32",
     "e4c66f2a69905f7004ce8ccb86fbda43f2720d7e134bcec30030f8e41ab6deed": "23ae9021be277fcee44cb09e25938b057c384229e1e2e49ca3e33ea5f25be4cf",

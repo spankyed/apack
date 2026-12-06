@@ -92,6 +92,26 @@ function inlineParentCommandOutput(n,rows,before,run){
  }
  return result;
 }
+function submitNativeBackgroundAgentDraft(n,binding,text){
+ const seen=new Set(),pending=[n.themeRoots.ai().get(process.stdout)?.container?.current],drafts=[];
+ while(pending.length){
+  const fiber=pending.pop();if(!fiber||seen.has(fiber))continue;
+  if(seen.size>=4096)throw Error('The native Agent prompt is unavailable');
+  seen.add(fiber);
+  const {type,memoizedProps:props}=fiber;
+  if(typeof type==='function'&&type.name==='kXe'&&props?.scope?.sessionBinding===binding){
+   const draft=props.draft,controller=draft?.constructor;
+   if(typeof controller==='function'&&controller.name==='zG'
+     &&nativeModelFunctionHash(type)==='fcb880428b48a7fdab71b3ed98bb9d9318d9fcce63640d79836ee5ecaa2c267d'
+     &&nativeModelFunctionHash(controller)==='c0082689cd3824513d6a348d4e40988de563671bf052d880f382f483f72771f3')drafts.push(draft);
+  }
+  if(fiber.sibling)pending.push(fiber.sibling);
+  if(fiber.child)pending.push(fiber.child);
+ }
+ const [draft]=drafts;
+ if(drafts.length!==1||draft.mode!=='prompt'||draft.value!==text||typeof draft.submit!=='function'||draft.submit(text)!==true)
+  throw Error('Claude did not acknowledge the selected Agent prompt');
+}
 async function dispatchNativeAgentInput(n,request,abort){return dispatchNativeInput(n,request,abort,false);}
 async function dispatchNativeInput(n,request,abort,main,parentTicket){
  await n.gate._Jo('desktop');
@@ -138,7 +158,9 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
    throw Error(expectedRun?'Respond to the open Claude Code prompt before running this command.':'Respond to the open Claude Code prompt before sending input.');
   }
   if((await composer.read()).text!==text)throw Error('Original native draft preparation was not acknowledged');
-  current();requireAddress();await ownerPost('/view-enter',{pid:process.pid,kind:facts.view.kind,taskId:facts.view.taskId,revision:facts.sequence});
+  current();requireAddress();
+  if(!main&&typeof config.jobSessionId==='string')submitNativeBackgroundAgentDraft(n,binding,text);
+  else await ownerPost('/view-enter',{pid:process.pid,kind:facts.view.kind,taskId:facts.view.taskId,revision:facts.sequence});
   const deadline=Date.now()+4000;
   while(parentTicket&&!addressed||Date.now()<deadline){
    if(parentTicket){

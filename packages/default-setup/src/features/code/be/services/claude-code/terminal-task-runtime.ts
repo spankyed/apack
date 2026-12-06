@@ -206,9 +206,16 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
   if(typeof request.text!=='string'||!request.text.trim()||request.text.length>${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH})throw Error('Agent input must contain 1 to ${CLAUDE_BACKGROUND_AGENT_TEXT_MAX_LENGTH} characters');
   const prepared=n.runtime.GYt(request.text,{});
   if(prepared.removed.removedTotal>0)return {kind:'review',text:prepared.input,removed:prepared.removed.removedTotal};
-  if(n.commandInput.IS(prepared.input))throw Error('Open the native session to run Agent commands.');
+  const parsed=n.commandInput.IS(prepared.input.trimEnd());
   backgroundAgentInputPending=true;
   try{
+   if(parsed){
+    const command=n.engine.Rs(parsed.commandName,binding.commands());
+    // The inline view has a structured Status host. Model remains subject to the original Agent refusal.
+    if(!command||!['local','local-jsx'].includes(command.type)||!['status','model'].includes(command.name)||typeof request.client_id!=='string')
+     throw Error('Open the native session to run this Agent command.');
+    return await dispatchNativeAgentInput(n,{client_id:request.client_id,text:prepared.input},abort);
+   }
    const {input}=await nativeTaskControl(n,binding,{operation:'input',task_id:request.task_id,text:prepared.input},abort,requireInputOwner);
    if(!input?.messageId)throw Error('Claude did not acknowledge the background Agent message');
    return {kind:'input',messageId:input.messageId,previousStatus};

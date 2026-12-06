@@ -1415,7 +1415,7 @@ async function control(request,abort){
   const binding=originalContext??n.runtime.ey(),facts=nativeViewFacts(n,binding,abort);
   if(facts.view.kind!=='agent'||!facts.view.taskId)throw Error('No native background Agent is selected');
   return nativeBackgroundAgentControl(n,binding,{operation:'input',session_id:facts.sessionId,task_id:facts.view.taskId,
-   view_revision:facts.sequence,text:request.text},abort,readConfig,()=>clients.size!==0,current);
+   view_revision:facts.sequence,text:request.text,client_id:request.client_id},abort,readConfig,()=>clients.size!==0,current);
  }
  if(request.subtype==='apack_ui_agent_panel')return nativeAgentPanel(n,request);
  if(request.subtype==='apack_ui_agent_command')return answerNativeAgentCommand(n,request);
