@@ -23,9 +23,10 @@
       :can-recheck="canRecheckManagedSettings" :recheck="managedSettingsRecheck" @recheck="recheckManagedSettings" @return-focus="restoreComposerFocus" />
     <details v-show="!panelActive && !panelDecisionPending" v-if="state?.agent?.metadata" class="native-agent-details mx-4 mb-2 max-h-[30%] shrink-0 overflow-y-auto overscroll-contain text-xs text-neutral-400"><summary class="sticky top-0 cursor-pointer bg-[#1c1c1c] py-1">Agent details</summary><div class="py-2"><NativeAgentDetails :details="state.agent" :show-handback="false" /></div></details>
     <p v-show="!panelDecisionPending" v-if="problem || state?.agentProblem || state?.status === 'error'" role="alert" class="mx-4 mb-2 text-xs text-red-300">{{ problem || state?.agentProblem || (state?.status === 'error' ? state.message : '') }}</p>
-    <NativeIdePanel v-show="!panelDecisionPending" v-if="panelActive && state?.agentInput?.panel?.commandName === 'ide'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
-    <NativeHelpPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
-    <NativeSettingsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settings" @close="panelInput()" />
+    <NativeIdePanel v-show="!panelDecisionPending" v-if="panelActive && state?.agentInput?.panel?.commandName === 'ide'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settingsOperation" @close="panelInput()" />
+    <NativeHelpPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settingsOperation" @close="panelInput()" />
+    <NativeSettingsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settingsOperation" @close="panelInput()" />
+    <NativePermissionsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'permissions'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" hide-terminal-fallback @operate="settings" />
     <NativeRewindPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'rewind'" :key="state.agentInput.panel.id" :state="state.agentInput.rewind" :can-resume-previous="!!backgroundWorker" @action="rewind" @dismiss="panelInput()" />
     <NativeCommandPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && selectedOwner" :key="state.agentInput.panel.id" :name="state.agentInput.panel.commandName" :owner-label="`Agent · ${displayName}`" :owner-id="selectedOwner.ownerId" :terminal-session="terminal?.state?.terminalSession" :input-blocked="terminal?.state?.inputBlocked" @input="panelInput" @close="panelInput()" @resize="panelResize" />
     <div v-show="!panelActive && !outputActive && !panelDecisionPending" class="native-agent-messages flex min-h-[6.5rem] flex-1">
@@ -125,6 +126,7 @@ import NativeRewindPanel from './NativeRewindPanel.vue'
 import type { ClaudeRewindAction } from '#features/code/common/native-rewind.ts'
 import NativeCommandPanel from './NativeCommandPanel.vue'
 import NativeSettingsPanel from './NativeSettingsPanel.vue'
+import NativePermissionsPanel from './NativePermissionsPanel.vue'
 import NativeHelpPanel from './NativeHelpPanel.vue'
 import NativeIdePanel from './NativeIdePanel.vue'
 import type { ClaudeUiTranscriptFrame } from '#features/code/be/services/claude-code/ui-presentation.ts'
@@ -444,9 +446,12 @@ function panelInput(text?: string) {
   const input = state.value?.agentInput
   if (uiMount.value && input?.status === 'panel' && input.panel) sendToThreads({ type: 'CLAUDE_UI_COMMAND_PANEL', ...identity(), revision: input.revision, panelId: input.panel.id, ...(text !== undefined ? { text } : {}) })
 }
-function settings(action: import('#features/code/common/native-settings.ts').ClaudeSettingsOperation) {
+function settingsOperation(action: import('#features/code/common/native-settings.ts').ClaudeSettingsOperation) {
+  settings({ requestId: crypto.randomUUID(), action })
+}
+function settings(request: import('#features/code/common/native-settings.ts').ClaudeSettingsRequest) {
   const input = state.value?.agentInput
-  if (uiMount.value && input?.status === 'panel' && input.panel) sendToThreads({type:'CLAUDE_UI_SETTINGS',...identity(),revision:input.revision,panelId:input.panel.id,requestId:crypto.randomUUID(),action})
+  if (uiMount.value && input?.status === 'panel' && input.panel) sendToThreads({type:'CLAUDE_UI_SETTINGS',...identity(),revision:input.revision,panelId:input.panel.id,...request})
 }
 function panelResize(size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize) {
   const ownerId = selectedOwner.value?.ownerId
