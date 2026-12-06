@@ -6,7 +6,7 @@
 
 import type { ActionMeta } from '@apackdev/sdk/build';
 import type { Services } from '#generated/services.ts';
-import { parseCommandArguments } from '#features/code/common/command-arguments.ts';
+import { parseCommandArguments } from '../../../features/code/common/command-arguments.ts';
 import { getClaudeState, persistClaudeState, setProjectDirectory, updateClaudeState } from './_helpers/thread-context.ts';
 
 export const meta: ActionMeta = {
