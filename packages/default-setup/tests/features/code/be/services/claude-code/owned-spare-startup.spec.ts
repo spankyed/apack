@@ -10,7 +10,7 @@ const test = it.skipIf(process.platform === 'win32')
 const roots: string[] = []
 afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
-test('observes the first claimed helper once while unclaimed child I/O and caller options pass through', async () => {
+test('binds on claim before any helper runs and preserves unclaimed child I/O and caller options', async () => {
  vi.stubEnv('CLAUDE_SECURESTORAGE_CONFIG_DIR', undefined)
  const temporary=process.platform==='darwin'?'/private/tmp':'/tmp'
  const root=await mkdtemp(join(temporary,'cc-spare-test-')),observer=await mkdtemp(join(temporary,'cc-child-'));roots.push(root,observer)
@@ -37,7 +37,15 @@ test('observes the first claimed helper once while unclaimed child I/O and calle
  const before=await run(),beforeFiles=await fs.readdir(${JSON.stringify(observer)});
  process.argv=[process.execPath,'authored-spare','--session-id',${JSON.stringify(sessionId)},'--plugin-dir',${JSON.stringify(plugin)}];
  process.env.CLAUDE_BG_RENDEZVOUS_SOCK='/owned/rendezvous';
- const after=await run(),identity=JSON.parse(await fs.readFile(${JSON.stringify(observer)}+'/worker-'+process.pid+'.json','utf8'));
+ const marker=${JSON.stringify(observer)}+'/worker-'+process.pid+'.json';
+ const deadline=Date.now()+3000;
+ let identity;
+ while(!identity&&Date.now()<deadline){
+  try{identity=JSON.parse(await fs.readFile(marker,'utf8'))}
+  catch(error){if(error.code!=='ENOENT')throw error;await new Promise(resolve=>setTimeout(resolve,25))}
+ }
+ if(!identity)throw Error('The claimed observer did not bind before child I/O');
+ const after=await run();
  const config=JSON.parse(await fs.readFile(identity.configPath,'utf8')),cached=JSON.parse(await fs.readFile(url.fileURLToPath(new URL('./startup-main.json',url.pathToFileURL(identity.configPath))),'utf8'));
  console.log(JSON.stringify({pid:process.pid,before,after,beforeFiles,identity,config,cached,bun:process.env.BUN_OPTIONS}));`
  const {stdout}=await execFileWhileWorking(process.execPath,['--input-type=module','-e',code],{timeout:10000,env:{...process.env,CLAUDE_CONFIG_DIR:profile.configDir,CLAUDE_CODE_SESSION_KIND:'bg',CLAUDE_BG_RENDEZVOUS_SOCK:undefined,BUN_OPTIONS:'caller-options'}})

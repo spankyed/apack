@@ -22,6 +22,13 @@ export async function startOwnedWarmSpare(config,spareDirectory){
   isFilePolicyCurrent:kind=>policy.isNativeHelperFilePolicyCurrent(kind),
   async onReady({configUrl}){const ui=await import(new URL('./ui.mjs',configUrl));await ui.prepareNativeHelperPolicy();ui.bindNativeHelperObservationReader(()=>({pending:observer.mainObservationPending,receipt:observer.mainObservation??null}));},
  });
- process.once('exit',()=>{observer.close();cleanup()});
+ // The native claim updates argv and the rendezvous together. An owned worker can
+ // stay interactive without ever running a shell or a configured status helper.
+ const claimTimer=setInterval(()=>{
+  if(process.argv.includes('--bg-spare')||!process.env.CLAUDE_BG_RENDEZVOUS_SOCK)return;
+  clearInterval(claimTimer);
+  void observer.activate().catch(()=>process.stderr.write('apack: claimed spare observation could not initialize\n'));
+ },100).unref();
+ process.once('exit',()=>{clearInterval(claimTimer);observer.close();cleanup()});
 }
 `;
