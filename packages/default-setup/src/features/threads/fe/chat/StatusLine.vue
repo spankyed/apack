@@ -1,10 +1,12 @@
 <template>
-  <div ref="strip" v-if="nativeUi?.ide || nativeStatus || nativePermissionMode || nativeGoalActive || statusLine || nativeUi?.billing || nativeUi?.status === 'connecting' || nativeUi?.status === 'error' || hasContent" :style="{ minHeight: stripMinimumHeight }"
+  <div ref="strip" v-if="nativeUi?.ide || nativeStatus || shownPermissionMode || nativeGoalActive || statusLine || nativeUi?.billing || nativeUi?.status === 'connecting' || nativeUi?.status === 'error' || hasContent" :style="{ minHeight: stripMinimumHeight }"
     class="flex min-h-0 min-w-0 flex-col overflow-hidden px-5 py-3 text-xs text-neutral-400" :class="{ 'shrink-0': !toolsExpanded, 'native-strip--open': toolsExpanded, 'native-strip--tools-and-billing': toolsBesideBilling, 'border-b border-white/[0.06]': toolsExpanded || nativeUi?.status === 'error' }" data-testid="composer-session-strip" @keydown="handleStripKey" @keydown.esc="returnToComposer">
     <div class="native-strip-header flex shrink-0 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <button v-if="statusLine" type="button" class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-white/[0.04] hover:text-neutral-300 focus-visible:outline focus-visible:outline-blue-400"
         :title="cwd || statusLine" @click="emit('click')"><FolderOpen v-if="cwd" :size="12" class="shrink-0" aria-hidden="true" /><span class="min-w-0" :class="'truncate'">{{ displayPath }}</span></button>
-      <span v-if="nativePermissionMode" role="status" aria-label="Claude permission mode" title="Current Claude Code permission mode" class="inline-flex shrink-0 items-center rounded border border-white/[0.08] px-1.5 py-0.5 text-[11px] text-neutral-300">Permissions: {{ permissionLabels[nativePermissionMode] }}</span>
+      <span v-if="shownPermissionMode" role="status" aria-label="Claude permission mode"
+        :title="nativePermissionMode ? 'Current Claude Code permission mode' : 'Last confirmed Claude Code permission mode'"
+        class="inline-flex shrink-0 items-center rounded border border-white/[0.08] px-1.5 py-0.5 text-[11px] text-neutral-300">{{ nativePermissionMode ? 'Permissions' : 'Last confirmed permissions' }}: {{ permissionLabels[shownPermissionMode] }}</span>
       <span v-if="nativeGoalActive" role="status" aria-label="Claude goal active" class="inline-flex shrink-0 items-center rounded border border-white/[0.08] px-1.5 py-0.5 text-[11px] text-neutral-300">Goal active</span>
       <span v-for="context in ideContext ? [ideContext] : []" :key="context.revision" role="status" aria-label="Claude IDE context" class="inline-flex min-w-0 max-w-[55%] items-center gap-1 text-[11px]" :title="context.text"><span class="truncate">{{ context.text }}</span><button type="button" aria-label="Dismiss IDE context" class="shrink-0 rounded px-1 py-0.5 hover:bg-white/5 focus-visible:outline focus-visible:outline-blue-400" @click="emit('press', context.actionId)">×</button></span>
       <button v-if="hasContent" ref="toolsToggle" type="button" aria-label="Session tools" :aria-expanded="toolsOpen" class="native-strip-toggle ml-auto inline-flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline focus-visible:outline-blue-400" @click="toolsOpen = !toolsOpen">
@@ -39,8 +41,9 @@ import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'
 const hover = useClaudeHoverSurface()
 provide(claudeHoverSurface, hover)
 onBeforeUnmount(() => hover.dispose())
-const props = defineProps<{ statusLine?: string; nativeStatus?: string; nativePermissionMode?: PermissionMode; nativeGoalActive?: boolean; cwd?: string; nativeUi?: ClaudeUiMountState; compactOpenHeader?: boolean; attachmentScope?: string; nativeFocus?: ClaudeUiFocusReply; reconnect?: () => void }>()
+const props = defineProps<{ statusLine?: string; nativeStatus?: string; nativePermissionMode?: PermissionMode; lastClaudePermissionMode?: PermissionMode; nativeGoalActive?: boolean; cwd?: string; nativeUi?: ClaudeUiMountState; compactOpenHeader?: boolean; attachmentScope?: string; nativeFocus?: ClaudeUiFocusReply; reconnect?: () => void }>()
 watch(() => props.nativeUi, () => hover.invalidate(), { flush: 'post' })
+const shownPermissionMode = computed(() => props.nativePermissionMode ?? props.lastClaudePermissionMode)
 const permissionLabels: Record<PermissionMode, string> = { default: 'Default', acceptEdits: 'Accept edits', plan: 'Plan', bypassPermissions: 'Bypass', dontAsk: "Don’t ask", auto: 'Auto' }
 const ideContext = computed(() => props.nativeUi?.ide ? {...props.nativeUi.ide} : undefined)
 const toolsOpen = ref(false)
@@ -218,7 +221,7 @@ function visible(node: ClaudeUiNode): boolean {
 const hasContent = computed(() => props.nativeUi?.status === 'live' && visible(props.nativeUi.tree))
 const toolsExpanded = computed(() => toolsOpen.value && hasContent.value)
 const toolsBesideBilling = computed(() => hasContent.value && (!toolsExpanded.value || props.compactOpenHeader) && !!props.nativeUi?.billing
-  && !props.statusLine && !props.nativePermissionMode && !props.nativeGoalActive && !ideContext.value)
+  && !props.statusLine && !shownPermissionMode.value && !props.nativeGoalActive && !ideContext.value)
 watch(toolsExpanded, value => emit('tools-expanded', value), { immediate: true })
 watch([hasContent, toolsExpanded], ([available, expanded]) => {
   if (expanded) return

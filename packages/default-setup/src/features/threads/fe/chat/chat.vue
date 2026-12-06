@@ -198,7 +198,7 @@
               :quick-prompt-cursor="threads.data.quickPromptCursor"
               :recording-limit-minutes="recordingLimitMinutes"
               :status-line="statusLine"
-              :native-status="nativeComposerOwner?.mainStatus" :native-permission-mode="nativePermissionMode" :native-goal-active="nativeGoalActive" :native-background="nativeComposerOwner?.view?.kind === 'main' && !nativeSessionBackgrounded" :native-backgrounded="nativeSessionBackgrounded"
+              :native-status="nativeComposerOwner?.mainStatus" :native-permission-mode="nativePermissionMode" :last-claude-permission-mode="lastClaudePermissionMode" :native-goal-active="nativeGoalActive" :native-background="nativeComposerOwner?.view?.kind === 'main' && !nativeSessionBackgrounded" :native-backgrounded="nativeSessionBackgrounded"
               :status-line-cwd="statusLineCwd"
               :native-ui="nativeUiDrawing" :native-focus="nativeFocus"
               :native-submit="nativeComposerOwner ? submitNativeMessage : undefined"
@@ -497,6 +497,12 @@ const nativeMainComposerOwner = computed(() => {
     && owner.sessionId === currentThread.value?.context?.claudeCode?.sessionId) return owner
 })
 const nativePermissionMode = computed(() => nativeMainComposerOwner.value?.session?.permissionMode)
+const lastClaudePermissionMode = computed(() => {
+  if (nativeComposerOwner.value) return
+  const session = currentThread.value?.context?.claudeCode
+  const confirmed = session?.nativeLaunch
+  if (confirmed?.sessionId === session?.sessionId) return confirmed?.permissionMode
+})
 const nativeGoalActive = computed(() => nativeMainComposerOwner.value?.goalActive === true)
 const nativeMcpFormPanel = ref<InstanceType<typeof NativeMcpForm>>()
 const nativeMcpUrlPanel = ref<InstanceType<typeof NativeMcpUrl>>()
