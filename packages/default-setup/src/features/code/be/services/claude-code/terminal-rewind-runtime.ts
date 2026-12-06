@@ -98,13 +98,20 @@ function observeNativeRewindController(n,controller,getEntry){
   return methods.get(value);
  }});
 }
-function nativeRewindMessageLabel(message){
- const input=message?.stackedOriginalInput??message?.message?.content;
+function nativeRewindMessageLabel(n,message){
+ const content=message?.message?.content;
+ // Claude's original picker uses the same parser and command predicate for history and preview.
+ const command=n.runtime.AFn(content);
+ if(command&&n.runtime.ddt(command)){
+  const {message:name,args,isSkillFormat}=command;
+  return (isSkillFormat?'Skill('+name+')':message.stackedOriginalInput??('/'+name+(args?' '+args:''))).slice(0,2048);
+ }
+ const input=message?.stackedOriginalInput??content;
  if(typeof input==='string')return input.trim().slice(0,2048)||'(no prompt)';
  if(Array.isArray(input))return input.filter(block=>block?.type==='text'&&typeof block.text==='string').map(block=>block.text).join(' ').trim().slice(0,2048)||'(no text)';
  return '(no prompt)';
 }
-function nativeRewindRows(control){
+function nativeRewindRows(n,control){
  if(control.children.length>4096)throw Error('Native Rewind history exceeds the supported size');
  const ids=new Set(),targets=[],parents=[];
  const rows=control.children.map((item,index)=>{
@@ -114,7 +121,7 @@ function nativeRewindRows(control){
   ids.add(id);targets.push(id);
   const kind=row.isCurrent?'current':row.isPreClear?'previous_session':'message';
   if(kind==='previous_session')parents[index]=row.parentSessionId;
-  const text=kind==='current'?'(current)':kind==='previous_session'?'/resume '+row.parentSessionId+' (previous session)':nativeRewindMessageLabel(row.message);
+  const text=kind==='current'?'(current)':kind==='previous_session'?'/resume '+row.parentSessionId+' (previous session)':nativeRewindMessageLabel(n,row.message);
   const metadata=row.metadata, filesChanged=metadata?.filesChanged?.length;
   return {id,text,kind,index,...(typeof row.message.timestamp==='string'&&kind==='message'?{timestamp:row.message.timestamp}:{}),
    ...(row.metadataLoaded?{filesChanged:Number.isSafeInteger(filesChanged)?filesChanged:null}:{})};
@@ -161,7 +168,7 @@ function nativeRewindFrame(n,entry,allowUnrendered=false){
  const control=(lists[0]??choices[0])?.memoizedProps;
  let snapshot,targets,parents;
  if(lists.length){
-  const history=nativeRewindRows(control);
+  const history=nativeRewindRows(n,control);
   targets=history.targets;parents=history.parents;
   snapshot={stage:'history',rows:history.rows,selectedIndex:control.defaultFocusIndex,disabled:control.isDisabled===true};
  }else if(choices.length){
@@ -174,7 +181,7 @@ function nativeRewindFrame(n,entry,allowUnrendered=false){
    return {value:option.value,label:option.label,input:option.type==='input'};
   });
   const files=nativeRewindFilePreview(body);
-  snapshot={stage:'options',selectedId:message.uuid,text:nativeRewindMessageLabel(message),options,defaultChoice:control.defaultFocusValue,disabled:control.isDisabled===true,...(files?{files}:{})};
+  snapshot={stage:'options',selectedId:message.uuid,text:nativeRewindMessageLabel(n,message),options,defaultChoice:control.defaultFocusValue,disabled:control.isDisabled===true,...(files?{files}:{})};
  }else{
   const notices=body.filter(fiber=>typeof fiber.memoizedProps?.error==='string'&&nativeModelFunctionHash(fiber.type)===nativeRewindNoticeHash)
    .map(fiber=>fiber.memoizedProps.error.trim()).filter(Boolean);

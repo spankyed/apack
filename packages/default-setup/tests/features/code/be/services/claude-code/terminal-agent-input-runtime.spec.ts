@@ -48,7 +48,9 @@ function fixture(main = false, background = false) {
     const [name, ...args] = text.slice(1).split(' ')
     return { commandName: name, args: args.join(' ') }
   }
-  const native = { jsx: { e: (type: unknown, props: unknown) => ({ type, props }) }, commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, themeRoots: { ai: () => ({ get: () => ({container: {current: pickerRoot}}) }) }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
+  const rewindCommand = vi.fn((_content: unknown): {message:string; args:string; isSkillFormat:boolean} | null => null)
+  const showRewindCommand = vi.fn((_command: unknown) => false)
+  const native = { jsx: { e: (type: unknown, props: unknown) => ({ type, props }) }, commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, themeRoots: { ai: () => ({ get: () => ({container: {current: pickerRoot}}) }) }, runtime: { AFn: rewindCommand, ddt: showRewindCommand, flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
   const enter = vi.fn(async () => {
     if (draft === '/compact' || draft === '/clear' || draft === '/rewind') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: draft.slice(1) })
     else if (draft === '/usage') localJsx.show({ type: () => {}, props: {} }, { commandName: 'usage' })
@@ -71,7 +73,7 @@ function fixture(main = false, background = false) {
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;id?:string;choice?:'conversation'|'code'|'both';direction?:'from'|'up_to';context?:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, picker, selector, choices, rewindNotice, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, rewindCommand, showRewindCommand, picker, selector, choices, rewindNotice, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -303,6 +305,31 @@ it('waits for a legacy direct Rewind to settle and for its active history to upd
   f.setParentRowsReadable(true)
   await expect(result).resolves.toEqual({open:false,restored:true})
   await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
+})
+
+it('uses Claude’s command labels in Rewind history and restore previews', async () => {
+  const f = fixture(false, true)
+  const { request, pickerProps } = await openRewindPicker(f)
+  const envelope = '<command-name>/clear</command-name><command-message>clear</command-message><command-args>test</command-args>'
+  const literal = 'An example of <command-name>/clear</command-name>, kept as text.'
+  const command = { message:'clear', args:'test', isSkillFormat:false }
+  f.rewindCommand.mockImplementation(content => content === envelope ? command : null)
+  f.showRewindCommand.mockImplementation(candidate => candidate === command)
+  const row = (content:string) => ({uuid:randomUUID(),message:{content}})
+  const invocation = row(envelope), plain = row(literal), current = row('')
+  const child = (message:ReturnType<typeof row>,isCurrent=false) => ({key:message.uuid,props:{children:{props:{message,isCurrent}}}})
+  const mount = (...children: PickerFiber[]) => f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children}]},
+  ]})
+  mount({memoizedProps:{onSelect:vi.fn(),children:[child(invocation),child(plain),child(current,true)]}})
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({rewind:{rows:[
+    {id:invocation.uuid,text:'/clear test'},
+    {id:plain.uuid,text:literal},
+    {id:current.uuid,text:'(current)'},
+  ]}})
+  mount({memoizedProps:{userMessage:invocation,isCurrent:false}},
+    {type:f.choices,memoizedProps:{onChange:vi.fn(),options:[{value:'conversation',label:'Restore conversation'}]}})
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({rewind:{selectedId:invocation.uuid,text:'/clear test'}})
 })
 
 it('withdraws Rewind actions while Claude hides a registered picker and issues a new revision on reveal', async () => {

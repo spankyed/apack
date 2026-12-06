@@ -316,6 +316,8 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-hqtnbrjd.js": {
       "module": "chunk-a7b8k0bt.js",
       "exports": {
+        "AFn": "l$n",
+        "ddt": "tdt",
         "bgr": "Zmr",
         "fse": "ise",
         "igr": "Umr",
