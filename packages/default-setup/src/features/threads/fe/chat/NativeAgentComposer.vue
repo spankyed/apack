@@ -369,6 +369,21 @@ onBeforeUnmount(() => {
 .native-agent-composer--confirming { min-height: 0; max-height: 4rem; flex-shrink: 0; }
 .native-agent-composer--confirming :deep(.native-agent-editor) { min-height: 0; }
 
+/* Use the compact vertical spacing for structured drafts in taller Agent panes as well.
+   The transcript keeps its minimum height and long drafts still use their own scrollbar. */
+@container claude-agent-pane (height > 24rem) {
+  .native-agent-composer:has(.native-agent-editor :is(h1, h2, h3, pre, ul, ol, blockquote)):not(.native-agent-composer--tools, .native-agent-composer--background, .native-agent-composer--confirming) {
+    margin-bottom: .5rem;
+  }
+  .native-agent-composer:has(.native-agent-editor :is(h1, h2, h3, pre, ul, ol, blockquote)):not(.native-agent-composer--tools, .native-agent-composer--background, .native-agent-composer--confirming) :deep([data-testid="composer-session-strip"]),
+  .native-agent-composer:has(.native-agent-editor :is(h1, h2, h3, pre, ul, ol, blockquote)):not(.native-agent-composer--tools, .native-agent-composer--background, .native-agent-composer--confirming) .native-agent-actions {
+    padding-block: .25rem;
+  }
+  .native-agent-composer:has(.native-agent-editor :is(h1, h2, h3, pre, ul, ol, blockquote)):not(.native-agent-composer--tools, .native-agent-composer--background, .native-agent-composer--confirming) :deep(.native-agent-editor) {
+    padding-block: .5rem;
+  }
+}
+
 @container claude-agent-pane (max-height: 24rem) {
   .native-agent-composer { margin-bottom: 0; }
   .native-agent-composer--tools { margin-bottom: .25rem; }
