@@ -248,6 +248,11 @@ export async function consumeStream(
   }
 
   const ownedElicitations = new Set<string>();
+  function finalizePausedText() {
+    const hasOutput = writer.text || thinking.hasContent || toolActivity.entries.length;
+    writer.finalize(hasOutput ? writer.text : 'Claude Code stopped.');
+  }
+
   function publishCompaction(summaryText?: string) {
     const boundary = compactBoundary;
     compactBoundary = undefined;
@@ -982,7 +987,9 @@ export async function consumeStream(
       // whoever superseded this consumer.
       finaliseThinking();
       toolActivity.finalise('done');
-      if (!writer.text && toolActivity.entries.some(e => e.status === 'interrupted')) writer.finalize('');
+      const stopped = getClaudeState(services, threadId);
+      if (stopped?.chatState === 'idle' && stopped.isRunning !== true) finalizePausedText();
+      else if (!writer.text && toolActivity.entries.some(e => e.status === 'interrupted')) writer.finalize('');
       services.chat.updateMessageState(currentMessageId as any, {
         responseTimestamp: Date.now(),
         forkable: currentMessageHasCliUuid,
@@ -1001,17 +1008,8 @@ export async function consumeStream(
       finaliseThinking();
       const segmentHadErrors = nestedToolErrors || toolActivity.entries.some(e => e.status === 'error');
       toolActivity.finalise(segmentHadErrors ? 'error' : 'done');
-      if (writer.text || toolActivity.entries.some(e => e.status === 'interrupted')) {
-        writer.finalize(writer.text);
-        services.chat.updateMessageState(currentMessageId as any, { forkable: currentMessageHasCliUuid } as any);
-      } else {
-        // Nothing streamed — don't let the writer overwrite the "Thinking…"
-        // placeholder with its empty buffer. Mark the message complete in one shot.
-        services.chat.updateMessageState(currentMessageId as any, {
-          responseTimestamp: Date.now(),
-          forkable: currentMessageHasCliUuid,
-        } as any);
-      }
+      finalizePausedText();
+      services.chat.updateMessageState(currentMessageId, { forkable: currentMessageHasCliUuid });
 
       // Emit cc.stream.completed so Turn Completed updates the thread context
       // (turn count, tool call count, cost). Cost is best-effort: resultFromLine

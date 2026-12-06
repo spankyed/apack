@@ -7,6 +7,7 @@ import * as store from '#features/code/be/services/claude-code/handle-store.ts';
 import type { QueryHandle } from '#features/code/be/services/claude-code/query.ts';
 import type { StreamLine } from '#features/code/be/services/claude-code/types.ts';
 import { action as chat } from '../../../../src/content/actions/claude-code/chat.ts';
+import { action as pauseTurn } from '../../../../src/content/actions/claude-code/pause-turn.ts';
 import { action as selectDirectory } from '../../../../src/content/actions/claude-code/handle-directory-select.ts';
 import { getClaudeState } from '../../../../src/content/actions/claude-code/_helpers/thread-context.ts';
 import { replayQueuedMessage } from '../../../../src/content/actions/claude-code/_helpers/stream-consumer.ts';
@@ -170,6 +171,29 @@ it('renders the exact print compaction summary before the next reply and ignores
     ['assistant', 'Reviewed'],
   ]);
   expect(rows[2].context).toMatchObject({cliUuid: summaryId, claudeNativeCompactionAnchor: boundaryId});
+});
+
+it.each([false, true])('finishes a paused print response without leaving a Thinking placeholder (partial: %s)', async partial => {
+  const fixture = setup();
+  expect(await chat({threadId: fixture.id, text: 'Review the release'}, services)).toMatchObject({streaming: true});
+  const active = fixture.writers.at(-1)!;
+  active.events.write({type: 'command_lifecycle', state: 'started', command_uuid: active.input});
+  active.events.write({type: 'system', subtype: 'init', session_id: 'fixture-session', cwd: '/fixture'});
+  const rows = () => repository.chatQueries.threadData(fixture.id)!.messages!;
+  await vi.waitFor(() => expect(getClaudeState(services, fixture.id)?.sessionId).toBe('fixture-session'));
+  if (partial) {
+    const uuid = '22222222-2222-4222-8222-222222222222';
+    active.events.write({type: 'assistant', uuid, session_id: 'fixture-session',
+      message: {role: 'assistant', content: [{type: 'text', text: 'Partial answer'}]}});
+    await vi.waitFor(() => expect(rows().some(row => row.context?.cliUuid === uuid)).toBe(true));
+  }
+  expect(await pauseTurn({threadId: fixture.id}, services)).toMatchObject({success: true});
+  await vi.waitFor(() => {
+    const reply = rows().find(row => row.sender === 'assistant');
+    expect(reply?.text).toBe(partial ? 'Partial answer' : 'Claude Code stopped.');
+    expect(reply?.responseTimestamp).toBeDefined();
+  });
+  expect(rows().some(row => row.text === 'Thinking…')).toBe(false);
 });
 
 it('snapshots a queued schema and forwards it when replayed', async () => {
