@@ -29,7 +29,7 @@ function installAgentCommandObserver(context){
     return result;
    }
    mountedElement=request.native.jsx.e(element.type,{...props,onClose:observeRewindClose,
-    sessionController:observeNativeRewindController(props.sessionController,()=>rewindEntry)},element.key??undefined);
+    sessionController:observeNativeRewindController(request.native,props.sessionController,()=>rewindEntry)},element.key??undefined);
   }else if(model)mountedElement=wrapNativeModelPolicy(request.native,element);
   const handle=Reflect.apply(original,this,mountedElement===element?arguments:[mountedElement,options,...rest]);
   const dialog=context.dialogStore?.getState?.().open?.find(item=>item.kind==='local_jsx'&&item.payload?.nodeId===handle?.nodeId);
@@ -46,7 +46,7 @@ function installAgentCommandObserver(context){
    }else request.dialog=entry;
    agentCommandDialogs.set(entry.id,entry);
    entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel'&&!entry.effectOutcome)agentCommandDialogs.delete(entry.id);});
-   for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.effectOutcome?.pending)agentCommandDialogs.delete(id);
+   for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.effectOutcome?.pending&&!(old.rewindResume&&Date.now()<old.rewindResume.deadline))agentCommandDialogs.delete(id);
    if(request.backgroundAgent){
     try{request.current();}catch{
      // The original callback can finish after its desktop host has detached.
@@ -144,6 +144,7 @@ async function nativeAgentPanel(n,request){
  await n.gate._Jo('desktop');
  const entry=agentCommandDialogs.get(request.panel_id);
  if(!entry||entry.kind!=='panel'||entry.clientId!==request.client_id)throw Error('Native command panel expired');
+ if(request.operation==='rewind-resume-result')return readNativeRewindResume(n,entry,request.source_session_id);
  entry.current();
  if(request.operation==='read')return {open:!entry.closed};
  if(request.operation==='rewind-read'||request.operation==='rewind-action')return nativeRewindPanel(n,entry,request);
@@ -181,7 +182,8 @@ async function retireNativeAgentCommands(n,clientId){
  }
  await Promise.allSettled(retired);
  for(const [id,entry] of agentCommandDialogs)if((clientId===undefined||entry.clientId===clientId)&&entry.closed
-   &&!(entry.commandName==='clear'&&entry.effectOutcome&&Date.now()<entry.effectDeadline))agentCommandDialogs.delete(id);
+   &&!(entry.commandName==='clear'&&entry.effectOutcome&&Date.now()<entry.effectDeadline)
+   &&!(entry.rewindResume&&Date.now()<entry.rewindResume.deadline))agentCommandDialogs.delete(id);
 }
 // An inline local-jsx callback emits adjacent native user rows instead of a system local_command row.
 function inlineParentCommandOutput(n,rows,before,run){

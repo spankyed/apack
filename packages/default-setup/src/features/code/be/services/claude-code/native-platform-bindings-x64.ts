@@ -5,6 +5,7 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
   platform: 'linux',
   binarySha256: '60d7eb7f12fbb28a52533fe8be5884097403562aa02dc73991a021c7067e29a5',
   modules: {
+    "chunk-5mp833nq.js": { "module": "chunk-atgn2pbd.js", "exports": { "Hu": "Hu" } },
     "chunk-ged0ft2g.js": { module: "chunk-62g3fzpp.js", exports: { Ht: "Ht", Jt: "Jt" } },
     "chunk-gmjteq1y.js": {"module": "chunk-3ycrkgbd.js", "exports": {"Bvn": "xEn"}},
     "chunk-mjk0wq49.js": {"module": "chunk-f0sccjra.js", "exports": {"co": "co"}},
@@ -23,7 +24,7 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-sfa1w2rp.js": {"module": "chunk-4qy6aqgk.js", "exports": {"runMemorySettingsEdit": "runMemorySettingsEdit"}},
     "chunk-ev1xcp32.js": {"module": "chunk-p38y85g6.js", "exports": {"Sh": "bh"}},
     "chunk-0xj14bee.js": {"module": "chunk-68s4daqz.js", "exports": {"jh": "Uh"}},
-    "chunk-tj6zgtfh.js": {"module": "chunk-p94trka6.js", "exports": {"io": "io", "Kp": "Kp", "Zr": "Zr", "uL": "a0", "iZt": "K7t"}},
+    "chunk-tj6zgtfh.js": {"module": "chunk-p94trka6.js", "exports": {"io": "io", "Kp": "Kp", "Zr": "Zr", "uL": "a0", "iZt": "K7t", "nho": "Cgo"}},
     "chunk-mnx9wh8s.js": {"module": "chunk-q9xwr6fb.js", "exports": {"Ptt": "Ett"}},
     "chunk-kqt0j411.js": {"module": "chunk-ecepkfg8.js", "exports": {"f8": "o8"}},
     "chunk-0d2czwx3.js": {"module": "chunk-22kyynyc.js", "exports": {"Fi": "$i", "Xe": "Xe"}},
@@ -186,6 +187,8 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe",
   },
   functionHashes: {
+    "63eb369d914db40fdf0cfd0f6409a7835044d21f313641c247014d6214a08213": "6e7710ced193269e1f84d16767835bd5dcff37b2865a04076c6245351d38567b",
+    "3423f0325220acefc41cfb929f707ac9ca84ec803258d5833c6b7d020d75a9e9": "b37677f8930e84f2994df34fe5b82c70a4bf076c3eb1578601c83b20382d4b01",
     "fcb880428b48a7fdab71b3ed98bb9d9318d9fcce63640d79836ee5ecaa2c267d": "94e05f140890566bdba4fafd75312936de918d0743663e3f0ac8aa201cdb70bb",
     "c0082689cd3824513d6a348d4e40988de563671bf052d880f382f483f72771f3": "c8d220237507b28024162caa718ad4652bc63a903aec7eb0b90582c18ec50bf0",
     "9d5b60c63cb27ddbdd81de54229222d828a6594abac38aa0e9ca4f2088cfbd32": "1439fc081dac2f4841f7687dc1b8a6353be703aa17fd15ff650fde7e830b810b",

@@ -1393,6 +1393,8 @@ async function control(request,abort){
  }
  if(request.subtype==='apack_ui_settings')return nativeSettings(n,request,abort);
  if(request.subtype==='apack_ui_parent_command')return nativeParentCommand(n,request);
+ // This read-only receipt belongs to the original panel client even after the native owner rotates.
+ if(request.subtype==='apack_ui_agent_panel'&&request.operation==='rewind-resume-result')return nativeAgentPanel(n,request);
  if(typeof request.client_id==='string'&&clients.has(request.client_id)&&!['ui_attach','ui_detach'].includes(request.subtype)&&!clientViewCurrent(n,request.client_id))throw Error('Native UI client belongs to a different selected view');
  if(['ui_press','ui_input','ui_select'].includes(request.subtype)&&request.instance_revision!==undefined&&!instanceLifetimes.active(request,request.instance_revision))return {handled:false};
  const toolGroupResult=runToolGroupAction(n,request,abort);if(toolGroupResult!==undefined)return toolGroupResult;

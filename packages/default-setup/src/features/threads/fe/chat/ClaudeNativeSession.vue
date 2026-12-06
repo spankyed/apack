@@ -10,7 +10,8 @@
           :thread-id="threadId" :target="backgroundAgentTarget" :background-worker="{ ...view.backgroundAgent.worker, agent: view.backgroundAgent.selection }" :background-returning="view.backgroundAgent.status === 'pending'"
           :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
           :approval-pending="!!(view.background?.question || view.background?.approval)" active
-          @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" @confirm-background-clear="confirmInlineClear" />
+          @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" @confirm-background-clear="(id, text) => confirmInlineSessionCommand('clear', id, text)"
+          @confirm-background-rewind="(id, text) => confirmInlineSessionCommand('rewind', id, text)" />
       </template>
       <template #parent-interface>
         <button v-if="!active && !view?.attachment && !inlineBackgroundAgent && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
@@ -357,21 +358,21 @@ const inlineAgentDraft = computed(() => {
   const target = backgroundAgentTarget.value
   return target && (inlineAgentDrafts.value[inlineDraftKey(target)] ?? priorInlineDraft(target))
 })
-let pendingInlineClear: {commandId:string; key:string; text:string} | undefined
-function confirmInlineClear(commandId: string, text: string) {
+let pendingInlineSessionCommand: {kind:'clear' | 'rewind'; id:string; key:string; text:string} | undefined
+function confirmInlineSessionCommand(kind: 'clear' | 'rewind', id: string, text: string) {
   const target = backgroundAgentTarget.value
-  if (target) pendingInlineClear = {commandId, key:inlineDraftKey(target), text}
+  if (target) pendingInlineSessionCommand = {kind, id, key:inlineDraftKey(target), text}
 }
-watch(() => view.value?.backgroundAgent?.completedClearCommandId, commandId => {
-  const pending = pendingInlineClear
-  if (!pending || !commandId || pending.commandId !== commandId) return
-  pendingInlineClear = undefined
+watch([() => view.value?.backgroundAgent?.completedClearCommandId, () => view.value?.backgroundAgent?.completedRewindPanelId], ([clearId, rewindId]) => {
+  const pending = pendingInlineSessionCommand
+  if (!pending || pending.id !== (pending.kind === 'clear' ? clearId : rewindId)) return
+  pendingInlineSessionCommand = undefined
   if (inlineAgentDrafts.value[pending.key]?.text === pending.text) inlineAgentDrafts.value[pending.key] = {text:''}
 })
 function saveInlineAgentDraft(target: InlineAgentTarget, text: string) {
   const key = inlineDraftKey(target)
   const snapshot = (inlineAgentDrafts.value[key] ?? priorInlineDraft(target))?.snapshot
-  if (pendingInlineClear?.key === key && pendingInlineClear.text !== text) pendingInlineClear = undefined
+  if (pendingInlineSessionCommand?.key === key && pendingInlineSessionCommand.text !== text) pendingInlineSessionCommand = undefined
   inlineAgentDrafts.value[key] = { text, ...(snapshot?.text === text && {snapshot}) }
 }
 function saveInlineAgentSnapshot(target: InlineAgentTarget, snapshot: ClaudeAgentDraftSnapshot) {

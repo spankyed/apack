@@ -14,7 +14,7 @@
         <ul class="space-y-1">
           <li v-for="row in snapshot.rows" :key="row.id">
             <button type="button" class="block w-full rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-neutral-200 enabled:hover:bg-white/10 focus-visible:border-blue-400"
-              :data-rewind-target="row.index" :disabled="disabled || row.kind === 'previous_session'" @click="chooseRow(row.id)">
+              :data-rewind-target="row.index" :disabled="disabled || row.kind === 'previous_session' && !canResumePrevious" @click="chooseRow(row.id)">
               <span class="block whitespace-pre-line [overflow-wrap:anywhere]">{{ row.text }}</span>
               <span v-if="row.filesChanged !== undefined" class="mt-0.5 block text-neutral-400">{{ row.filesChanged === null ? 'No code restore' : row.filesChanged === 0 ? 'No code changes' : row.filesChanged === 1 ? '1 file changed' : row.filesChanged + ' files changed' }}</span>
             </button>
@@ -65,7 +65,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ClaudeRewindAction, ClaudeRewindSnapshot } from '#features/code/common/native-rewind.ts'
 
-const props = defineProps<{state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
+const props = defineProps<{canResumePrevious?: boolean; state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
 const emit = defineEmits<{action: [value: ClaudeRewindAction]; dismiss: []}>()
 const snapshot = computed(() => props.state?.snapshot)
 const disabled = computed(() => props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))

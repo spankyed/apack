@@ -14,6 +14,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
   "binarySha256": "2bd4f4e5ed5cb09955b490098f745321cb5491e7ea8c752ba1e3bb010cdadb10",
   "platform": "linux",
   "modules": {
+    "chunk-5mp833nq.js": { "module": "chunk-60kjmxdj.js", "exports": { "Hu": "Du" } },
     "chunk-ged0ft2g.js": { "module": "chunk-p88y3pzf.js", "exports": { "Ht": "Dt", "Jt": "Jt" } },
     "chunk-gmjteq1y.js": { "module": "chunk-d5m84ctz.js", "exports": { "Bvn": "xkn" } },
     "chunk-mjk0wq49.js": { "module": "chunk-00znfmrx.js", "exports": { "co": "co" } },
@@ -32,7 +33,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-sfa1w2rp.js": { "module": "chunk-xp071bp2.js", "exports": { "runMemorySettingsEdit": "runMemorySettingsEdit" } },
     "chunk-ev1xcp32.js": { "module": "chunk-q1hf100k.js", "exports": { "Sh": "bh" } },
     "chunk-0xj14bee.js": { "module": "chunk-zpevf1ap.js", "exports": { "jh": "Bh" } },
-    "chunk-tj6zgtfh.js": { "module": "chunk-ncvt4jr6.js", "exports": { "io": "io", "Kp": "Kp", "Zr": "Zr", "uL": "aL", "iZt": "KQt" } },
+    "chunk-tj6zgtfh.js": { "module": "chunk-ncvt4jr6.js", "exports": { "io": "io", "Kp": "Kp", "Zr": "Zr", "uL": "aL", "iZt": "KQt", "nho": "Cgo" } },
     "chunk-mnx9wh8s.js": { "module": "chunk-ff49f49a.js", "exports": { "Ptt": "ktt" } },
     "chunk-kqt0j411.js": { "module": "chunk-pmf214w0.js", "exports": { "f8": "o9" } },
     "chunk-0d2czwx3.js": { "module": "chunk-b5ytc2xy.js", "exports": { "Fi": "$i", "Xe": "Xe" } },
@@ -680,6 +681,8 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe"
   },
   "functionHashes": {
+    "63eb369d914db40fdf0cfd0f6409a7835044d21f313641c247014d6214a08213": "6e7710ced193269e1f84d16767835bd5dcff37b2865a04076c6245351d38567b",
+    "3423f0325220acefc41cfb929f707ac9ca84ec803258d5833c6b7d020d75a9e9": "d95573c23a58b3fae53f46e868c8f5194d49b325a90de7c356e6121de09ffdc1",
     "fcb880428b48a7fdab71b3ed98bb9d9318d9fcce63640d79836ee5ecaa2c267d": "80af56f9422055c58e809b79e10c8e6e0eb814fce5adb9d3619ce274bc742212",
     "c0082689cd3824513d6a348d4e40988de563671bf052d880f382f483f72771f3": "60c633799e81568bf8ec1293fa38b2ce23077beab8d56851f18b17e89b6456f7",
     "9d5b60c63cb27ddbdd81de54229222d828a6594abac38aa0e9ca4f2088cfbd32": "05fa15dde08db464c2ae0720ec498386dea2a2bd8db3a485cef9390a1debd435",

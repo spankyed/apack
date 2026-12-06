@@ -10,7 +10,33 @@ const nativeRewindRestoreLabels=new Map([
 const nativeRewindSummaryChoices=new Map([
  ['from',{value:'summarize',label:'Summarize from here'}],['up_to',{value:'summarize_up_to',label:'Summarize up to here'}],
 ]);
-function observeNativeRewindController(controller,getEntry){
+// Rewind changes the controller identity but does not change the daemon's restart target.
+async function prepareNativePreviousRewindPersistence(owner,sourceSessionId){
+ const directory=process.env.CLAUDE_JOB_DIR, storage=owner.storageV5;
+ if(process.env.CLAUDE_CODE_SESSION_KIND!=='bg'||!directory||!storage)
+  throw Error('Claude’s background Rewind storage is unavailable. Your draft was kept.');
+ const jobs=await import('/$bunfs/root/chunk-tj6zgtfh.js');
+ const journal=await import('/$bunfs/root/chunk-5mp833nq.js');
+ if(nativeModelFunctionHash(jobs.nho)!=='63eb369d914db40fdf0cfd0f6409a7835044d21f313641c247014d6214a08213'
+    ||nativeModelFunctionHash(journal.Hu)!=='3423f0325220acefc41cfb929f707ac9ca84ec803258d5833c6b7d020d75a9e9')
+  throw Error('Claude’s background Rewind storage contract changed. Your draft was kept.');
+ const read=()=>{jobs.Kp(directory);return jobs.Zr(directory,storage);};
+ const before=await read();
+ if(!before?.sessionId||!before.daemonShort||jobs.io(before.daemonShort)!==directory||before.resumeSessionId!==sourceSessionId)
+  throw Error('Claude’s background Rewind job changed. Your draft was kept.');
+ return async sessionId=>{
+  const current=await read(), path=journal.Hu();
+  if(current?.sessionId!==before.sessionId||current.daemonShort!==before.daemonShort||
+     current.resumeSessionId!==sourceSessionId||typeof path!=='string'||!path.endsWith('/'+sessionId+'.jsonl'))
+   throw Error('Claude’s background Rewind target changed. Your draft was kept.');
+  await jobs.nho(sessionId,path,storage);
+  const persisted=await read();
+  if(persisted?.sessionId!==before.sessionId||persisted.daemonShort!==before.daemonShort||
+     persisted.resumeSessionId!==sessionId||persisted.linkScanPath!==path)
+   throw Error('Claude resumed the conversation but did not save the restart target. Your draft was kept.');
+ };
+}
+function observeNativeRewindController(n,controller,getEntry){
  if(!controller||typeof controller!=='object')return controller;
  const methods=new WeakMap();
  return new Proxy(controller,{get(owner,key){
@@ -26,6 +52,30 @@ function observeNativeRewindController(controller,getEntry){
      attempt.summary.accepted=true;
     }
     return Reflect.apply(value,owner,arguments);
+   }:key==='resume'?async function(sessionId,record,reason){
+    const entry=getEntry(),attempt=nativeRewindCloseScope.getStore();
+    if(!attempt||attempt!==entry?.rewindResume)return Reflect.apply(value,owner,arguments);
+    try{
+     if(attempt.started||sessionId!==attempt.sessionId||reason!=='rewind_pre_clear'||!record)
+      throw Error('Claude’s previous session selection changed. Your draft was kept.');
+     attempt.started=true;
+     const persist=await prepareNativePreviousRewindPersistence(owner,entry.sessionId);
+     entry.current();
+     const result=await Reflect.apply(value,owner,arguments);
+     const resumed=()=>nativeViewFacts(n,entry.rewindBinding,new AbortController());
+     const resumedView=resumed();
+     if(resumedView.sessionId!==attempt.sessionId||resumedView.view.kind==='agent'&&resumedView.view.taskId!==entry.taskId)
+      throw Error('Claude did not resume the expected previous session. Your draft was kept.');
+     await persist(sessionId);
+     const facts=resumed();
+     if(facts.sequence!==resumedView.sequence||facts.sessionId!==sessionId)
+      throw Error('Claude’s Rewind view changed. Your draft was kept.');
+     attempt.outcome={sessionId:facts.sessionId,viewRevision:facts.sequence,...(facts.view.kind==='agent'?{taskId:facts.view.taskId}:{})};
+     return result;
+    }catch(error){
+     attempt.problem=String(error?.message??error);
+     throw error;
+    }
    }:value.bind(owner);
    methods.set(value,forwarded);
   }
@@ -40,13 +90,14 @@ function nativeRewindMessageLabel(message){
 }
 function nativeRewindRows(control){
  if(control.children.length>4096)throw Error('Native Rewind history exceeds the supported size');
- const ids=new Set(),targets=[];
+ const ids=new Set(),targets=[],parents=[];
  const rows=control.children.map((item,index)=>{
   const row=item?.props?.children?.props;
   const id=item?.key;
   if(typeof id!=='string'||!id.length||id.length>256||id!==row?.message?.uuid)throw Error('Native Rewind history row changed');
   ids.add(id);targets.push(id);
   const kind=row.isCurrent?'current':row.isPreClear?'previous_session':'message';
+  if(kind==='previous_session')parents[index]=row.parentSessionId;
   const text=kind==='current'?'(current)':kind==='previous_session'?'/resume '+row.parentSessionId+' (previous session)':nativeRewindMessageLabel(row.message);
   const metadata=row.metadata, filesChanged=metadata?.filesChanged?.length;
   return {id,text,kind,index,...(typeof row.message.timestamp==='string'&&kind==='message'?{timestamp:row.message.timestamp}:{}),
@@ -55,7 +106,7 @@ function nativeRewindRows(control){
  // The fullscreen summary path can keep a prefix in both the current view and the summary result.
  // The native list selects by index. Keep the original UUID separately for history evidence.
  if(ids.size!==rows.length)for(const row of rows)row.id=String(row.index);
- return {rows,targets};
+ return {rows,targets,parents};
 }
 function nativeRewindFilePreview(body){
  const previews=body.filter(fiber=>nativeModelFunctionHash(fiber.type)===nativeRewindFilePreviewHash);
@@ -87,10 +138,10 @@ function nativeRewindFrame(n,entry){
   &&fiber.memoizedProps.options.some(option=>option?.value==='conversation'&&option.label==='Restore conversation'));
  if(lists.length+choices.length>1)throw Error('Native Rewind controls are ambiguous');
  const control=(lists[0]??choices[0])?.memoizedProps;
- let snapshot,targets;
+ let snapshot,targets,parents;
  if(lists.length){
   const history=nativeRewindRows(control);
-  targets=history.targets;
+  targets=history.targets;parents=history.parents;
   snapshot={stage:'history',rows:history.rows,selectedIndex:control.defaultFocusIndex,disabled:control.isDisabled===true};
  }else if(choices.length){
   const selected=body.filter(fiber=>fiber.memoizedProps?.userMessage&&fiber.memoizedProps.isCurrent===false);
@@ -108,15 +159,41 @@ function nativeRewindFrame(n,entry){
    .map(fiber=>fiber.memoizedProps.trim()).filter(Boolean);
   snapshot={stage:'notice',paragraphs:paragraphs.slice(0,32).map(text=>text.slice(0,2048))};
  }
- const encoded=JSON.stringify([snapshot,targets]),cancel=wrappers[0].memoizedProps.onCancel,before=entry.rewindFrame;
+ const encoded=JSON.stringify([snapshot,targets,parents]),cancel=wrappers[0].memoizedProps.onCancel,before=entry.rewindFrame;
  if(!before||before.encoded!==encoded||before.control!==control||before.cancel!==cancel){
-  entry.rewindFrame={encoded,control,cancel,targets,snapshot:{...snapshot,revision:randomUUID()}};
+  entry.rewindFrame={encoded,control,cancel,targets,parents,snapshot:{...snapshot,revision:randomUUID()}};
  }
  return entry.rewindFrame;
 }
 function nativeRewindTargetPresent(entry,target){
  const messages=entry.rewindBinding.messages?.();
  return Array.isArray(messages)?messages.some(message=>message.uuid===target):undefined;
+}
+function readNativeRewindResume(n,entry,sourceSessionId){
+ const attempt=entry.rewindResume;
+ if(entry.commandName!=='rewind'||!attempt||sourceSessionId!==entry.sessionId||Date.now()>=attempt.deadline)
+  throw Error('Native previous-session Rewind receipt expired');
+ if(attempt.problem)return {open:false,problem:attempt.problem};
+ const facts=nativeViewFacts(n,entry.rewindBinding,new AbortController());
+ if(facts.sessionId!==entry.sessionId&&facts.sessionId!==attempt.sessionId)
+  throw Error('Native Rewind session changed. Your draft was kept.');
+ const outcome=attempt.outcome;
+ if(!outcome)return {open:true};
+ if(facts.sessionId!==outcome.sessionId||facts.sequence!==outcome.viewRevision||
+    (facts.view.kind==='agent'?facts.view.taskId:undefined)!==outcome.taskId)
+  throw Error('Native Rewind selection changed. Your draft was kept.');
+ return {open:false,resumed:outcome};
+}
+async function selectNativePreviousRewindSession(entry,frame,row){
+ const parent=frame.parents?.[row.index];
+ if(typeof parent!=='string'||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parent))||parent===entry.sessionId)
+  throw Error('Claude’s previous session is unavailable.');
+ const attempt={sessionId:parent,deadline:Date.now()+30000};
+ entry.current();
+ frame.consumed=true;
+ entry.rewindResume=attempt;
+ await nativeRewindCloseScope.run(attempt,()=>frame.control.onSelect(row.index));
+ return {open:true};
 }
 function nativeRewindClosed(entry){
  if(entry.rewindRestored)return {open:false,restored:true};
@@ -148,9 +225,10 @@ function nativeRewindActionPending(attempt){
  return attempt&&(Date.now()<attempt.deadline||attempt.choice!=='conversation'&&!attempt.settled);
 }
 async function nativeRewindPanel(n,entry,request){
+ if(entry.rewindResume&&!entry.closed)throw Error('Claude is still resuming the previous session.');
  if(entry.closed){
   if(request.operation!=='rewind-read')throw Error('Native Rewind picker expired');
-  return nativeRewindClosed(entry);
+  return entry.rewindResume?readNativeRewindResume(n,entry,entry.sessionId):nativeRewindClosed(entry);
  }
  const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
  if(nativeRewindActionPending(entry.rewindAttempt)){
@@ -166,7 +244,7 @@ async function nativeRewindPanel(n,entry,request){
  const summaryOption=action.kind==='summarize'?nativeRewindSummaryOption(before,action.direction):undefined;
  if(action.kind!=='cancel'&&!row&&!choice&&!summaryOption)throw Error('Native Rewind action is unavailable');
  if(choice&&choice.value!=='conversation'&&!snapshot.files)throw Error('Claude’s file restore preview is unavailable.');
- if(row?.kind==='previous_session')throw Error('Open the native terminal to resume the previous session.');
+ if(row?.kind==='previous_session')return selectNativePreviousRewindSession(entry,before,row);
  const target=choice||summaryOption?snapshot.selectedId:row?.kind==='message'?before.targets[row.index]:undefined;
  if(target&&nativeRewindTargetPresent(entry,target)!==true)throw Error('Native Rewind history changed; refresh before choosing.');
  entry.current();

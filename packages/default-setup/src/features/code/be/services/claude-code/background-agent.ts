@@ -79,12 +79,16 @@ function retainSelection(owner: ClaudeBackgroundDesktopOwner, taskId: string, re
   return selected
 }
 
-/** Re-observe the retained Agent without changing the worker's view. */
-export async function adoptClaudeBackgroundAgentAfterClear(owner: ClaudeBackgroundDesktopOwner, taskId: string, revision: number) {
+/** Adopt only the native view reported by the completed command. */
+export async function adoptClaudeBackgroundView(owner: ClaudeBackgroundDesktopOwner, revision: number, taskId?: string) {
   const current = await requestAgent(owner, 'view')
-  if (current.sequence !== revision || current.view.kind !== 'agent' || current.view.taskId !== taskId)
-    throw Error('Native reset selection changed')
-  return retainSelection(owner, taskId, revision)
+  if (current.sequence !== revision || (taskId === undefined
+    ? current.view.kind !== 'main'
+    : current.view.kind !== 'agent' || current.view.taskId !== taskId)) {
+    throw Error('Native session selection changed. Your draft was kept.')
+  }
+  if (taskId !== undefined) return retainSelection(owner, taskId, revision)
+  selections.delete(owner)
 }
 
 export async function readClaudeBackgroundAgent(owner: ClaudeBackgroundDesktopOwner, target: ClaudeBackgroundAgentView, before?: string) {

@@ -102,6 +102,7 @@ export interface ClaudeBackgroundAgentState {
   selection?: ClaudeBackgroundAgentView
   roster?: ClaudeBackgroundAgentListItem[]
   completedClearCommandId?: string
+  completedRewindPanelId?: string
   status: 'pending' | 'done' | 'error'
   problem?: string
 }
@@ -706,21 +707,26 @@ export function createClaudeTerminalViews(dependencies: {
     })
   }
   return {
-    completeBackgroundAgentClear(client: string, threadId: string, source: ClaudeBackgroundUiTarget, commandId: string,
-      {worker, selection}: {worker: ClaudeBackgroundUiTarget; selection: ClaudeBackgroundAgentView}) {
-      if (source.agent?.taskId !== selection.taskId || source.sessionId === worker.sessionId
+    completeBackgroundSessionTransfer(client: string, threadId: string, source: ClaudeBackgroundUiTarget, command: {kind:'clear' | 'rewind'; id:string},
+      {worker, selection}: import('#features/code/be/services/claude-code/ui-mount.ts').ClaudeBackgroundSessionTransfer) {
+      if (!source.agent || command.kind === 'clear' && !selection || selection && selection.taskId !== source.agent.taskId
+        || source.sessionId === worker.sessionId
         || source.parentSessionId !== worker.parentSessionId || source.jobSessionId !== worker.jobSessionId
         || source.jobId !== worker.jobId || source.pid !== worker.pid || source.processStart !== worker.processStart
-        || !dependencies.desktopCurrent?.(threadId, worker) || !dependencies.backgroundAgentCurrent?.(threadId, worker, selection)
+        || !dependencies.desktopCurrent?.(threadId, worker)
+        || selection && !dependencies.backgroundAgentCurrent?.(threadId, worker, selection)
         || backgroundTerminalInUse(threadId)) return
       for (const [key, view] of views) {
         const background = view.background, prior = view.backgroundAgent
         if (view.client !== client || view.threadId !== threadId || view.expires <= Date.now() || !background || view.attachment
           || background.sessionId !== worker.parentSessionId || background.continuedInSessionId !== worker.jobSessionId
           || background.session?.id !== worker.jobId || background.session.pid !== worker.pid
-          || prior?.selection && (prior.selection.taskId !== selection.taskId || prior.status === 'pending')) continue
+          || background.desktop && background.desktop.ownerId !== source.ownerId && background.desktop.ownerId !== worker.ownerId
+          || prior?.selection && (prior.selection.taskId !== source.agent.taskId || prior.status === 'pending'
+            || prior.worker.ownerId === source.ownerId && prior.selection.selectionId !== source.agent.selectionId)) continue
         background.desktop = worker
-        view.backgroundAgent = {worker, selection, roster: prior?.roster, status:'done', completedClearCommandId:commandId}
+        view.backgroundAgent = {worker, selection, roster: prior?.roster, status:'done',
+          ...(command.kind === 'clear' ? {completedClearCommandId:command.id} : {completedRewindPanelId:command.id})}
         publish(key, view)
       }
     },

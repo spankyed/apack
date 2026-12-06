@@ -270,8 +270,8 @@ export async function operateClaudeMemory(request: ClaudeMemoryRequest, client: 
 /** Delivery identity owns each mount. A heartbeat renews its lease without launching a process. */
 export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, reply?: Reply<OutgoingThreadsEvents>,
   ownsBackgroundTerminal?: (client: string, threadId: string) => boolean,
-  completeBackgroundAgentClear?: (client: string, threadId: string, source: NonNullable<ClaudeUiView['backgroundView']>, commandId: string,
-    reset: NonNullable<Awaited<ReturnType<NonNullable<ClaudeUiOwner['readBackgroundAgentClear']>>>>) => void): void {
+  completeBackgroundSessionTransfer?: (client: string, threadId: string, source: NonNullable<ClaudeUiView['backgroundView']>,
+    command: {kind:'clear' | 'rewind'; id:string}, transfer: import('#features/code/be/services/claude-code/ui-mount.ts').ClaudeBackgroundSessionTransfer) => void): void {
   if (event.type === 'CLAUDE_UI_KEY') logger.debug('Native action key received', { mountId: event.mountId, sequence: event.sequence, client: !!client, reply: !!reply })
   if (!client || !validId(event.mountId) || !event.threadId || event.threadId.length > 256) return
   // A replaced frontend actor cannot receive replies. Its view can still retire its own
@@ -351,7 +351,11 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     if (!view || !validId(event.panelId) || event.text !== undefined && (view.backgroundView?.agent || typeof event.text !== 'string' || !event.text.length || event.text.length > 4096)) return
     const rewind = event.rewind === undefined ? undefined : claudeRewindAction.safeParse(event.rewind)
     if (rewind && (!rewind.success || event.text !== undefined)) return
-    bind(view); void view.mount?.agentPanel(event.revision, event.panelId, event.text, rewind?.data)
+    bind(view)
+    const source = view.backgroundView
+    void view.mount?.agentPanel(event.revision, event.panelId, event.text, rewind?.data).then(transfer => {
+      if (transfer && source?.agent) completeBackgroundSessionTransfer?.(client, event.threadId, source, {kind:'rewind', id:event.panelId}, transfer)
+    })
     return
   }
   if (event.type === 'CLAUDE_UI_COMMAND_DECISION') {
@@ -359,7 +363,7 @@ export function handleClaudeUiView(event: ClaudeUiViewRequest, client?: string, 
     bind(view)
     const source = view.backgroundView
     void view.mount?.answerAgentCommand(event.revision, event.commandId, event.decision).then(reset => {
-      if (reset && source?.agent) completeBackgroundAgentClear?.(client, event.threadId, source, event.commandId, reset)
+      if (reset && source?.agent) completeBackgroundSessionTransfer?.(client, event.threadId, source, {kind:'clear', id:event.commandId}, reset)
     })
     return
   }

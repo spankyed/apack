@@ -13,16 +13,20 @@ import { createClaudePaneHost } from './ui-pane-host.ts'
 import { randomUUID } from 'node:crypto'
 import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
 import type { ClaudeUiControls } from './ui-controls.ts'
+import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '../../../common/native-background.ts'
 import type { ClaudeUiVimInput } from '../../../common/native-vim.ts'
 
 import type { ClaudeUiNode, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocusReply, ClaudeUiMountState, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply } from './ui-presentation.ts'
 
+export interface ClaudeBackgroundSessionTransfer {
+  worker: ClaudeBackgroundUiTarget
+  selection?: ClaudeBackgroundAgentView
+}
+
 export interface ClaudeUiOwner {
   readAgent?(): Promise<ClaudeNativeTaskDetails>
-  readBackgroundAgentClear?(confirmation: {client_id: string; command_id: string}): Promise<{
-    worker: import('../../../common/native-background.ts').ClaudeBackgroundUiTarget
-    selection: import('../../../common/native-background.ts').ClaudeBackgroundAgentView
-  } | undefined>
+  readBackgroundAgentClear?(confirmation: {client_id: string; command_id: string}): Promise<ClaudeBackgroundSessionTransfer | undefined>
+  readBackgroundAgentRewind?(panel: {client_id: string; panel_id: string}): Promise<ClaudeBackgroundSessionTransfer | undefined>
   readAgentHistory?(before: string): Promise<ClaudeNativeTaskDetails>
   readonly nativeView?: import('./ui-controls.ts').ClaudeUiAttach['native_view']
   readonly approval?: import('./ui-approval-source.ts').ClaudeUiApprovalSource
@@ -133,10 +137,28 @@ export function mountClaudeUi(options: {
     if (!current() || agentInput !== state || panel?.commandName !== 'rewind') return
     const prior = state.rewind
     if (prior?.status === 'pending') return
+    const resumePrevious = action?.kind === 'row' && prior?.snapshot?.stage === 'history'
+      && prior.snapshot.revision === action.revision
+      && prior.snapshot.rows.some(row => row.id === action.id && row.kind === 'previous_session')
     if (action) { state.rewind = {status:'pending',snapshot:prior?.snapshot}; publish(lastState) }
     try {
-      const result = await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panel.id,
-        ...(action ? {operation:'rewind-action' as const,action} : {operation:'rewind-read' as const})})
+      const identity = {client_id:client.client_id,panel_id:panel.id}
+      const readResume = resumePrevious ? owner.readBackgroundAgentRewind : undefined
+      const result = await owner.handle.ui.agentPanel({...identity,
+        ...(action ? {operation:'rewind-action' as const,action} : {operation:'rewind-read' as const})}).catch((error: unknown) => {
+          if (!readResume || !(error instanceof Error) || !/owner changed|belongs to a different selected view|identity does not match/.test(error.message)) throw error
+          return undefined
+        })
+      if (readResume && (result?.open || !result)) {
+        const deadline = Date.now() + 30000
+        do {
+          const transfer = await readResume(identity)
+          if (transfer) return transfer
+          await new Promise(resolve => setTimeout(resolve, 250))
+        } while (Date.now() < deadline)
+        throw Error('Claude did not confirm the previous session in time. Your draft was kept.')
+      }
+      if (!result) return
       if (!current() || agentInput !== state || !action && state.rewind?.status === 'pending') return
       if (!result.open) agentInput = result.problem
         ? {revision:state.revision,status:'error',problem:result.problem}
@@ -532,10 +554,10 @@ export function mountClaudeUi(options: {
       }
     },
     agentPanel(revision: number, panelId: string, text?: string, rewind?: ClaudeRewindAction) {
-      panelQueue = panelQueue.then(async () => {
+      const operation = panelQueue.then(async () => {
         if (!current() || agentInput?.status !== 'panel' || agentInput.revision !== revision || agentInput.panel?.id !== panelId) return
         if (agentInput.panel.commandName === 'rewind') {
-          if (rewind) await updateRewind(agentInput, rewind)
+          if (rewind) return updateRewind(agentInput, rewind)
           else if (text === undefined && agentInput.rewind?.status === 'error' && !agentInput.rewind.snapshot) {
             const state = agentInput
             const result = await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panelId,operation:'close'})
@@ -550,7 +572,8 @@ export function mountClaudeUi(options: {
         if (!current()) return
         if (!result.open && agentInput?.panel?.id === panelId) { agentInput = { revision, status: 'panel_done' }; publish(lastState) }
       }).catch(error => { if (current()) { agentProblem = error instanceof Error ? error.message : 'Native command panel failed'; publish(lastState) } })
-      return panelQueue
+      panelQueue = operation.then(() => {})
+      return operation
     },
     async answerAgentCommand(revision: number, commandId: string, decision: 'confirm' | 'cancel') {
       if (!current() || agentInput?.status !== 'confirmation' || agentInput.revision !== revision || agentInput.command?.id !== commandId) return
