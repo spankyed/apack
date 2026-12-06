@@ -1,4 +1,4 @@
-export interface ClaudeStatusSpan { text: string; style: Record<string, string>; href?: string }
+export interface ClaudeStatusSpan { text: string; style: Record<string, string>; href?: string; linkId?: number }
 const palette = ['#171717','#f87171','#4ade80','#facc15','#60a5fa','#c084fc','#22d3ee','#d4d4d4','#737373','#fca5a5','#86efac','#fde047','#93c5fd','#d8b4fe','#67e8f9','#fafafa']
 function indexed(value: number): string | undefined {
   if (!Number.isInteger(value) || value < 0 || value > 255) return
@@ -26,6 +26,7 @@ export function parseClaudeDocument(text: string): ClaudeStatusSpan[] {
 function parseNativeText(text: string, linkProtocols?: readonly string[]): ClaudeStatusSpan[] {
   const spans: ClaudeStatusSpan[] = []
   let href: string | undefined
+  let linkId = 0
   let style: Record<string, string> = {}, foreground: string | undefined, background: string | undefined, inverse = false
   let underline = false, strikethrough = false
   function append(value: string) {
@@ -36,7 +37,7 @@ function parseNativeText(text: string, linkProtocols?: readonly string[]): Claud
     if (foreground || inverse) paint.color = inverse ? background ?? '#1c1c1c' : foreground!
     if (background || inverse) paint.backgroundColor = inverse ? foreground ?? '#d4d4d4' : background!
     if (underline || strikethrough) paint.textDecoration = underline && strikethrough ? 'underline line-through' : underline ? 'underline' : 'line-through'
-    spans.push({ text: clean, style: paint, ...(href ? { href } : {}) })
+    spans.push({ text: clean, style: paint, ...(href ? { href, linkId } : {}) })
   }
   // eslint-disable-next-line no-control-regex -- Match or reject native terminal control sequences explicitly.
   const controls = /\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1b\][\s\S]*$|\x1b\[[0-?]*[ -/]*[@-~]|\x1b./g
@@ -48,7 +49,7 @@ function parseNativeText(text: string, linkProtocols?: readonly string[]): Claud
       // eslint-disable-next-line no-control-regex -- Match or reject native terminal control sequences explicitly.
       const link = /^\x1b\]8;[^;]*;([^\x00-\x20\x7f]*)(?:\x07|\x1b\\)$/.exec(match[0])?.[1]
       if (link && link.length <= 2048) {
-        try { if (linkProtocols.includes(new URL(link).protocol)) href = link } catch { /* invalid URL stays plain text */ }
+        try { if (linkProtocols.includes(new URL(link).protocol)) { href = link; linkId++ } } catch { /* invalid URL stays plain text */ }
       }
       continue
     }

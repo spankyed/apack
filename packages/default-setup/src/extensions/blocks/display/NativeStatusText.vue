@@ -1,18 +1,38 @@
 <template>
   <component :is="as ?? 'span'" class="native-status-text whitespace-pre-wrap font-mono" :class="as === 'pre' ? 'break-words' : '[overflow-wrap:anywhere]'">
-    <template v-for="(span, index) in spans" :key="(span.href ?? '') + ':' + index">
-      <a v-if="span.href" :href="span.href" :style="span.style" @click.prevent="open($event, span.href)"
-        @auxclick.prevent="open($event, span.href)">{{ span.text }}</a>
-      <span v-else :style="span.style">{{ span.text }}</span>
+    <template v-for="run in runs" :key="run.key">
+      <span v-if="'span' in run" :style="run.span.style">{{ run.span.text }}</span>
+      <a v-else :href="run.href" :style="run.spans.length === 1 ? run.spans[0]?.style : undefined"
+        @click.prevent="open($event, run.href)" @auxclick.prevent="open($event, run.href)">
+        <template v-if="run.spans.length === 1">{{ run.spans[0]?.text }}</template>
+        <template v-else>
+          <span v-for="(span, index) in run.spans" :key="index" :style="span.style">{{ span.text }}</span>
+        </template>
+      </a>
     </template>
   </component>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
-import { parseClaudeStatus } from './native-status-text.ts'
+import { parseClaudeStatus, type ClaudeStatusSpan } from './native-status-text.ts'
 import { openProgramLink } from '#extensions/terminal/pool.ts'
 const props = defineProps<{ text: string; as?: 'pre'; terminalLinks?: boolean }>()
-const spans = computed(() => parseClaudeStatus(props.text, props.terminalLinks))
+type StatusRun = { key: string; href: string; spans: ClaudeStatusSpan[] } | { key: string; span: ClaudeStatusSpan }
+const runs = computed(() => {
+  const result: StatusRun[] = []
+  for (const [index, span] of parseClaudeStatus(props.text, props.terminalLinks).entries()) {
+    if (!span.href) {
+      result.push({ key: `text:${index}`, span })
+      continue
+    }
+    // An OSC link can contain several ANSI styles, with one focus and activation target.
+    const key = `link:${span.linkId}:${span.href}`
+    const previous = result.at(-1)
+    if (previous && 'spans' in previous && previous.key === key) previous.spans.push(span)
+    else result.push({ key, href: span.href, spans: [span] })
+  }
+  return result
+})
 function open(event: MouseEvent, href: string) {
   if (event.button === 0 || event.button === 1) openProgramLink(href)
 }

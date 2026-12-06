@@ -79,3 +79,26 @@ it('opens only the current web link from opted-in status text through terminal p
     expect(root.querySelector('a')).toBeNull()
   } finally { app.unmount(); root.remove(); open.mockClear() }
 })
+
+
+it('keeps one focusable link across ANSI styles and separates consecutive links to the same address', async () => {
+  const url = 'https://example.test/release'
+  const link = (label: string) => `\x1b]8;;${url}\x07${label}\x1b]8;;\x07`
+  const text = ref(link('Release \x1b[31mnotes\x1b[0m') + link('Review'))
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ setup: () => () => h(NativeStatusText, { text: text.value, terminalLinks: true }) })
+  const open = vi.mocked(openProgramLink)
+  try {
+    app.mount(root)
+    const links = [...root.querySelectorAll('a')]
+    expect(links.map(anchor => anchor.textContent)).toEqual(['Release notes', 'Review'])
+    expect(links[0]?.querySelectorAll('span')?.[1]?.style.color).toBe('rgb(248, 113, 113)')
+    links[0]!.focus()
+    text.value = link('Release \x1b[1mnotes\x1b[0m') + link('Review')
+    await nextTick()
+    expect(document.activeElement).toBe(links[0])
+    links[0]!.click()
+    expect(open.mock.calls).toEqual([[url]])
+  } finally { app.unmount(); root.remove(); open.mockClear() }
+})
