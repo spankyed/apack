@@ -29,10 +29,17 @@ function retirePrintActivity(services: Services, threadId: EntityId, pending: Pe
     if (index > 0) activityMessage = ids[index - 1];
   }
   if (!activityMessage || !messages.hasMessageInThread(activityMessage, threadId)) return;
-  const block = messages.blocksOf(activityMessage).find(block => block.type === 'tool-activity' && block.props.state === 'awaiting-response');
-  if (!block) return;
+  const message = messages.messageById(activityMessage);
+  const block = message?.blocks?.find(block => block.type === 'tool-activity' && block.props.state === 'awaiting-response');
+  if (!message || !block) return;
   const { entries, ...props } = block.props as { entries?: ToolActivityEntry[]; [key: string]: unknown };
   if (!pending.activityMessageId && !entries?.some(entry => entry.tool === pending.toolName && entry.status === 'running')) return;
+  // On a tool-only turn the assistant row can still contain the empty writer's placeholder.
+  // Read the assembled text so durable reply segments and native text records stay intact.
+  if (message.sender === 'assistant' && message.text === 'Thinking…' && message.responseTimestamp === undefined
+    && !message.context?.claudeNativeMessages && !message.context?.claudeStreamCompletedRecord) {
+    services.chat.updateMessageState(activityMessage, { text: '' });
+  }
   for (const entry of entries ?? []) {
     if (entry.status === 'running') services.chat.updateMessageToolEntry(block.id, { ...entry, status: 'interrupted' });
   }

@@ -49,10 +49,17 @@ it.each([
   });
 });
 
-it.each(['original', 'replacement', 'closed'] as const)(
-  'only preserves a print decision when its exact request is live: %s', async ownerState => {
+it.each([
+  { ownerState: 'original', body: 'Thinking…', remainingText: 'Thinking…', saveActivityId: true },
+  { ownerState: 'replacement', body: 'Thinking…', remainingText: '', saveActivityId: true },
+  { ownerState: 'closed', body: 'Thinking…', remainingText: '', saveActivityId: false },
+  { ownerState: 'closed', body: 'Thinking…', segment: 'I found the existing release notes.', remainingText: 'I found the existing release notes.', saveActivityId: true },
+  { ownerState: 'closed', body: 'Thinking…', context: { claudeNativeMessages: [{ uuid: 'assistant-reply' }] }, remainingText: 'Thinking…', saveActivityId: true },
+])('reconciles print activity for $ownerState with retained text "$remainingText"',
+  async ({ ownerState, body, segment, context, remainingText, saveActivityId }) => {
     const { id } = repository.threadCommands.create({ topic: 'Print Write approval', instructions: '', tags: [] });
-    const activity = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: '' });
+    const activity = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: body, context });
+    if (segment) repository.chatCommands.appendMessageText({ messageId: activity.id, at: 0, text: segment });
     const activityBlock = repository.chatCommands.writeMessageBlock({
       messageId: activity.id, block: { type: 'tool-activity', props: { state: 'awaiting-response' } },
     });
@@ -60,14 +67,18 @@ it.each(['original', 'replacement', 'closed'] as const)(
       id: 'write', tool: 'Write', summary: 'release.md', status: 'running', details: { input: { file_path: 'release.md' } },
     } });
     const approval = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: 'Approve Write?' });
-    const pending = { requestId: 'print-write', approvalMessageId: approval.id, toolName: 'Write' };
+    const pending = { requestId: 'print-write', approvalMessageId: approval.id, toolName: 'Write',
+      ...(saveActivityId && { activityMessageId: activity.id }) };
     repository.threadCommands.update(id, { chatState: 'paused', context: { claudeCode: { sessionId: 'saved', chatState: 'paused', pendingControlRequest: pending } } });
     repository.chatCommands.createArtifact({ threadId: id, artifactType: 'claude-session', title: 'Claude Code session',
       content: { sessionId: 'saved', turns: 2, chatState: 'paused' } });
     const update = vi.fn();
     const live = ownerState === 'original';
     mockService<Services, 'chat'>('chat', {
-      updateMessageState: update,
+      updateMessageState: (messageId, updates) => {
+        update(messageId, updates);
+        repository.chatCommands.updateMessageState({ messageId, updates });
+      },
       updateMessageBlock: (messageId, block, blockId) => repository.chatCommands.writeMessageBlock({ messageId, block, blockId }),
       updateMessageToolEntry: (blockId, entry, entryRowId) => repository.chatCommands.writeToolEntry({ blockId, entry, entryRowId }),
       compactMessageBlock: blockId => repository.chatCommands.compactMessageBlock({ blockId }),
@@ -87,7 +98,8 @@ it.each(['original', 'replacement', 'closed'] as const)(
     expect(repository.chatCommands.findArtifactByType(id, 'claude-session')?.content).toEqual({
       sessionId: 'saved', turns: 2, chatState: live ? 'paused' : 'idle',
     });
-    expect(update).toHaveBeenCalledTimes(live ? 0 : 1);
+    expect(update).toHaveBeenCalledTimes(live ? 0 : remainingText === '' ? 2 : 1);
+    expect(repository.chatQueries.messageById(activity.id)?.text).toBe(remainingText);
     expect(repository.chatQueries.blocksOf(activity.id)[0]?.props).toMatchObject({
       state: live ? 'awaiting-response' : 'done',
       entries: [expect.objectContaining({ id: 'write', status: live ? 'running' : 'interrupted' })],
