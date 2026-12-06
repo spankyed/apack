@@ -271,6 +271,10 @@ it('restores each saved Claude phase across thread switches and sends in the res
     }),expect.any(Function))
     loadChat(actor,edit.id,{forcedMode:'Claude Code'})
     expect(actor.getSnapshot().context.phase).toBe('Edit')
+    actor.send({type:'SET_MODE',mode:'Codex'})
+    actor.send({type:'SET_PHASE',phase:'Default'})
+    loadChat(actor,plan.id,{forcedMode:'Codex'})
+    expect(actor.getSnapshot().context.phase).toBe('Default')
   } finally { actor.stop() }
 })
 

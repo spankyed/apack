@@ -635,7 +635,8 @@ const threadsState = setup({
             : context.phase;
           const staged = header.context?.claudeCode ? readClaudeComposerPhase(threadId)?.phase : undefined;
           const nativeMode = header.context?.claudeCode?.permissionMode;
-          const phase = staged ?? claudePhaseForNativeMode(nativeMode, fallback);
+          const useNativePhase = mode === 'Claude Code' || !Object.hasOwn(context.phaseByModeName, mode);
+          const phase = staged ?? (useNativePhase ? claudePhaseForNativeMode(nativeMode, fallback) : fallback);
           return { openedThreadId: null, ...(forcedMode ? { mode: forcedMode } : {}), phase: phase ?? '' };
         });
       }
