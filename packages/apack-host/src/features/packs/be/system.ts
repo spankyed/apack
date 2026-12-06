@@ -1,5 +1,5 @@
 import { Cancelled, isRefusal, type Read } from '@apackdev/state';
-import { afterCommit } from '@apackdev/sdk/ears';
+import { afterCommit, transact } from '@apackdev/sdk/ears';
 import { _packEntityTypes, _packRelationTypes, _packRoles, type HostLifecycleEvents, type StateMatchesContract } from '@apackdev/sdk/framework';
 import type { ContractAsks, IncomingOnlyEventsOf, NormalizeAsks } from '@apackdev/sdk/events';
 import type { Contract } from './contract.ts';
@@ -255,6 +255,16 @@ export function createPacksSystem(registry: PackRegistry) {
     send: (event) => tell({ peer: 'bus' }, event as PackBusEvent),
   });
 
+  const runWithBufferedBus = <T>(
+    tell: (to: { readonly peer: 'bus' }, event: Read<PackBusEvent>) => void,
+    fn: (bus: PackBusTarget) => T,
+  ): T => {
+    const queued: PackBusEvent[] = [];
+    const result = transact(() => fn({ send: (event) => queued.push(event as PackBusEvent) }));
+    for (const event of queued) tell({ peer: 'bus' }, event);
+    return result;
+  };
+
   type PacksShape = {
     internal: PacksInternalEvent;
     calls: { checkForUpdates: { readonly single: Record<string, never> } };
@@ -286,51 +296,55 @@ export function createPacksSystem(registry: PackRegistry) {
     }),
     internal: {
       COMMIT_INSTALL: ({ packId, start, settle }, { broadcast, tell }) => {
+        let activated: boolean;
+        let problem: string | undefined;
         try {
-          const activated = start(busTarget(tell));
-          const problem = activationProblem(registry, packId, activated);
-          if (problem) {
-            emitPacksList(registry, broadcast);
-            afterCommit(() => settle({ ok: true, value: { problem } }));
-            return;
-          }
-          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: {} }));
+          activated = runWithBufferedBus(tell, start);
+          problem = activationProblem(registry, packId, activated);
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
+          return;
         }
+        if (problem) {
+          emitPacksList(registry, broadcast);
+          afterCommit(() => settle({ ok: true, value: { problem } }));
+          return;
+        }
+        broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+        emitPacksList(registry, broadcast);
+        afterCommit(() => settle({ ok: true, value: {} }));
       },
 
       COMMIT_UPDATE: ({ packId, enabled, start, settle }, { broadcast, tell }) => {
+        let activated: boolean;
+        let problem: string | undefined;
         try {
-          const activated = enabled && start ? start(busTarget(tell)) : false;
-          const problem = enabled ? activationProblem(registry, packId, activated) : undefined;
-          if (problem) {
-            emitPacksList(registry, broadcast);
-            afterCommit(() => settle({ ok: true, value: { problem } }));
-            return;
-          }
-          if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: {} }));
+          activated = enabled && start ? runWithBufferedBus(tell, start) : false;
+          problem = enabled ? activationProblem(registry, packId, activated) : undefined;
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
+          return;
         }
+        if (problem) {
+          emitPacksList(registry, broadcast);
+          afterCommit(() => settle({ ok: true, value: { problem } }));
+          return;
+        }
+        if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+        emitPacksList(registry, broadcast);
+        afterCommit(() => settle({ ok: true, value: {} }));
       },
 
       COMMIT_UNINSTALL: ({ packId, cacheDir, settle }, { broadcast }) => {
         try {
           clearPackRequireCache(cacheDir);
-          broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: undefined }));
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
+          return;
         }
+        broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
+        emitPacksList(registry, broadcast);
+        afterCommit(() => settle({ ok: true, value: undefined }));
       },
 
       COMMIT_DISABLE: ({ packId, emitEnabled, settle }, { broadcast }) => {
@@ -343,22 +357,23 @@ export function createPacksSystem(registry: PackRegistry) {
           afterCommit(() => settle({ ok: true, value: undefined }));
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
         }
       },
 
       COMMIT_ENABLE: ({ packId, start, settle }, { broadcast, tell }) => {
+        let activated = false;
         try {
-          if (start?.(busTarget(tell))) {
-            broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-          }
-          broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: undefined }));
+          if (start) activated = runWithBufferedBus(tell, start);
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
+          return;
         }
+        if (activated) {
+          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+        }
+        broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
+        emitPacksList(registry, broadcast);
+        afterCommit(() => settle({ ok: true, value: undefined }));
       },
 
       EMIT_ENABLED: ({ packId, enabled, settle }, { broadcast }) => {
@@ -367,7 +382,6 @@ export function createPacksSystem(registry: PackRegistry) {
           afterCommit(() => settle({ ok: true, value: undefined }));
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
         }
       },
 
@@ -377,21 +391,21 @@ export function createPacksSystem(registry: PackRegistry) {
           afterCommit(() => settle({ ok: true, value: undefined }));
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
         }
       },
 
       COMMIT_DEV: ({ commit, settle }, { broadcast, tell }) => {
+        let outcome: DevPackCommitOutcome;
         try {
-          const outcome = commit(busTarget(tell));
-          // `reload` / `dev-install` / `startAcceptedPack` already refreshed the catalog; publish directly
-          // (including when `outcome.ok === false` after recording a load problem).
-          publishPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: outcome }));
+          outcome = runWithBufferedBus(tell, commit);
         } catch (error) {
           settle({ ok: false, error });
-          throw error;
+          return;
         }
+        // `reload` / `dev-install` / `startAcceptedPack` already refreshed the catalog; publish directly
+        // (including when `outcome.ok === false` after recording a load problem).
+        publishPacksList(registry, broadcast);
+        afterCommit(() => settle({ ok: true, value: outcome }));
       },
     },
     on: {

@@ -40,7 +40,7 @@ import { isPlainObject } from '@apackdev/sdk/utils/pure';
 import { carrySettingsRequest } from '../features/settings/be/access.ts';
 import type { PackRegistry } from '../packs/registry.ts';
 import { HOST } from '../refs.ts';
-import { attachMessageOrigin, messageOrigin } from '../transport/link-protocol.ts';
+import { attachMessageOrigin, carryMessageOrigin, messageOrigin } from '../transport/link-protocol.ts';
 import { answerUnavailable, deliverAs } from './delivery.ts';
 
 type StateEvent = { type: string; [key: string]: unknown };
@@ -333,6 +333,7 @@ function dispatchIncomingAsk(
   const observer = incomingAskObservers.get(incoming);
   if (observer && !observer.active) return;
 
+  const origin = messageOrigin(message);
   let reply: ReturnType<typeof _replyTo> | undefined;
   dispatchStateAsk(sys, ref, asked, args, {
     incomingEvent: incoming,
@@ -341,6 +342,7 @@ function dispatchIncomingAsk(
     client,
     call,
     diagnostics,
+    ...(origin ? { how: { origin } } : {}),
     onEnter: (delivery) => {
       if (sender !== undefined) reply = _replyTo(delivery);
     },
@@ -633,7 +635,9 @@ export function createBus(options: BusOptions): BackendBus {
     if (accepted === undefined) {
       const claimed = options.participantClient?.(surfaceId);
       if (claimed !== undefined) {
-        options.onOutgoing({ ...message, client: message.client ?? claimed });
+        const claimedMessage: Message = { ...message, client: message.client ?? claimed };
+        carryMessageOrigin(message, claimedMessage);
+        options.onOutgoing(claimedMessage);
         return;
       }
       if ((SURFACE_EVENT_TYPES as readonly string[]).includes(type)) return;

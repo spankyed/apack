@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EARS } from '@elmdb/ears';
 import { _createTestEngine } from '../../src/testing/index.ts';
 import { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '../../src/ears/index.ts';
-import { _guardBareWrites, _setWriteUnitEnforcement } from '../../src/ears/write-unit-guard.ts';
+import { _afterUnitCommit, _guardBareWrites, _setWriteUnitEnforcement } from '../../src/ears/write-unit-guard.ts';
 
 const guardedEngine = (enforced = true) => _guardBareWrites(
   _createTestEngine({
@@ -101,5 +101,47 @@ describe('_guardBareWrites', () => {
     expect(_setWriteUnitEnforcement(engine, false)).toBe(true);
     engine.write(id).set('title', 'allowed-again');
     expect(engine.query.ids(id).pickOne()?.title).toBe('allowed-again');
+  });
+
+  it('isolates throwing post-commit and rollback callbacks without skipping siblings or masking the transaction error', () => {
+    const engine = guardedEngine(true);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Post-commit isolation: throwing callback does not abort remaining commit callbacks or fail committed transact()
+      const commitOrder: string[] = [];
+      const createdId = engine.transact(() => {
+        const id = engine.create('Note', { title: 'committed' }).id();
+        _afterUnitCommit(engine, () => {
+          commitOrder.push('first');
+          throw new Error('post-commit boom');
+        });
+        _afterUnitCommit(engine, () => {
+          commitOrder.push('second');
+        });
+        return id;
+      });
+      expect(engine.query.ids(createdId).pickOne()?.title).toBe('committed');
+      expect(commitOrder).toEqual(['first', 'second']);
+
+      // Rollback isolation: throwing LIFO rollback does not skip earlier rollbacks or mask original tx error
+      const rollbackOrder: string[] = [];
+      expect(() => {
+        engine.transact(() => {
+          engine.write(createdId).set('title', 'rolled-back');
+          _afterUnitCommit(engine, () => {}, () => {
+            rollbackOrder.push('outer-first');
+          });
+          _afterUnitCommit(engine, () => {}, () => {
+            rollbackOrder.push('inner-second');
+            throw new Error('rollback boom');
+          });
+          throw new Error('original tx error');
+        });
+      }).toThrow('original tx error');
+      expect(engine.query.ids(createdId).pickOne()?.title).toBe('committed');
+      expect(rollbackOrder).toEqual(['inner-second', 'outer-first']);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

@@ -379,35 +379,55 @@ it('runs a composed beforeCommit guard before projections and rolls back on refu
   }
 });
 
-it('clears projection own-set only after commit when a nested inWrite transaction rolls back', async () => {
-  const { database, engine: isolated } = _openTestDatabase({
-    rowRules: { Collection: { ...SDK_ROW_RULES.Collection, changeOrder: true } },
+it('preserves projection own-units when inWrite rolls back in beforeCommit and clears them only after commit', async () => {
+  const seenByA: string[][] = [];
+  let createdByA: EARS.EntityId | undefined;
+  let failB = false;
+
+  testPacks.projections.length = 0;
+  // On its first pass, proj-a writes a Collection entity (`createdByA`) in unit `here` while its cursor
+  // lands at `{ sequence: began }` (< `here`) and `here` is recorded in proj-a's `own` set.
+  testPacks.projections.push({
+    name: 'test/feature/proj-a',
+    projection: {
+      from: ['Collection'],
+      apply(ids) {
+        seenByA.push([...ids]);
+        if (!createdByA) {
+          createdByA = untypedCreate('Collection', { name: 'written-by-proj-a' }).id() as EARS.EntityId;
+        }
+      },
+      reset() {},
+    },
   });
-  try {
-    _installProjections(isolated);
-    // Create a row via transactWithoutHook so catch-up records its own unit in `own`
-    isolated.admin.transactWithoutHook(() => {
-      isolated.create('Collection', { id: 'Collection-seed' as never, name: 'seed' });
-    });
-    applied.length = 0;
+  testPacks.projections.push({
+    name: 'test/feature/proj-b',
+    projection: {
+      from: ['Collection'],
+      apply() {
+        if (failB) throw new Error('proj-b failed in beforeCommit');
+      },
+      reset() {},
+    },
+  });
 
-    // A normal write that rolls back before commit must not leave projections out of sync
-    expect(() => {
-      isolated.transact(() => {
-        isolated.create('Collection', { id: 'Collection-rb' as never, name: 'rolled-back' });
-        throw new Error('outer rollback');
-      });
-    }).toThrow('outer rollback');
-    expect(isolated.getRow('Collection-rb' as never)).toBeUndefined();
-    expect(everyApplied()).not.toContain('Collection-rb');
+  await catchUpTestProjections();
+  expect(createdByA).toBeDefined();
+  seenByA.length = 0;
 
-    // A subsequent committed write applies cleanly
-    isolated.transact(() => {
-      isolated.create('Collection', { id: 'Collection-ok2' as never, name: 'committed' });
+  // Trigger a write where proj-a runs inWrite (skipping createdByA via `own` and deferring `own.clear()`)
+  // and proj-b throws in the same beforeCommit, rolling back the transaction.
+  failB = true;
+  expect(() => {
+    engine().transact(() => {
+      untypedCreate('Collection', { name: 'will-roll-back' });
     });
-    expect(isolated.getRow('Collection-ok2' as never)).toBeDefined();
-    expect(everyApplied()).toContain('Collection-ok2');
-  } finally {
-    database.close();
-  }
+  }).toThrow('proj-b failed in beforeCommit');
+
+  // After rollback, `own` must STILL contain `here` so proj-a does not re-apply `createdByA` on the next committed write.
+  failB = false;
+  seenByA.length = 0;
+  const committed = aCollection();
+  expect(seenByA.flat()).toContain(committed);
+  expect(seenByA.flat(), 'own unit must survive rolled-back inWrite').not.toContain(createdByA);
 });

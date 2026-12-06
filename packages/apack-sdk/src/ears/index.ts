@@ -22,7 +22,6 @@ export {
   _afterUnitCommit,
   _isFlushingUnitCommit,
   _registerEnforcedWriteUnitReader,
-  _withEnforcedWriteUnits,
   WROTE_OUTSIDE_A_STEP,
   WriteOutsideUnitError,
 } from './write-unit-guard.ts';

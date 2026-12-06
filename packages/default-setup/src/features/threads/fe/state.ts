@@ -473,9 +473,10 @@ const threadsState = state<ThreadsShape, ThreadsEvents>()({
     TAB_OPEN_CHAT: ({ threadId }, { raise }) => {
       raise({ type: 'OPEN_THREAD_CHAT', threadId });
     },
-    TAB_DROPPED: ({ threadId, wasActive, nextActiveTabId }, { tell, child, raise }) => {
+    TAB_DROPPED: ({ threadId, wasActive, nextActiveTabId }, { tell, child }) => {
       if (wasActive && nextActiveTabId) {
-        raise({ type: 'OPEN_THREAD_CHAT', threadId: nextActiveTabId });
+        // Switch activeChat in place without changing root page state (`list`/`kanban` stays where the user is).
+        tell(child('activeChat'), { type: 'OPEN_CHAT', threadId: nextActiveTabId, askBackend: true });
       } else if (wasActive) {
         tell(child('activeChat'), { type: 'CLOSE_IF_MATCHING', threadId });
       }

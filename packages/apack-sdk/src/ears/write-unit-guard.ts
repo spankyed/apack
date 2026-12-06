@@ -6,12 +6,10 @@ import type { Ears, EarsEngine, WriteBuilder } from '@elmdb/ears';
  */
 export const WROTE_OUTSIDE_A_STEP = 'WROTE_OUTSIDE_A_STEP';
 
-let enforcedScopeDepth = 0;
 let flushingUnitCommitDepth = 0;
 const enforcedScopeReaders = new Set<() => boolean>();
 
 function isScopeEnforced(): boolean {
-  if (enforcedScopeDepth > 0) return true;
   for (const read of enforcedScopeReaders) {
     if (read()) return true;
   }
@@ -148,14 +146,24 @@ export function _guardBareWrites(
         } else {
           flushingUnitCommitDepth += 1;
           try {
-            for (const entry of level) entry.commit();
+            for (const entry of level) {
+              try {
+                entry.commit();
+              } catch (error) {
+                console.error('[ears] Post-commit callback failed:', error);
+              }
+            }
           } finally {
             flushingUnitCommitDepth -= 1;
           }
         }
       } else {
         for (let i = level.length - 1; i >= 0; i -= 1) {
-          level[i]!.rollback?.();
+          try {
+            level[i]!.rollback?.();
+          } catch (error) {
+            console.error('[ears] Rollback callback failed:', error);
+          }
         }
       }
     }
@@ -230,20 +238,6 @@ export function _setWriteUnitEnforcement(engine: Ears, enforced: boolean): boole
   const previous = control.isEnforced();
   control.setEnforced(enforced);
   return previous;
-}
-
-/**
- * Runs `fn` with bare-write refusal enforced even when the engine's global enforcement flag is off.
- *
- * @internal
- */
-export function _withEnforcedWriteUnits<T>(fn: () => T): T {
-  enforcedScopeDepth += 1;
-  try {
-    return fn();
-  } finally {
-    enforcedScopeDepth -= 1;
-  }
 }
 
 /**

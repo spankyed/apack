@@ -603,9 +603,9 @@ const PACK_DERIVED_READS = [...new Set([
   'packages/default-setup/tsconfig.json',
   'packages/default-setup/etc',
   // The pack compiler records raw workspace source hashes in `build-inputs.json`, including comments and types
-  // stripped by esbuild when bundling `@apackdev/cli`. Including compiler workspace sources here keeps
+  // stripped by esbuild when bundling `@apackdev/cli`. Including compiler and pack workspace sources here keeps
   // `build:default-setup` from staying cached with a stale `build-inputs.json` that fails `test:external-pack:fork`.
-  ...['apack-host', ...workspaceDeps('apack-host')].flatMap(dependencySource),
+  ...[...new Set(['apack-host', ...workspaceDeps('apack-host'), ...workspaceDeps('apack-cli'), ...workspaceDeps('default-setup')])].flatMap(dependencySource),
   ...PACKAGE_BUILD_READS,
 ])];
 

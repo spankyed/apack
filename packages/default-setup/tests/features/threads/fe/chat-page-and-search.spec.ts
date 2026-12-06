@@ -319,6 +319,25 @@ it('closes activeChat when the last tab is closed or when the active tab is arch
     ctx.sendCatalog({ type: 'ARCHIVE_THREAD', threadId: 'Thread-only' });
     expect(ctx.readTabBar().data.tabs).toEqual([]);
     expect(ctx.readChat().at).toBe('empty');
+
+    // Archiving an active tab from list view when another tab remains must switch activeChat without leaving list view
+    ctx.latest('list').push({
+      ok: true,
+      value: [
+        { id: 'Thread-1', topic: 'One', status: 'open' },
+        { id: 'Thread-2', topic: 'Two', status: 'open' },
+      ],
+    });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-1' });
+    ctx.send({ type: 'OPEN_THREAD_CHAT', threadId: 'Thread-2' });
+    ctx.send({ type: 'VIEW_LIST' });
+    expect(ctx.read().at).toBe('list');
+
+    ctx.sendCatalog({ type: 'ARCHIVE_THREAD', threadId: 'Thread-2' });
+    expect(ctx.read().at).toBe('list');
+    expect(ctx.readTabBar().data.activeTabId).toBe('Thread-1');
+    const nextChat = ctx.readChat();
+    expect(within(nextChat, 'open') && nextChat.data.threadId).toBe('Thread-1');
   } finally {
     ctx.cleanup();
   }

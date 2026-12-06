@@ -18,7 +18,6 @@ interface FollowSub {
   view: string;
   args: unknown;
   updated: (value: unknown) => void;
-  failed: (failure: { readonly kind: string; readonly message: string }) => void;
   stopped: boolean;
 }
 
@@ -33,8 +32,8 @@ function start() {
       asks.push({ to, name, args, done });
       return () => {};
     },
-    follow: (feature, view, args, updated, failed) => {
-      const sub: FollowSub = { feature, view, args, updated, failed, stopped: false };
+    follow: (feature, view, args, updated) => {
+      const sub: FollowSub = { feature, view, args, updated, stopped: false };
       follows.push(sub);
       return { stop: () => { sub.stopped = true; } };
     },

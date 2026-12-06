@@ -91,9 +91,6 @@ export const untypedWrite: Write;
 // @public (undocumented)
 export const updateRelation: (relId: EARS.RelationId, patch: RelationPatch) => void;
 
-// @internal
-export function _withEnforcedWriteUnits<T>(fn: () => T): T;
-
 // @public (undocumented)
 export const wouldCreateCycle: (source: EARS.EntityId, target: EARS.EntityId, kinds: readonly EARS.RelKind[]) => boolean;
 
