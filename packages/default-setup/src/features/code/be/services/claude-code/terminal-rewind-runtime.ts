@@ -1,8 +1,8 @@
 /** Read the original Rewind picker and its mounted controls within the pinned terminal host. */
 export const claudeTerminalRewindRuntime = String.raw`
-const nativeRewindSelectorHash='486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c';
-const nativeRewindChoiceHash='0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3';
-const nativeRewindFilePreviewHash='5fc9193a26820edff18f8568582d3d2966a2a3043a78f2b4df77fcc19cce057f';
+const nativeRewindSelectorHash='91b2e74f1152fe4a8ef0c3a7b147558d145f97c28dde57d8af69b48eccbeb6e4';
+const nativeRewindChoiceHash='e4dae558e89660907f9bba0c9481fcbc49b0b2efb6c32e5695b4799212e419a5';
+const nativeRewindFilePreviewHash='11c4d20ee35e0d15576f6215bb91d34acb16054c09bde8dbe64a0113d6253a2a';
 const nativeRewindNoticeHash='3afc606b945d902d4132bf278be6489d1a5533fcf64f4fabafe9c35dd0dca5db';
 const nativeRewindCloseScope=new AsyncLocalStorage();
 const nativeRewindRestoreLabels=new Map([

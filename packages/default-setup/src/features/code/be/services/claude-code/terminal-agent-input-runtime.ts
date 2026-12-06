@@ -6,7 +6,7 @@ ${claudeTerminalRewindRuntime}
 let agentDispatch;
 const agentCommandOutcomeTimeoutMs=90000;
 const agentResetReceiptLifetimeMs=30000;
-const nativeRewindPanelHash='92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708';
+const nativeRewindPanelHash='f4db7ccab9408cf65ebfc6dd5b49ce4af93a784a7073fd690da9b79d7b74de34';
 function nativeRewindPicker(type){return nativeModelFunctionHash(type)===nativeRewindPanelHash;}
 const agentCommandHosts=new WeakMap(),agentCommandDialogs=new Map();
 function installAgentCommandObserver(context){
