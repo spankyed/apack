@@ -1524,4 +1524,34 @@ describe('dev pack asks (DEV_RELOAD and DEV_INSTALL)', () => {
       expect(busyInstall).toMatchObject({ ok: false, failure: { kind: 'busy' } });
     } finally { system.stop(); }
   });
+
+  it('settles commit and releases claim without tripping kernel DEFECT if post-commit publishPacksList throws', async () => {
+    const system = runPacksSystem();
+    const origSurfaces = registry.catalog.surfaces.bind(registry.catalog);
+    let threwCount = 0;
+    const spy = vi.spyOn(registry.catalog, 'surfaces').mockImplementation(() => {
+      if (threwCount === 0) {
+        threwCount++;
+        throw new Error('simulated publishPacksList failure');
+      }
+      return origSurfaces();
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const installed = await system.ask('DEV_INSTALL', authorizeDevPackRequest({ root: packSource('1.0.0') }));
+      expect(threwCount).toBe(1);
+      expect(installed).toMatchObject({ ok: true, value: { packId: PACK_ID } });
+      // Pack claim must be released (no deadlock) and packsSystem must still be alive (no kernel DEFECT)
+      {
+        using claim = registry.claimPackOperation(PACK_ID);
+        expect(claim).not.toBeNull();
+      }
+      const reloaded = await system.ask('DEV_RELOAD', authorizeDevPackRequest({ packId: PACK_ID }));
+      expect(reloaded).toMatchObject({ ok: true, value: { ok: true } });
+    } finally {
+      spy.mockRestore();
+      errSpy.mockRestore();
+      system.stop();
+    }
+  });
 });

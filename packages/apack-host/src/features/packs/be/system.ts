@@ -1,5 +1,5 @@
 import { Cancelled, isRefusal, type Read } from '@apackdev/state';
-import { afterCommit, transact } from '@apackdev/sdk/ears';
+import { afterCommit } from '@apackdev/sdk/ears';
 import { _packEntityTypes, _packRelationTypes, _packRoles, type HostLifecycleEvents, type StateMatchesContract } from '@apackdev/sdk/framework';
 import type { ContractAsks, IncomingOnlyEventsOf, NormalizeAsks } from '@apackdev/sdk/events';
 import type { Contract } from './contract.ts';
@@ -15,7 +15,7 @@ import type { InstalledPackSummary, PackRegistry } from '../../../packs/registry
 import { PACK_LAYOUT } from '../../../packs/layout.ts';
 import { discoverPackDirectories, installedPacks } from '../../../packs/discovery.ts';
 import { checkForUpdates } from '../../../packs/updater.ts';
-import { teardownPack, prepareActivatePack, acceptInstalledPack, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
+import { teardownPack, prepareActivatePack, acceptInstalledPack, runPackCommit, type PackBusTarget } from '../../../packs/runtime/lifecycle.ts';
 import { clearPackRequireCache } from '../../../packs/runtime/loader.ts';
 import { preparePackReload, type DevPackCommitOutcome } from '../../../packs/runtime/reload.ts';
 import { DevPackBusyError, prepareDevPackInstall } from '../../../packs/runtime/dev-install.ts';
@@ -258,11 +258,25 @@ export function createPacksSystem(registry: PackRegistry) {
   const runWithBufferedBus = <T>(
     tell: (to: { readonly peer: 'bus' }, event: Read<PackBusEvent>) => void,
     fn: (bus: PackBusTarget) => T,
-  ): T => {
-    const queued: PackBusEvent[] = [];
-    const result = transact(() => fn({ send: (event) => queued.push(event as PackBusEvent) }));
-    for (const event of queued) tell({ peer: 'bus' }, event);
-    return result;
+  ): T => runPackCommit(busTarget(tell), fn);
+
+  const afterCommittedOperation = <T>(
+    settle: CommitSettlement<T>,
+    value: T,
+    operation: string,
+    notify: () => void,
+  ): void => {
+    try {
+      notify();
+    } catch (error) {
+      reportError({
+        source: 'packs',
+        operation,
+        severity: 'error',
+        error: error instanceof Error ? error : new Error(errorMessage(error)),
+      });
+    }
+    afterCommit(() => settle({ ok: true, value }));
   };
 
   type PacksShape = {
@@ -306,13 +320,15 @@ export function createPacksSystem(registry: PackRegistry) {
           return;
         }
         if (problem) {
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: { problem } }));
+          afterCommittedOperation(settle, { problem }, 'commitInstallNotify', () => {
+            emitPacksList(registry, broadcast);
+          });
           return;
         }
-        broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        afterCommit(() => settle({ ok: true, value: {} }));
+        afterCommittedOperation(settle, {}, 'commitInstallNotify', () => {
+          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+        });
       },
 
       COMMIT_UPDATE: ({ packId, enabled, start, settle }, { broadcast, tell }) => {
@@ -326,13 +342,15 @@ export function createPacksSystem(registry: PackRegistry) {
           return;
         }
         if (problem) {
-          emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: { problem } }));
+          afterCommittedOperation(settle, { problem }, 'commitUpdateNotify', () => {
+            emitPacksList(registry, broadcast);
+          });
           return;
         }
-        if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        afterCommit(() => settle({ ok: true, value: {} }));
+        afterCommittedOperation(settle, {}, 'commitUpdateNotify', () => {
+          if (activated) broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+        });
       },
 
       COMMIT_UNINSTALL: ({ packId, cacheDir, settle }, { broadcast }) => {
@@ -342,9 +360,10 @@ export function createPacksSystem(registry: PackRegistry) {
           settle({ ok: false, error });
           return;
         }
-        broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
-        emitPacksList(registry, broadcast);
-        afterCommit(() => settle({ ok: true, value: undefined }));
+        afterCommittedOperation(settle, undefined, 'commitUninstallNotify', () => {
+          broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
+          emitPacksList(registry, broadcast);
+        });
       },
 
       COMMIT_DISABLE: ({ packId, emitEnabled, settle }, { broadcast }) => {
@@ -368,12 +387,13 @@ export function createPacksSystem(registry: PackRegistry) {
           settle({ ok: false, error });
           return;
         }
-        if (activated) {
-          broadcast('packs', { type: 'PACK_ACTIVATED', packId });
-        }
-        broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
-        emitPacksList(registry, broadcast);
-        afterCommit(() => settle({ ok: true, value: undefined }));
+        afterCommittedOperation(settle, undefined, 'commitEnableNotify', () => {
+          if (activated) {
+            broadcast('packs', { type: 'PACK_ACTIVATED', packId });
+          }
+          broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: true });
+          emitPacksList(registry, broadcast);
+        });
       },
 
       EMIT_ENABLED: ({ packId, enabled, settle }, { broadcast }) => {
@@ -404,8 +424,9 @@ export function createPacksSystem(registry: PackRegistry) {
         }
         // `reload` / `dev-install` / `startAcceptedPack` already refreshed the catalog; publish directly
         // (including when `outcome.ok === false` after recording a load problem).
-        publishPacksList(registry, broadcast);
-        afterCommit(() => settle({ ok: true, value: outcome }));
+        afterCommittedOperation(settle, outcome, 'commitDevNotify', () => {
+          publishPacksList(registry, broadcast);
+        });
       },
     },
     on: {
