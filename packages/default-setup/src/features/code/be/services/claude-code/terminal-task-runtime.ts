@@ -211,8 +211,8 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
   try{
    if(parsed){
     const command=n.engine.Rs(parsed.commandName,binding.commands());
-    // The inline view has a structured Status host. Model remains subject to the original Agent refusal.
-    if(!command||!['local','local-jsx'].includes(command.type)||!['status','model'].includes(command.name)||typeof request.client_id!=='string')
+    // These panels already have a structured host. The original prompt owns the Model and Fast guards.
+    if(!command||!['local','local-jsx'].includes(command.type)||!['status','help','usage','model','fast'].includes(command.name)||typeof request.client_id!=='string')
      throw Error('Open the native session to run this Agent command.');
     return await dispatchNativeAgentInput(n,{client_id:request.client_id,text:prepared.input},abort);
    }
