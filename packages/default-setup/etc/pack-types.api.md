@@ -2888,6 +2888,7 @@ type ClaudeRewindAction = {
 } | {
     kind: 'restore';
     revision: string;
+    choice?: 'both' | 'code' | 'conversation';
 };
 
 type ClaudeRewindSnapshot = {
@@ -2910,6 +2911,12 @@ type ClaudeRewindSnapshot = {
     selectedId: string;
     text: string;
     defaultChoice?: string;
+    files?: {
+        count: number;
+        names: string[];
+        insertions: number;
+        deletions: number;
+    };
     options: {
         value: string;
         label: string;
@@ -12100,6 +12107,12 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
                 input: boolean;
             }[];
             defaultChoice?: string | undefined;
+            files?: {
+                count: number;
+                names: string[];
+                insertions: number;
+                deletions: number;
+            } | undefined;
         } | {
             stage: "notice";
             revision: string;
