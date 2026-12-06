@@ -52,6 +52,32 @@ it.each(['matching', 'replaced'] as const)('opens the hidden Rewind picker in th
   } finally { vi.useRealTimers() }
 })
 
+it('offers the terminal after the original wait when a transient history frame withdraws', async () => {
+  vi.useFakeTimers()
+  try {
+    const worker = { ownerId: 'owner', parentSessionId: 'parent', sessionId: 'session', jobSessionId: 'job-session',
+      jobId: '11111111', pid: 119, processStart: 'start',
+      agent: { taskId: 'agent', selectionId: 'selection', revision: 3 } }
+    const f = await mount('/rewind', worker)
+    const input = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' } }
+    const view = context.nativeUiViews[f.ui]
+    view.state.agentInput = input
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(7500)
+    view.state.agentInput = { ...input, rewind: { status: 'ready', snapshot: { stage: 'history', rows: [] } } }
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(f.button('Open terminal')).toBeUndefined()
+    view.state.agentInput = { ...input, rewind: { status: 'ready' } }
+    await nextTick()
+    expect(f.button('Open terminal')).toBeDefined()
+    view.state.agentInput = { ...input, rewind: { status: 'pending' } }
+    await nextTick()
+    expect(f.button('Open terminal')).toBeUndefined()
+    expect(f.root.textContent).toContain('Restoring the previous session')
+  } finally { vi.useRealTimers() }
+})
+
 it('loads earlier transcript text through the selected mount without moving the draft', async () => {
   const f = await mount()
   const view = context.nativeUiViews[f.ui].state

@@ -67,20 +67,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ClaudeRewindAction, ClaudeRewindSnapshot } from '#features/code/common/native-rewind.ts'
 
 const props = defineProps<{canResumePrevious?: boolean; canOpenTerminal?: boolean; openingTerminal?: boolean; state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
 const emit = defineEmits<{action: [value: ClaudeRewindAction]; dismiss: []; 'open-terminal': []}>()
 const snapshot = computed(() => props.state?.snapshot)
 const disabled = computed(() => props.openingTerminal || props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))
-const slow = ref(false)
-watch(() => props.canOpenTerminal && !snapshot.value && props.state?.status !== 'pending', (waiting, _previous, cleanup) => {
-  slow.value = false
-  if (!waiting) return
-  const timer = setTimeout(() => { slow.value = true }, 8000)
-  cleanup(() => clearTimeout(timer))
-}, {immediate:true})
+const revealWaitElapsed = ref(false)
+let revealTimer: ReturnType<typeof setTimeout> | undefined
+// Each panel gets one reveal window. Native redraws can briefly replace or withdraw its history.
+onMounted(() => { revealTimer = setTimeout(() => { revealWaitElapsed.value = true }, 8000) })
+onUnmounted(() => clearTimeout(revealTimer))
+const slow = computed(() => revealWaitElapsed.value && props.canOpenTerminal && !snapshot.value
+  && props.state?.status !== 'pending' && !props.state?.problem)
 type RestoreChoice = NonNullable<Extract<ClaudeRewindAction, {kind:'restore'}>['choice']>
 const restoreChoices = computed(() => {
   const current = snapshot.value
