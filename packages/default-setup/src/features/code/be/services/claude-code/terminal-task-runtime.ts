@@ -214,7 +214,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
     const command=n.engine.Rs(parsed.commandName,binding.commands());
     // The original prompt owns the Model and Fast guards and the Compact confirmation.
     const inlineRewind=command?.name==='rewind'&&process.platform==='linux'&&process.arch==='arm64';
-    if(!command||!['local','local-jsx'].includes(command.type)||!inlineRewind&&!['status','help','usage','model','fast','compact','clear'].includes(command.name))
+    if(!command||!['local','local-jsx'].includes(command.type)||!inlineRewind&&!['status','help','usage','config','model','fast','compact','clear'].includes(command.name))
      throw Error('Open the native session to run this Agent command.');
     return await dispatchNativeAgentInput(n,{client_id:request.client_id,text:prepared.input},abort);
    }
