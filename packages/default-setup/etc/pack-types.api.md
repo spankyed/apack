@@ -660,6 +660,8 @@ interface CanUseToolRequest {
     agent_id?: string;
     blocked_path?: string;
     decision_reason?: string;
+    decision_reason_type?: string;
+    decision_reason_hook_source?: string;
     title?: string;
     description?: string;
 }
