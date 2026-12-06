@@ -337,6 +337,20 @@ it('retains the exact draft when native submission opens a command confirmation'
 })
 
 
+it('preserves a rich background command draft and its selection across terminal handoff', async () => {
+  const send = vi.fn(async () => ({ draftRetained: true as const }))
+  const f = await mount(send, true, undefined, undefined, 'background')
+  editor.commands.setContent('/rewind')
+  editor.commands.setTextSelection({ from: 2, to: 6 })
+  const selection = editor.state.selection.toJSON()
+  await nextTick()
+  f.root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith('/rewind'))
+  expect(editor.state.doc.textContent).toBe('/rewind')
+  expect(editor.state.selection.toJSON()).toEqual(selection)
+  expect(f.draft).not.toHaveBeenCalledWith('')
+})
+
 it('captures selection before teardown and restores it after the next editor creation callback', async () => {
   const first = await mount(async () => {}, true)
   await vi.waitFor(() => expect(editor.isInitialized).toBe(true))

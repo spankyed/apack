@@ -6,7 +6,7 @@
       :can-open-native-editor="active !== false" @open-native-editor="openQuestion" />
     <NativeAgentComposer v-show="!state?.question && !state?.approval" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
-      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :send="send"
+      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :submit-label="submitLabel" :send="send"
       @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <p v-if="state?.status === 'error'" role="alert" class="text-xs text-red-300">{{ state.message }}</p>
   </div>
@@ -29,7 +29,7 @@ import type {ClaudeAgentDraftSnapshot} from './native-agent-draft.ts'
 import type {ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget} from '#features/code/common/native-background.ts'
 import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent} from '#generated/types.ts'
 import type {ThreadsState} from '../state.ts'
-const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
+const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; submitLabel?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
 const emit = defineEmits<{leave: []; 'open-native': [question?: ClaudeBackgroundQuestionTarget]; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]}>()
 const actor: ThreadsState = useSurface(), root = ref<HTMLElement>(), mountId = ref<string>()
 const { state: threads, send: sendToThreads } = useState(actor)

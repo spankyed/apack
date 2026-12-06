@@ -25,6 +25,66 @@ it('keeps composing ownership and its bounded layout when active session changes
  }finally{app.unmount();root.remove()}
 })
 
+it.each(['plain', 'rich'] as const)('opens the addressed terminal for /rewind in the %s reply', async kind => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const jobId = '11111111'
+  const state: ClaudeBackgroundSessionState = {
+    ...continuation, revision: 1, operation: 'refresh', status: 'done',
+    session: { id: jobId, sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 },
+  }
+  if (kind === 'rich') state.desktop = { ownerId: 'first', parentSessionId: 'parent', sessionId: 'root', jobSessionId: 'root', jobId, pid: 119, processStart: 'start' }
+  const onOpen = vi.fn(), onOperate = vi.fn(), attached = ref(false)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({
+    render: () => h(NativeBackgroundSession, { continuation, state, canReply: true, attached: attached.value, onOpen, onOperate }, {
+      composer: ({ draft, updateDraft, submitLabel, send }) => h('form', {
+        onSubmit: (event: Event) => { event.preventDefault(); void send(draft).catch(() => {}) },
+      }, [
+        h('textarea', { value: draft, onInput: (event: Event) => updateDraft((event.target as HTMLTextAreaElement).value) }),
+        h('button', { type: 'submit' }, submitLabel ?? 'Send message'),
+      ]),
+    }),
+  })
+  try {
+    app.mount(root)
+    root.querySelector<HTMLButtonElement>('button[aria-label="Reply"]')!.click()
+    await nextTick()
+    const field = root.querySelector('textarea')!
+    const submit = root.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    function type(value: string) {
+      field.value = value
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      return nextTick()
+    }
+
+    await type(' /rewind ')
+    expect(submit.textContent).toBe('Open terminal')
+    expect(root.textContent).toContain('Your draft stays here.')
+    submit.click()
+    await nextTick()
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(continuation, jobId, undefined)
+    expect(onOperate).not.toHaveBeenCalled()
+
+    attached.value = true
+    await nextTick()
+    expect(root.textContent).not.toContain('Your draft stays here.')
+    attached.value = false
+    await nextTick()
+    expect(field.value).toBe(' /rewind ')
+
+    await type('Please explain /rewind')
+    expect(submit.textContent).toBe('Send message')
+    submit.click()
+    expect(onOperate).toHaveBeenCalledExactlyOnceWith(continuation, {
+      operation: 'reply', id: jobId, pid: 119, text: 'Please explain /rewind',
+    })
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})
+
 it('gives a plain reply the composing space and keeps its selection across disclosure', async () => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const state = {

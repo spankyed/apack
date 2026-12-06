@@ -38,6 +38,7 @@
     <div v-if="canReply && !viewingAgent && agentState?.status !== 'pending' && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"
       :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending"
+      :submit-label="rewindDraft ? 'Open terminal' : undefined"
       :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
     </div>
     <form v-else-if="plainReplyAvailable && panel.session && !viewingAgent" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
@@ -47,10 +48,13 @@
         <span v-if="!draft && state?.operation === 'reply' && state.status === 'done'" role="status">Message queued</span>
       </div>
       <textarea :id="replyInputId" ref="plainReplyInputs" v-model="draft" rows="2" maxlength="32768" :disabled="panel.pending" placeholder="Send a follow-up for the next turn" @paste="handleReplyPaste" @drop="handleReplyDrop" @focus="plainReplyVim?.refresh()" @keydown.capture="plainReplyVim?.key($event)" @input="plainReplyInput" />
-      <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : 'Send message' }}</button></div>
+      <div class="background-session__reply-actions"><button type="submit" :disabled="panel.pending || !draft.trim()">{{ panel.pending && panel.operation === 'reply' ? 'Sending…' : rewindDraft ? 'Open terminal' : 'Send message' }}</button></div>
       <p v-if="replyVimProblem" role="status" class="background-session__reply-hint">{{ replyVimProblem }}</p>
       <p v-if="replyAttachmentRefused" role="status" class="background-session__reply-hint">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
     </form>
+    <p v-if="rewindDraft && replyComposing && !hasRequest" role="status" class="background-session__detail">
+      Run /rewind in the terminal. Your draft stays here.
+    </p>
   </section>
 </template>
 <script setup lang="ts">
@@ -73,6 +77,8 @@ const props = defineProps<{ vimScope?: { threadId: string; mountId: string }; co
 const emit = defineEmits<{ open: [target: ClaudeNativeContinuation, jobId: string, question?: ClaudeBackgroundQuestionTarget]; operate: [target: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest]; composing: [value: boolean]; 'open-agent': [taskId: string]; 'list-agents': [] }>()
 const draftSnapshot = ref<ClaudeAgentDraftSnapshot>()
 const draft = ref(''), replyOpen = ref(false), replyInputId = useId()
+const rewindDraft = computed(() => isRewindCommand(draft.value))
+function isRewindCommand(text: string) { return text.trim() === '/rewind' }
 const replyAttachmentRefused = ref(false)
 const slots = useSlots()
 const viewingAgent = computed(() => !!props.agentState?.selection)
@@ -220,6 +226,13 @@ function sendReply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSe
   if (!props.canReply || props.attached || submitted || current?.status === 'pending' || !pid || !text.trim() || text.length > 32768
     || !draftCurrent(target) || current?.sessionId !== target.sessionId || current.continuedInSessionId !== target.continuedInSessionId
     || current.session?.id !== session.id || current.session.pid !== pid || !['working','blocked'].includes(session.state)) return Promise.reject(Error('Background input changed. Refresh and send again.'))
+  // Claude’s background reply queue skips slash parsing. Use the addressed native terminal.
+  if (isRewindCommand(text)) {
+    if (!replyOpen.value || viewingAgent.value || props.agentState?.status === 'pending' || hasRequest.value)
+      return Promise.reject(Error('Background input changed. Open the session again.'))
+    openSession(target, session.id)
+    return Promise.resolve({ draftRetained: true })
+  }
   return new Promise((resolve, reject) => {
     submitted = {text, revision:current.revision + 1, rich, jobId:session.id, jobSessionId:session.sessionId, pid,
       desktopOwner:rich ? current.desktop?.ownerId : undefined, resolve, reject}
