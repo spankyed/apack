@@ -49,17 +49,43 @@ it.each([
   });
 });
 
-it('keeps an independent paused print decision during Claude reconciliation', async () => {
-  const { id } = repository.threadCommands.create({ topic: 'Print question', instructions: '', tags: [] });
-  const pending = { requestId: 'print-question', approvalMessageId: 'print-message', toolName: 'AskUserQuestion' };
-  repository.threadCommands.update(id, { chatState: 'paused', context: { claudeCode: { pendingControlRequest: pending } } });
-  const update = vi.fn();
-  mockService<Services, 'chat'>('chat', { updateMessageState: update });
+it.each(['original', 'replacement', 'closed'] as const)(
+  'only preserves a print decision when its exact request is live: %s', async ownerState => {
+    const { id } = repository.threadCommands.create({ topic: 'Print Write approval', instructions: '', tags: [] });
+    const activity = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: '' });
+    const activityBlock = repository.chatCommands.writeMessageBlock({
+      messageId: activity.id, block: { type: 'tool-activity', props: { state: 'awaiting-response' } },
+    });
+    repository.chatCommands.writeToolEntry({ blockId: activityBlock, entry: {
+      id: 'write', tool: 'Write', summary: 'release.md', status: 'running', details: { input: { file_path: 'release.md' } },
+    } });
+    const approval = repository.chatCommands.addMessage({ threadId: id, sender: 'assistant', text: 'Approve Write?' });
+    const pending = { requestId: 'print-write', approvalMessageId: approval.id, toolName: 'Write' };
+    repository.threadCommands.update(id, { chatState: 'paused', context: { claudeCode: { sessionId: 'saved', pendingControlRequest: pending } } });
+    const update = vi.fn();
+    const live = ownerState === 'original';
+    mockService<Services, 'chat'>('chat', {
+      updateMessageState: update,
+      updateMessageBlock: (messageId, block, blockId) => repository.chatCommands.writeMessageBlock({ messageId, block, blockId }),
+      updateMessageToolEntry: (blockId, entry, entryRowId) => repository.chatCommands.writeToolEntry({ blockId, entry, entryRowId }),
+      compactMessageBlock: blockId => repository.chatCommands.compactMessageBlock({ blockId }),
+    });
+    mockService<Services, 'cli'>('cli', { claudeCode: { getConversation: () => ownerState === 'closed' ? undefined : { owner: {
+      hasPendingToolApproval: (requestId: string) => live && requestId === 'print-write',
+    } } } as never });
 
-  await action({}, services);
+    await action({}, services);
+    await action({}, services);
 
-  const thread = repository.threadQueries.byId(id);
-  expect(thread?.context?.claudeCode?.pendingControlRequest).toEqual(pending);
-  expect(thread?.chatState).toBe('paused');
-  expect(update).not.toHaveBeenCalled();
-});
+    const thread = repository.threadQueries.byId(id);
+    expect(thread?.context?.claudeCode?.sessionId).toBe('saved');
+    expect(thread?.context?.claudeCode?.pendingControlRequest).toEqual(live ? pending : undefined);
+    expect(thread?.chatState).toBe(live ? 'paused' : 'idle');
+    expect(update).toHaveBeenCalledTimes(live ? 0 : 1);
+    expect(repository.chatQueries.blocksOf(activity.id)[0]?.props).toMatchObject({
+      state: live ? 'awaiting-response' : 'done',
+      entries: [expect.objectContaining({ id: 'write', status: live ? 'running' : 'interrupted' })],
+    });
+    expect(repository.chatQueries.entryDetails(activityBlock)).toMatchObject({ write: { input: { file_path: 'release.md' } } });
+  },
+);

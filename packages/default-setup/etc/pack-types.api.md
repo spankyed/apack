@@ -1016,6 +1016,7 @@ interface ClaudeConversation {
     start(input: string | UserInputMessage, consume: ClaudeTurnConsumer): string;
     release(handle: QueryHandle): boolean;
     ownsTurn(handle: QueryHandle): boolean;
+    hasPendingToolApproval(requestId: string): boolean;
     hasPendingElicitation(requestId: string): boolean;
     subscribe(listener: (event: StreamLine) => void): () => void;
     subscribePrediction(listener: (event: ClaudePrintPrediction) => void): () => void;

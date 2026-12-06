@@ -789,6 +789,7 @@ export async function consumeStream(
           pendingControlRequest: {
             requestId,
             approvalMessageId,
+            ...(toolActivity.hasEntries && { activityMessageId: currentMessageId }),
             toolName: req.tool_name ?? 'unknown',
             originalInput: req.input ?? {},
           },

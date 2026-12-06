@@ -59,6 +59,8 @@ export interface PendingControlRequest {
   approvalMessageId: string;
   /** The tool name from the control_request. */
   toolName: string;
+  /** Assistant message holding the print activity that was waiting for this decision. */
+  activityMessageId?: EntityId;
   /** The original input from the control_request, echoed back on allow responses. */
   originalInput?: Record<string, unknown>;
 }

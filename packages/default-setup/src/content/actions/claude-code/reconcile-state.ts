@@ -1,4 +1,4 @@
-import { cancelPendingControlRequest, cancelPendingElicitation } from './_helpers/thread-context.ts';
+import { cancelPendingControlRequest, cancelPendingElicitation, type PendingControlRequest } from './_helpers/thread-context.ts';
 /**
  * CC: Reconcile State — clears stale Claude Code run-state left over from a previous process.
  *
@@ -16,7 +16,29 @@ import { cancelPendingControlRequest, cancelPendingElicitation } from './_helper
  */
 
 import type { ActionMeta } from '@apackdev/sdk/build';
-import type { Services } from '#generated/services.ts';
+import type { EntityId, Services } from '#generated/services.ts';
+import type { ToolActivityEntry } from './_helpers/tool-activity-types.ts';
+
+function retirePrintActivity(services: Services, threadId: EntityId, pending: PendingControlRequest) {
+  const messages = services.repository.chatQueries;
+  let activityMessage = pending.activityMessageId;
+  if (!activityMessage) {
+    // Earlier packs did not save the activity message ID. Only use the immediate predecessor of the approval.
+    const ids = messages.chatPage(threadId, 16)?.messageIds ?? [];
+    const index = ids.indexOf(pending.approvalMessageId as EntityId);
+    if (index > 0) activityMessage = ids[index - 1];
+  }
+  if (!activityMessage || !messages.hasMessageInThread(activityMessage, threadId)) return;
+  const block = messages.blocksOf(activityMessage).find(block => block.type === 'tool-activity' && block.props.state === 'awaiting-response');
+  if (!block) return;
+  const { entries, ...props } = block.props as { entries?: ToolActivityEntry[]; [key: string]: unknown };
+  if (!pending.activityMessageId && !entries?.some(entry => entry.tool === pending.toolName && entry.status === 'running')) return;
+  for (const entry of entries ?? []) {
+    if (entry.status === 'running') services.chat.updateMessageToolEntry(block.id, { ...entry, status: 'interrupted' });
+  }
+  services.chat.updateMessageBlock(activityMessage, { type: block.type, props: { ...props, state: 'done' } }, block.id);
+  services.chat.compactMessageBlock(block.id);
+}
 
 export const meta: ActionMeta = {
   label: 'CC: Reconcile State',
@@ -38,26 +60,27 @@ export async function action(_params: Record<string, any>, services: Services) {
     const terminal = native ? services.cli.claudeCode.getNativeTerminal(thread.id)?.state : undefined;
     const liveNativeDecision = native && terminal?.status === 'live'
       && terminal.ownerId === native.ownerId && terminal.sessionId === native.sessionId;
-    // A paused native dialog cannot outlive the process that owns its callback.
-    const retiredNativeDecision = native && !liveNativeDecision
-      && cancelPendingControlRequest(services, thread.id, pending.requestId);
-
     const elicitation = cc?.pendingElicitation;
-    const owner = elicitation ? services.cli.claudeCode.getConversation(thread.id)?.owner : undefined;
+    const owner = elicitation || pending && !native ? services.cli.claudeCode.getConversation(thread.id)?.owner : undefined;
+    const livePrintDecision = pending && !native && owner?.hasPendingToolApproval(pending.requestId);
     const liveElicitation = elicitation && owner?.handle.pid === elicitation.ownerPid
       && owner?.hasPendingElicitation(elicitation.requestId);
     if (elicitation && !liveElicitation) cancelPendingElicitation(services, thread.id, elicitation.requestId);
-    if (liveElicitation || liveNativeDecision) continue;
+    if (liveElicitation || liveNativeDecision || livePrintDecision) continue;
 
-    const clearPendingControl = !isPaused || retiredNativeDecision;
+    if (pending) {
+      if (!native) retirePrintActivity(services, thread.id, pending);
+      const answered = !native && services.repository.chatQueries.messageById(pending.approvalMessageId)?.responseTimestamp;
+      if (!answered) cancelPendingControlRequest(services, thread.id, pending.requestId);
+    }
     const needsContextRepair = cc && (
       cc.pendingElicitation !== undefined ||
       cc.isRunning === true ||
       cc.autoAcceptEdits !== undefined ||
       cc.queuedMessage !== undefined ||
-      (clearPendingControl && pending !== undefined)
+      pending !== undefined
     );
-    const staleChatState = thread.chatState === 'working' || isPaused && (retiredNativeDecision || !!elicitation && !pending);
+    const staleChatState = thread.chatState === 'working' || isPaused && (!!pending || !!elicitation);
 
     if (!needsContextRepair && !staleChatState) continue;
 
@@ -70,7 +93,7 @@ export async function action(_params: Record<string, any>, services: Services) {
         pendingElicitation: undefined,
         autoAcceptEdits: undefined,
         queuedMessage: undefined,
-        ...(clearPendingControl && { pendingControlRequest: undefined }),
+        pendingControlRequest: undefined,
       };
       updates.context = { ...thread.context, claudeCode: nextCc };
     }

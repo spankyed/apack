@@ -35,6 +35,7 @@ export interface ClaudeConversation {
   start(input: string | UserInputMessage, consume: ClaudeTurnConsumer): string
   release(handle: QueryHandle): boolean
   ownsTurn(handle: QueryHandle): boolean
+  hasPendingToolApproval(requestId: string): boolean
   hasPendingElicitation(requestId: string): boolean
   subscribe(listener: (event: StreamLine) => void): () => void
   subscribePrediction(listener: (event: ClaudePrintPrediction) => void): () => void
@@ -383,6 +384,7 @@ export function createClaudeConversation(native: QueryHandle, consumeAutonomous:
       return inputId
     },
     ownsTurn(handle) { return active?.turn.handle === handle },
+    hasPendingToolApproval(requestId) { return !closing && !exited && presentedPermission === requestId && permissionRequests.get(requestId)?.request.subtype === 'can_use_tool' && !settledPermissions.has(requestId) },
     hasPendingElicitation(requestId) { return !closing && !exited && presentedPermission === requestId && permissionRequests.get(requestId)?.request.subtype === 'elicitation' && !settledPermissions.has(requestId) },
     release(handle) {
       if (active?.turn.handle !== handle) return false
