@@ -1,3 +1,4 @@
+import type { TerminalListeners, TerminalSession } from '@apackdev/sdk/services'
 import { recordWorkflowResumeDenial } from '#features/code/be/services/claude-code/workflow-resume-denials.ts'
 import { randomUUID } from 'node:crypto'
 import type { ClaudeBackgroundStatus } from '#features/code/common/native-background.ts'
@@ -1881,4 +1882,71 @@ it('restores both desktop cards from a proven same-process rebound while status 
     expect(select).toHaveBeenCalledOnce()
     expect(states()[0]?.backgroundAgent).toBeUndefined()
   } finally { views.clear() }
+})
+
+
+describe('Claude Desktop MCP import', () => {
+  const composer = { ...mount, queueComposer: true }
+  const openRequest = { ...composer, type: 'CLAUDE_DESKTOP_MCP_IMPORT', scope: 'project' } as const
+
+  function picker() {
+    let report: TerminalListeners | undefined, resolve!: (session: TerminalSession) => void
+    const terminal = { id: 'pty-import', target: null, resize: vi.fn(async () => {}), terminate: vi.fn(async () => {}) }
+    const openDesktopMcpImport = vi.fn((_thread, _scope, _signal, listeners: TerminalListeners) => {
+      report = listeners
+      return new Promise<TerminalSession>(ready => { resolve = ready })
+    })
+    const send = vi.fn<(reply: ClaudeTerminalViewReply) => void>()
+    const views = createClaudeTerminalViews({ get: () => undefined, open: vi.fn(), openDesktopMcpImport })
+    return {
+      views, send, openDesktopMcpImport, terminal,
+      current: () => send.mock.lastCall?.[0].desktopMcpImport,
+      ready: () => resolve(terminal as unknown as TerminalSession),
+      exit: (output: string, code = 0) => { report?.onOutput?.(output); report?.onExit(code, null) },
+    }
+  }
+
+  it('publishes the broker terminal only to its window and distinguishes confirmation from an empty import', async () => {
+    const f = picker(), peer = vi.fn<(reply: ClaudeTerminalViewReply) => void>()
+    try {
+      f.views.handle(composer, 'one', f.send)
+      f.views.handle(composer, 'two', peer)
+      f.views.handle(openRequest, 'one', f.send)
+      expect(f.current()).toMatchObject({ scope: 'project', status: 'opening' })
+      f.views.handle(openRequest, 'two', peer)
+      expect(f.openDesktopMcpImport).toHaveBeenCalledExactlyOnceWith('thread', 'project', expect.any(AbortSignal), expect.any(Object))
+      expect(peer.mock.lastCall?.[0].desktopMcpImport).toMatchObject({ status: 'error' })
+      const importId = f.current()!.id
+      f.ready()
+      await vi.waitFor(() => expect(f.current()).toMatchObject({ id: importId, status: 'live', terminal: { id: 'pty-import', target: null } }))
+      const resize = { ...composer, type: 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE', importId, columns: 57, rows: 16 } as const
+      f.views.handle(resize, 'two', peer)
+      f.views.handle({ ...resize, importId: 'stale' }, 'one', f.send)
+      f.views.handle(resize, 'one', f.send)
+      expect(f.terminal.resize).toHaveBeenCalledExactlyOnceWith(57, 16, undefined)
+      f.exit('\r\n\x1b[32mSuccessfully imported 1 MCP server to project config.\x1b[39m\r\n')
+      expect(f.current()).toMatchObject({ status: 'exited', message: 'Successfully imported 1 MCP server to project config.' })
+      f.views.handle(openRequest, 'one', f.send)
+      f.ready()
+      await vi.waitFor(() => expect(f.current()?.status).toBe('live'))
+      f.exit('\r\nNo servers were imported.\x1b[?25h')
+      expect(f.current()).toMatchObject({ status: 'exited', message: 'No servers were imported.' })
+    } finally { f.views.clear() }
+  })
+
+  it('terminates a late broker open after its window disconnects and ignores its eventual exit', async () => {
+    const f = picker()
+    try {
+      f.views.handle(composer, 'one', f.send)
+      f.views.handle(openRequest, 'one', f.send)
+      const signal = f.openDesktopMcpImport.mock.calls[0]![2] as AbortSignal
+      f.views.disconnect('one')
+      expect(signal.aborted).toBe(true)
+      const published = f.send.mock.calls.length
+      f.ready()
+      await vi.waitFor(() => expect(f.terminal.terminate).toHaveBeenCalledOnce())
+      f.exit('')
+      expect(f.send).toHaveBeenCalledTimes(published)
+    } finally { f.views.clear() }
+  })
 })

@@ -27,7 +27,12 @@ import { getSessionContextUsage, type ClaudeSessionContextOptions } from './clau
 import type { ClaudeFileRewind, ClaudeContextUsage } from './claude-code/host-controls.ts'
 import { claudeCode } from './claude-code/index.ts'
 import type { QueryOptions, QueryHandle, AuthStatus, SessionInfo, SessionListOptions, SessionTranscriptEntry, SessionViewOptions } from './claude-code/index.ts'
-import type { ExecOnceOptions, ExecOnceResult } from './claude-code/runner.ts'
+import { buildChildEnv, DENIED_TO_A_CHILD, type ExecOnceOptions, type ExecOnceResult } from './claude-code/runner.ts'
+import { resolveClaudeExecutable } from './claude-code/native-executable.ts'
+import { CLAUDE_NATIVE_TERMINAL_COLORS } from '../terminal-colors.ts'
+import type { DesktopMcpImportScope } from '../../common/desktop-mcp-import.ts'
+import type { TerminalListeners, TerminalSession } from '@apackdev/sdk/services'
+import { services } from '#generated/services.ts'
 import { storeHandle, getHandle, clearHandle, getNativeLaunch, openNativeTerminal, getNativeTerminal, openConversation, getConversation, isConversationBusy, closeIdleConversation, isCurrentTurn } from './claude-code/handle-store.ts'
 import { codexExec } from './codex/runner.ts'
 import type { CodexExecOptions, CodexExecResult } from './codex/runner.ts'
@@ -71,6 +76,7 @@ export interface CliServiceType {
   /** Clear-cache resolve + exec test — same path as the Settings test button. */
   testCli(provider: string): Promise<{ success: true; resolvedPath: string } | { success: false; error: string }>
   claudeCode: {
+    openDesktopMcpImport(scope: DesktopMcpImportScope, options: {cwd?: string; env?: NodeJS.ProcessEnv; signal: AbortSignal}, listeners: TerminalListeners): Promise<TerminalSession>
     openBackgroundAttachment: typeof openBackgroundAttachment
     backgroundSession: typeof backgroundSession
     replyBackgroundSession: typeof replyBackgroundSession
@@ -248,6 +254,25 @@ function createCliService(): CliServiceType {
       },
     },
     claudeCode: {
+      async openDesktopMcpImport(scope, options, listeners) {
+        if (process.platform !== 'darwin' && !(process.platform === 'linux' && /microsoft/i.test(os.release()))) {
+          throw new Error('Claude Desktop import is available on macOS and WSL.')
+        }
+        const cwd = options.cwd ?? resolveCwd()
+        options.signal.throwIfAborted()
+        const env = buildChildEnv(await prepareClaudeEnvironment(options.env))
+        // The broker declares the terminal identity for its drawing.
+        delete env.TERM
+        delete env.TERM_PROGRAM
+        delete env.COLORTERM
+        const executable = await resolveClaudeExecutable(await resolveForService('claude-code'), cwd, env.PATH)
+        options.signal.throwIfAborted()
+        const overrides = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+        return services.terminal.open({
+          cwd, shell: executable, args: ['mcp', 'add-from-claude-desktop', '--scope', scope],
+          env: overrides, unset: DENIED_TO_A_CHILD, colors: CLAUDE_NATIVE_TERMINAL_COLORS, cols: 80, rows: 20,
+        }, listeners)
+      },
       openBackgroundAttachment,
       backgroundSession,
       replyBackgroundSession,

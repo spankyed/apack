@@ -16,7 +16,7 @@ import { Simplify as Simplify$1 } from '@apackdev/sdk/helpers';
 import { ModelCatalogEntry, ModelId } from '@apackdev/sdk/models';
 import * as _apackdev_sdk_repositories from '@apackdev/sdk/repositories';
 import { FlowEdge } from '@apackdev/sdk/repositories';
-import { HostServices, ProgramStatusRecord } from '@apackdev/sdk/services';
+import { HostServices, ProgramStatusRecord, TerminalListeners, TerminalSession } from '@apackdev/sdk/services';
 import { ExecutionContext, FieldMapping, RunNode, RunNodeId, RunStatus, RunTree, StepInput, StepRuntimeError } from '@apackdev/sdk/steps';
 import { BinaryOperator } from '@apackdev/sdk/utils';
 
@@ -2303,6 +2303,16 @@ interface ClaudeNativeTerminalSession {
     target: string | null;
 }
 
+/** The viewport and measured cell used by the owning broker session. */
+interface ClaudeNativeTerminalSize {
+    columns: number;
+    rows: number;
+    cell?: {
+        width: number;
+        height: number;
+    };
+}
+
 interface ClaudeNativeTerminalState {
     /** Absent before the host has opened its terminal; never derive it from a PID or owner ID. */
     terminalSession?: ClaudeNativeTerminalSession;
@@ -3407,7 +3417,7 @@ type ClaudeTerminalViewReply = ClaudeTerminalViewSnapshot & {
 type ClaudeTerminalViewRequest = {
     threadId: string;
     mountId: string;
-} & ({
+} & (DesktopMcpImportOperation | {
     type: 'CLAUDE_TERMINAL_MOUNT';
     queueComposer?: boolean;
     presence?: WindowPresence;
@@ -3550,6 +3560,7 @@ type ClaudeTerminalViewRequest = {
 });
 
 type ClaudeTerminalViewSnapshot = {
+    desktopMcpImport?: DesktopMcpImportView;
     teammateReconnects?: ClaudeTeammateReconnect[];
     backgroundInfo?: ClaudeBackgroundStatus;
     canReplyBackground?: boolean;
@@ -4836,6 +4847,11 @@ interface CliServiceType {
         error: string;
     }>;
     claudeCode: {
+        openDesktopMcpImport(scope: DesktopMcpImportScope, options: {
+            cwd?: string;
+            env?: NodeJS.ProcessEnv;
+            signal: AbortSignal;
+        }, listeners: TerminalListeners): Promise<TerminalSession>;
         openBackgroundAttachment: typeof openBackgroundAttachment;
         backgroundSession: typeof backgroundSession;
         replyBackgroundSession: typeof replyBackgroundSession;
@@ -6244,6 +6260,34 @@ interface DatabaseSchemaInfo {
 }
 
 type DatabaseSettings = SettingsOf<'database'>;
+
+type DesktopMcpImportOperation = {
+    type: 'CLAUDE_DESKTOP_MCP_IMPORT';
+    scope: DesktopMcpImportScope;
+} | {
+    type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE';
+    importId: string;
+} | ({
+    type: 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE';
+    importId: string;
+} & ClaudeNativeTerminalSize);
+
+type DesktopMcpImportScope = 'local' | 'project' | 'user';
+
+type DesktopMcpImportView = {
+    id: string;
+    scope: DesktopMcpImportScope;
+} & ({
+    status: 'opening';
+} | {
+    status: 'closing';
+} | {
+    status: 'live';
+    terminal: ClaudeNativeTerminalSession;
+} | {
+    status: 'error' | 'exited';
+    message: string;
+});
 
 /** What GitHub gave to show the user, and what to ask with */
 interface DeviceCode {

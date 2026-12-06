@@ -12,7 +12,7 @@ import type { ActionMeta } from '@apackdev/sdk/build';
 import type { Services, EntityId } from '#generated/services.ts';
 import { getClaudeState, persistClaudeState, updateChatState, dequeueMessage } from './_helpers/thread-context.ts';
 import { DONT_BYPASS } from './_helpers/auto-approve.ts';
-import { parseCommandArguments } from './_helpers/command-arguments.ts';
+import { parseCommandArguments } from '#features/code/common/command-arguments.ts';
 
 export const meta: ActionMeta = {
   label: 'CC: Run Command',

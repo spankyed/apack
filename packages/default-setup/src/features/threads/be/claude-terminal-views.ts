@@ -1,3 +1,6 @@
+import { stripVTControlCharacters } from 'node:util'
+import type { TerminalListeners, TerminalSession } from '@apackdev/sdk/services'
+import { isDesktopMcpImportScope, type DesktopMcpImportOperation, type DesktopMcpImportScope, type DesktopMcpImportView } from '#features/code/common/desktop-mcp-import.ts'
 import {claudeCreditRequest} from '#features/code/common/native-credit.ts'
 import { ClaudeTeammateEnded } from '#features/code/be/services/claude-code/teammate-recovery.ts'
 import type {ClaudeBackgroundAttachment} from '#features/code/be/services/claude-code/background-attachment.ts'
@@ -34,6 +37,7 @@ type BackgroundMediaDraft = {
 type WindowPresence = { ownerId: string; sessionId: string; focused: boolean; terminal: boolean }
 
 export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & (
+  | DesktopMcpImportOperation
   | { type: 'CLAUDE_TERMINAL_MOUNT'; queueComposer?: boolean; presence?: WindowPresence }
   | { type: 'CLAUDE_TERMINAL_UNMOUNT' }
   | { type: 'CLAUDE_TERMINAL_OPEN'; expectedOwner?: ClaudeNativeTerminalOpenTarget }
@@ -139,6 +143,7 @@ type ParkedTeammate = {
   check?: AbortController
 }
 export type ClaudeTerminalViewSnapshot = {
+  desktopMcpImport?: DesktopMcpImportView
   teammateReconnects?: ClaudeTeammateReconnect[]
   backgroundInfo?: import('#features/code/common/native-background.ts').ClaudeBackgroundStatus
   canReplyBackground?: boolean
@@ -181,6 +186,7 @@ interface View {
   threadId: string
   mountId: string
   expires: number
+  desktopMcpImport?: DesktopMcpImportView
   send(reply: ClaudeTerminalViewReply): void
   attachment?: ClaudeBackgroundAttachmentView
   attachmentRevision?: number
@@ -218,6 +224,7 @@ interface View {
 
 /** Window leases own subscriptions; detaching a view never stops the native session. */
 export function createClaudeTerminalViews(dependencies: {
+  openDesktopMcpImport?(threadId: string, scope: DesktopMcpImportScope, signal: AbortSignal, listeners: TerminalListeners): Promise<TerminalSession>
   replyBackground?(continuation: ClaudeNativeContinuation, request: ClaudeBackgroundReplyRequest, threadId: string): Promise<ClaudeBackgroundSession | undefined>
   stageBackgroundMedia?(threadId: string, draft: BackgroundMediaDraft, attachment: ClaudeBackgroundAttachment,
     current: () => boolean, signal: AbortSignal): Promise<void>
@@ -249,6 +256,69 @@ export function createClaudeTerminalViews(dependencies: {
   prepareInput?(text: string, references?: MessageReferences): Promise<{ text: string; images: ClaudeNativeImage[]; previewText?: string }>
 }) {
   const views = new Map<string, View>()
+  const desktopImports = new Map<string, { view: View; id: string; abort: AbortController; session?: TerminalSession }>()
+
+  function stopDesktopMcpImport(view: View) {
+    const active = desktopImports.get(view.threadId)
+    if (active?.view !== view) return
+    active.abort.abort()
+    if (active.session) return active.session.terminate()
+  }
+
+  function showCloseFailure(active: NonNullable<ReturnType<typeof desktopImports.get>>) {
+    const { view, id } = active, snapshot = view.desktopMcpImport
+    if (desktopImports.get(view.threadId) !== active || snapshot?.id !== id) return
+    view.desktopMcpImport = { id, scope: snapshot.scope, status: 'error', message: 'Could not close the Claude Desktop import terminal. Retry closing it.' }
+    publish(JSON.stringify([view.client, view.mountId]), view)
+  }
+
+  function openDesktopMcpImport(key: string, view: View, scope: DesktopMcpImportScope) {
+    const open = dependencies.openDesktopMcpImport
+    if (!view.queueComposer || !open || !isDesktopMcpImportScope(scope)) return
+    const active = desktopImports.get(view.threadId)
+    if (active?.view === view) return
+    const id = randomUUID(), identity = { id, scope }
+    const show = (snapshot: DesktopMcpImportView) => {
+      view.desktopMcpImport = snapshot
+      publish(key, view)
+    }
+    if (active) {
+      show({ ...identity, status: 'error', message: 'An import picker is already open for this thread.' })
+      return
+    }
+    const abort = new AbortController()
+    const operation: NonNullable<ReturnType<typeof desktopImports.get>> = { view, id, abort }
+    desktopImports.set(view.threadId, operation)
+    let tail = ''
+    const finish = (snapshot?: DesktopMcpImportView) => {
+      if (desktopImports.get(view.threadId) !== operation) return
+      desktopImports.delete(view.threadId)
+      if (snapshot) show(snapshot)
+      else { view.desktopMcpImport = undefined; publish(key, view) }
+    }
+    show({ ...identity, status: 'opening' })
+    void open(view.threadId, scope, abort.signal, {
+      onOutput(text) { tail = (tail + text).slice(-8192) },
+      onExit(code, signal) {
+        if (abort.signal.aborted) { finish(); return }
+        // The exit code distinguishes failure from normal closure. Only Claude's own final text
+        // distinguishes a successful write from a completed picker that imported nothing.
+        const lines = stripVTControlCharacters(tail).split(/[\r\n]+/).map(line => line.trim())
+        const message = lines.findLast(line => /^(?:Successfully imported \d+ MCP servers? to |No servers were imported\.$)/.test(line))
+        if (code === 0) finish({ ...identity, status: 'exited', message: message ?? 'Claude closed the import picker. Check the saved configuration with /cc-mcp list.' })
+        else finish({ ...identity, status: 'error', message: signal ? 'The Claude Desktop import was interrupted.' : 'The Claude Desktop import process could not finish.' })
+      },
+    }).then(async session => {
+      if (desktopImports.get(view.threadId) !== operation) return
+      operation.session = session
+      if (abort.signal.aborted) {
+        // Keep ownership until the broker reports exit, including after a refused terminate.
+        await session.terminate().catch(() => showCloseFailure(operation))
+      } else show({ ...identity, status: 'live', terminal: { id: session.id, target: session.target } })
+    }).catch(error => {
+      finish(abort.signal.aborted ? undefined : { ...identity, status: 'error', message: error instanceof Error ? error.message : 'Could not open the Claude Desktop import picker.' })
+    })
+  }
   const parkedTeammates = new Map<string, Map<string, ParkedTeammate>>()
   let parkedSweep: ReturnType<typeof setInterval> | undefined
   function removeParkedTeammate(threadId: string, taskId: string) {
@@ -468,7 +538,10 @@ export function createClaudeTerminalViews(dependencies: {
   function drop(key: string, transferTeammate = true) {
     const view = views.get(key)
     const wasBackgroundTerminal = view && activeBackgroundTerminal(view)
-    if (view) retireAttachment(view)
+    if (view) {
+      retireAttachment(view)
+      void stopDesktopMcpImport(view)?.catch(() => {})
+    }
     view?.loadingTeammates?.abort()
     views.get(key)?.launch?.abort.abort()
     views.get(key)?.unsubscribe?.(); views.get(key)?.backgroundUnsubscribe?.(); views.delete(key)
@@ -573,7 +646,7 @@ export function createClaudeTerminalViews(dependencies: {
       const background = view.background, desktop = background?.desktop
       const terminalRewindDraft = desktop && dependencies.backgroundRewindDraft?.(view.threadId, desktop)
       view.send({ type: 'CLAUDE_TERMINAL_STATE', backgroundInfo: dependencies.backgroundInfo?.(view.threadId), canReplyBackground: dependencies.get(view.threadId) ? dependencies.get(view.threadId)?.canReplyBackground === true : !!dependencies.replyBackground && !!dependencies.continuation?.(view.threadId), threadId: view.threadId, mountId: view.mountId,
-        state, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: background && terminalRewindDraft ? {...background, terminalRewindDraft} : background, backgroundAgent: view.backgroundAgent, backgroundTerminalInUse: view.background?.desktop ? backgroundTerminalInUse(view.threadId) : undefined, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
+        state, desktopMcpImport: view.desktopMcpImport, attachment: view.attachment ? {...view.attachment} : undefined, teammateReconnects: teammateReconnects.length ? teammateReconnects : undefined, background: background && terminalRewindDraft ? {...background, terminalRewindDraft} : background, backgroundAgent: view.backgroundAgent, backgroundTerminalInUse: view.background?.desktop ? backgroundTerminalInUse(view.threadId) : undefined, mcpOperation, queueOperation: view.queueOperation, queueDraft, policyRecheck: view.policyRecheck, noticeAnswer: view.noticeAnswer, task: view.task, stop: view.stop, submission: view.submission, opening: view.opening, openingId: view.launch?.id, cancelling: view.launch?.abort.signal.aborted, problem: view.launchProblem ?? view.problem, output: [...output] })
       if (output.length) view.sequence = output.at(-1)!.sequence
     } catch { drop(key) }
   }
@@ -812,6 +885,31 @@ export function createClaudeTerminalViews(dependencies: {
       }
       if (!view) return
       const target = view
+      if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT') {
+        openDesktopMcpImport(key, view, event.scope)
+        return
+      }
+      if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE' || event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE') {
+        const snapshot = view.desktopMcpImport
+        if (!snapshot || snapshot.id !== event.importId) return
+        if (event.type === 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE') {
+          const active = desktopImports.get(view.threadId)
+          if (active?.id === snapshot.id && active.view === view && snapshot.status !== 'closing') {
+            view.desktopMcpImport = { id: snapshot.id, scope: snapshot.scope, status: 'closing' }
+            publish(key, view)
+            void stopDesktopMcpImport(view)?.catch(() => showCloseFailure(active))
+          } else if (snapshot.status !== 'closing') { view.desktopMcpImport = undefined; publish(key, view) }
+          return
+        }
+        if (snapshot.status === 'live' && Number.isSafeInteger(event.columns) && Number.isSafeInteger(event.rows)
+          && event.columns >= 2 && event.columns <= 500 && event.rows >= 2 && event.rows <= 200) {
+          const cell = event.cell
+          if (!cell || (Number.isFinite(cell.width) && Number.isFinite(cell.height) && cell.width > 0 && cell.height > 0 && cell.width <= 65535 && cell.height <= 65535)) {
+            void desktopImports.get(view.threadId)?.session?.resize(event.columns, event.rows, cell).catch(() => {})
+          }
+        }
+        return
+      }
       if (event.type === 'CLAUDE_TEAMMATE_TERMINAL_OPEN' && event.recoveryId !== undefined) {
         const survivor = survivingTeammateCurrent(target, event.taskId)
         if (!survivor || survivor.ended || survivor.target.recoveryId !== event.recoveryId || survivor.target.taskId !== event.taskId

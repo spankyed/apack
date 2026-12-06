@@ -74,13 +74,34 @@
         <!-- Shrinkable content area -->
         <div v-show="!nativeTerminalActive && !focusedAgent && !agentSelection" class="flex flex-col flex-grow overflow-hidden min-h-0" :class="{ 'chat-composer-area--background': nativeSessionBackgrounded, 'chat-composer-area--background-reply': nativeBackgroundReplyActive }" ref="composerAreaRef" data-testid="chat-composer-area" @keydown.capture="nativeActionKey($event, composerAreaRef)" @focusout="nativeActionKey.leave($event, composerAreaRef)">
           <p v-if="nativeUiDrawing?.gestureProblem" role="alert" class="px-4 py-2 text-sm text-amber-200">{{ nativeUiDrawing.gestureProblem }}</p>
-          <NativeMainCommand v-if="nativeComposerOwner" :state="mainCommand" :frame="nativeUiDrawing?.transcriptMessages?.find(frame => frame.component === 'CommandOutput' && frame.uuid === mainCommand?.output?.messageId)" @press="pressNativeUi" @field="editNativeUi" :owner-id="nativeComposerOwner.ownerId" :mcp-input-required="mcpTaskInputRequired" :terminal-session="nativeComposerView?.state?.terminalSession" :input-blocked="nativeComposerView?.state?.inputBlocked" :dismissed="mainOutputDismissed" :expanded="mainOutputExpanded" @panel="mainPanel" @settings="mainSettings" @background="mainBackgroundReview" @resize="mainPanelResize" @decide="mainCommandDecision" @dismiss="dismissMainOutput" @expand="mainOutputExpanded = $event" @open-native-voice="nativeSession?.open()" />
+          <NativeCommandPanel
+            v-if="desktopMcpImport?.status === 'live'"
+            title="Import MCP servers from Claude Desktop"
+            name="cc-mcp"
+            :owner-label="`${desktopMcpImport.scope} configuration`"
+            :owner-id="desktopMcpImport.id"
+            :terminal-session="desktopMcpImport.terminal"
+            close-label="Cancel import"
+            @resize="resizeDesktopMcpImport"
+            @input="closeDesktopMcpImport"
+            @close="closeDesktopMcpImport"
+          />
+          <div v-else-if="desktopMcpImport" class="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2">
+            <p :role="desktopMcpImport.status === 'error' ? 'alert' : 'status'" class="text-sm text-neutral-300">
+              {{ desktopMcpImport.status === 'opening' ? 'Opening Claude Desktop import…' : desktopMcpImport.status === 'closing' ? 'Closing import…' : desktopMcpImport.message }}
+            </p>
+            <button v-if="desktopMcpImport.status !== 'closing'" type="button" class="rounded px-2 py-1 text-sm hover:bg-white/5" @click="closeDesktopMcpImport">
+              {{ desktopMcpImport.status === 'opening' ? 'Cancel import' : 'Dismiss' }}
+            </button>
+          </div>
+          <p v-if="desktopMcpImportProblem" role="alert" class="mx-4 mb-2 text-sm text-amber-200">{{ desktopMcpImportProblem }}</p>
+          <NativeMainCommand v-if="nativeComposerOwner && desktopMcpImport?.status !== 'live'" :state="mainCommand" :frame="nativeUiDrawing?.transcriptMessages?.find(frame => frame.component === 'CommandOutput' && frame.uuid === mainCommand?.output?.messageId)" @press="pressNativeUi" @field="editNativeUi" :owner-id="nativeComposerOwner.ownerId" :mcp-input-required="mcpTaskInputRequired" :terminal-session="nativeComposerView?.state?.terminalSession" :input-blocked="nativeComposerView?.state?.inputBlocked" :dismissed="mainOutputDismissed" :expanded="mainOutputExpanded" @panel="mainPanel" @settings="mainSettings" @background="mainBackgroundReview" @resize="mainPanelResize" @decide="mainCommandDecision" @dismiss="dismissMainOutput" @expand="mainOutputExpanded = $event" @open-native-voice="nativeSession?.open()" />
           <p v-if="nativeComposerView?.submission?.status === 'accepted' && nativeComposerView.submission.command?.kind === 'command_complete'" role="status" class="mx-4 mb-2 shrink-0 text-xs text-neutral-400">/{{ nativeComposerView.submission.command.commandName }} completed<span v-if="nativeComposerView.submission.command.sessionId"> · New conversation ready</span></p>
           <p v-if="nativeComposerView?.submission?.status === 'accepted' && nativeComposerView.submission.command?.kind === 'direct_message'" role="status" class="mx-4 mb-2 shrink-0 text-xs text-neutral-400">Sent to @{{ nativeComposerView.submission.command.recipient }}</p>
           <NativeMcpUrl v-if="nativeComposerOwner?.mcpUrl" ref="nativeMcpUrlPanel" :key="nativeComposerOwner.mcpUrl.id + nativeComposerOwner.mcpUrl.revision" :url="nativeComposerOwner.mcpUrl" :operation="nativeComposerView?.mcpOperation" @operate="operateMcpUrl" />
           <NativeMcpForm v-if="nativeComposerOwner?.mcpForm" ref="nativeMcpFormPanel" :key="nativeComposerOwner.mcpForm.id + nativeComposerOwner.mcpForm.revision" :form="nativeComposerOwner.mcpForm" :operation="nativeComposerView?.mcpOperation" @operate="operateMcpForm" @pending="mcpFormPending = $event" />
           <!-- Agent Chat Content -->
-          <div v-show="!mainCommandView && !pendingNativeQuestion && !pendingNativePlan" class="relative flex flex-col flex-1 w-full overflow-hidden min-h-0" data-testid="chat-transcript">
+          <div v-show="desktopMcpImport?.status !== 'live' && !mainCommandView && !pendingNativeQuestion && !pendingNativePlan" class="relative flex flex-col flex-1 w-full overflow-hidden min-h-0" data-testid="chat-transcript">
             <div class="min-h-0 flex-1 overflow-y-auto" :class="$style.messagesContainer" :style="{ overflowAnchor: currentThread?.context?.claudeCode ? 'none' : undefined }" ref="messagesContainer" @scroll="onScroll">
               <div v-if="allMessages.length === 0 && !currentThread?.instructions" class="flex items-center justify-center h-full">
                 <p class="text-neutral-700 text-center italic max-w-sm">{{ randomQuote }}</p>
@@ -339,6 +360,8 @@ import NativeTaskControls from '#extensions/blocks/display/NativeTaskControls.vu
 import NativeMainCommand from './NativeMainCommand.vue'
 import NativeManagedTasks from './NativeManagedTasks.vue'
 import NativeMcpForm from './NativeMcpForm.vue'
+import NativeCommandPanel from './NativeCommandPanel.vue'
+import { desktopMcpImportRequest } from '#features/code/common/desktop-mcp-import.ts'
 import NativeMcpUrl from './NativeMcpUrl.vue'
 import { ClaudeSendUnconfirmedError, type ClaudeComposerSubmitResult } from './native-submit.ts'
 import { CLAUDE_STALE_DRAFT_MESSAGE } from '#features/code/common/native-terminal.ts'
@@ -422,6 +445,24 @@ const nativeUiMount = ref<{ threadId: string; mountId: string }>()
 const presentedTerminalViews = computed(() => Object.entries(nativeTerminalViews.value)
   .filter(([mountId, view]) => !view.queueComposer || mountId === nativeUiMount.value?.mountId).map(([, view]) => view))
 const nativeComposerView = computed(() => { const mount = nativeUiMount.value; return mount ? nativeTerminalViews.value[mount.mountId] : undefined })
+const desktopMcpImport = computed(() => nativeComposerView.value?.desktopMcpImport)
+const desktopMcpImportProblem = ref('')
+function resizeDesktopMcpImport(size: import('#features/code/common/native-terminal.ts').ClaudeNativeTerminalSize) {
+  const mount = nativeUiMount.value, picker = desktopMcpImport.value
+  if (mount && picker?.status === 'live') send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_RESIZE', ...mount, importId: picker.id, ...size })
+}
+function closeDesktopMcpImport() {
+  const mount = nativeUiMount.value, picker = desktopMcpImport.value
+  if (mount && picker) {
+    send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE', ...mount, importId: picker.id })
+    mainComposer.value?.focus()
+  }
+}
+watch(() => desktopMcpImport.value?.status, (status, prior) => {
+  if (prior === 'live' && (status === 'exited' || status === 'error')) {
+    void nextTick(() => { if (document.activeElement === document.body) mainComposer.value?.focus() })
+  }
+})
 const nativeComposerOwner = computed(() => !nativeSessionBackgrounded.value && nativeComposerView.value?.state?.status === 'live' ? nativeComposerView.value.state : undefined)
 // Native panels can disappear before their foreground work releases input.
 // When a turn has an identity, its Pause and command controls keep their own routing.
@@ -679,6 +720,11 @@ function editNativePrompt(edit: import('#generated/types.ts').ClaudePromptEdit, 
 let heartbeat: ReturnType<typeof setInterval> | undefined
 let stopNativeUiWatch: (() => void) | undefined
 function detachNativeUi() {
+  desktopMcpImportProblem.value = ''
+  const picker = desktopMcpImport.value, pickerMount = nativeUiMount.value
+  if (pickerMount && (picker?.status === 'opening' || picker?.status === 'live')) {
+    send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT_CLOSE', ...pickerMount, importId: picker.id })
+  }
   nativeClientSequence=0
   if (heartbeat) clearInterval(heartbeat)
   heartbeat = undefined
@@ -1277,6 +1323,16 @@ function handleResend(messageId: string, text: string, references?: any) {
 }
 
 function handleSendCommand(command: string, text: string, references?: MessageReferences) {
+  desktopMcpImportProblem.value = ''
+  const mount = nativeUiMount.value
+  if (command === 'cc-mcp' && mount?.threadId === currentThread.value?.id) {
+    const request = desktopMcpImportRequest(text)
+    if (request && mount) {
+      if ('error' in request) desktopMcpImportProblem.value = request.error
+      else send({ type: 'CLAUDE_DESKTOP_MCP_IMPORT', ...mount, scope: request.scope })
+      return
+    }
+  }
   send({ type: 'SEND_COMMAND', command, text, references })
   pendingScrollOnSend.value = true
 }

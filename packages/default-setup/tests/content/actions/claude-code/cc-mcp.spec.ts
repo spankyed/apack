@@ -2,6 +2,7 @@ import { expect,it,vi } from 'vitest'
 import { mockService } from '@apackdev/testing/harness'
 import { services,type Services } from '#generated/services.ts'
 import { repository } from '#generated/repository.ts'
+import { desktopMcpImportRequest } from '#features/code/common/desktop-mcp-import.ts'
 import { action } from '../../../../src/content/actions/claude-code/cc-command.ts'
 function fixture() {
  const{id}=repository.threadCommands.create({topic:'MCP',instructions:''})
@@ -84,4 +85,14 @@ it('passes a Desktop import help request through to the native CLI', async () =>
  const f = fixture()
  await f.run('add-from-claude-desktop --help')
  expect(f.exec).toHaveBeenCalledExactlyOnceWith(['mcp', 'add-from-claude-desktop', '--help'], {})
+})
+
+
+it('routes only the standalone import command with its native scope options into the picker', () => {
+ expect(desktopMcpImportRequest('add-from-claude-desktop')).toEqual({ scope: 'local' })
+ expect(desktopMcpImportRequest('add-from-claude-desktop -s "project"')).toEqual({ scope: 'project' })
+ expect(desktopMcpImportRequest('add-from-claude-desktop --scope=user')).toEqual({ scope: 'user' })
+ expect(desktopMcpImportRequest('add-from-claude-desktop --help')).toBeUndefined()
+ expect(desktopMcpImportRequest('add-from-claude-desktop --scope unsafe')).toHaveProperty('error')
+ expect(desktopMcpImportRequest('list')).toBeUndefined()
 })
