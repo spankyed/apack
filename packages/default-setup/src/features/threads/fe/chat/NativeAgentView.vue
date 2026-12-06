@@ -455,11 +455,13 @@ function rewind(action: ClaudeRewindAction) {
 }
 function openRewindTerminal() {
   const input = state.value?.agentInput, worker = props.backgroundWorker, attachmentId = snapshot.value?.attachmentId
+  const history = input?.rewind?.snapshot
   if (!props.active || props.approvalPending || props.panelDecisionPending || !worker || !attachmentId
     || rewindHandoff.value || input?.status !== 'panel' || input.panel?.commandName !== 'rewind'
-    || input.rewind?.snapshot || input.rewind?.status === 'pending') return
+    || input.rewind?.status === 'pending' || history && (history.stage !== 'history' || history.disabled)) return
   rewindHandoff.value = {panelId:input.panel.id, revision:input.revision, attachmentId, ownerId:worker.ownerId, problem:state.value?.agentProblem}
-  panelInput()
+  if (history) rewind({kind:'cancel',revision:history.revision})
+  else panelInput()
 }
 watch(() => [state.value?.agentInput, state.value?.agentProblem, snapshot.value?.attachmentId, props.backgroundWorker?.ownerId, props.active, props.approvalPending] as const,
   ([input, problem, attachmentId, ownerId, active, approvalPending]) => {

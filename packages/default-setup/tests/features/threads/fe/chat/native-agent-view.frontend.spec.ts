@@ -26,7 +26,9 @@ async function mount(draft = 'Keep this draft', backgroundWorker?: ClaudeBackgro
   const button = (text: string) => [...root.querySelectorAll('button')].find(element => element.textContent === text)!
   return { root, ui, terminal, owner, pending, returned, draftChange, approvalPending, openBackgroundTerminal, button }
 }
-it.each(['matching', 'replaced'] as const)('opens the hidden Rewind picker in the terminal only after %s cancellation', async outcome => {
+it.each([
+  ['waiting', 'matching'], ['waiting', 'replaced'], ['history', 'matching'], ['history', 'replaced'],
+] as const)('opens Rewind in the terminal from %s after %s cancellation', async (stage, outcome) => {
   vi.useFakeTimers()
   try {
     const worker = { ownerId: 'owner', parentSessionId: 'parent', sessionId: 'session', jobSessionId: 'job-session',
@@ -34,14 +36,20 @@ it.each(['matching', 'replaced'] as const)('opens the hidden Rewind picker in th
       agent: { taskId: 'agent', selectionId: 'selection', revision: 3 } }
     const f = await mount('/rewind', worker)
     const view = context.nativeUiViews[f.ui]
-    view.state.agentInput = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' } }
+    view.state.agentInput = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' },
+      ...(stage === 'history' && { rewind: { status: 'ready', snapshot: { stage: 'history', revision: 'frame-3', rows: [] } } }) }
     await nextTick()
-    expect(f.button('Open terminal')).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(8000)
+    if (stage === 'waiting') {
+      expect(f.button('Open terminal')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(8000)
+    }
     f.button('Open terminal').click()
     await nextTick()
     expect(f.button('Opening terminal…').disabled).toBe(true)
-    expect(send).toHaveBeenCalledWith({ type: 'CLAUDE_UI_COMMAND_PANEL', threadId: 'thread', mountId: f.ui, revision: 7, panelId: 'history-panel' })
+    expect(send).toHaveBeenCalledWith({
+      type: 'CLAUDE_UI_COMMAND_PANEL', threadId: 'thread', mountId: f.ui, revision: 7, panelId: 'history-panel',
+      ...(stage === 'history' && { rewind: { kind: 'cancel', revision: 'frame-3' } }),
+    })
     expect(f.openBackgroundTerminal).not.toHaveBeenCalled()
     if (outcome === 'replaced') view.attachmentId = 'replacement'
     view.state.agentInput = { status: 'command_done', revision: 7, decision: 'cancel' }
@@ -67,7 +75,7 @@ it('offers the terminal after the original wait when a transient history frame w
     view.state.agentInput = { ...input, rewind: { status: 'ready', snapshot: { stage: 'history', rows: [] } } }
     await nextTick()
     await vi.advanceTimersByTimeAsync(500)
-    expect(f.button('Open terminal')).toBeUndefined()
+    expect(f.root.textContent).not.toContain('Claude hasn’t shown the history yet')
     view.state.agentInput = { ...input, rewind: { status: 'ready' } }
     await nextTick()
     expect(f.button('Open terminal')).toBeDefined()

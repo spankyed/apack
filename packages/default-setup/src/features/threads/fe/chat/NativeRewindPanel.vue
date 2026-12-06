@@ -3,8 +3,13 @@
     role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending' || openingTerminal || (!snapshot && !state?.problem && !slow)" @keydown.esc.stop.prevent="cancel">
     <header class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
       <h3 class="text-sm font-medium text-neutral-100">Rewind</h3>
-      <button ref="cancelButton" type="button" class="rounded-md px-2 py-1 text-xs text-neutral-200 hover:bg-white/10"
-        :disabled="disabled" @click="cancel">{{ snapshot?.stage === 'options' ? 'Back' : 'Cancel' }}</button>
+      <div class="flex flex-wrap items-center justify-end gap-1">
+        <button v-if="canOpenTerminal && (snapshot?.stage === 'history' || openingTerminal && !slow)" type="button"
+          class="rounded-md px-2 py-1 text-xs text-neutral-200 enabled:hover:bg-white/10"
+          :disabled="disabled" @click="emit('open-terminal')">{{ openingTerminal ? 'Opening terminal…' : 'Open terminal' }}</button>
+        <button ref="cancelButton" type="button" class="rounded-md px-2 py-1 text-xs text-neutral-200 enabled:hover:bg-white/10"
+          :disabled="disabled" @click="cancel">{{ snapshot?.stage === 'options' ? 'Back' : 'Cancel' }}</button>
+      </div>
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" @keydown="moveFocus">
       <p v-if="state?.problem" role="alert" class="mb-2 text-xs text-red-300">{{ state.problem }}</p>
