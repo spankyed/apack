@@ -43,6 +43,7 @@ import { claudePromptThemeStyle } from './native-ui-paint.ts'
 import { useClaudeUiSelection, replyClaudeUiSelection } from './native-ui-selection.ts'
 import { copyClaudeUiText } from './native-ui-clipboard.ts'
 import { bindClaudePromptEditor } from './native-prompt-editor.ts'
+import type { ClaudePromptVimOptions } from './native-prompt-vim.ts'
 import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { captureClaudeAgentDraft, restoreClaudeAgentDraft, normalizeClaudeAgentDraftText, type ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
@@ -177,8 +178,13 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
   })
 
   if (!mountId || !attachmentId) return
+  const vim: ClaudePromptVimOptions | undefined = props.threadId ? {
+    target: { threadId: props.threadId, mountId, attachmentId },
+    available: () => !submissionBlocked.value,
+    change: state => { composerVimMode.value = state?.mode },
+  } : undefined
   if (props.localDraft) {
-    bridge = bindClaudePromptEditor(editor, undefined, value => { nativeProblem.value = value })
+    bridge = bindClaudePromptEditor(editor, undefined, value => { nativeProblem.value = value }, undefined, undefined, undefined, vim)
     return
   }
   bridge = bindClaudePromptEditor(editor, value => emit('edit', value, attachmentId), value => { nativeProblem.value = value }, props.promptRevision, {
@@ -187,11 +193,7 @@ watch([() => editorRef.value?.editor, () => props.mountId, () => props.attachmen
       const owner = bridge
       setEditorCompletionOffer(editor, id && rows.length ? { id, rows: rows.map((row, index) => ({ ...row, select: () => owner?.selectCompletion(index, id) ?? false })), dismiss: () => owner?.dismissCompletions() } : undefined)
     },
-  }, { canSuggest: () => !submissionBlocked.value && document.hasFocus() }, props.threadId ? {
-    target: { threadId: props.threadId, mountId, attachmentId },
-    available: () => !submissionBlocked.value,
-    change: state => { composerVimMode.value = state?.mode },
-  } : undefined)
+  }, { canSuggest: () => !submissionBlocked.value && document.hasFocus() }, vim)
 }, { flush: 'post' })
 watch(() => props.prompt, value => { if (value) bridge?.receive(value) })
 watch(() => props.completions, value => { if (value) bridge?.receiveCompletions(value) })
