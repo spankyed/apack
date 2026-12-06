@@ -43,13 +43,13 @@ function fixture(main = false) {
     else { rows.push({ uuid: messageId, type: 'user', origin: { kind: 'human' }, message: { content: draft } }); draft = '' }
     return { entered: true }
   })
-  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'ownerPost', 'process', 'nativeUiTextMaxLength', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nreturn { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
-  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
+  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nreturn { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
+  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string }): Promise<unknown>
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
-    retire(client: string): Promise<void>
+    retire(n: unknown, client: string): Promise<void>
   }
   return { controller, native, module, command, task, changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
@@ -91,6 +91,36 @@ it('keeps confirmation alive after the initial HTTP request completes and refuse
   expect(f.cancel).toHaveBeenCalledOnce(); expect(f.confirm).not.toHaveBeenCalled(); expect(f.draft()).toBe('')
   await expect(f.controller.answer(f.native, { client_id: 'client', command_id: result.id, decision: 'cancel' })).rejects.toThrow('expired')
 })
+it('claims the original confirmation once even when Confirm waits on the desktop gate', async () => {
+  const f = fixture()
+  const result = await f.controller.dispatch(f.native, { client_id: 'client', text: '/compact' }, new AbortController())
+  const gate = Promise.withResolvers<void>()
+  f.native.gate._Jo = () => gate.promise
+  const request = { client_id: 'client', command_id: result.id, decision: 'confirm' }
+  const outcomes = Promise.allSettled([f.controller.answer(f.native, request), f.controller.answer(f.native, request)])
+
+  gate.resolve()
+  const [first, duplicate] = await outcomes
+  expect(first).toEqual({ status: 'fulfilled', value: { answered: true } })
+  expect(duplicate).toMatchObject({ status: 'rejected', reason: { message: 'Native command confirmation expired' } })
+  expect(f.confirm).toHaveBeenCalledOnce()
+})
+
+it('rejects a pending Confirm if Cancel closes the original dialog first', async () => {
+  const f = fixture()
+  const result = await f.controller.dispatch(f.native, { client_id: 'client', text: '/compact' }, new AbortController())
+  const gate = Promise.withResolvers<void>()
+  f.native.gate._Jo = () => gate.promise
+  const identity = { client_id: 'client', command_id: result.id }
+  const pending = expect(f.controller.answer(f.native, { ...identity, decision: 'confirm' })).rejects.toThrow('confirmation expired')
+
+  await expect(f.controller.answer(f.native, { ...identity, decision: 'cancel' })).resolves.toEqual({ answered: true })
+  gate.resolve()
+  await pending
+  expect(f.cancel).toHaveBeenCalledOnce()
+  expect(f.confirm).not.toHaveBeenCalled()
+})
+
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {
   const f = fixture(); f.setDraft('Native person draft')
   await expect(f.controller.dispatch(f.native, { client_id: 'client', text: 'App draft' }, new AbortController())).rejects.toThrow('unsent draft')
@@ -100,7 +130,7 @@ it('preserves an unrelated native draft and refuses an old view confirmation', a
   f.move(); f.setDraft('New view draft')
   await expect(f.controller.answer(f.native, { client_id: 'client', command_id: result.id, decision: 'confirm' })).rejects.toThrow('selection changed')
   expect(f.confirm).not.toHaveBeenCalled()
-  await f.controller.retire('client'); expect(f.cancel).toHaveBeenCalledOnce(); expect(f.draft()).toBe('New view draft')
+  await f.controller.retire(f.native, 'client'); expect(f.cancel).toHaveBeenCalledOnce(); expect(f.draft()).toBe('New view draft')
 })
 
 it('reports an original dialog refusal before dispatch and allows a fresh command after it closes', async () => {
@@ -153,7 +183,7 @@ it('scopes live panel input and original store dismissal by client, selection an
   await expect(f.controller.panel(f.native, { ...request, operation: 'close' })).rejects.toThrow('expired')
   const next = await f.controller.dispatch(f.native, { client_id: 'client', text: '/usage' }, new AbortController()); f.move()
   await expect(f.controller.panel(f.native, { ...request, panel_id: next.id, operation: 'input', text: 'stale' })).rejects.toThrow('selection changed')
-  await f.controller.retire('client'); expect(f.dismissPanel).toHaveBeenCalledTimes(2)
+  await f.controller.retire(f.native, 'client'); expect(f.dismissPanel).toHaveBeenCalledTimes(2)
 })
 
 it('observes JSX command text completion without requiring a panel or worker receipt', async () => {
