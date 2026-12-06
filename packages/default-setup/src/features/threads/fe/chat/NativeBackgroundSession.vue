@@ -69,7 +69,7 @@ import { ref as featureRef } from '#generated/ref.ts'
 import { CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE, transferredAttachment } from './native-text-composer-attachments.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
-import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundStatus, ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundSession, ClaudeBackgroundQuestionTarget, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import type { ClaudeBackgroundSessionState, ClaudeBackgroundAgentState } from '#features/threads/be/claude-terminal-views.ts'
@@ -178,7 +178,8 @@ watch([() => props.vimScope?.threadId, () => props.vimScope?.mountId, () => prop
 const replyComposing = computed(() => !props.attached && (richReplyActive.value || (plainReplyAvailable.value && replyOpen.value)))
 watch(replyComposing, value => emit('composing', value), {immediate:true,flush:'sync'})
 let submitted: {
-  text: string; revision: number; rich: boolean; jobId: string; jobSessionId: string; pid: number; desktopOwner?: string
+  text: string; draftRevision: number; revision: number; rich: boolean; jobId: string; jobSessionId: string; pid: number
+  desktop?: ClaudeBackgroundUiTarget; editorRetired?: boolean
   resolve(value: ClaudeAgentComposerSubmitResult): void; reject(error: Error): void
 } | undefined
 function retireSubmission() { submitted?.reject(Error('Background session changed before acknowledgment')); submitted = undefined }
@@ -192,26 +193,33 @@ watch([() => props.continuation.sessionId, () => props.continuation.continuedInS
   try { const key = draftKey(); if (key) text = surfaceStorage(featureRef('threads')).get(key) ?? '' } catch { /* Storage cannot prevent composing. */ }
   draft.value = text.length <= 32768 ? text : ''; replyOpen.value = !!draft.value
 }, {immediate:true,flush:'sync'})
+let draftRevision = 0
 watch(draft, text => {
+  draftRevision++
   try { const key = draftKey(); if (key) { const storage = surfaceStorage(featureRef('threads')); if (text) storage.set(key,text); else storage.remove(key) } } catch { /* Keep the live draft when storage is unavailable. */ }
 }, {flush:'sync'})
 watch(() => {
   const state = props.state
-  return [state?.revision, state?.status, state?.session?.id, state?.session?.sessionId, state?.session?.pid, state?.desktop?.ownerId]
+  return [state?.revision, state?.status, state?.session?.id, state?.session?.sessionId, state?.session?.pid, state?.desktop?.ownerId, state?.desktop?.sessionId, state?.desktop?.processStart]
 }, () => {
   const request = submitted, state = props.state
   if (!request) return
   if (!state) { retireSubmission(); return }
   if (state.sessionId !== props.continuation.sessionId || state.continuedInSessionId !== props.continuation.continuedInSessionId) return
-  const worker = state.session, owner = state.desktop?.ownerId
-  // The final receipt may omit the process after exit, but a different reported worker retires this send.
+  const worker = state.session, desktop = state.desktop, prior = request.desktop
+  // A reopened editor can belong to the same native session after its UI lease changes.
   if ((worker && (worker.id !== request.jobId || worker.sessionId !== request.jobSessionId || worker.pid !== undefined && worker.pid !== request.pid))
-    || (owner && request.desktopOwner && owner !== request.desktopOwner)
+    || (desktop && prior && (desktop.sessionId !== prior.sessionId || desktop.processStart !== prior.processStart
+      || desktop.pid !== prior.pid || desktop.jobId !== prior.jobId || desktop.jobSessionId !== prior.jobSessionId || desktop.parentSessionId !== prior.parentSessionId))
     || state.revision > request.revision) { retireSubmission(); return }
+  if (prior && desktop?.ownerId !== prior.ownerId) request.editorRetired = true
   if (state.operation !== 'reply' || state.revision !== request.revision || state.status === 'pending') return
   submitted = undefined
   if (state.status === 'done') {
-    if (!request.rich && draft.value === request.text) { draft.value = ''; draftSnapshot.value = undefined }
+    // A live rich editor removes the exact accepted prefix itself. A retired editor cannot do so.
+    if ((!request.rich || request.editorRetired) && draft.value === request.text && draftRevision === request.draftRevision) {
+      draft.value = ''; draftSnapshot.value = undefined
+    }
     request.resolve(request.rich ? { accepted: true } : undefined)
   } else request.reject(Error(state.problem || 'Background message was not queued'))
 })
@@ -234,8 +242,8 @@ function sendReply(target: ClaudeNativeContinuation, session: ClaudeBackgroundSe
     return Promise.resolve({ draftRetained: true })
   }
   return new Promise((resolve, reject) => {
-    submitted = {text, revision:current.revision + 1, rich, jobId:session.id, jobSessionId:session.sessionId, pid,
-      desktopOwner:rich ? current.desktop?.ownerId : undefined, resolve, reject}
+    submitted = {text, draftRevision, revision:current.revision + 1, rich, jobId:session.id, jobSessionId:session.sessionId, pid,
+      desktop:rich && current.desktop ? {...current.desktop} : undefined, resolve, reject}
     operate(target, {operation:'reply', id:session.id, pid, text})
   })
 }

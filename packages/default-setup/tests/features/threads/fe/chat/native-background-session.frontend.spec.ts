@@ -163,6 +163,7 @@ it.each([
   { name:'the original reply', replacement:false, revision:2 },
   { name:'a replaced worker', replacement:true, revision:2 },
   { name:'a newer reply', replacement:false, revision:3 },
+  { name:'a different active session in the same worker', replacement:'session', revision:2 },
 ])('settles a rich reply against $name', async ({ replacement, revision }) => {
   const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
   const desktop = { ownerId: 'desktop', parentSessionId: 'parent', sessionId: 'root', jobSessionId: 'root', jobId: '11111111', pid: 119, processStart: 'start' }
@@ -189,8 +190,11 @@ it.each([
     await nextTick()
     expect(accepted).not.toHaveBeenCalled()
     if(replacement){
-      state.session={...state.session!,pid:120}
-      state.desktop={...desktop,pid:120,processStart:'replacement'}
+      if (replacement === 'session') state.desktop={...desktop,ownerId:'second',sessionId:'different-active'}
+      else {
+        state.session={...state.session!,pid:120}
+        state.desktop={...desktop,pid:120,processStart:'replacement'}
+      }
       await nextTick()
       await vi.waitFor(() => expect(rejected).toHaveBeenCalledOnce())
     }
@@ -203,6 +207,68 @@ it.each([
       Object.assign(state,{revision:revision+1,status:'done'})
     }
     await vi.waitFor(() => expect(accepted).toHaveBeenCalledExactlyOnceWith({ accepted: true }))
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})
+
+it.each([
+  { name: 'unchanged text without a desktop owner', change: [], returnOwner: false, expected: '' },
+  { name: 'unchanged text with a new lease for the same worker', change: [], returnOwner: true, expected: '' },
+  { name: 'new text entered while replying', change: ['Next draft'], returnOwner: true, expected: 'Next draft' },
+  { name: 'the same text retyped while replying', change: ['Next draft', 'First reply'], returnOwner: true, expected: 'First reply' },
+])('settles a retired editor’s rich reply with $name', async ({change, returnOwner, expected}) => {
+  const continuation = { sessionId: 'parent', continuedInSessionId: 'root', timestamp: '2026-11-05T00:00:00Z' }
+  const desktop = { ownerId: 'first', parentSessionId: 'parent', sessionId: 'active', jobSessionId: 'root', jobId: '11111111', pid: 119, processStart: 'start' }
+  const state = reactive<ClaudeBackgroundSessionState>({
+    ...continuation, revision: 1, operation: 'refresh', status: 'done',
+    session: { id: '11111111', sessionId: 'root', cwd: '/owned', state: 'working', pid: 119 }, desktop,
+  })
+  const onOperate = vi.fn(), accepted = vi.fn(), rejected = vi.fn()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({
+    render: () => h(NativeBackgroundSession, { continuation, state, canReply: true, onOperate }, {
+      composer: ({ draft, updateDraft, send }) => h('div', [
+        h('textarea', { value: draft, onInput: (event: Event) => updateDraft((event.target as HTMLTextAreaElement).value) }),
+        h('button', { onClick: () => void send(draft).then(accepted, rejected) }, 'Child Send'),
+      ]),
+    }),
+  })
+  try {
+    app.mount(root)
+    root.querySelector<HTMLButtonElement>('button[aria-label="Reply"]')!.click()
+    await nextTick()
+    const originalEditor = root.querySelector('textarea')!
+    async function type(text: string) {
+      originalEditor.value = text
+      originalEditor.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+    }
+
+    await type('First reply')
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent === 'Child Send')!.click()
+    expect(onOperate).toHaveBeenCalledExactlyOnceWith(continuation, {
+      operation: 'reply', id: desktop.jobId, pid: desktop.pid, text: 'First reply',
+    })
+    Object.assign(state, { revision: 2, operation: 'reply', status: 'pending' })
+    await nextTick()
+    for (const text of change) await type(text)
+    state.desktop = undefined
+    await nextTick()
+    expect(originalEditor.isConnected).toBe(false)
+    if (returnOwner) {
+      state.desktop = {...desktop, ownerId: 'second'}
+      await nextTick()
+    }
+    state.status = 'done'
+    await vi.waitFor(() => expect(accepted).toHaveBeenCalledExactlyOnceWith({ accepted: true }))
+    expect(rejected).not.toHaveBeenCalled()
+    state.desktop ??= {...desktop, ownerId: 'second'}
+    await nextTick()
+    expect(root.querySelector('textarea')?.value).toBe(expected)
+    expect(onOperate).toHaveBeenCalledOnce()
   } finally {
     app.unmount()
     root.remove()
