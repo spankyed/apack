@@ -121,7 +121,10 @@ export function bindClaudePromptEditor(editor: Editor, send: ((edit: ClaudePromp
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !/^(Home|End)$/.test(event.key)
       || dom.ownerDocument.activeElement !== dom || !dom.ownerDocument.defaultView?.navigator.platform.startsWith('Mac')) return
     const selection = dom.ownerDocument.getSelection()
-    if (!selection?.isCollapsed || !selection.focusNode || !dom.contains(selection.focusNode) || !selection.modify) return
+    if (!selection?.focusNode || !selection.anchorNode || !selection.modify
+      || !dom.contains(selection.focusNode) || !dom.contains(selection.anchorNode)) return
+    // Navigate from the active end of a range, including a backwards selection.
+    if (!selection.isCollapsed) selection.collapse(selection.focusNode, selection.focusOffset)
     selection.modify('move', event.key === 'Home' ? 'backward' : 'forward', 'lineboundary')
     event.preventDefault()
     synchronizeSelection()
