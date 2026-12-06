@@ -46,7 +46,7 @@ export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & 
   | { type: 'CLAUDE_TERMINAL_MCP_FORM'; ownerId: string; sequence: number; request: import('#features/code/common/native-mcp-form.ts').ClaudeNativeMcpFormRequest }
   | ({ type: 'CLAUDE_TERMINAL_BACKGROUND'; sessionId: string; continuedInSessionId: string; revision: number } & (ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest))
   | { type: 'CLAUDE_TEAMMATE_TERMINAL_OPEN'; ownerId: string; sessionId: string; taskId: string; revision: number; recoveryId?: string }
-  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget }
+  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget; expectedDesktopOwnerId?: string }
   | ({ type: 'CLAUDE_BACKGROUND_AGENT'; worker: ClaudeBackgroundUiTarget } &
       ({ operation: 'list' } | { operation: 'open'; taskId: string } | { operation: 'return'; source: ClaudeBackgroundAgentView }))
   | { type: 'CLAUDE_BACKGROUND_INPUT'; attachmentId: string; text: string }
@@ -906,7 +906,14 @@ export function createClaudeTerminalViews(dependencies: {
           const current = dependencies.backgroundQuestion?.(event.threadId, worker)
           return !!current && current.id === question.id && current.revision === question.revision
         }
-        if (!questionCurrent()) return
+        const expectedDesktop = event.expectedDesktopOwnerId
+        const desktopCurrent = () => {
+          if (expectedDesktop === undefined) return true
+          const worker = target.background?.desktop
+          return !!worker && worker.ownerId === expectedDesktop && worker.jobId === event.jobId
+            && worker.pid === target.background?.session?.pid && !!dependencies.desktopCurrent?.(event.threadId, worker)
+        }
+        if (!questionCurrent() || !desktopCurrent()) return
         if (event.reopenRequestId !== undefined) {
           const attachment = target.attachment
           if (!attachment || attachment.teammate || attachment.requestId !== event.reopenRequestId || !attachmentCurrent(target)
@@ -930,6 +937,7 @@ export function createClaudeTerminalViews(dependencies: {
           try {
             signal.throwIfAborted()
             if (!questionCurrent()) throw Error('The background question changed. Close this connection to return to the conversation.')
+            if (!desktopCurrent()) throw Error('The background session changed. Close this connection to return to the conversation.')
             return await dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
           } finally { resume?.() }
         }, 'Background attachment failed')

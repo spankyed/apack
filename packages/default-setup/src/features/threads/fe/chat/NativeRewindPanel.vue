@@ -1,6 +1,6 @@
 <template>
   <section ref="region" class="mx-4 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#202022]"
-    role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending' || (!snapshot && !state?.problem)" @keydown.esc.stop.prevent="cancel">
+    role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending' || openingTerminal || (!snapshot && !state?.problem && !slow)" @keydown.esc.stop.prevent="cancel">
     <header class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
       <h3 class="text-sm font-medium text-neutral-100">Rewind</h3>
       <button ref="cancelButton" type="button" class="rounded-md px-2 py-1 text-xs text-neutral-200 hover:bg-white/10"
@@ -8,7 +8,12 @@
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" @keydown="moveFocus">
       <p v-if="state?.problem" role="alert" class="mb-2 text-xs text-red-300">{{ state.problem }}</p>
-      <p v-if="!snapshot && !state?.problem" role="status" class="text-xs text-neutral-400">Opening Claude’s history…</p>
+      <div v-if="slow && !snapshot" class="flex flex-wrap items-center gap-2">
+        <p role="status" class="text-xs text-neutral-400">Claude hasn’t shown the history yet. You can run /rewind in the terminal. Your draft stays here.</p>
+        <button type="button" class="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white enabled:hover:bg-white/10 disabled:opacity-50"
+          :disabled="disabled" @click="emit('open-terminal')">{{ openingTerminal ? 'Opening terminal…' : 'Open terminal' }}</button>
+      </div>
+      <p v-else-if="!snapshot && !state?.problem" role="status" class="text-xs text-neutral-400">Opening Claude’s history…</p>
       <template v-if="snapshot?.stage === 'history'">
         <p class="mb-2 text-xs text-neutral-400">Choose a point in the main conversation.</p>
         <ul class="space-y-1">
@@ -65,10 +70,17 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ClaudeRewindAction, ClaudeRewindSnapshot } from '#features/code/common/native-rewind.ts'
 
-const props = defineProps<{canResumePrevious?: boolean; state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
-const emit = defineEmits<{action: [value: ClaudeRewindAction]; dismiss: []}>()
+const props = defineProps<{canResumePrevious?: boolean; canOpenTerminal?: boolean; openingTerminal?: boolean; state?: {status: 'pending' | 'ready' | 'error'; snapshot?: ClaudeRewindSnapshot; problem?: string}}>()
+const emit = defineEmits<{action: [value: ClaudeRewindAction]; dismiss: []; 'open-terminal': []}>()
 const snapshot = computed(() => props.state?.snapshot)
-const disabled = computed(() => props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))
+const disabled = computed(() => props.openingTerminal || props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))
+const slow = ref(false)
+watch(() => props.canOpenTerminal && !snapshot.value && props.state?.status !== 'pending', (waiting, _previous, cleanup) => {
+  slow.value = false
+  if (!waiting) return
+  const timer = setTimeout(() => { slow.value = true }, 8000)
+  cleanup(() => clearTimeout(timer))
+}, {immediate:true})
 type RestoreChoice = NonNullable<Extract<ClaudeRewindAction, {kind:'restore'}>['choice']>
 const restoreChoices = computed(() => {
   const current = snapshot.value

@@ -27,7 +27,7 @@
     <NativeHelpPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settingsOperation" @close="panelInput()" />
     <NativeSettingsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settingsOperation" @close="panelInput()" />
     <NativePermissionsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'permissions'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" hide-terminal-fallback @operate="settings" />
-    <NativeRewindPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'rewind'" :key="state.agentInput.panel.id" :state="state.agentInput.rewind" :can-resume-previous="!!backgroundWorker" @action="rewind" @dismiss="panelInput()" />
+    <NativeRewindPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'rewind'" :key="state.agentInput.panel.id" :state="state.agentInput.rewind" :can-resume-previous="!!backgroundWorker" :can-open-terminal="!!backgroundWorker && !approvalPending && active" :opening-terminal="!!rewindHandoff" @action="rewind" @dismiss="panelInput()" @open-terminal="openRewindTerminal" />
     <NativeCommandPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && selectedOwner" :key="state.agentInput.panel.id" :name="state.agentInput.panel.commandName" :owner-label="`Agent · ${displayName}`" :owner-id="selectedOwner.ownerId" :terminal-session="terminal?.state?.terminalSession" :input-blocked="terminal?.state?.inputBlocked" @input="panelInput" @close="panelInput()" @resize="panelResize" />
     <div v-show="!panelActive && !outputActive && !panelDecisionPending" class="native-agent-messages flex min-h-[6.5rem] flex-1">
     <div ref="transcriptViewport" style="overflow-anchor: none" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3 pl-4 pr-1" role="region" tabindex="0" aria-label="Agent transcript">
@@ -139,7 +139,7 @@ import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#featu
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
 import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
 const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget & {agent: ClaudeBackgroundAgentView}; backgroundReturning?: boolean }>()
-const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; 'confirm-background-clear': [commandId: string, text: string]; 'confirm-background-rewind': [panelId: string, text: string]; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
+const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; 'open-background-terminal': [ownerId: string]; 'confirm-background-clear': [commandId: string, text: string]; 'confirm-background-rewind': [panelId: string, text: string]; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
 const transcriptScroll = useClaudeAgentScroll({
@@ -269,6 +269,7 @@ function jumpToLatest() {
 }
 function dismissOutput() { dismissedOutput.value = state.value?.agentInput?.output?.messageId; void nextTick(() => transcriptViewport.value?.focus({ preventScroll: true })) }
 const panelActive = computed(() => state.value?.agentInput?.status === 'panel')
+const rewindHandoff = ref<{panelId: string; revision: number; attachmentId: string; ownerId: string; problem?: string}>()
 const commandConfirmLabel = computed(() => {
   const input = state.value?.agentInput
   if (props.backgroundWorker && input?.status === 'deciding' && input.decision === 'confirm') {
@@ -452,6 +453,36 @@ function rewind(action: ClaudeRewindAction) {
     emit('confirm-background-rewind', input.panel.id, commandDraft.text)
   sendToThreads({type:'CLAUDE_UI_COMMAND_PANEL',...identity(),revision:input.revision,panelId:input.panel.id,rewind:action})
 }
+function openRewindTerminal() {
+  const input = state.value?.agentInput, worker = props.backgroundWorker, attachmentId = snapshot.value?.attachmentId
+  if (!props.active || props.approvalPending || props.panelDecisionPending || !worker || !attachmentId
+    || rewindHandoff.value || input?.status !== 'panel' || input.panel?.commandName !== 'rewind'
+    || input.rewind?.snapshot || input.rewind?.status === 'pending') return
+  rewindHandoff.value = {panelId:input.panel.id, revision:input.revision, attachmentId, ownerId:worker.ownerId, problem:state.value?.agentProblem}
+  panelInput()
+}
+watch(() => [state.value?.agentInput, state.value?.agentProblem, snapshot.value?.attachmentId, props.backgroundWorker?.ownerId, props.active, props.approvalPending] as const,
+  ([input, problem, attachmentId, ownerId, active, approvalPending]) => {
+    const handoff = rewindHandoff.value
+    if (!handoff) return
+    if (!active || approvalPending || attachmentId !== handoff.attachmentId || ownerId !== handoff.ownerId || input?.revision !== handoff.revision) {
+      rewindHandoff.value = undefined
+      return
+    }
+    if (input.status === 'command_done' && input.decision === 'cancel') {
+      rewindHandoff.value = undefined
+      emit('open-background-terminal', handoff.ownerId)
+    } else if (input.panel?.id !== handoff.panelId || problem !== handoff.problem) rewindHandoff.value = undefined
+  })
+watch(rewindHandoff, (handoff, _previous, cleanup) => {
+  if (!handoff) return
+  const timer = setTimeout(() => {
+    if (rewindHandoff.value !== handoff) return
+    rewindHandoff.value = undefined
+    problem.value = 'Claude did not close Rewind. Your draft was kept.'
+  }, 8000)
+  cleanup(() => clearTimeout(timer))
+})
 function panelInput(text?: string) {
   const input = state.value?.agentInput
   if (uiMount.value && input?.status === 'panel' && input.panel) sendToThreads({ type: 'CLAUDE_UI_COMMAND_PANEL', ...identity(), revision: input.revision, panelId: input.panel.id, ...(text !== undefined ? { text } : {}) })

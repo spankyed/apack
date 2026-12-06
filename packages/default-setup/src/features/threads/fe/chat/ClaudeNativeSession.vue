@@ -11,7 +11,7 @@
           :name="view.backgroundAgent.roster?.find(agent => agent.taskId === backgroundAgentTarget?.taskId)?.name ?? backgroundAgentTarget.taskId" :draft="inlineAgentDraft?.text ?? ''" :draft-snapshot="inlineAgentDraft?.snapshot"
           :approval-pending="!!(view.background?.question || view.background?.approval)" active
           @draft="saveInlineAgentDraft" @draft-snapshot="saveInlineAgentSnapshot" @return-background="returnBackgroundAgent" @confirm-background-clear="(id, text) => confirmInlineSessionCommand('clear', id, text)"
-          @confirm-background-rewind="(id, text) => confirmInlineSessionCommand('rewind', id, text)" />
+          @confirm-background-rewind="(id, text) => confirmInlineSessionCommand('rewind', id, text)" @open-background-terminal="openBackgroundFromRewind" />
       </template>
       <template #parent-interface>
         <button v-if="!active && !view?.attachment && !inlineBackgroundAgent && view?.state?.notice?.kind !== 'refusal_fallback_prompt'" type="button" class="native-button native-parent-interface" :disabled="(busy && (!view?.state || ended)) || view?.opening || inputBlocksLaunch" aria-label="Use native interface" title="Open parent native interface" @click="open()"><span aria-hidden="true" class="native-command">›_</span></button>
@@ -497,10 +497,14 @@ function returnBackgroundAgent() {
   const agent = view.value?.backgroundAgent
   if (agent?.selection) send({type: 'CLAUDE_BACKGROUND_AGENT', ...identity(), operation: 'return', worker: agent.worker, source: agent.selection})
 }
-function openBackground(target: ClaudeNativeContinuation, jobId: string, expectedQuestion?: ClaudeBackgroundQuestionTarget) {
+function openBackgroundFromRewind(ownerId: string) {
+  const target = props.continuation, worker = view.value?.background?.desktop
+  if (target && worker?.ownerId === ownerId) openBackground(target, worker.jobId, undefined, ownerId)
+}
+function openBackground(target: ClaudeNativeContinuation, jobId: string, expectedQuestion?: ClaudeBackgroundQuestionTarget, expectedDesktopOwnerId?: string) {
   if (props.continuation?.sessionId !== target.sessionId || props.continuation.continuedInSessionId !== target.continuedInSessionId || view.value?.attachment) return
   expanded.value = true
-  send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,jobId,revision:++attachmentRevision,...(expectedQuestion?{expectedQuestion}:{})})
+  send({type:'CLAUDE_BACKGROUND_OPEN',...identity(),sessionId:target.sessionId,continuedInSessionId:target.continuedInSessionId,jobId,revision:++attachmentRevision,...(expectedQuestion?{expectedQuestion}:{}),...(expectedDesktopOwnerId?{expectedDesktopOwnerId}:{})})
 }
 function reopenBackground(requestId: string) {
   const target = props.continuation, attachment = view.value?.attachment, session = view.value?.background?.session

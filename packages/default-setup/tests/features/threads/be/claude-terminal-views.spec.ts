@@ -704,12 +704,16 @@ describe('background session view lifetime', () => {
 
 })
 
-async function attachmentFixture(backgroundQuestion?: Parameters<typeof createClaudeTerminalViews>[0]['backgroundQuestion']) {
+async function attachmentFixture(backgroundQuestion?: Parameters<typeof createClaudeTerminalViews>[0]['backgroundQuestion'], desktopAttached = false) {
   let link = {sessionId:randomUUID(),continuedInSessionId:randomUUID(),timestamp:'2026-10-30T09:00:00Z'}, listener:(()=>void)|undefined
   const job = {id:'abcdef12',sessionId:link.continuedInSessionId,cwd:'/child',state:'working' as const,pid:99}
   const child = {snapshot:{id:randomUUID(),terminalSession:{id:'child-broker-1',target:null},jobId:job.id,sessionId:job.sessionId,cwd:job.cwd,clientPid:123,status:'live' as const,output:[{sequence:1,text:'original child'}]},subscribe:vi.fn((value:()=>void)=>{listener=value;return vi.fn()}),input:vi.fn(),resize:vi.fn(),close:vi.fn(async()=>{})}
   const openAttachment = vi.fn(async(_continuation:typeof link,_jobId:string,_threadId:string,_signal:AbortSignal)=>child), background = vi.fn(async()=>job), send = vi.fn()
-  const views = createClaudeTerminalViews({get:()=>undefined,open:vi.fn(),continuation:()=>link,background,openAttachment,backgroundQuestion})
+  const desktop = { ownerId: 'opened-worker', parentSessionId: link.sessionId, sessionId: job.sessionId,
+    jobSessionId: job.sessionId, jobId: job.id, pid: job.pid, processStart: 'start' }
+  const views = createClaudeTerminalViews({get:()=>undefined,open:vi.fn(),continuation:()=>link,background,openAttachment,backgroundQuestion,
+    ...(desktopAttached ? { readyDesktop: () => desktop, desktopCurrent: (_thread: string, worker: typeof desktop) => worker === desktop } : {}),
+  })
   views.handle(mount,'one',send)
   views.handle({...mount,type:'CLAUDE_TERMINAL_BACKGROUND',...link,revision:1,operation:'refresh'},'one',send)
   await vi.waitFor(()=>expect(send.mock.calls.at(-1)![0].background.status).toBe('done'))
@@ -748,6 +752,17 @@ it('checks the original question at background handoff and owns controls only in
     expect(f.views.ownsBackgroundTerminal('one', mount.threadId)).toBe(false)
   } finally { f.views.clear() }
 })
+it('rejects a terminal handoff from a retired Rewind worker at the same job', async () => {
+  const f = await attachmentFixture(undefined, true)
+  try {
+    f.views.handle({...f.request, expectedDesktopOwnerId: 'retired'}, 'one', f.send)
+    await Promise.resolve()
+    expect(f.openAttachment).not.toHaveBeenCalled()
+    f.views.handle({...f.request, expectedDesktopOwnerId: 'opened-worker'}, 'one', f.send)
+    await vi.waitFor(() => expect(f.openAttachment).toHaveBeenCalledOnce())
+  } finally { f.views.clear() }
+})
+
 it('reopens only the ended background attachment addressed by the current request', async () => {
   const f = await attachmentFixture()
   const attachment = () => f.send.mock.calls.at(-1)![0].attachment

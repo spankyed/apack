@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, reactive, ref, type App } from 'vue'
 import NativeAgentView from '#features/threads/fe/chat/NativeAgentView.vue'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
+import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeNativeTaskDetails, ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 const send = vi.fn(), latest = vi.fn(), keepReading = vi.fn(), following = ref(true)
 let submitAgentDraft: (text: string) => Promise<unknown>
@@ -13,18 +14,44 @@ vi.mock('#features/threads/fe/chat/NativeTranscriptMessage.vue', () => ({ defaul
 vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', () => ({ default: { props: ['modelValue'], template: '<div>{{ modelValue }}</div>' } }))
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); send.mockClear(); latest.mockClear(); keepReading.mockClear(); following.value = true; context = reactive({ nativeUiViews: {}, nativeTerminalViews: {} }) })
 afterEach(() => { app?.unmount(); vi.unstubAllGlobals(); document.body.replaceChildren() })
-async function mount(draft = 'Keep this draft') {
+async function mount(draft = 'Keep this draft', backgroundWorker?: ClaudeBackgroundUiTarget & {agent: ClaudeBackgroundAgentView}) {
   const root = document.createElement('div'); document.body.append(root)
-  const pending = vi.fn(), returned = vi.fn(), draftChange = vi.fn(), approvalPending = ref(false)
-  app = createApp({ render: () => h(NativeAgentView, { threadId: 'thread', target: { ownerId: 'owner', sessionId: 'session', taskId: 'agent', revision: 3 }, name: 'Worker', draft, onDraft: draftChange, active: true, approvalPending: approvalPending.value, onPending: pending, onReturned: returned }) }); app.mount(root)
-  const requests = send.mock.calls.map(([value]) => value), ui = requests.find(value => value.type === 'CLAUDE_UI_MOUNT').mountId, terminal = requests.find(value => value.type === 'CLAUDE_TERMINAL_MOUNT').mountId
+  const pending = vi.fn(), returned = vi.fn(), draftChange = vi.fn(), openBackgroundTerminal = vi.fn(), approvalPending = ref(false)
+  app = createApp({ render: () => h(NativeAgentView, { threadId: 'thread', target: { ownerId: 'owner', sessionId: 'session', taskId: 'agent', revision: 3 }, name: 'Worker', draft, backgroundWorker, onOpenBackgroundTerminal: openBackgroundTerminal, onDraft: draftChange, active: true, approvalPending: approvalPending.value, onPending: pending, onReturned: returned }) }); app.mount(root)
+  const requests = send.mock.calls.map(([value]) => value), ui = requests.find(value => value.type === 'CLAUDE_UI_MOUNT').mountId, terminal = requests.find(value => value.type === 'CLAUDE_TERMINAL_MOUNT')?.mountId
   const owner: ClaudeNativeTerminalState = { ownerId: 'owner', sessionId: 'session', cwd: '/private/tmp', status: 'live', busy: true, view: { kind: 'agent', revision: 3, registryId: 'registry-agent', taskId: 'agent' }, tasks: [{ id: 'agent', name: 'Worker', status: 'running' }] }
-  context.nativeTerminalViews[terminal] = { state: owner, opening: false, output: [] }
+  if (terminal) context.nativeTerminalViews[terminal] = { state: owner, opening: false, output: [] }
   context.nativeUiViews[ui] = { attachmentId: 'original-attachment', state: { agent: { taskId: 'agent', name: 'Worker', status: 'running', canInput: true, canMessage: false, messages: [], truncated: false, metadata: { prompt: 'Original prompt', promptTruncated: false, model: 'native-model', effort: 'high', elapsedMs: 1234, tokenCount: 42, toolUseCount: 2, errorTruncated: false } } } }
   await nextTick()
   const button = (text: string) => [...root.querySelectorAll('button')].find(element => element.textContent === text)!
-  return { root, ui, terminal, owner, pending, returned, draftChange, approvalPending, button }
+  return { root, ui, terminal, owner, pending, returned, draftChange, approvalPending, openBackgroundTerminal, button }
 }
+it.each(['matching', 'replaced'] as const)('opens the hidden Rewind picker in the terminal only after %s cancellation', async outcome => {
+  vi.useFakeTimers()
+  try {
+    const worker = { ownerId: 'owner', parentSessionId: 'parent', sessionId: 'session', jobSessionId: 'job-session',
+      jobId: '11111111', pid: 119, processStart: 'start',
+      agent: { taskId: 'agent', selectionId: 'selection', revision: 3 } }
+    const f = await mount('/rewind', worker)
+    const view = context.nativeUiViews[f.ui]
+    view.state.agentInput = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' } }
+    await nextTick()
+    expect(f.button('Open terminal')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(8000)
+    f.button('Open terminal').click()
+    await nextTick()
+    expect(f.button('Opening terminal…').disabled).toBe(true)
+    expect(send).toHaveBeenCalledWith({ type: 'CLAUDE_UI_COMMAND_PANEL', threadId: 'thread', mountId: f.ui, revision: 7, panelId: 'history-panel' })
+    expect(f.openBackgroundTerminal).not.toHaveBeenCalled()
+    if (outcome === 'replaced') view.attachmentId = 'replacement'
+    view.state.agentInput = { status: 'command_done', revision: 7, decision: 'cancel' }
+    await nextTick()
+    if (outcome === 'matching') expect(f.openBackgroundTerminal).toHaveBeenCalledExactlyOnceWith('owner')
+    else expect(f.openBackgroundTerminal).not.toHaveBeenCalled()
+    expect(f.draftChange).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it('loads earlier transcript text through the selected mount without moving the draft', async () => {
   const f = await mount()
   const view = context.nativeUiViews[f.ui].state
