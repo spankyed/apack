@@ -37,7 +37,7 @@ it.each([
     const f = await mount('/rewind', worker)
     const view = context.nativeUiViews[f.ui]
     view.state.agentInput = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' },
-      ...(stage === 'history' && { rewind: { status: 'ready', snapshot: { stage: 'history', revision: 'frame-3', rows: [] } } }) }
+      ...(stage === 'history' && { rewind: { status: 'ready', snapshot: { stage: 'history', revision: 'frame-3', disabled: false, rows: [] } } }) }
     await nextTick()
     if (stage === 'waiting') {
       expect(f.button('Open terminal')).toBeUndefined()
@@ -67,12 +67,12 @@ it('offers the terminal after the original wait when a transient history frame w
       jobId: '11111111', pid: 119, processStart: 'start',
       agent: { taskId: 'agent', selectionId: 'selection', revision: 3 } }
     const f = await mount('/rewind', worker)
-    const input = { status: 'panel', revision: 7, panel: { id: 'history-panel', commandName: 'rewind' } }
+    const input = { status: 'panel' as const, revision: 7, panel: { id: 'history-panel', commandName: 'rewind' } }
     const view = context.nativeUiViews[f.ui]
     view.state.agentInput = input
     await nextTick()
     await vi.advanceTimersByTimeAsync(7500)
-    view.state.agentInput = { ...input, rewind: { status: 'ready', snapshot: { stage: 'history', rows: [] } } }
+    view.state.agentInput = { ...input, rewind: { status: 'ready', snapshot: { stage: 'history', revision: 'frame-3', disabled: false, rows: [] } } }
     await nextTick()
     await vi.advanceTimersByTimeAsync(500)
     expect(f.root.textContent).not.toContain('Claude hasn’t shown the history yet')
