@@ -304,10 +304,18 @@ export function createClaudeTerminalViews(dependencies: {
         if (abort.signal.aborted) { finish(); return }
         // The exit code distinguishes failure from normal closure. Only Claude's own final text
         // distinguishes a successful write from a completed picker that imported nothing.
-        const lines = stripVTControlCharacters(tail).split(/[\r\n]+/).map(line => line.trim())
+        // Strip DEC terminal reset sequences before Node's VT helper, which can leave
+        // trailing bytes from private CSI codes on the final report line.
+        // eslint-disable-next-line no-control-regex -- Native terminal output may contain private CSI or character set resets.
+        const plain = stripVTControlCharacters(tail.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|[()][0-~]|[78])/g, ''))
+        // eslint-disable-next-line no-control-regex -- Render only printable native report text.
+        const lines = plain.split(/[\r\n]+/).map(line => line.replace(/[\x00-\x1f\x7f]/g, '').trim())
         const report = /^(Successfully imported \d+ MCP servers? to (?:local|project|user) config\.|No servers were imported\.|No MCP servers found in Claude Desktop configuration or configuration file does not exist\.)/
-        const message = lines.findLast(line => report.test(line))?.match(report)?.[1]
-        if (code === 0) finish({ ...identity, status: 'exited', message: message ?? 'Claude closed the import picker. Check the saved configuration with /cc-mcp list.' })
+        const summaryIndex = lines.findLastIndex(line => report.test(line))
+        const summary = lines[summaryIndex]?.match(report)?.[1]
+        const refusals = lines.slice(summaryIndex + 1).filter(line => line.startsWith('Could not import '))
+        const message = [summary, ...refusals].filter(Boolean).join('\n')
+        if (code === 0) finish({ ...identity, status: 'exited', message: message || 'Claude closed the import picker. Check the saved configuration with /cc-mcp list.' })
         else finish({ ...identity, status: 'error', message: signal ? 'The Claude Desktop import was interrupted.' : 'The Claude Desktop import process could not finish.' })
       },
     }).then(async session => {

@@ -1923,8 +1923,10 @@ describe('Claude Desktop MCP import', () => {
       f.views.handle({ ...resize, importId: 'stale' }, 'one', f.send)
       f.views.handle(resize, 'one', f.send)
       expect(f.terminal.resize).toHaveBeenCalledExactlyOnceWith(57, 16, undefined)
-      f.exit('\r\n\x1b[32mSuccessfully imported 1 MCP server to project config.\x1b[39m\r\n')
-      expect(f.current()).toMatchObject({ status: 'exited', message: 'Successfully imported 1 MCP server to project config.' })
+      f.exit('\r\n\x1b[32mSuccessfully imported 1 MCP server to project config.\x1b[39m\r\n'
+        + '\x1b[31mCould not import invalid server: Invalid name invalid server.\x1b[39m\x1b[>4m\x1b(B\x0f')
+      expect(f.current()).toMatchObject({ status: 'exited', message:
+        'Successfully imported 1 MCP server to project config.\nCould not import invalid server: Invalid name invalid server.' })
       f.views.requestDesktopMcpImport('one', 'thread', 'project')
       f.ready()
       await vi.waitFor(() => expect(f.current()?.status).toBe('live'))

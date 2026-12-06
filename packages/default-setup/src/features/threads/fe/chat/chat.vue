@@ -87,9 +87,13 @@
             @close="closeDesktopMcpImport"
           />
           <div v-else-if="desktopMcpImport" class="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2">
-            <p :role="desktopMcpImport.status === 'error' ? 'alert' : 'status'" class="text-sm text-neutral-300">
-              {{ desktopMcpImport.status === 'opening' ? 'Opening Claude Desktop import…' : desktopMcpImport.status === 'closing' ? 'Closing import…' : desktopMcpImport.message }}
-            </p>
+            <div :role="desktopMcpImport.status === 'error' ? 'alert' : 'status'" class="min-w-0 max-h-28 overflow-y-auto break-words text-sm text-neutral-300">
+              <p v-if="desktopMcpImport.status === 'opening'">Opening Claude Desktop import…</p>
+              <p v-else-if="desktopMcpImport.status === 'closing'">Closing import…</p>
+              <template v-else>
+                <p v-for="(line, index) in desktopMcpImport.message.split('\n')" :key="index">{{ line }}</p>
+              </template>
+            </div>
             <button v-if="desktopMcpImport.status !== 'closing'" type="button" class="rounded px-2 py-1 text-sm hover:bg-white/5" @click="closeDesktopMcpImport">
               {{ desktopMcpImport.status === 'opening' ? 'Cancel import' : 'Dismiss' }}
             </button>
