@@ -702,6 +702,27 @@ interface ClaudeAgentHandback {
     warning?: string;
 }
 
+interface ClaudeBackgroundAgentListItem {
+    taskId: string;
+    name: string;
+    status: string;
+}
+
+interface ClaudeBackgroundAgentState {
+    worker: ClaudeBackgroundUiTarget;
+    selection?: ClaudeBackgroundAgentView;
+    roster?: ClaudeBackgroundAgentListItem[];
+    status: 'done' | 'error' | 'pending';
+    problem?: string;
+}
+
+interface ClaudeBackgroundAgentView {
+    taskId: string;
+    revision: number;
+    /** Desktop selection lifetime, independent of the native view revision. */
+    selectionId: string;
+}
+
 type ClaudeBackgroundApproval = Exclude<ClaudeBackgroundControl, {
     kind: 'question';
 }>;
@@ -927,6 +948,8 @@ interface ClaudeBackgroundUiTarget {
     jobId: string;
     pid: number;
     processStart: string;
+    /** A selected local Agent inside this worker, bound to Claude's native view revision. */
+    agent?: ClaudeBackgroundAgentView;
 }
 
 interface ClaudeBillingObservation {
@@ -3417,7 +3440,18 @@ type ClaudeTerminalViewRequest = {
     revision: number;
     reopenRequestId?: string;
     expectedQuestion?: ClaudeBackgroundQuestionTarget;
+} | ({
+    type: 'CLAUDE_BACKGROUND_AGENT';
+    worker: ClaudeBackgroundUiTarget;
+} & ({
+    operation: 'list';
 } | {
+    operation: 'open';
+    taskId: string;
+} | {
+    operation: 'return';
+    source: ClaudeBackgroundAgentView;
+})) | {
     type: 'CLAUDE_BACKGROUND_INPUT';
     attachmentId: string;
     text: string;
@@ -3444,6 +3478,8 @@ type ClaudeTerminalViewSnapshot = {
     canReplyBackground?: boolean;
     attachment?: ClaudeBackgroundAttachmentView;
     background?: ClaudeBackgroundSessionState;
+    backgroundAgent?: ClaudeBackgroundAgentState;
+    backgroundTerminalInUse?: boolean;
     mcpOperation?: {
         sequence: number;
         status: 'done' | 'error' | 'pending';
