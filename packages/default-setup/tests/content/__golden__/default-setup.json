@@ -1337,6 +1337,16 @@
             "description": "Extra system prompt to append",
             "required": false
           },
+          "autoCompactWindow": {
+            "type": "string",
+            "description": "Launch this Claude process with auto or a token window such as 180k. Omit to leave the running process or Claude settings in control.",
+            "required": false
+          },
+          "systemPromptSnapshot": {
+            "type": "boolean",
+            "description": "Whether Claude records and reuses the system prompt. Omit to keep the session choice or use Claude’s default.",
+            "required": false
+          },
           "messageId": {
             "type": "string",
             "description": "User message entity ID (for queued-state UI)",

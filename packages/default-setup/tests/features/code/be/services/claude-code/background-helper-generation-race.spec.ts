@@ -30,7 +30,11 @@ it.each(['newer status', 'new registration'] as const)('does not rewrite helper 
   let lease = (await post('/background-register', {sessionId: child, pid: 119})).value.token
   const snapshot = (sequence: number, restricted: boolean) => ({sessionId: child, pid: 119, token: lease, sequence, metadata: {model: 'sonnet', turns: 2}, usage: {startedAt: 1, cost: {usd: 0.00042}}, helpers: {command: 'caption-helper', policyKey: JSON.stringify([restricted, false, false]), agents: []}})
   expect((await post('/background-status', snapshot(1, false))).code).toBe(200)
-  const oldOwner = observer.desktopOwner!.id
+  const oldOwner = observer.desktopOwner
+  expect(oldOwner).toBeDefined()
+  const oldLease = lease
+  const originalConfigBytes = readFileSync(configPath, 'utf8')
+  const originalConfig = JSON.parse(originalConfigBytes)
   const originalRead = fsPromises.readFile
   let armed = true
   readSpy = vi.spyOn(fsPromises, 'readFile').mockImplementation((async (...args: Parameters<typeof originalRead>) => {
@@ -40,11 +44,22 @@ it.each(['newer status', 'new registration'] as const)('does not rewrite helper 
   }) as typeof originalRead)
   syncBuiltinESMExports()
   pending = post('/background-status', snapshot(2, true)); await ready
-  if (replacement === 'new registration') lease = (await post('/background-register', {sessionId: child, pid: 119})).value.token
-  expect((await post('/background-status', snapshot(replacement === 'new registration' ? 1 : 3, false))).code).toBe(200)
+  const renewLease = replacement === 'new registration'
+  if (renewLease) {
+   lease = (await post('/background-register', {sessionId: child, pid: 119})).value.token
+   expect(lease).not.toBe(oldLease)
+  }
+  expect((await post('/background-status', snapshot(renewLease ? 1 : 3, false))).code).toBe(200)
+  expect(observer.desktopOwner).toBe(oldOwner)
   const current = readFileSync(configPath, 'utf8')
-  if (replacement === 'new registration') expect(observer.desktopOwner!.id).not.toBe(oldOwner)
-  release(); expect((await pending).code).toBe(409)
+  const currentConfig = JSON.parse(current)
+  expect(currentConfig.transportEpoch).toBe(originalConfig.transportEpoch)
+  if (renewLease) expect(currentConfig.generations.subagent).not.toBe(originalConfig.generations.subagent)
+  else expect(current).toBe(originalConfigBytes)
+
+  release()
+  // A superseded sequence keeps its reporter lease. A superseded registration cannot report again.
+  expect((await pending).code).toBe(renewLease ? 409 : 202)
   expect(readFileSync(configPath, 'utf8')).toBe(current)
  } finally {
   readSpy?.mockRestore(); syncBuiltinESMExports(); release(); await pending?.catch(() => {}); await observer.close(); await rm(profile, {recursive: true, force: true})
