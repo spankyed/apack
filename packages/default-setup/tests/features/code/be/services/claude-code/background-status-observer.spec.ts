@@ -314,9 +314,15 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
    directBackgroundSnapshot={sessionId:child,metadata:{model:'sonnet',turns:3},usage:{startedAt:1,cost:{usd:0.00042}},
     pluginSuppressed:false,statusCommand:'main-caption',helpers:{command:'caption-helper',policyKey:'[false,false,false]',
      agents:[{id:'reviewer',type:'general-purpose',status:'running'}]}}
-   await observer.releaseParent()
-   await vi.waitFor(()=>expect(observer.value?.turns).toBe(3),{timeout:5000})
-   expect(observer.value?.statusLine).toBe('Personal formatter before fallback')
+   const snapshotPublished = Promise.withResolvers<void>()
+   const unsubscribe = observer.subscribe(() => {
+    if (observer.value?.turns === 3) snapshotPublished.resolve()
+   })
+   try {
+    await observer.releaseParent()
+    await snapshotPublished.promise
+    expect(observer.value?.statusLine).toBe('Personal formatter before fallback')
+   } finally { unsubscribe() }
    directBackgroundSnapshot=null
   } else {
    helperPolicy.allowManagedHooksOnly=true
