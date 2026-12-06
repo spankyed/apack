@@ -27,6 +27,7 @@ import type { ClaudeConversationTurn } from '#features/code/be/services/claude-c
  * emits cc.stream.completed so the flow's Turn Completed action can clean up.
  */
 
+import { parseClaudeStatus } from '../../../../extensions/blocks/display/native-status-text.ts';
 import type { Services, EntityId } from '#generated/services.ts';
 import { isPlanFileWrite, DONT_BYPASS } from './auto-approve.ts';
 import { createStreamWriter } from './stream-writer.ts';
@@ -650,8 +651,11 @@ export async function consumeStream(
           continue;
         }
 
+        const hookAsked = req.subtype === 'can_use_tool' && req.decision_reason_type === 'hook';
+        const canAutoApprove = req.subtype === 'can_use_tool' && !hookAsked;
+
         // Auto-approve plan-file writes during plan phase.
-        if (phase === 'Plan' && req.subtype === 'can_use_tool' && isPlanFileWrite(req.tool_name, req.input)) {
+        if (canAutoApprove && phase === 'Plan' && isPlanFileWrite(req.tool_name, req.input)) {
           log.debug('auto-approved plan-file write', { tool: req.tool_name });
           handle.respond(requestId, { behavior: 'allow', updatedInput: req.input });
           continue;
@@ -663,7 +667,7 @@ export async function consumeStream(
 
         // Auto-approve tool requests when bypass mode is active (mid-turn aware).
         // Exclude interaction-point tools that aren't permission prompts.
-        if (req.subtype === 'can_use_tool' && !DONT_BYPASS.has(req.tool_name) && permMode === 'bypassPermissions') {
+        if (canAutoApprove && !DONT_BYPASS.has(req.tool_name) && permMode === 'bypassPermissions') {
           log.debug('bypass: auto-approved tool', { tool: req.tool_name });
           handle.respond(requestId, { behavior: 'allow', updatedInput: req.input });
           continue;
@@ -671,7 +675,7 @@ export async function consumeStream(
 
         // Auto-approve file edits when permission mode is 'acceptEdits'
         // (the "Auto" toggle) OR the user opted in mid-turn.
-        if (req.subtype === 'can_use_tool' && FILE_MUTATION_TOOLS.has(req.tool_name)) {
+        if (canAutoApprove && FILE_MUTATION_TOOLS.has(req.tool_name)) {
           if (ccState?.autoAcceptEdits || permMode === 'acceptEdits') {
             log.debug('auto-approved file edit', { tool: req.tool_name, source: ccState?.autoAcceptEdits ? 'mid-turn' : 'setting' });
             handle.respond(requestId, { behavior: 'allow', updatedInput: req.input });
@@ -747,13 +751,25 @@ export async function consumeStream(
             continue;
           }
         } else {
+          const source = hookAsked && typeof req.decision_reason_hook_source === 'string'
+            ? /^(plugin|skill)(?::([A-Za-z0-9][A-Za-z0-9._-]{0,63}))?$/.exec(req.decision_reason_hook_source) : null;
+          const hookLabel = source
+            ? `${source[1] === 'plugin' ? 'Plugin' : 'Skill'}${source[2] ? ' “' + source[2] + '”' : ' permission hook'}`
+            : 'Permission hook';
+          const hookReason = hookAsked && typeof req.decision_reason === 'string'
+            ? parseClaudeStatus(req.decision_reason.slice(0, 4096)).map(span => span.text).join('').trim() : '';
+          const reasonBlocks = hookAsked ? [{
+            type: 'note' as const,
+            props: { label: hookLabel, content: hookReason || 'Claude’s hook requested approval.' },
+          }] : [];
           const approval = services.chat.sendBlockMessage({
             threadId,
             text: `Claude Code wants to run ${req.tool_name}`,
             blocks: [
               { type: 'prompt', props: { content: `Allow \`${req.tool_name}\`?` } },
+              ...reasonBlocks,
               { type: 'tool-input' as any, props: { toolName: req.tool_name, input: req.input } },
-              { type: 'approval', props: { requireReason: false, allowReason: false, autoAcceptOption: FILE_MUTATION_TOOLS.has(req.tool_name) } },
+              { type: 'approval', props: { requireReason: false, allowReason: false, autoAcceptOption: canAutoApprove && FILE_MUTATION_TOOLS.has(req.tool_name) } },
             ],
             forkable: false,
             autoHide: true,

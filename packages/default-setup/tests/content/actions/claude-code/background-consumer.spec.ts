@@ -15,11 +15,16 @@ vi.mock('../../../../src/content/actions/claude-code/_helpers/context-usage.ts',
 const newMessage = (threadId: EntityId) => repository.chatCommands.addMessage({ threadId, sender: 'assistant', text: '' }).id as EntityId;
 
 describe('background continuation action consumer', () => {
-  it.each([undefined, 'acceptEdits'] as const)('handles a Write request with permission mode %s', async permissionMode => {
+  it.each([
+    [undefined, undefined, undefined],
+    ['acceptEdits', undefined, undefined],
+    ['acceptEdits', 'plugin:release-review', 'Plugin “release-review”'],
+    ['bypassPermissions', 'skill', 'Skill permission hook'],
+  ] as const)('handles a Write request in mode %s from %s', async (permissionMode, hookSource, hookLabel) => {
     const { id } = repository.threadCommands.create({ topic: 'Print Write permission', instructions: '', tags: [] });
     repository.threadCommands.update(id, { context: { claudeCode: { permissionMode } } });
     const approvalMessageId = newMessage(id);
-    const sendBlockMessage = vi.fn(() => ({ messageId: approvalMessageId }));
+    const sendBlockMessage = vi.fn((_message: Parameters<Services['chat']['sendBlockMessage']>[0]) => ({ messageId: approvalMessageId }));
     mockService<Services, 'chat'>('chat', {
       sendBlockMessage,
       streamMessageText: vi.fn(),
@@ -32,7 +37,16 @@ describe('background continuation action consumer', () => {
     let pending: unknown;
     const handle = {
       events: (async function* () {
-        yield { type: 'control_request', request_id: 'write', request: { subtype: 'can_use_tool', tool_name: 'Write', input } };
+        yield {
+          type: 'control_request', request_id: 'write',
+          request: {
+            subtype: 'can_use_tool', tool_name: 'Write', input,
+            ...(hookSource && {
+              decision_reason_type: 'hook', decision_reason_hook_source: hookSource,
+              decision_reason: '\u001b[31mReview the generated release notes.\u001b[0m',
+            }),
+          },
+        };
         pending = repository.threadQueries.byId(id)?.context?.claudeCode?.pendingControlRequest;
         yield { type: 'result', subtype: 'success', session_id: 'fixture', result: 'Done' };
       })(),
@@ -49,7 +63,7 @@ describe('background continuation action consumer', () => {
       toolActivity: createToolActivityWriter(services, messageId, {}),
     });
 
-    if (permissionMode === 'acceptEdits') {
+    if (permissionMode === 'acceptEdits' && !hookSource) {
       expect(handle.respond).toHaveBeenCalledExactlyOnceWith('write', { behavior: 'allow', updatedInput: input });
       expect(sendBlockMessage).not.toHaveBeenCalled();
     } else {
@@ -59,6 +73,12 @@ describe('background continuation action consumer', () => {
         text: 'Claude Code wants to run Write',
       }));
       expect(pending).toMatchObject({ requestId: 'write', approvalMessageId, toolName: 'Write', originalInput: input });
+      if (hookLabel) {
+        expect(sendBlockMessage.mock.calls[0][0]).toMatchObject({ blocks: expect.arrayContaining([
+          { type: 'note', props: { label: hookLabel, content: 'Review the generated release notes.' } },
+          { type: 'approval', props: { requireReason: false, allowReason: false, autoAcceptOption: false } },
+        ]) });
+      }
     }
   });
 
