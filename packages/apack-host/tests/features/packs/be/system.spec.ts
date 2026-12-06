@@ -28,7 +28,7 @@ import { applyPacks } from '../../../../src/packs/runtime/apply.ts';
 import { readAppPackSources } from '../../../../src/packs/app-sources.ts';
 import { createFormatApplier } from '@apackdev/sdk/content';
 import { type EARS } from '@elmdb/ears';
-import { untypedQuery, untypedWrite } from '@apackdev/sdk/ears';
+import { transact, untypedQuery, untypedWrite } from '@apackdev/sdk/ears';
 
 const referenceDeclarations = {
   types: { note: { category: 'notes', icon: 'NotebookText', svgElements: [] } },
@@ -114,7 +114,7 @@ function runPacksSystem({ deferStops = false } = {}) {
       transactDepth += 1;
       transactCount += 1;
       try {
-        return fn();
+        return transact(fn);
       } finally {
         transactDepth -= 1;
       }
@@ -1548,6 +1548,10 @@ describe('dev pack asks (DEV_RELOAD and DEV_INSTALL)', () => {
       }
       const reloaded = await system.ask('DEV_RELOAD', authorizeDevPackRequest({ packId: PACK_ID }));
       expect(reloaded).toMatchObject({ ok: true, value: { ok: true } });
+      expect(takeSystemErrors()).toContainEqual(expect.objectContaining({
+        source: 'packs',
+        operation: 'commitDevNotify',
+      }));
     } finally {
       spy.mockRestore();
       errSpy.mockRestore();

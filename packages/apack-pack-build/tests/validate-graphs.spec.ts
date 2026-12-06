@@ -1003,4 +1003,112 @@ describe('validatePackGraphs', () => {
       severity: 'error',
     }));
   });
+
+  it('catches handler-discipline defects across extracted handler modules that do not import @apackdev/state', () => {
+    const root = makePack({
+      'src/features/notes/be/events.ts': `
+        export function tell(_to: string, _event: unknown) {}
+        export function broadcast(_to: string, _event: unknown) {}
+      `,
+      'src/features/notes/be/ears.ts': `
+        export function transact<T>(fn: () => T): T { return fn(); }
+      `,
+      'src/features/notes/be/handlers/extracted.ts': `
+        import { tell } from '../events.ts';
+        import { transact } from '../ears.ts';
+
+        export function handleSave() {
+          const ts = Date.now();
+          transact(() => ts);
+          tell('notes', { type: 'SAVED', ts });
+        }
+
+        export const extraHandlers = {
+          CONFIRM_DELETE: () => {
+            if (window.confirm('delete?')) return;
+          },
+          UPDATE_STATE: () => {},
+        };
+      `,
+      'src/features/notes/be/system.ts': `
+        import { state } from '@apackdev/state';
+        import { extraHandlers, handleSave } from './handlers/extracted.ts';
+        type Ev = { type: 'SAVE' } | { type: 'CONFIRM_DELETE' } | { type: 'UPDATE_STATE' };
+        export default state<{}, Ev>()({
+          on: {
+            SAVE: handleSave,
+            ...extraHandlers,
+          },
+        });
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        notes: {
+          description: 'Notes',
+          system: { entry: 'src/features/notes/be/system.ts' },
+        },
+      },
+    });
+    expect(result.status).toBe('invalid');
+    const messages = result.diagnostics.map(d => d.message);
+    expect(messages.some(m => m.includes('extracted.ts') && m.includes('Date.now()'))).toBe(true);
+    expect(messages.some(m => m.includes('extracted.ts') && m.includes('transact()'))).toBe(true);
+    expect(messages.some(m => m.includes('extracted.ts') && m.includes('module-level tell()'))).toBe(true);
+    expect(messages.some(m => m.includes('extracted.ts') && m.includes('window.confirm()'))).toBe(true);
+    expect(messages.some(m => m.includes('UPDATE_STATE'))).toBe(true);
+  });
+
+  it('allows scoped tell/broadcast, savepoint, new Date(now), and service calls that own transact/Date.now', () => {
+    const root = makePack({
+      'src/features/notes/be/ears.ts': `
+        export function transact<T>(fn: () => T): T { return fn(); }
+        export function savepoint<T>(fn: () => T): T { return fn(); }
+      `,
+      'src/features/notes/be/services/repo.ts': `
+        import { transact } from '../ears.ts';
+        export function saveNote(title: string) {
+          return transact(() => ({ title, createdAt: Date.now() }));
+        }
+      `,
+      'src/features/notes/be/system.ts': `
+        import { forNet } from '@apackdev/state';
+        import { savepoint } from './ears.ts';
+        import { saveNote } from './services/repo.ts';
+        type Net = { systems: {}; surfaces: { notes: { type: 'SAVED'; iso: string } }; views: {} };
+        const netState = forNet<Net>();
+        export default netState<{}, { type: 'SAVE'; title: string }>()({
+          on: {
+            SAVE: (ev, { broadcast, now }) => {
+              const iso = new Date(now).toISOString();
+              savepoint(() => saveNote(ev.title));
+              broadcast('notes', { type: 'SAVED', iso });
+            },
+          },
+        });
+      `,
+      'src/features/notes/fe/state.ts': `
+        import { state } from '@apackdev/state';
+        export default state<{ data: { iso: string } }, { type: 'SAVED'; iso: string }>()({
+          data: { iso: '' },
+          on: {
+            SAVED: (ev) => ({ data: { iso: ev.iso } }),
+          },
+        });
+      `,
+    });
+    const result = validatePackGraphs(root, {
+      id: 'demo',
+      features: {
+        notes: {
+          description: 'Notes',
+          system: { entry: 'src/features/notes/be/system.ts' },
+          surface: { label: 'Notes', state: 'src/features/notes/fe/state.ts', canvas: 'src/features/notes/fe/canvas.vue' },
+        },
+      },
+    });
+    expect(result.status).toBe('valid');
+    expect(result.diagnostics).toEqual([]);
+  });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EARS } from '@elmdb/ears';
 import { _createTestEngine } from '../../src/testing/index.ts';
-import { WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '../../src/ears/index.ts';
+import { _bindEars, afterCommit, savepoint, WROTE_OUTSIDE_A_STEP, WriteOutsideUnitError } from '../../src/ears/index.ts';
 import { _afterUnitCommit, _guardBareWrites, _setWriteUnitEnforcement } from '../../src/ears/write-unit-guard.ts';
 
 const guardedEngine = (enforced = true) => _guardBareWrites(
@@ -142,6 +142,48 @@ describe('_guardBareWrites', () => {
       expect(rollbackOrder).toEqual(['inner-second', 'outer-first']);
     } finally {
       consoleError.mockRestore();
+    }
+  });
+
+  it('savepoint() requires an open unit even when enforcement is off, and rolls back nested writes + afterCommit cleanly', () => {
+    const engine = guardedEngine(false);
+    const prev = _bindEars(engine);
+    try {
+      // Fails closed outside a unit even when bare-write enforcement is disabled
+      expect(() => savepoint(() => 'nope')).toThrow(WriteOutsideUnitError);
+      try {
+        savepoint(() => 'nope');
+      } catch (err) {
+        expect((err as WriteOutsideUnitError).code).toBe(WROTE_OUTSIDE_A_STEP);
+      }
+
+      // Inside an outer transact(), a throwing savepoint rolls back only its own writes and afterCommit hooks
+      const flushed: string[] = [];
+      const outerId = engine.transact(() => {
+        const id = engine.create('Note', { title: 'outer' }).id() as EARS.EntityId;
+        afterCommit(() => flushed.push('outer'));
+
+        expect(() => {
+          savepoint(() => {
+            engine.write(id).set('title', 'aborted-savepoint');
+            afterCommit(() => flushed.push('aborted-inner'));
+            throw new Error('savepoint boom');
+          });
+        }).toThrow('savepoint boom');
+
+        // A succeeding savepoint merges writes and afterCommit into the outer unit (not flushed until outer commits)
+        savepoint(() => {
+          engine.write(id).set('title', 'committed-savepoint');
+          afterCommit(() => flushed.push('committed-inner'));
+        });
+        expect(flushed).toEqual([]);
+        return id;
+      });
+
+      expect(engine.query.ids(outerId).pickOne()?.title).toBe('committed-savepoint');
+      expect(flushed).toEqual(['outer', 'committed-inner']);
+    } finally {
+      _bindEars(prev);
     }
   });
 });

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createLogger } from '@apackdev/sdk/logger';
-import { boundEars, transact } from '@apackdev/sdk/ears';
+import { boundEars, savepoint } from '@apackdev/sdk/ears';
 import { resolveAppEnvironment } from '@apackdev/sdk/env';
 import { packSystemIds, type PackRegistry } from '../registry.ts';
 import { loadSingleExternalPack, clearPackRequireCache, registerExternalPacks, type LoadedPack } from './loader.ts';
@@ -25,7 +25,7 @@ export function runPackCommit<T>(
   fn: (bufferedBus: PackBusTarget) => T,
 ): T {
   const queued: { type: string; [key: string]: unknown }[] = [];
-  const result = transact(() => fn({ send: (event) => queued.push(event) }));
+  const result = savepoint(() => fn({ send: (event) => queued.push(event) }));
   for (const event of queued) bus.send(event);
   return result;
 }

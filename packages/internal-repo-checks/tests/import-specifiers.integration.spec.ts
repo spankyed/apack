@@ -648,19 +648,19 @@ const FIRES: Record<ImportRuleId, () => string[]> = {
     return findReservedEventKeys(PACK_SRC, root);
   },
   findStateTransact: () => {
-    packFixture({ 'src/features/memos/be/system.ts': "import { transact } from '@apackdev/sdk/ears';\nexport const run = () => transact(() => 1);" });
+    packFixture({ 'src/features/memos/be/system.ts': "import { state } from '#generated/state.ts';\nimport { transact } from '@apackdev/sdk/ears';\nexport const run = () => { void state; return transact(() => 1); };" });
     return findStateTransact(PACK_SRC, root);
   },
   findStateModuleSends: () => {
-    packFixture({ 'src/features/memos/be/system.ts': "import { tell } from '#generated/events.ts';\nexport const s = tell;" });
+    packFixture({ 'src/features/memos/be/system.ts': "import { state } from '#generated/state.ts';\nimport { tell } from '#generated/events.ts';\nexport const s = [state, tell];" });
     return findStateModuleSends(PACK_SRC, root);
   },
   findStateWallClock: () => {
-    packFixture({ 'src/features/memos/fe/state.ts': 'export const now = Date.now();' });
+    packFixture({ 'src/features/memos/fe/state.ts': "import { state } from '#generated/state.ts';\nexport const now = [state, Date.now()];" });
     return findStateWallClock(PACK_SRC, root);
   },
   findStateUpdateBackdoor: () => {
-    packFixture({ 'src/features/memos/fe/state.ts': "export const on = { UPDATE_STATE: () => {} };\nexport const ask = () => confirm('sure?');" });
+    packFixture({ 'src/features/memos/fe/state.ts': "import { state } from '#generated/state.ts';\nexport const on = { UPDATE_STATE: () => { void state; } };\nexport const ask = () => confirm('sure?');" });
     return findStateUpdateBackdoor(PACK_SRC, root);
   },
   findPackBackendConsole: () => {
@@ -1241,10 +1241,6 @@ describe('CHECKS', () => {
     // carries a `subject` — what it is about, beside how it reads.
     'own-modules at a contract leaf (fe)': { winner: 'contract-leaves', why: "merged on the finding's subject" },
     'own-modules at a contract leaf (be)': { winner: 'contract-leaves', why: "merged on the finding's subject" },
-    // An extensionless `#generated/events` import of `tell` in an actor entry breaks both `own-modules`
-    // (missing `.ts`) and `state-module-sends` (module-level send in a state machine); `own-modules`
-    // outranks conventions on the overlapping import span.
-    'own-modules at an actor entry': { winner: 'own-modules', why: 'overlapping import span resolves to own-modules first' },
   };
 
   const places = population('places', Object.entries(PLACES), { atLeast: 6 });

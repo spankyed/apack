@@ -30,6 +30,7 @@ export class WriteOutsideUnitError extends Error {
 interface GuardControl {
   setEnforced(enforced: boolean): void;
   isEnforced(): boolean;
+  isInUnit(): boolean;
   afterCommit(commit: () => void, rollback?: () => void): void;
 }
 
@@ -111,6 +112,7 @@ export function _guardBareWrites(
       enforced = next;
     },
     isEnforced: () => enforced,
+    isInUnit: () => unitDepth > 0,
     afterCommit(commit: () => void, rollback?: () => void) {
       const current = postCommitLevels.at(-1);
       if (current) current.push({ commit, rollback });
@@ -278,4 +280,20 @@ export function _afterUnitCommit(
   const control = (engine as GuardedEngine)[GUARD_CONTROL];
   if (control) control.afterCommit(fn, onRollback);
   else fn();
+}
+
+/**
+ * Runs `fn` inside a nested savepoint of the currently open `transact()` unit on `engine`.
+ * Always throws `WriteOutsideUnitError` (`WROTE_OUTSIDE_A_STEP`) if no write unit is open — even when
+ * bare-write enforcement is disabled — so `savepoint()` can never start a top-level transaction or
+ * smuggle post-`await` writes past the write-unit guard.
+ *
+ * @internal
+ */
+export function _runSavepoint<T>(engine: Ears, fn: () => T): T {
+  const control = (engine as GuardedEngine)[GUARD_CONTROL];
+  if (!control || !control.isInUnit()) {
+    throw new WriteOutsideUnitError('savepoint');
+  }
+  return engine.transact(fn);
 }

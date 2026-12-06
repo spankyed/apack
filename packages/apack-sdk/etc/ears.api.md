@@ -73,6 +73,9 @@ export function _registerEnforcedWriteUnitReader(read: () => boolean): () => voi
 // @public (undocumented)
 export const removeRelation: (relId: EARS.RelationId) => void;
 
+// @public
+export function savepoint<T>(fn: () => T): T;
+
 // @public (undocumented)
 export const transact: <T>(fn: () => T, options?: UnitOptions) => T;
 

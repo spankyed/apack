@@ -367,16 +367,13 @@ export function createPacksSystem(registry: PackRegistry) {
       },
 
       COMMIT_DISABLE: ({ packId, emitEnabled, settle }, { broadcast }) => {
-        try {
+        afterCommittedOperation(settle, undefined, 'commitDisableNotify', () => {
           broadcast('packs', { type: 'PACK_DEACTIVATED', packId });
-          emitPacksList(registry, broadcast);
           if (emitEnabled) {
             broadcast('packs', { type: 'PACK_ENABLED_CHANGED', packId, enabled: false });
           }
-          afterCommit(() => settle({ ok: true, value: undefined }));
-        } catch (error) {
-          settle({ ok: false, error });
-        }
+          emitPacksList(registry, broadcast);
+        });
       },
 
       COMMIT_ENABLE: ({ packId, start, settle }, { broadcast, tell }) => {
@@ -406,12 +403,9 @@ export function createPacksSystem(registry: PackRegistry) {
       },
 
       EMIT_LIST: ({ settle }, { broadcast }) => {
-        try {
+        afterCommittedOperation(settle, undefined, 'emitPacksListNotify', () => {
           emitPacksList(registry, broadcast);
-          afterCommit(() => settle({ ok: true, value: undefined }));
-        } catch (error) {
-          settle({ ok: false, error });
-        }
+        });
       },
 
       COMMIT_DEV: ({ commit, settle }, { broadcast, tell }) => {

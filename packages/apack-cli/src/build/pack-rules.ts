@@ -130,13 +130,44 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 
 /** A pack's backend: where `createLogger` replaces `console`, by the layout every pack has */
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
-/** A backend `@apackdev/state` system module, feature sub-handler, or child actor, whose steps already run inside `host.transact`. */
-const STATE_SYSTEM_PATH = /^features\/[^/]+\/be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts|services\/open-file-watcher\.ts)$/;
-/** Any `@apackdev/state` backend or frontend machine module (systems, feature sub-handlers, decomposed child states, FE state machines). */
-const STATE_MACHINE_PATH = /^features\/[^/]+\/(?:be\/(?:(?:[^/]+-)?system\.ts|(?:features|children)\/[^/]+\.ts|[^/]+-actor\.ts|services\/open-file-watcher\.ts)|fe\/(?:(?:features\/[^/]+\/)?(?:state|machine)\.ts|state\/[^/]+\.ts|(?:entity-opening|pack-frontends)\.ts)|state\.ts)$/;
-/** A feature's frontend contract module, where inbox events are declared. */
-const FE_CONTRACT_PATH = /^features\/[^/]+\/fe\/contract\.ts$/;
+const STATE_BUILDER_MODULE = /^(?:@apackdev\/state|#generated\/state(?:\.[cm]?[jt]s)?)$/;
+const HOST_STATE_MODULE = /(?:^|\/)state(?:\.[cm]?[jt]s)?$/;
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
+
+/**
+ * Semantic predicate: true when `view` defines `@apackdev/state` machine(s) by value-importing a state
+ * builder (`state` from `@apackdev/state` or `#generated/state.ts`, or `hostState` from a host `state.ts`
+ * facade). Replaces fragile filename regexes so state-machine rules apply uniformly regardless of file
+ * layout and never falsely trigger on type-only helpers or services.
+ */
+function isStateMachineModule(view: SourceView): boolean {
+  for (const { source } of view.blocks) {
+    for (const stmt of source.statements) {
+      if (!ts.isImportDeclaration(stmt) || !stmt.importClause || stmt.importClause.isTypeOnly) continue;
+      const mod = moduleOf(stmt);
+      if (mod === undefined) continue;
+      const bindings = stmt.importClause.namedBindings;
+      if (!bindings) continue;
+      const isStatePkg = STATE_BUILDER_MODULE.test(mod);
+      const isHostStateMod = !isStatePkg && HOST_STATE_MODULE.test(mod);
+      if (!isStatePkg && !isHostStateMod) continue;
+      if (ts.isNamespaceImport(bindings)) {
+        const ns = bindings.name.text;
+        if (isStatePkg && view.code.includes(`${ns}.state`)) return true;
+        if (isHostStateMod && view.code.includes(`${ns}.hostState`)) return true;
+        continue;
+      }
+      if (!ts.isNamedImports(bindings)) continue;
+      for (const el of bindings.elements) {
+        if (el.isTypeOnly) continue;
+        const importedName = (el.propertyName ?? el.name).text;
+        if (isStatePkg && importedName === 'state') return true;
+        if (isHostStateMod && importedName === 'hostState') return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** Flags direct `transact()` imports or calls inside backend state modules (`be/*system.ts`, `be/features/*.ts`). */
 function stateTransactUse(node: ts.Node): string[] | undefined {
@@ -685,11 +716,11 @@ const RULE_LIST = [
   },
   {
     key: 'state-transact',
-    rule: 'Backend state modules (`features/*/be/*system.ts`, `features/*/be/features/*.ts`) already run every '
-      + 'synchronous step inside `host.transact`: do not call `transact()` inside a state module, and never '
-      + 'wrap post-`await` DB writes with `transact()` instead of raising an internal commit event',
+    rule: 'State machine modules already run every synchronous step inside `host.transact`: use `savepoint()` for '
+      + 'a nested rollback boundary inside a synchronous step, do not call `transact()` inside a state module, and '
+      + 'never wrap post-`await` DB writes with `transact()` instead of raising an internal commit event',
     check(view, place) {
-      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_SYSTEM_PATH.test(place.inRoot)) return [];
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
       return view.visit(stateTransactUse);
     },
   },
@@ -699,7 +730,7 @@ const RULE_LIST = [
       + 'module-level `tell` / `broadcast` imported from `#generated/events.ts`: scoped sends stay traceable '
       + 'through the step, carry the sender and work in isolated machine tests without ambient host globals',
     check(view, place) {
-      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_MACHINE_PATH.test(place.inRoot)) return [];
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
       return view.visit(stateModuleSends);
     },
   },
@@ -708,20 +739,18 @@ const RULE_LIST = [
     rule: 'State machine modules read time from `scope.now` rather than `Date.now()` or zero-argument `new Date()`: '
       + 'the engine owns the clock so steps remain deterministic and testable under fake clocks',
     check(view, place) {
-      if (place.generated || place.packRelative.startsWith('tests/') || !STATE_MACHINE_PATH.test(place.inRoot)) return [];
+      if (place.generated || place.packRelative.startsWith('tests/') || !isStateMachineModule(view)) return [];
       return view.visit(stateWallClock);
     },
   },
   {
     key: 'state-update-backdoor',
-    rule: 'State machines and FE contracts must not expose `UPDATE_STATE` partial-context backdoors or call '
+    rule: 'Pack sources must not expose `UPDATE_STATE` partial-context backdoors, and state machines must not call '
       + 'blocking browser dialogs (`confirm`, `alert`, `prompt`) inside transitions: model explicit domain events '
       + 'and confirmation state instead',
     check(view, place) {
       if (place.generated || place.packRelative.startsWith('tests/')) return [];
-      const isMachine = STATE_MACHINE_PATH.test(place.inRoot);
-      const isContract = FE_CONTRACT_PATH.test(place.inRoot);
-      if (!isMachine && !isContract) return [];
+      const isMachine = isStateMachineModule(view);
       return view.visit((node) => {
         const backdoor = stateUpdateBackdoor(node);
         if (backdoor) return backdoor;

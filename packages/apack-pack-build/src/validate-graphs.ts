@@ -12,6 +12,7 @@ import {
 import { _parseModulePath, _parseModuleReference } from '@apackdev/sdk/framework';
 import { errorMessage } from '@apackdev/sdk/utils/pure';
 import { findSourceModule, SCRIPT_MODULE_EXTENSIONS } from './source-module.ts';
+import { checkMachineHandlerDiscipline } from './validate-machine-handlers.ts';
 
 interface GraphEntry {
   readonly file: string;
@@ -627,6 +628,17 @@ export function validatePackGraphs(packRoot: string, manifest: Partial<PackManif
     for (const finding of composed.findings) {
       diagnostics.push(diagnosticFromFinding(realPackRoot, manifest.id, pathForFinding(finding), finding));
     }
+
+    diagnostics.push(...checkMachineHandlerDiscipline({
+      realPackRoot,
+      packId: manifest.id,
+      files,
+      options,
+      host,
+      byFile,
+      manifestPathByGraph,
+      pathForFinding: (finding) => pathForFinding({ ...finding, kind: 'defect', message: '' }),
+    }));
 
     return packValidation(diagnostics);
   } catch (error) {

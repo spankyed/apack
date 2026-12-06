@@ -1374,6 +1374,8 @@ export interface PackSchema extends EarsSchema {
   rankIndexes: EARS.RankIndex;
 }
 
+export { afterCommit, savepoint } from '@apackdev/sdk/ears';
+
 export const {
   query, create, upsert, write, transact, newId, now, getAttr,
 } = /*#__PURE__*/ defineEars<PackSchema>(boundEars);
