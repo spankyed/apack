@@ -227,7 +227,7 @@ it('refuses to report a Clear that returned without changing the native conversa
   expect(f.confirm).toHaveBeenCalledOnce()
 })
 
-it.each([true, false])('requires an authoritative history cut after the Rewind picker closes (cut: %s)', async (cutsHistory) => {
+it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewind panel bound through %s', async (scenario) => {
   const f = fixture(false, true)
   const mountPicker = Promise.withResolvers<void>()
   const onClose = () => f.closePanel()
@@ -253,6 +253,13 @@ it.each([true, false])('requires an authoritative history cut after the Rewind p
     panelId = value.panel!.id
   })
   const request = {client_id:'client', panel_id:panelId, operation:'rewind-read'}
+  if (scenario === 'unmounted') {
+    await expect(f.controller.panel(f.native,request)).rejects.toThrow('Rewind picker is not visible')
+    await expect(f.controller.panel(f.native,{...request,operation:'close',client_id:'other-window'})).rejects.toThrow('panel expired')
+    await expect(f.controller.panel(f.native,{...request,operation:'close'})).resolves.toEqual({open:false})
+    expect(f.dismissPanel).toHaveBeenCalledExactlyOnceWith('native-dialog')
+    return
+  }
   const selectedId = randomUUID()
   const message = {uuid:selectedId, type:'user', message:{content:'Restore this prior draft'}, timestamp:'2026-01-01T00:00:00Z'}
   const currentId = randomUUID()
@@ -295,8 +302,8 @@ it.each([true, false])('requires an authoritative history cut after the Rewind p
     .rejects.toThrow('picker expired')
   f.setParentRowsReadable(true)
   await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',disabled:true}})
-  if (cutsHistory) f.parentRows.length = 0
-  const outcome = cutsHistory
+  if (scenario === 'restore') f.parentRows.length = 0
+  const outcome = scenario === 'restore'
     ? {open:false,restored:true}
     : {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'}
   await expect(restore).resolves.toEqual(outcome)

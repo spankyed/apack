@@ -139,6 +139,8 @@ async function nativeAgentPanel(n,request){
  if(!shown)throw Error('Native command panel is no longer shown');
  if(request.operation==='close'&&entry.commandName==='permissions')return closeNativePermissionsPanel(n,entry);
  if(request.operation==='close'&&entry.commandName==='ide')return closeNativeIdePanel(n,entry);
+ if(request.operation==='close'&&entry.commandName==='rewind'&&entry.rewindAttempt&&Date.now()<entry.rewindAttempt.deadline)
+  throw Error('Claude is still restoring the conversation.');
  if(request.operation==='close'){
   const cancel=entry.commandName==='help'?nativeHelpDismissCallback(n,entry):nativeAgentPanelCancel(n,entry);
   entry.answered=true;

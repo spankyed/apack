@@ -29,7 +29,8 @@ function nativeRewindFrame(n,entry){
  if(!entry.store.getState().open.some(row=>row.id===entry.dialogId&&row.kind==='local_jsx'&&row.payload?.nodeId===entry.nodeId))throw Error('Native Rewind picker was replaced');
  const fibers=nativeModelFibers(n.themeRoots.ai().get(process.stdout)?.container?.current);
  const owners=fibers.filter(fiber=>fiber.type===entry.originalType&&fiber.memoizedProps?.onClose===entry.originalProps.onClose);
- if(owners.length!==1)throw Error('Native Rewind picker is not uniquely mounted');
+ if(owners.length===0)throw Error('Claude’s Rewind picker is not visible.');
+ if(owners.length!==1)throw Error('Claude has multiple matching Rewind pickers.');
  const selectors=nativeModelFibers(owners[0]).filter(fiber=>nativeModelFunctionHash(fiber.type)===nativeRewindSelectorHash);
  if(selectors.length!==1)throw Error('Native Rewind selector changed');
  const descendants=nativeModelFibers(selectors[0]);
