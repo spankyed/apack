@@ -30,7 +30,7 @@ function fixture(main = false, background = false) {
   }
   const native = { commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
   const enter = vi.fn(async () => {
-    if (draft === '/compact') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: 'compact' })
+    if (draft === '/compact' || draft === '/clear') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: draft.slice(1) })
     else if (draft === '/usage') localJsx.show({ type: () => {}, props: {} }, { commandName: 'usage' })
     else if (draft === '/model haiku') notices.current = { key: 'agent-view-command-notice', segments: [{ text: 'Original block notice' }] }
     else if (draft.startsWith('/ultraplan ')) {
@@ -47,7 +47,7 @@ function fixture(main = false, background = false) {
   const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
-    answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read' }): Promise<unknown>
+    answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
     retire(n: unknown, client: string): Promise<void>
   }
@@ -155,6 +155,62 @@ it('holds an inline background Compact decision until its exact manual boundary 
   await vi.waitFor(async () => { await expect(read()).resolves.toEqual({ answered: true, boundaryId }) })
   f.move()
   await expect(read()).rejects.toThrow('selection changed')
+})
+
+it('keeps a native Clear receipt during attachment retirement without reviving the old confirmation', async () => {
+  const f = fixture(false, true)
+  const newSession = randomUUID()
+  const conversationId = randomUUID()
+  const release = Promise.withResolvers<void>()
+  const forwarded = vi.fn()
+  f.module.call.mockImplementationOnce(async (_text, context) => {
+    f.changeSession(newSession)
+    const query = context as { onQueryEvent(event: unknown): void }
+    query.onQueryEvent({type: 'conversation_reset', newConversationId: conversationId})
+    await release.promise
+    return {type: 'text', value: ''}
+  })
+  f.confirm.mockImplementationOnce(() => {
+    f.closePanel()
+    void f.command('clear').load().then(module => module.call('', {commandMessageUuid: f.messageId, onQueryEvent: forwarded}))
+  })
+  const dialog = await f.controller.dispatch(f.native, {client_id: 'client', text: '/clear'}, new AbortController())
+  expect(dialog.kind).toBe('confirmation')
+  const ticket = {client_id: 'client', command_id: dialog.id}
+  const receipt = {...ticket, operation: 'read' as const, source_session_id: 'session'}
+
+  await expect(f.controller.answer(f.native, {...ticket, decision: 'confirm'})).resolves.toEqual({pending: true})
+  await vi.waitFor(() => expect(forwarded).toHaveBeenCalledExactlyOnceWith({type: 'conversation_reset', newConversationId: conversationId}))
+  await f.controller.retire(f.native, 'client')
+  await expect(f.controller.answer(f.native, {...ticket, decision: 'cancel'})).rejects.toThrow('confirmation expired')
+  await expect(f.controller.answer(f.native, {...receipt, client_id: 'other-window'})).rejects.toThrow('confirmation expired')
+  await expect(f.controller.answer(f.native, {...receipt, source_session_id: newSession})).rejects.toThrow('reset confirmation expired')
+  await expect(f.controller.answer(f.native, receipt)).resolves.toEqual({pending: true})
+
+  release.resolve()
+  await vi.waitFor(async () => {
+    await expect(f.controller.answer(f.native, receipt)).resolves.toEqual({answered: true, sessionId: newSession, conversationId})
+  })
+  expect(f.confirm).toHaveBeenCalledOnce()
+  expect(f.cancel).not.toHaveBeenCalled()
+  f.move()
+  await expect(f.controller.answer(f.native, receipt)).rejects.toThrow('selection changed')
+})
+
+it('refuses to report a Clear that returned without changing the native conversation', async () => {
+  const f = fixture(false, true)
+  f.confirm.mockImplementationOnce(() => {
+    f.closePanel()
+    void f.command('clear').load().then(module => module.call('', {commandMessageUuid: f.messageId}))
+  })
+  const dialog = await f.controller.dispatch(f.native, {client_id: 'client', text: '/clear'}, new AbortController())
+  const ticket = {client_id: 'client', command_id: dialog.id}
+  await expect(f.controller.answer(f.native, {...ticket, decision: 'confirm'})).resolves.toEqual({pending: true})
+  await vi.waitFor(async () => {
+    await expect(f.controller.answer(f.native, {...ticket, operation: 'read', source_session_id: 'session'}))
+      .rejects.toThrow('Claude did not clear the conversation. Your draft was kept.')
+  })
+  expect(f.confirm).toHaveBeenCalledOnce()
 })
 
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {

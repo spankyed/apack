@@ -27,7 +27,7 @@ function observeNativeParentCommand(command){
   if(descriptor&&!descriptor.configurable&&descriptor.writable===false)throw Error('Original native command call cannot be observed');
   const original=module.call;let proxy;
   const call=function(...args){
-   const operation=agentDispatch,entry=operation?.parentTicket??operation?.compactTicket;
+   const operation=agentDispatch,entry=operation?.parentTicket??operation?.effectTicket;
    if(!entry||operation.commandDefinition!==command||entry.lifecycle)return Reflect.apply(original,this===proxy?module:this,args);
    const run=entry.lifecycle={started:true},context=args[1],query=context&&Object.getOwnPropertyDescriptor(context,'onQueryEvent');
    run.commandMessageId=typeof context?.commandMessageUuid==='string'?context.commandMessageUuid:undefined;

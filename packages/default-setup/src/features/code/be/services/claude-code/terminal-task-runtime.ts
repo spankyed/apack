@@ -193,7 +193,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
  };
  requireSource();
  if(request.operation==='input'){
-  if(backgroundAgentInputPending||nativeAgentCompacting())throw Error('A background Agent submission is already pending');
+  if(backgroundAgentInputPending||nativeAgentCommandPending())throw Error('A background Agent submission is already pending');
   const requireInputOwner=()=>{
    requireSource();
    if(inputClientCurrent?.()!==true)throw Error('Native background Agent UI client is detached');
@@ -222,7 +222,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
    return {kind:'input',messageId:input.messageId,previousStatus};
   }finally{backgroundAgentInputPending=false;}
  }
- if(request.operation==='background'&&(backgroundAgentInputPending||nativeAgentCompacting()))throw Error('Wait for the background Agent submission before returning.');
+ if(request.operation==='background'&&(backgroundAgentInputPending||nativeAgentCommandPending()))throw Error('Wait for the background Agent submission before returning.');
  if(request.operation==='foreground'){
   const context=binding.toolContext(abort);
   if(hasDesktopClients()||context.dialogStore.getState().open.length)throw Error('Finish the background prompt or dialog before opening an Agent');

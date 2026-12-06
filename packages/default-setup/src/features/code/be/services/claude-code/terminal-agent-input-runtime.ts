@@ -1,7 +1,8 @@
 /** Authored correlation around the original terminal dispatcher; no copied command policy. */
 export const claudeTerminalAgentInputRuntime = String.raw`
 let agentDispatch;
-const compactOutcomeTimeoutMs=90000;
+const agentCommandOutcomeTimeoutMs=90000;
+const agentResetReceiptLifetimeMs=30000;
 const agentCommandHosts=new WeakMap(),agentCommandDialogs=new Map();
 function installAgentCommandObserver(context){
  const host=context.localJsx;if(!host||typeof host.show!=='function'||agentCommandHosts.has(host))return;
@@ -16,10 +17,10 @@ function installAgentCommandObserver(context){
   if(capture||panel){
    const entry={context,originalProps:props,originalType:element.type,modelPolicyWrapped:model,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
    if(panel&&options.commandName==='workflows'&&request.parentTicket?.workflowResumeTaskId&&typeof props?.onDone==='function')entry.workflowDone=props.onDone;
-   if(capture&&request.compactTicket)entry.compactOperation=request;
+   if(capture&&request.effectTicket)entry.effectOperation=request;
    request.dialog=entry;agentCommandDialogs.set(entry.id,entry);
-   entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel'&&!entry.compactOutcome)agentCommandDialogs.delete(entry.id);});
-   for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.compactOutcome?.pending)agentCommandDialogs.delete(id);
+   entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel'&&!entry.effectOutcome)agentCommandDialogs.delete(entry.id);});
+   for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.effectOutcome?.pending)agentCommandDialogs.delete(id);
    if(request.backgroundAgent){
     try{request.current();}catch{
      // The original callback can finish after its desktop host has detached.
@@ -36,47 +37,72 @@ async function answerNativeAgentCommand(n,request){
  const entry=agentCommandDialogs.get(request.command_id);
  if(!entry||entry.kind!=='confirmation'||entry.clientId!==request.client_id)throw Error('Native command confirmation expired');
  if(request.operation==='read'){
+  if(entry.commandName==='clear'&&entry.effectOperation)return readNativeAgentReset(n,entry,request);
   entry.current();
-  if(!entry.compactOutcome)throw Error('Native compaction has no pending confirmation');
-  if(entry.compactOutcome.problem)throw Error(entry.compactOutcome.problem);
-  return entry.compactOutcome;
+  if(!entry.effectOutcome)throw Error('Native command has no pending confirmation');
+  if(entry.effectOutcome.problem)throw Error(entry.effectOutcome.problem);
+  return entry.effectOutcome;
  }
  if(entry.closed||entry.answered||!['confirm','cancel'].includes(request.decision))throw Error('Native command confirmation expired');
  entry.current();
  if(request.decision==='confirm')await n.gate._Jo('desktop');
  if(agentCommandDialogs.get(entry.id)!==entry||entry.closed||entry.answered)throw Error('Native command confirmation expired');
  entry.current();
- if(request.decision==='confirm'&&entry.compactOperation){
+ if(request.decision==='confirm'&&entry.effectOperation){
   if(agentDispatch)throw Error('A native Agent submission or command is pending');
-  entry.answered=true;entry.compactOutcome={pending:true};
-  void settleNativeAgentCompact(entry);
+  entry.answered=true;entry.effectOutcome={pending:true};
+  entry.effectDeadline=Date.now()+agentCommandOutcomeTimeoutMs;
+  void settleNativeAgentCommand(entry);
   return {pending:true};
  }
  entry.answered=true;
  try{await (request.decision==='confirm'?entry.confirm:entry.cancel)();await entry.done;return {answered:true};}
  catch(error){if(!entry.closed)entry.answered=false;throw error;}
 }
-async function settleNativeAgentCompact(entry){
- const operation=entry.compactOperation,ticket=operation.compactTicket;
- const deadline=Date.now()+compactOutcomeTimeoutMs;
- // Claude closes the dialog first and submits asynchronously. Observe the original command and its own boundary UUID.
+async function settleNativeAgentCommand(entry){
+ const operation=entry.effectOperation,ticket=operation.effectTicket;
+ const clear=entry.commandName==='clear';
+ // The confirmation closes before Claude finishes the asynchronously submitted command.
  agentDispatch=operation;
  try{
   await entry.confirm();
-  while(Date.now()<deadline){
-   entry.current();
+  while(Date.now()<entry.effectDeadline){
    const run=ticket.lifecycle;
-   if(run?.failed||run?.returned&&!run.boundaryId)throw Error('Claude did not compact the conversation. Your draft was kept.');
-   if(entry.closed&&run?.boundaryId&&nativeManualCompactBoundary(ticket.binding,run.boundaryId)){
-    entry.compactOutcome={answered:true,boundaryId:run.boundaryId};return;
+   if(clear){
+    // Reset can retire the old attachment before the original loader returns.
+    if(run?.failed||run?.returned&&(!run.reset||run.sessionAfter===entry.sessionId||!run.emptyText))throw Error('Claude did not clear the conversation. Your draft was kept.');
+    if(run?.returned&&run.reset){
+     entry.resetSequence=run.sequenceAfter;
+     entry.effectOutcome={answered:true,sessionId:run.sessionAfter,conversationId:run.reset.conversationId};return;
+    }
+    if(!run)entry.current();
+   }else{
+    entry.current();
+    if(run?.failed||run?.returned&&!run.boundaryId)throw Error('Claude did not compact the conversation. Your draft was kept.');
+    if(entry.closed&&run?.boundaryId&&nativeManualCompactBoundary(ticket.binding,run.boundaryId)){
+     entry.effectOutcome={answered:true,boundaryId:run.boundaryId};return;
+    }
    }
    await new Promise(resolve=>setTimeout(resolve,100));
   }
-  throw Error('Claude did not confirm compaction in time. Your draft was kept.');
- }catch(error){entry.compactOutcome={problem:String(error?.message??error)};}
- finally{if(agentDispatch===operation)agentDispatch=undefined;}
+  throw Error('Claude did not confirm the command result in time. Your draft was kept.');
+ }catch(error){entry.effectOutcome={problem:String(error?.message??error)};}
+ finally{
+  if(clear)entry.effectDeadline=Date.now()+agentResetReceiptLifetimeMs;
+  if(agentDispatch===operation)agentDispatch=undefined;
+ }
 }
-function nativeAgentCompacting(){return agentDispatch?.dialog?.compactOutcome?.pending===true;}
+function readNativeAgentReset(n,entry,request){
+ // A reset receipt is read-only. The old client never regains control of the new session.
+ if(!entry.effectOutcome||Date.now()>=entry.effectDeadline||request.source_session_id!==entry.sessionId)throw Error('Native reset confirmation expired');
+ const outcome=entry.effectOutcome;
+ if(outcome.problem)throw Error(outcome.problem);
+ if(outcome.pending)return outcome;
+ const current=nativeViewFacts(n,originalContext??n.runtime.ey(),new AbortController());
+ if(current.sessionId!==outcome.sessionId||current.sequence!==entry.resetSequence||current.view.kind!=='agent'||current.view.taskId!==entry.taskId)throw Error('Native reset selection changed');
+ return outcome;
+}
+function nativeAgentCommandPending(){return agentDispatch?.dialog?.effectOutcome?.pending===true;}
 async function nativeAgentPanel(n,request){
  await n.gate._Jo('desktop');
  const entry=agentCommandDialogs.get(request.panel_id);
@@ -114,7 +140,8 @@ async function retireNativeAgentCommands(n,clientId){
   try{cancel();retired.push(entry.done);}catch{entry.closed=true;agentCommandDialogs.delete(entry.id);}
  }
  await Promise.allSettled(retired);
- for(const [id,entry] of agentCommandDialogs)if((clientId===undefined||entry.clientId===clientId)&&entry.closed)agentCommandDialogs.delete(id);
+ for(const [id,entry] of agentCommandDialogs)if((clientId===undefined||entry.clientId===clientId)&&entry.closed
+   &&!(entry.commandName==='clear'&&entry.effectOutcome&&Date.now()<entry.effectDeadline))agentCommandDialogs.delete(id);
 }
 // An inline local-jsx callback emits adjacent native user rows instead of a system local_command row.
 function inlineParentCommandOutput(n,rows,before,run){
@@ -196,9 +223,9 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
  };
  const restore=async()=>{try{identityCurrent();const draft=await composer.read();identityCurrent();if(draft.text.trimEnd()===text)await writeDraft(original.text);}catch{} };
  const backgroundAgent=!main&&typeof config.jobSessionId==='string';
- const compactTicket=backgroundAgent&&command?.type==='local'&&command.name==='compact'?{binding}:undefined;
- if(compactTicket||parentTicket&&(command?.type==='local'||command?.type==='local-jsx'&&command.name==='ultraplan'))observeNativeParentCommand(command);
- const operation={native:n,parentTicket,compactTicket,backgroundAgent,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
+ const effectTicket=backgroundAgent&&command?.type==='local'&&['compact','clear'].includes(command.name)?{binding}:undefined;
+ if(effectTicket||parentTicket&&(command?.type==='local'||command?.type==='local-jsx'&&command.name==='ultraplan'))observeNativeParentCommand(command);
+ const operation={native:n,parentTicket,effectTicket,backgroundAgent,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
  agentDispatch=operation;installAgentCommandObserver(context);
  try{
   const fill=await writeDraft(text);current();
