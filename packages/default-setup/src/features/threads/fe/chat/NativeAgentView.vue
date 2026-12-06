@@ -1,5 +1,5 @@
 <template>
-  <section ref="selectionRoot" v-show="active" aria-label="Focused Agent conversation" :tabindex="backgroundWorker ? -1 : undefined" class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
+  <section ref="selectionRoot" v-show="active" aria-label="Focused Agent conversation" :tabindex="backgroundWorker ? -1 : undefined" class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'native-agent-view--background': backgroundWorker }" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
@@ -24,8 +24,8 @@
     <details v-show="!panelActive && !panelDecisionPending" v-if="state?.agent?.metadata" class="native-agent-details mx-4 mb-2 max-h-[30%] shrink-0 overflow-y-auto overscroll-contain text-xs text-neutral-400"><summary class="sticky top-0 cursor-pointer bg-[#1c1c1c] py-1">Agent details</summary><div class="py-2"><NativeAgentDetails :details="state.agent" :show-handback="false" /></div></details>
     <p v-show="!panelDecisionPending" v-if="problem || state?.agentProblem || state?.status === 'error'" role="alert" class="mx-4 mb-2 text-xs text-red-300">{{ problem || state?.agentProblem || (state?.status === 'error' ? state.message : '') }}</p>
     <NativeIdePanel v-show="!panelDecisionPending" v-if="panelActive && state?.agentInput?.panel?.commandName === 'ide'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
-    <NativeHelpPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
-    <NativeSettingsPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settings" @close="panelInput()" />
+    <NativeHelpPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel?.commandName === 'help'" :key="state.agentInput.panel.id" :state="state.agentInput.settings" :owner-label="`Agent · ${displayName}`" @operate="settings" @close="panelInput()" />
+    <NativeSettingsPanel class="native-agent-command-panel" v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && ['config','model','status','usage','theme'].includes(state.agentInput.panel.commandName)" :key="state.agentInput.panel.id" :subject="state.agentInput.panel.commandName === 'model' ? 'model' : state.agentInput.panel.commandName === 'theme' ? 'theme' : 'settings'" :owner-label="`Agent · ${displayName}`" :state="state.agentInput.settings" @operate="settings" @close="panelInput()" />
     <NativeCommandPanel v-show="!panelDecisionPending" v-else-if="panelActive && state?.agentInput?.panel && selectedOwner" :key="state.agentInput.panel.id" :name="state.agentInput.panel.commandName" :owner-label="`Agent · ${displayName}`" :owner-id="selectedOwner.ownerId" :terminal-session="terminal?.state?.terminalSession" :input-blocked="terminal?.state?.inputBlocked" @input="panelInput" @close="panelInput()" @resize="panelResize" />
     <div v-show="!panelActive && !outputActive && !panelDecisionPending" class="native-agent-messages flex min-h-[6.5rem] flex-1">
     <div ref="transcriptViewport" style="overflow-anchor: none" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3 pl-4 pr-1" role="region" tabindex="0" aria-label="Agent transcript">
@@ -466,6 +466,11 @@ onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cance
   .native-agent-view > header > div:first-child { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
   .native-agent-view > header > div:first-child > p { margin-top: 0; }
   .native-agent-view > details { margin-bottom: 0; }
+  .native-agent-view--background > .native-agent-command-panel { margin-bottom: .25rem; }
+  .native-agent-view--background > :deep(.native-agent-command-panel > :is(header, footer)) { padding-block: .375rem; }
+  .native-agent-view--background > :deep(.native-agent-command-panel > nav) { padding-block: .25rem; }
+  .native-agent-view--background > :deep(.native-agent-command-panel > [tabindex="0"]) { padding-block: .5rem; }
+  .native-agent-view--background > :deep(.native-agent-command-panel .native-settings-description) { display: none; }
   /* Leave room for the speaker label and one complete message line in a short split. */
   .native-agent-messages { min-height: clamp(0px, calc(100cqh - 10rem), 4rem); }
   .native-agent-details[open] ~ .native-agent-messages {
