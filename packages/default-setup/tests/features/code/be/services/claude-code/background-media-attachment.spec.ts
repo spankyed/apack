@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { stageBackgroundAttachment } from '#features/code/be/services/claude-code/background-media-attachment.ts'
 
+type DraftRequest = Parameters<Parameters<typeof stageBackgroundAttachment>[0]['owner']['transport']['request']>[0]
 function fixture() {
-  const calls = []
+  const calls: (DraftRequest | { paste: string })[] = []
   let draft = { text: 'Caption', images: 0 }
   const attachment = {
     snapshot: { id: 'attachment', jobId: 'worker', sessionId: 'job-session', status: 'live' },
-    async pasteImage(id) {
+    async pasteImage(id: string) {
       calls.push({ paste: id })
       draft = { text: 'Caption [Image #1]', images: 1 }
     }
@@ -21,7 +22,7 @@ function fixture() {
       identity: { jobId: 'worker', sessionId: 'job-session', activeSessionId: 'post-clear-session' },
       controls: {} as {value?: object},
       transport: {
-        async request(request) {
+        async request(request: DraftRequest) {
           calls.push(request)
           if (request.subtype === 'apack_prepare_background_media') return { filled: true }
           if (request.subtype === 'apack_finish_background_media') return { finished: true }
@@ -49,7 +50,7 @@ test('a newly selected session retires the operation before the attachment is wr
   }
   await assert.rejects(stageBackgroundAttachment(options), /background session changed/)
   assert.equal(calls.some(call => 'paste' in call), false)
-  assert.equal(calls.some(call => call.cancel), false)
+  assert.equal(calls.some(call => 'cancel' in call && call.cancel), false)
 })
 
 test('an approval blocks staging before contacting Claude', async () => {
