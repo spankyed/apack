@@ -713,6 +713,7 @@ interface ClaudeBackgroundAgentState {
     selection?: ClaudeBackgroundAgentView;
     roster?: ClaudeBackgroundAgentListItem[];
     completedClearCommandId?: string;
+    completedRewindPanelId?: string;
     status: 'done' | 'error' | 'pending';
     problem?: string;
 }
@@ -12085,6 +12086,9 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
     } | {
         operation: "rewind-action";
         action: ClaudeRewindAction;
+    } | {
+        operation: "rewind-resume-result";
+        source_session_id: string;
     })): Promise<{
         open: boolean;
         rewind?: {
@@ -12125,6 +12129,11 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
         } | undefined;
         restored?: true | undefined;
         problem?: string | undefined;
+        resumed?: {
+            sessionId: string;
+            viewRevision: number;
+            taskId?: string | undefined;
+        } | undefined;
     }>;
     answerAgentCommand(options: {
         client_id: string;
