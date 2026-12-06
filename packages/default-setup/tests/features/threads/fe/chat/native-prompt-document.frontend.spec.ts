@@ -597,6 +597,28 @@ it('normalizes decorated native fills and preserves their paint through app ackn
   bridge.dispose()
 })
 
+it('paints the first inline-code character after normalizing a mixed native fill', () => {
+  const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
+  const raw = 'Release notes\n=============\n\n> __Plan__ for review with `` notes ``.\n\nRepeat notes in plain text.'
+  const canonical = '# Release notes\n\n> **Plan** for review with `notes`.\n\nRepeat notes in plain text.'
+  const plan = raw.indexOf('Plan'), notes = raw.indexOf('notes ``'), review = raw.indexOf('review')
+  try {
+    expect(bridge.fillDraft({
+      mode: 'replace',
+      text: raw,
+      decorations: [
+        { start: plan - 1, end: plan + 5, color: 'success' },
+        { start: notes, end: notes + 5, underline: true },
+        { start: review, end: review, virtualText: '[check rollback] ', dimColor: true },
+      ],
+    }, bridge.revision)).toBe(true)
+    expect(bridge.readDraft()).toEqual({ text: canonical, cursor: canonical.length })
+    expect(editor.view.dom.querySelector('blockquote code .claude-prompt-decoration')?.textContent).toBe('notes')
+    expect(editor.view.dom.querySelector('blockquote .claude-prompt-virtual')?.textContent).toBe('[check rollback] ')
+    expect(editor.view.dom.querySelector('p:last-child:not(blockquote p) .claude-prompt-decoration')).toBeNull()
+  } finally { bridge.dispose() }
+})
+
 it.each([
   {text:'*   first\n*   second',start:0,end:7,canonical:'- first\n- second',paint:'fir'},
   {text:'__Title__\n\n*   first',start:1,end:8,canonical:'**Title**\n\n- first',paint:'Title'},

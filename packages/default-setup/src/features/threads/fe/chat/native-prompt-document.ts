@@ -1,7 +1,7 @@
 import { diffChars } from 'diff'
 import { Selection, TextSelection } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
-import { Fragment, Slice, type Mark, type Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { Fragment, Mark, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 
 export interface ClaudePromptDocument {
   text: string
@@ -127,16 +127,18 @@ function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize:
       const projected = captureClaudePromptDocument(doc, middle, serialize)
       if (!projected) break
       if (projected.cursor === offset) { found = { position: middle }; distance = 0; break }
-      // One editor position at the start of an autolink represents two
-      // Markdown boundaries: before the angle bracket, or inside the link.
-      if (projected.cursor + 1 === offset && projected.text[projected.cursor] === '<') {
-        const resolved = doc.resolve(middle)
-        const child = resolved.parent.childAfter(resolved.parentOffset)
-        const marks = child.node?.marks
-        if (child.offset === resolved.parentOffset && marks?.some(mark => mark.type.name === 'link' && mark.attrs.href === child.node?.text)
-          && captureClaudePromptDocument(doc, middle, serialize, marks)?.cursor === offset) {
-          found = { position: middle, marks }; distance = 0; break
-        }
+      // The same editor position can represent either side of a Markdown
+      // delimiter. Probe only adjacent inline text marks and require the
+      // serializer to prove the exact boundary on the unchanged draft.
+      const resolved = doc.resolve(middle)
+      if (!resolved.textOffset) {
+        const active = resolved.marks()
+        const marks = [resolved.nodeAfter, resolved.nodeBefore]
+          .filter(node => !node || node.isText)
+          .map(node => node?.marks ?? [])
+          .find(candidate => !Mark.sameSet(active, candidate)
+            && captureClaudePromptDocument(doc, middle, serialize, candidate)?.cursor === offset)
+        if (marks) { found = { position: middle, marks }; distance = 0; break }
       }
       const delta = projected.cursor - offset
       if (bias && Math.sign(delta) === bias && Math.abs(delta) < distance) { found = { position: middle }; distance = Math.abs(delta) }
