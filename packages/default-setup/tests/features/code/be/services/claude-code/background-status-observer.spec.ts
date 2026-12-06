@@ -205,12 +205,13 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
  await writeFile(join(observer.directory,'worker-119.json'),JSON.stringify({pid:119,sessionId:child,start:identity.start,configPath:join(worker,'observer.json')}),{mode:0o600})
  await writeFile(join(worker,'observer.json'),JSON.stringify({sessionId:child,jobSessionId:child,token,uiSocketPath:socketPath,mainObservationClaimed:false,transportEpoch:'a'.repeat(32),generations:{main:'main-generation',subagent:'subagent-generation'}}),{mode:0o600})
  let policyReady=false
+ let recalledDraftAvailable=true
  let cachedMainStatus: string | undefined
  let mainStatusObservation: unknown
  let directBackgroundSnapshot: Record<string, unknown> | null = null
  const helperPolicy={allowManagedHooksOnly:false,disableAllHooks:false}
  const helperPolicyFields=new Function('effective','policy',claudeTerminalHelperPolicyRuntime+'\nreturn nativeHelperPolicySnapshot(effective,policy)')
- const native=createServer(async(req,res)=>{let text='';for await(const chunk of req)text+=chunk;const value=JSON.parse(text);if(value.request?.subtype==='apack_owner_snapshot'&&!policyReady){res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,error:'Native policy binding not ready'}));return}res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,result:value.request?.subtype==='apack_background_status_snapshot'?directBackgroundSnapshot:value.request?.subtype==='apack_owner_snapshot'?{sessionId:value.sessionId,cachedMainStatus,mainStatusObservation,...helperPolicyFields({statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}},{...helperPolicy,statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}})}:{attached:true}}))})
+ const native=createServer(async(req,res)=>{let text='';for await(const chunk of req)text+=chunk;const value=JSON.parse(text);if(value.request?.subtype==='apack_owner_snapshot'&&!policyReady){res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,error:'Native policy binding not ready'}));return}res.end(JSON.stringify({id:value.id,pid:119,sessionId:value.sessionId,result:value.request?.subtype==='apack_background_rewind_draft'?{available:recalledDraftAvailable}:value.request?.subtype==='apack_background_status_snapshot'?directBackgroundSnapshot:value.request?.subtype==='apack_owner_snapshot'?{sessionId:value.sessionId,cachedMainStatus,mainStatusObservation,...helperPolicyFields({statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}},{...helperPolicy,statusLine:{type:'command',command:'main-caption'},subagentStatusLine:{type:'command',command:'caption-helper'}})}:{attached:true}}))})
  await new Promise<void>(resolve=>native.listen(socketPath,resolve))
  try {
   expect(JSON.parse(await readFile(join(observer.directory,'child-ui-launch.json'),'utf8')).configDir).toBe(join(profile,'claude-code-profile','config'))
@@ -231,6 +232,8 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(observer.value?.statusLine).toBeUndefined();policyReady=true
   expect((await post('/background-status',helperSnapshot(2))).code).toBe(200)
   expect(observer.value?.statusLine).toBe('Original startup caption')
+  await vi.waitFor(()=>expect(observer.value?.terminalRewindDraft).toBe(true))
+  recalledDraftAvailable=false
   cachedMainStatus='Original startup caption'
   const readWorkerConfig = async () => JSON.parse(await readFile(join(worker,'observer.json'),'utf8'))
   const beforeRenewal = await readWorkerConfig()
@@ -247,6 +250,7 @@ it.each([false,true])('binds child drawing and reverse prompts to the original w
   expect(observer.value?.statusLine).toBeUndefined()
   expect((await post('/background-status',oldReport)).code).toBe(409)
   configured=await post('/background-status',helperSnapshot(1));expect(configured.code).toBe(200)
+  await vi.waitFor(()=>expect(observer.value?.terminalRewindDraft).toBeUndefined())
   expect(await observer.desktopTransport()).toBe(transport)
   const afterRenewal = await readWorkerConfig()
   expect(afterRenewal.transportEpoch).toBe(beforeRenewal.transportEpoch)

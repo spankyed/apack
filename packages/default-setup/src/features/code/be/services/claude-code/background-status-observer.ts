@@ -258,7 +258,8 @@ export async function createClaudeBackgroundStatusObserver(options: {
       const held = childUi, registration = status.registration, sequence = status.sequence
       if (!held || !released) return
       const current = () => !closed && released && childUi === held && registration === status.registration && sequence === status.sequence
-      if (held.rewindDraft) await refreshRewindDraft(held)
+      // A replacement observer has no cached value and may have missed the native notification.
+      if (held.rewindDraft !== false) await refreshRewindDraft(held)
       if (!current()) return
       const observed = await held.transport.request({subtype: 'apack_background_status_snapshot'}) as Record<string, unknown> | null
       if (!observed || !current() || observed.sessionId !== held.owner.identity.activeSessionId) return
@@ -371,7 +372,7 @@ export async function createClaudeBackgroundStatusObserver(options: {
             if (!reportCurrent()) return pending()
             formatter ??= createClaudeBackgroundFormatter({launcher: path, socketPath, brokerToken: token, changed})
           }
-          if (childUi?.rewindDraft && reportCurrent()) void refreshRewindDraft(childUi)
+          if (childUi && childUi.rewindDraft !== false && reportCurrent()) void refreshRewindDraft(childUi)
           const result = formatter?.configure(value)
           formatterRegistration = status.registration; formatterSequence = status.sequence
           changed(); reply(200, result ?? {}); return
