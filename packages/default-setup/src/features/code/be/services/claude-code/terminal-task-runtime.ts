@@ -331,8 +331,19 @@ async function nativeTaskControl(n,binding,request,abort,current){
   current();return {details:{taskId:task.id,name:String(task.description??task.summary??task.workflowName??'Workflow').slice(0,256),status:task.status,canInput:false,canMessage:false,workflow:{...nativeWorkflowProgress(n,task),...nativeWorkflowTaskFlags(n,task),...(typeof task.workflowName==='string'?{name:task.workflowName.slice(0,256)}:{}),...(typeof task.workflowRunId==='string'?{runId:task.workflowRunId.slice(0,256)}:{}),agentCount:numeric(task.agentCount)??0,phaseCount:Array.isArray(task.phases)?task.phases.length:0},metadata:{promptTruncated:false,errorTruncated:(task.error?.length??0)>16384,...(typeof task.error==='string'?{error:task.error.slice(0,16384)}:{}),...(start===undefined?{}:{elapsedMs:Math.max(0,(end??Date.now())-start)}),tokenCount:numeric(task.totalTokens),toolUseCount:numeric(task.totalToolCalls)},messages:[],truncated:false}};
  }
  if(request.operation==='foreground'){
-  if(typeof binding.view?.show!=='function'||await binding.view.show({agentId:request.task_id})!=='shown')throw Error('Native Agent view is unavailable');
-  current();if(context.getAppState().viewingAgentTaskId!==task.id)throw Error('Native view moved during selection');
+  if(typeof binding.view?.show!=='function')throw Error('Claude has not made the Agent view available.');
+  const shown=await binding.view.show({agentId:request.task_id});
+  current();
+  switch(shown){
+   case 'shown':break;
+   case 'unknown':throw Error('Claude no longer lists this Agent.');
+   case 'hidden':throw Error('Claude does not show this Agent in its task list.');
+   case 'ended':throw Error('This Agent has ended.');
+   case 'moved':throw Error('The native view moved while Claude was opening this Agent.');
+   case 'elsewhere':throw Error('This Agent’s transcript is in another session.');
+   default:throw Error('Claude did not open this Agent.');
+  }
+  if(context.getAppState().viewingAgentTaskId!==task.id)throw Error('Native view moved during selection');
   return {view:{taskId:request.task_id}};
  }
  if(['skip_worker','retry_worker','pause_workflow','resume_workflow'].includes(request.operation))throw Error('Worker controls require a native Workflow');

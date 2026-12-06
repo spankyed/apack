@@ -543,13 +543,21 @@ it('uses original native view selection and returns only after exact registry se
   expect(await f.request('background', 'agent-a', vi.fn(), '', { taskId: 'agent-a', revision: 3 })).toEqual({ view: { taskId: null } })
   expect(f.show).toHaveBeenLastCalledWith({}); expect(f.nativeState.viewingAgentTaskId).toBeUndefined()
 })
-it('refuses native selection denial, moved selection and foreign return requests', async () => {
-  const f = fixture(); f.show.mockResolvedValueOnce('hidden')
-  await expect(f.request('foreground')).rejects.toThrow('unavailable')
+it('reports the original selection refusals and still rejects moved and foreign views', async () => {
+  const f = fixture()
+  for (const [outcome, message] of [
+    ['unknown', 'no longer lists this Agent'], ['hidden', 'does not show this Agent'],
+    ['ended', 'This Agent has ended'], ['moved', 'view moved while Claude was opening'],
+    ['elsewhere', 'transcript is in another session'],
+  ] as const) {
+    f.show.mockResolvedValueOnce(outcome)
+    await expect(f.request('foreground')).rejects.toThrow(message)
+  }
   f.show.mockResolvedValueOnce('shown'); await expect(f.request('foreground')).rejects.toThrow('moved')
+  f.show.mockClear()
   f.nativeState.viewingAgentTaskId = 'registry-a'
   await expect(f.request('background', 'other-agent', vi.fn(), '', { taskId: 'other-agent', revision: 3 })).rejects.toThrow('view changed')
-  expect(f.show).toHaveBeenCalledTimes(2)
+  expect(f.show).not.toHaveBeenCalled()
 })
 
 it('returns from a retired native view safely but refuses empty task identity', async () => {
