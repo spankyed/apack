@@ -12,6 +12,7 @@ import type { ActionMeta } from '@apackdev/sdk/build';
 import type { Services, EntityId } from '#generated/services.ts';
 import { getClaudeState, persistClaudeState, updateChatState, dequeueMessage } from './_helpers/thread-context.ts';
 import { DONT_BYPASS } from './_helpers/auto-approve.ts';
+import { parseCommandArguments } from './_helpers/command-arguments.ts';
 
 export const meta: ActionMeta = {
   label: 'CC: Run Command',
@@ -29,6 +30,7 @@ type Handler = (
   args: string[],
   services: Services,
   threadId?: string,
+  rawText?: string,
 ) => Promise<{ text: string; data?: any }>;
 
 // ── Passthrough commands ─────────────────────────────────────────────
@@ -79,7 +81,8 @@ export async function action(
 ) {
   const { command, text, threadId } = params;
   const name = (command as string).replace(/^cc-/, '');
-  const args = text?.trim() ? text.trim().split(/\s+/) : [];
+  const input = typeof text === 'string' ? text.trim() : '';
+  const args = input ? input.split(/\s+/) : [];
 
   const handler = handlers[name];
 
@@ -87,7 +90,7 @@ export async function action(
 
   if (handler) {
     try {
-      result = await handler(args, services, threadId);
+      result = await handler(args, services, threadId, input);
     } catch (error: any) {
       result = { text: `cc-${name} failed: ${error?.message || 'Unknown error'}` };
     }
@@ -365,7 +368,7 @@ async function handleStats(
   return { text: lines.join('\n'), data: { version, auth, settings } };
 }
 
-async function handleMcp(args: string[], services: Services, threadId?: string) {
+async function handleMcp(args: string[], services: Services, threadId?: string, rawText = '') {
   const status = args.length === 0 || args[0] === 'list' || args[0] === 'status';
   const operation = args[0] === 'reconnect' || args[0] === 'enable' || args[0] === 'disable' ? args[0] : undefined;
   if (operation && (args.length !== 2 || !args[1]?.trim())) return { text: 'Usage: cc-mcp reconnect|enable|disable <server-name>' };
@@ -386,8 +389,18 @@ async function handleMcp(args: string[], services: Services, threadId?: string) 
   }
   if (operation) return { text: 'No live Claude conversation. Start a conversation before controlling its MCP connections.' };
   if (args[0] === 'status') return { text: 'No live Claude conversation. Use cc-mcp list to inspect saved configuration.' };
-  const output = await makePassthroughHandler({ cmd: 'mcp', defaultArgs: ['list'] })(args, services, threadId);
-  return status ? { ...output, text: `Saved MCP configuration:\n${output.text}` } : output;
+  const prior = threadId ? getClaudeState(services, threadId) : undefined;
+  const cwd = prior?.cwdOverride || prior?.cwd;
+  // Keep a bare JSON object as one argument. Quoted input uses the shared literal argv parser.
+  const config = args[0] === 'add-json' ? /^(.*?)\s+(\{.*\})(?:\s+(.*))?$/s.exec(rawText) : null;
+  const argv = config
+    ? [...parseCommandArguments(config[1]!), config[2]!, ...parseCommandArguments(config[3] ?? '')]
+    : parseCommandArguments(rawText);
+  const result = await services.cli.claudeCode.exec(['mcp', ...(argv.length ? argv : ['list'])], {
+    ...(cwd && { cwd }), ...claudeProfileOptions(prior),
+  });
+  const output = (result.stdout + result.stderr).trim() || '(no output from cc-mcp)';
+  return { text: status ? `Saved MCP configuration:\n${output}` : output };
 }
 
 async function handleRename(

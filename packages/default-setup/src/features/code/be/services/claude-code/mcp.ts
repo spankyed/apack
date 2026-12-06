@@ -1,9 +1,9 @@
 /**
  * `claude mcp` — Model Context Protocol server management.
  *
- * Covers the full subcommand surface: list/get/add-json/add-from-claude-desktop
- * /remove/reset-project-choices. Does NOT wrap `claude mcp serve` — that's a
- * long-lived stdio process better driven via `runner.spawnStream` directly.
+ * One-shot helpers for list, get and remove. The `/cc-mcp` command routes
+ * other saved-configuration operations to the native CLI. `claude mcp serve`
+ * uses a long-lived stdio process.
  */
 
 import { run, runJson, scopeArg, type SubcommandOptions } from './subcommand.ts'

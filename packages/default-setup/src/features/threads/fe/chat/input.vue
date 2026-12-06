@@ -1183,7 +1183,8 @@ const handleSubmit = async () => {
     if (appCommand) {
       const commandName = appCommand.name
       const prefix = `/${commandName} `
-      const bodyText = md.startsWith(prefix) ? md.slice(prefix.length) : md.slice(`/${commandName}`.length)
+      const commandText = commandName === 'cc-mcp' ? doc.textBetween(0, doc.content.size, '\n') : md
+      const bodyText = commandText.startsWith(prefix) ? commandText.slice(prefix.length) : commandText.slice(`/${commandName}`.length)
       emit('send-command', commandName, bodyText.trim(), references)
       if (editor.state.doc === doc) {
         const { tr } = editor.state

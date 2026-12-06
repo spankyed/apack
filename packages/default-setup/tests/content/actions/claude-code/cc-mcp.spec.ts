@@ -28,7 +28,7 @@ it('reads the existing print handle without another process',async()=>{
 })
 it('distinguishes no live owner from saved configuration without starting one for status',async()=>{
  const f=fixture();expect((await f.run('status')).text).toContain('No live Claude conversation');expect(f.exec).not.toHaveBeenCalled()
- expect((await f.run('list')).text).toContain('Saved MCP configuration:');expect(f.exec).toHaveBeenCalledWith(['mcp','list'])
+ expect((await f.run('list')).text).toContain('Saved MCP configuration:');expect(f.exec).toHaveBeenCalledWith(['mcp','list'], {})
 })
 
 it.each(['reconnect','enable','disable'])('routes %s to the live owner without a configuration process',async operation=>{
@@ -41,4 +41,30 @@ it('requires a live owner and one exact server name for mutations',async()=>{
  const f=fixture();expect((await f.run('enable research')).text).toContain('No live Claude conversation')
  expect((await f.run('reconnect')).text).toContain('Usage:');expect((await f.run('disable research extra')).text).toContain('Usage:')
  expect(f.exec).not.toHaveBeenCalled()
+})
+
+
+it.each([false, true])('passes one native add-json argument with the thread project and saved Claude profile (quoted: %s)', async quoted => {
+ const f = fixture()
+ repository.threadCommands.update(f.id, { context: { claudeCode: {
+  cwdOverride: '/projects/selected', cwd: '/projects/remembered',
+  profile: { configDir: '/profiles/selected', secureStorageConfigDir: '/profiles/selected-credentials' },
+ } } })
+ const config = '{"type": "stdio", "command": "node", "args": ["/path with spaces/server.js", "--tag=release notes"]}'
+ await f.run(`add-json release-review ${quoted ? `'${config}'` : config} --scope project`)
+ expect(f.exec).toHaveBeenCalledExactlyOnceWith(['mcp', 'add-json', 'release-review', config, '--scope', 'project'], {
+  cwd: '/projects/selected',
+  env: { CLAUDE_CONFIG_DIR: '/profiles/selected', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/profiles/selected-credentials' },
+ })
+})
+
+it('uses the saved session directory for both configuration reads and standalone mutations', async () => {
+ const f = fixture()
+ repository.threadCommands.update(f.id, { context: { claudeCode: { cwd: '/projects/remembered' } } })
+ await f.run('list')
+ await f.run('reset-project-choices')
+ expect(f.exec.mock.calls).toEqual([
+  [['mcp', 'list'], { cwd: '/projects/remembered' }],
+  [['mcp', 'reset-project-choices'], { cwd: '/projects/remembered' }],
+ ])
 })

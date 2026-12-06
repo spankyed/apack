@@ -28,3 +28,5 @@ name: Claude Code commands
 **cc-goal**: <condition> | clear | (no args for status)
 
 `/cc-mcp reconnect <server>`, `/cc-mcp enable <server>` and `/cc-mcp disable <server>` control the current live conversation through Claude’s native connection manager. Enable/disable requests are idempotent. Without a live owner they do not launch a configuration process. Native trust and managed-policy restrictions still apply.
+
+`/cc-mcp add-json <name> '<JSON object>' --scope <local|project|user>` saves a server through Claude in the thread’s project and profile. For example, `/cc-mcp add-json release-review '{"type":"http","url":"https://mcp.example.com/review"}' --scope project` saves a project server. Start or reopen a Claude conversation to check the connection in `/cc-mcp status`.
