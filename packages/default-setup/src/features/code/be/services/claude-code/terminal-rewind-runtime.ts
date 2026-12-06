@@ -55,6 +55,18 @@ function observeNativeRewindController(n,controller,getEntry){
      attempt.summary.accepted=true;
     }
     return Reflect.apply(value,owner,arguments);
+   }:key==='handleRestoreMessage'?async function(message,source){
+    const entry=getEntry(),attempt=nativeRewindCloseScope.getStore();
+    if(!attempt?.direct||attempt!==entry?.rewindAttempt)return Reflect.apply(value,owner,arguments);
+    if(attempt.started||message?.uuid!==attempt.target||source!=='message_selector')
+     throw Error('Claude’s conversation restore selection changed. Your draft was kept.');
+    entry.current();
+    attempt.started=true;
+    try{
+     const result=await Reflect.apply(value,owner,arguments);
+     attempt.returned=true;
+     return result;
+    }finally{attempt.settled=true;}
    }:key==='resume'?async function(sessionId,record,reason){
     const entry=getEntry(),attempt=nativeRewindCloseScope.getStore();
     if(!attempt||attempt!==entry?.rewindResume)return Reflect.apply(value,owner,arguments);
@@ -206,7 +218,7 @@ function nativeRewindClosed(entry){
  const nativeComplete=attempt.nativeClosed&&attempt.returned;
  const correctHistory=attempt.summary
   ?nativeComplete&&nativeRewindSummaryApplied(entry,attempt,targetPresent)
-  :targetPresent===(attempt.choice==='code')&&(attempt.choice==='conversation'||nativeComplete);
+  :targetPresent===(attempt.choice==='code')&&(!attempt.direct&&attempt.choice==='conversation'||nativeComplete);
  if(correctHistory){entry.rewindRestored=true;return {open:false,restored:true};}
  if(!nativeRewindActionPending(attempt))return {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'};
  return {open:true,rewind:attempt.waiting};
@@ -225,7 +237,8 @@ function nativeRewindSummaryOption(frame,direction){
  return frame.control.options.find(option=>option.type==='input'&&option.value===expected.value&&option.label===expected.label&&typeof option.onChange==='function');
 }
 function nativeRewindActionPending(attempt){
- return attempt&&(Date.now()<attempt.deadline||attempt.choice!=='conversation'&&!attempt.settled);
+ return attempt&&!(attempt.direct&&attempt.settled&&!attempt.returned)
+  &&(Date.now()<attempt.deadline||attempt.choice!=='conversation'&&!attempt.settled);
 }
 async function nativeRewindPanel(n,entry,request){
  if(entry.rewindResume&&!entry.closed)throw Error('Claude is still resuming the previous session.');
@@ -233,11 +246,12 @@ async function nativeRewindPanel(n,entry,request){
   if(request.operation!=='rewind-read')throw Error('Native Rewind picker expired');
   return entry.rewindResume?readNativeRewindResume(n,entry,entry.sessionId):nativeRewindClosed(entry);
  }
- const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
- if(nativeRewindActionPending(entry.rewindAttempt)){
-  if(request.operation==='rewind-read')return {open:true,rewind:entry.rewindAttempt.waiting};
+ const inFlight=entry.rewindAttempt;
+ if(nativeRewindActionPending(inFlight)){
+  if(request.operation==='rewind-read')return {open:true,rewind:inFlight.waiting};
   throw Error('Claude is still restoring the conversation.');
  }
+ const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
  if(request.operation==='rewind-read')return {open:true,rewind:snapshot};
  if(!action||action.revision!==snapshot.revision||snapshot.disabled||before.consumed)throw Error('Native Rewind controls changed; refresh before choosing.');
  const row=action.kind==='row'&&snapshot.stage==='history'?snapshot.rows.find(row=>row.id===action.id):undefined;
@@ -254,8 +268,15 @@ async function nativeRewindPanel(n,entry,request){
  before.consumed=true;
  entry.rewindAttempt=undefined;
  const deadline=Date.now()+2500;
- if(row)await before.control.onSelect(row.index);
- else if(choice||summaryOption){
+ if(row){
+  if(target){
+   const attempt={target,direct:true,choice:'conversation',deadline:Date.now()+30000,
+    waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+   entry.rewindAttempt=attempt;
+   try{await nativeRewindCloseScope.run(attempt,()=>before.control.onSelect(row.index));}
+   finally{if(!attempt.started)entry.rewindAttempt=undefined;}
+  }else await before.control.onSelect(row.index);
+ }else if(choice||summaryOption){
   const attempt={target,deadline,choice:choice?.value??summaryOption.value,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
   entry.rewindAttempt=attempt;
   try{
@@ -284,14 +305,18 @@ async function nativeRewindPanel(n,entry,request){
     const result=nativeRewindClosed(entry);
     if(!result.open)return result;
    }else if(!target)return {open:false};
-   else if(nativeRewindTargetPresent(entry,target)===false){entry.rewindRestored=true;return {open:false,restored:true};}
   }else if(!choice&&!summaryOption){
-   const after=nativeRewindFrame(n,entry);
-   if(after!==before)return {open:true,rewind:after.snapshot};
+   const attempt=entry.rewindAttempt;
+   if(attempt?.direct&&attempt.settled&&!attempt.returned)entry.rewindAttempt=undefined;
+   if(!entry.rewindAttempt){
+    const after=nativeRewindFrame(n,entry);
+    if(after!==before)return {open:true,rewind:after.snapshot};
+   }
   }
   await new Promise(resolve=>setTimeout(resolve,50));
  }
  if(entry.closed)return entry.rewindAttempt?nativeRewindClosed(entry):{open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'};
+ if(entry.rewindAttempt?.direct&&nativeRewindActionPending(entry.rewindAttempt))return {open:true,rewind:entry.rewindAttempt.waiting};
  const after=nativeRewindFrame(n,entry);
  if(after.snapshot.stage==='notice'&&after.snapshot.paragraphs.length)return {open:true,rewind:after.snapshot};
  return {open:true,rewind:after.snapshot,problem:'Claude has not updated the Rewind picker yet.'};

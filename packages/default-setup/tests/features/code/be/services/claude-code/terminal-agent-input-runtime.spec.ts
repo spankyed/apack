@@ -255,9 +255,53 @@ async function openRewindPicker(f: ReturnType<typeof fixture>, sessionController
     expect(value.panel?.commandName).toBe('rewind')
     panelId = value.panel!.id
   })
-  const mounted = f.show.mock.lastCall![0] as {props:{onClose:()=>void;sessionController?:{handleSummarize:(message:object,context:string|undefined,direction:string)=>Promise<void>}}}
+  const mounted = f.show.mock.lastCall![0] as {props:{
+    onClose:()=>void
+    sessionController?:{
+      handleSummarize:(message:object,context:string|undefined,direction:string)=>Promise<void>
+      handleRestoreMessage:(message:object,source:string)=>Promise<void>
+    }
+  }}
   return { request: {client_id:'client', panel_id:panelId, operation:'rewind-read'}, pickerProps:mounted.props }
 }
+
+it('waits for a legacy direct Rewind to settle and for its active history to update', async () => {
+  const f = fixture(false, true)
+  const releaseRestore = Promise.withResolvers<void>(), closed = Promise.withResolvers<void>()
+  const target = {uuid:randomUUID(), type:'user', message:{content:'Legacy rewind input'}}
+  const restore = vi.fn(async (_message:object, _source:string) => releaseRestore.promise)
+  const {request,pickerProps} = await openRewindPicker(f,{handleRestoreMessage:restore})
+  f.parentRows.push(target)
+  const onSelect = vi.fn((index:number) => {
+    expect(index).toBe(0)
+    // The pinned list forwards the action without returning the restore promise.
+    void pickerProps.sessionController!.handleRestoreMessage(target,'message_selector').then(() => {
+      pickerProps.onClose()
+      closed.resolve()
+    })
+  })
+  const current = {uuid:randomUUID()}
+  const row = (message:{uuid:string},isCurrent=false) => ({key:message.uuid,props:{children:{props:{message,isCurrent}}}})
+  f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[
+      {memoizedProps:{onSelect,children:[row(target),row(current,true)]}},
+    ]}]},
+  ]})
+  const history = await f.controller.panel(f.native,request)
+  const action={kind:'row',revision:history.rewind!.revision,id:target.uuid}
+  const result=f.controller.panel(f.native,{...request, operation:'rewind-action',action})
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledExactlyOnceWith(target,'message_selector'))
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{disabled:true}})
+  await expect(f.controller.panel(f.native,{...request, operation:'rewind-action',action})).rejects.toThrow('still restoring')
+  f.setParentRowsReadable(false)
+  releaseRestore.resolve()
+  await closed.promise
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{disabled:true}})
+  f.parentRows.length=0
+  f.setParentRowsReadable(true)
+  await expect(result).resolves.toEqual({open:false,restored:true})
+  await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
+})
 
 it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewind panel bound through %s', async (scenario) => {
   const f = fixture(false, true)
