@@ -53,9 +53,8 @@ export function createKeyboardHandler({ cfg, getEditor, getInHistoryMode, getPau
   let lastEscTime = 0
 
   return (view: EditorView, event: KeyboardEvent) => {
-    // Skip shortcuts during IME composition so Tab/Enter mid-Pinyin etc.
-    // don't hijack composition commit.
-    if (event.isComposing) return false
+    // Chromium can report the IME key before compositionstart updates the editor.
+    if (event.isComposing || event.keyCode === 229 || view.composing) return false
 
     // ESC handling:
     //   1. popup active → let popup close (return false)

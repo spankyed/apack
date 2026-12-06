@@ -1,4 +1,6 @@
 import { ref, computed } from 'vue'
+import { readDurableClaudeWindowAttachments, saveDurableClaudeWindowAttachments } from '../native-window-draft-storage.ts'
+import { claudeWindowStorageKey } from '../native-window-storage.ts'
 import type { FileReference, ImageReference, MessageReferences } from '#generated/types.ts'
 
 export interface PendingImage {
@@ -37,10 +39,72 @@ function isImageFile(fileName: string): boolean {
   return IMAGE_EXTENSIONS.has(ext)
 }
 
-export function useAttachments() {
-  const pendingImages = ref<PendingImage[]>([])
-  const pendingFiles = ref<PendingFile[]>([])
+function attachmentDraft(storageKey: string | undefined) {
+  const images = ref<PendingImage[]>([])
+  const files = ref<PendingFile[]>([])
+  const loading = ref(!!storageKey)
 
+  function persist() {
+    if (!storageKey || loading.value) return
+    // IndexedDB needs plain data, while Vue wraps array entries in proxies.
+    saveDurableClaudeWindowAttachments(storageKey, {
+      images: images.value.map(image => ({ ...image })),
+      files: files.value.map(file => ({ ...file })),
+    })
+  }
+
+  if (storageKey) {
+    void readDurableClaudeWindowAttachments(storageKey).then(saved => {
+      const addedWhileLoading = images.value.length > 0 || files.value.length > 0
+      if (saved) {
+        images.value = [...saved.images, ...images.value]
+        files.value = [...saved.files, ...files.value]
+      }
+      loading.value = false
+      if (addedWhileLoading) persist()
+    }, () => {
+      loading.value = false
+      if (images.value.length || files.value.length) persist()
+    })
+  }
+
+  return {
+    images, files, loading,
+    setImages(next: PendingImage[]) { images.value = next; persist() },
+    setFiles(next: PendingFile[]) { files.value = next; persist() },
+    setBoth(nextImages: PendingImage[], nextFiles: PendingFile[]) {
+      images.value = nextImages
+      files.value = nextFiles
+      persist()
+    },
+  }
+}
+
+export function useAttachments(threadId: () => string | undefined, scope: 'parent-attachments' | 'background-reply-attachments' = 'parent-attachments') {
+  // The composer stays mounted across conversations. In-flight reads, uploads and
+  // pickers belong to the draft that started them, even after its tab is hidden.
+  const drafts = new Map<string | undefined, ReturnType<typeof attachmentDraft>>()
+  const activeDraft = () => {
+    const owner = threadId()
+    let draft = drafts.get(owner)
+    if (!draft) {
+      const storageKey = owner && typeof indexedDB !== 'undefined'
+        ? claudeWindowStorageKey(scope, owner) : undefined
+      draft = attachmentDraft(storageKey)
+      drafts.set(owner, draft)
+    }
+    return draft
+  }
+  const pendingImages = computed({
+    get: () => activeDraft().images.value,
+    set: images => activeDraft().setImages(images),
+  })
+  const pendingFiles = computed({
+    get: () => activeDraft().files.value,
+    set: files => activeDraft().setFiles(files),
+  })
+
+  const attachmentsLoading = computed(() => activeDraft().loading.value)
   const hasAttachments = computed(() => pendingImages.value.length > 0 || pendingFiles.value.length > 0)
 
   const getUniqueName = (proposed: string, existing: Set<string>): string => {
@@ -52,18 +116,19 @@ export function useAttachments() {
     return `${base} ${counter}${ext}`
   }
 
-  const addPendingImage = (blob: Blob, fileName?: string) => {
-    const batchNames = new Set(pendingImages.value.map(img => img.name))
+  const addPendingImage = (draft: ReturnType<typeof attachmentDraft>, blob: Blob, fileName?: string) => {
     const ext = blob.type.split('/')[1] || 'png'
-    const name = getUniqueName(fileName || `image.${ext}`, batchNames)
     const reader = new FileReader()
     reader.onload = () => {
-      pendingImages.value = [...pendingImages.value, { dataUrl: reader.result as string, name }]
+      const names = new Set(draft.images.value.map(image => image.name))
+      const name = getUniqueName(fileName || `image.${ext}`, names)
+      draft.setImages([...draft.images.value, { dataUrl: reader.result as string, name }])
     }
     reader.readAsDataURL(blob)
   }
 
   const addImageFromUrl = async (src: string) => {
+    const draft = activeDraft()
     try {
       const response = await fetch(src)
       if (!response.ok) return
@@ -71,7 +136,7 @@ export function useAttachments() {
       if (blob.size === 0 || blob.size > MAX_IMAGE_SIZE) return
       const mime = blob.type || EXT_TO_MIME[new URL(src).pathname.split('.').pop()?.toLowerCase() ?? '']
       if (!mime) return
-      addPendingImage(blob.type ? blob : new Blob([blob], { type: mime }))
+      addPendingImage(draft, blob.type ? blob : new Blob([blob], { type: mime }))
     } catch (err) {
       console.error('Failed to fetch pasted image:', err)
     }
@@ -80,14 +145,56 @@ export function useAttachments() {
   const handlePaste = (event: ClipboardEvent) => {
     const items = event.clipboardData?.items
     if (!items) return
+    const draft = activeDraft()
     for (const item of items) {
       if (item.type.startsWith('image/')) {
         event.preventDefault()
         const file = item.getAsFile()
         if (!file || !ALLOWED_IMAGE_TYPES.has(file.type) || file.size > MAX_IMAGE_SIZE) continue
-        addPendingImage(file, file.name || undefined)
+        addPendingImage(draft, file, file.name || undefined)
       }
     }
+  }
+
+  const imageTransfers = ref(0)
+  const imageTransferPending = computed(() => imageTransfers.value > 0)
+  const imageTransferProblem = ref<string>()
+  function captureTransferredImages(transfer: DataTransfer): boolean {
+    const files = transfer.files.length ? Array.from(transfer.files) : Array.from(transfer.items)
+      .filter(item => item.kind === 'file').map(item => item.getAsFile())
+    if (!files.length || files.some(file => !file || !ALLOWED_IMAGE_TYPES.has(file.type)
+      || !file.size || file.size > MAX_IMAGE_SIZE)) return false
+    const draft = activeDraft()
+    imageTransferProblem.value = undefined
+    imageTransfers.value++
+    const reads = files.map(file => new Promise<{dataUrl:string; file:File}>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve({dataUrl: String(reader.result), file: file!})
+      reader.onerror = () => reject(reader.error)
+      reader.onabort = () => reject(new Error('Image file read was interrupted'))
+      reader.readAsDataURL(file!)
+    }))
+    void Promise.all(reads).then(results => {
+      const names = new Set(draft.images.value.map(image => image.name))
+      const images = results.map(({dataUrl, file}) => {
+        const name = getUniqueName(file.name || 'image.' + file.type.slice(6), names)
+        names.add(name)
+        return {dataUrl, name}
+      })
+      draft.setImages([...draft.images.value, ...images])
+    }).catch(() => { imageTransferProblem.value = 'Claude could not read the pasted images.' })
+      .finally(() => { imageTransfers.value-- })
+    return true
+  }
+
+  const restoreQueuedImages = (images: readonly import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeImage[]) => {
+    const names = new Set(pendingImages.value.map(image => image.name))
+    const restored = images.map(({mediaType, data}) => {
+      const name = getUniqueName(`image.${mediaType.slice('image/'.length)}`, names)
+      names.add(name)
+      return {dataUrl: `data:${mediaType};base64,${data}`, name}
+    })
+    pendingImages.value = [...pendingImages.value, ...restored]
   }
 
   const removeImage = (i: number) => {
@@ -99,6 +206,7 @@ export function useAttachments() {
     if (!files?.length) return
     const getPath = window.electronAPI?.fileUtils?.getPathForFile
     if (!getPath) return
+    const draft = activeDraft()
     const newFiles = await Promise.all(Array.from(files).map(async (file) => {
       const p = getPath(file) as string
       if (!p) return null
@@ -116,10 +224,11 @@ export function useAttachments() {
       return { name, path: p, typeLabel: getFileTypeLabel(name), isImage: isImg, previewUrl }
     }))
     const valid: PendingFile[] = newFiles.filter((f) => f !== null)
-    if (valid.length) pendingFiles.value = [...pendingFiles.value, ...valid]
+    if (valid.length) draft.setFiles([...draft.files.value, ...valid])
   }
 
   const openFilePicker = async () => {
+    const draft = activeDraft()
     const result = await window.electronAPI?.fileUtils.selectPath({
       type: 'file',
       allowMultiple: true,
@@ -140,41 +249,45 @@ export function useAttachments() {
       }
       return { name, path: p, typeLabel: getFileTypeLabel(name), isImage: isImg, previewUrl }
     }))
-    pendingFiles.value = [...pendingFiles.value, ...newFiles]
+    draft.setFiles([...draft.files.value, ...newFiles])
   }
 
   const removeFile = (i: number) => {
     pendingFiles.value = pendingFiles.value.filter((_, idx) => idx !== i)
   }
 
-  const collectAttachments = async (entityId: string): Promise<MessageReferences | undefined> => {
-    const imageRefs: ImageReference[] = []
-    for (const img of pendingImages.value) {
-      const match = img.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/)
-      if (match) {
-        const url = await window.electronAPI?.media.upload(entityId, match[2], match[1])
-        if (url) imageRefs.push({ url, name: img.name })
-      }
-    }
-    const files: FileReference[] = pendingFiles.value.map(f => ({
-      name: f.name, path: f.path, typeLabel: f.typeLabel,
-      isImage: f.isImage,
-      // previewUrl deliberately omitted — base64 not stored
-    }))
-    if (!imageRefs.length && !files.length) return undefined
+  /** Snapshot both values and identities before any upload yields to later composer edits. */
+  const captureAttachments = () => {
+    const draft = activeDraft()
+    const images = draft.images.value.map(item => ({ item, dataUrl: item.dataUrl, name: item.name }))
+    const capturedFiles = draft.files.value.slice()
+    const files: FileReference[] = capturedFiles.map(f => ({ name: f.name, path: f.path, typeLabel: f.typeLabel, isImage: f.isImage }))
     return {
-      ...(imageRefs.length && { images: imageRefs }),
-      ...(files.length && { files }),
+      async collect(entityId: string): Promise<MessageReferences | undefined> {
+        const imageRefs: ImageReference[] = []
+        for (const img of images) {
+          const match = img.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/)
+          if (!match) throw new Error(`Cannot upload image: ${img.name}`)
+          const url = await window.electronAPI?.media.upload(entityId, match[2], match[1])
+          if (!url) throw new Error(`Image upload failed: ${img.name}`)
+          imageRefs.push({ url, name: img.name })
+        }
+        if (!imageRefs.length && !files.length) return undefined
+        return { ...(imageRefs.length ? { images: imageRefs } : {}), ...(files.length ? { files } : {}) }
+      },
+      clear() {
+        const imageItems = new Set(images.map(image => image.item)), fileItems = new Set(capturedFiles)
+        draft.setBoth(
+          draft.images.value.filter(image => !imageItems.has(image)),
+          draft.files.value.filter(file => !fileItems.has(file)),
+        )
+      },
     }
-  }
-
-  const clearAll = () => {
-    pendingImages.value = []
-    pendingFiles.value = []
   }
 
   /** Restore pending attachments from a persisted MessageReferences (e.g. on revert). */
   const restoreFromReferences = async (refs: MessageReferences) => {
+    const draft = activeDraft()
     // Restore images — fetch uploaded URLs back into data URLs for the pending state
     if (refs.images?.length) {
       await Promise.all(refs.images.map(async (img) => {
@@ -186,7 +299,7 @@ export function useAttachments() {
           const mime = blob.type || 'image/png'
           const reader = new FileReader()
           reader.onload = () => {
-            pendingImages.value = [...pendingImages.value, { dataUrl: reader.result as string, name: img.name }]
+            draft.setImages([...draft.images.value, { dataUrl: reader.result as string, name: img.name }])
           }
           reader.readAsDataURL(blob.type ? blob : new Blob([blob], { type: mime }))
         } catch { /* image no longer accessible */ }
@@ -207,7 +320,7 @@ export function useAttachments() {
         }
         return { name: f.name, path: f.path, typeLabel: f.typeLabel, isImage: f.isImage, previewUrl }
       }))
-      pendingFiles.value = [...pendingFiles.value, ...restored]
+      draft.setFiles([...draft.files.value, ...restored])
     }
   }
 
@@ -215,14 +328,18 @@ export function useAttachments() {
     pendingImages,
     pendingFiles,
     hasAttachments,
+    attachmentsLoading,
     handlePaste,
+    captureTransferredImages,
+    imageTransferPending,
+    imageTransferProblem,
     handleFileDrop,
     addImageFromUrl,
     removeImage,
+    restoreQueuedImages,
     openFilePicker,
     removeFile,
-    collectAttachments,
-    clearAll,
+    captureAttachments,
     restoreFromReferences,
   }
 }

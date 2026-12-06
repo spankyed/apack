@@ -1,3 +1,5 @@
+import { parseClaudeAutoCompactWindow } from '../../../common/native-auto-compact.ts'
+import { copyClaudeChannelSelection } from '../../../common/native-channels.ts'
 /**
  * Pure translation from `QueryOptions` to the argv the CLI expects.
  *
@@ -26,10 +28,12 @@ export function argsFromOptions(opts: QueryOptions): string[] {
 
   // ─── Model / behaviour ────────────────────────────────────────────────────
   if (opts.model) args.push('--model', opts.model)
+  if (opts.includeUnsupportedModels) args.push('--include-unsupported-models')
   if (opts.fallbackModel) args.push('--fallback-model', opts.fallbackModel)
   if (opts.effort) args.push('--effort', opts.effort)
   if (opts.thinking) args.push('--thinking', opts.thinking)
   if (opts.maxThinkingTokens !== undefined) args.push('--max-thinking-tokens', String(opts.maxThinkingTokens))
+  if (opts.autoCompactWindow !== undefined) args.push('--autocompact', String(parseClaudeAutoCompactWindow(opts.autoCompactWindow)))
   if (opts.maxTurns !== undefined) args.push('--max-turns', String(opts.maxTurns))
   if (opts.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(opts.maxBudgetUsd))
   if (opts.agent) args.push('--agent', opts.agent)
@@ -38,6 +42,7 @@ export function argsFromOptions(opts: QueryOptions): string[] {
 
   // ─── Permissions ──────────────────────────────────────────────────────────
   if (opts.permissionMode) args.push('--permission-mode', opts.permissionMode)
+  if (opts.allowDangerouslySkipPermissions) args.push('--allow-dangerously-skip-permissions')
   if (opts.dangerouslySkipPermissions) args.push('--dangerously-skip-permissions')
   if (opts.allowedTools?.length) args.push('--allowed-tools', ...opts.allowedTools)
   if (opts.disallowedTools?.length) args.push('--disallowed-tools', ...opts.disallowedTools)
@@ -65,11 +70,13 @@ export function argsFromOptions(opts: QueryOptions): string[] {
   // ─── System prompt ────────────────────────────────────────────────────────
   if (opts.systemPrompt) args.push('--system-prompt', opts.systemPrompt)
   if (opts.appendSystemPrompt) args.push('--append-system-prompt', opts.appendSystemPrompt)
+  if (opts.systemPromptSnapshot !== undefined) args.push('--system-prompt-snapshot', opts.systemPromptSnapshot ? 'on' : 'off')
   if (opts.systemPromptFile) args.push('--system-prompt-file', opts.systemPromptFile)
   if (opts.appendSystemPromptFile) args.push('--append-system-prompt-file', opts.appendSystemPromptFile)
 
   // ─── MCP / plugins / dirs ─────────────────────────────────────────────────
   if (opts.mcpConfig?.length) args.push('--mcp-config', ...opts.mcpConfig)
+  if (opts.channels?.length) args.push('--channels', ...copyClaudeChannelSelection(opts.channels))
   if (opts.strictMcpConfig) args.push('--strict-mcp-config')
   if (opts.pluginDir?.length) {
     for (const dir of opts.pluginDir) args.push('--plugin-dir', dir)
@@ -78,7 +85,7 @@ export function argsFromOptions(opts: QueryOptions): string[] {
 
   // ─── Settings ─────────────────────────────────────────────────────────────
   if (opts.settings) args.push('--settings', opts.settings)
-  if (opts.settingSources?.length) args.push('--setting-sources', opts.settingSources.join(','))
+  if (opts.settingSources !== undefined) args.push('--setting-sources', opts.settingSources.join(','))
 
   // ─── Structured output ────────────────────────────────────────────────────
   if (opts.jsonSchema !== undefined) args.push('--json-schema', JSON.stringify(opts.jsonSchema))

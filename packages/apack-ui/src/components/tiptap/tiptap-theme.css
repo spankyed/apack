@@ -215,6 +215,11 @@
 }
 
 /* Table */
+.tiptap-viewer-chat :is(.ProseMirror, .tiptap-body) .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .tiptap-wrapper :is(.ProseMirror, .tiptap-body) table {
   border-collapse: collapse;
   width: 100%;
@@ -656,4 +661,9 @@
 .tiptap-wrapper :is(.ProseMirror, .tiptap-body) .search-highlight-current {
   background: rgba(250, 204, 21, 0.6);
   border-radius: 2px;
+}
+
+.tiptap-viewer [data-transcript-math="display"] {
+  max-width: 100%;
+  overflow-x: auto;
 }

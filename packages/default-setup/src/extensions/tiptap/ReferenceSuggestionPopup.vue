@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div
-      v-if="isActive"
+      v-if="isPopupVisible"
       ref="popupEl"
       class="reference-suggestion-popup"
       :style="popupStyle"
@@ -19,7 +19,7 @@
           <component :is="getCategoryIcon(cat.id)" class="reference-suggestion-icon" :size="16" />
           <span>{{ cat.declaration.label }}</span>
         </div>
-        <div v-if="filteredCategories.length === 0" class="reference-suggestion-empty">
+        <div v-if="filteredCategories.length === 0 && !nativeOffer?.rows.length" class="reference-suggestion-empty">
           No matching categories
         </div>
       </template>
@@ -45,15 +45,18 @@
           <span class="reference-suggestion-label">{{ item.label }}</span>
           <span class="reference-suggestion-code" :title="item.shortCode">{{ item.shortCode.length > 12 ? item.shortCode.slice(0, 12) + '…' : item.shortCode }}</span>
         </div>
-        <div v-if="items.length === 0" class="reference-suggestion-empty">
+        <div v-if="items.length === 0 && !nativeOffer?.rows.length" class="reference-suggestion-empty">
           No matching items
         </div>
       </template>
+      <CompletionRows :offer="nativeOffer" :selected-index="selectedIndex - hostRowCount" @hover="selectedIndex = hostRowCount + $event" />
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
+import CompletionRows from '@apackdev/ui/components/tiptap/CompletionRows'
+import { getEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { referenceSuggestionKey, type ReferenceSuggestionState } from './reference-suggestion.ts'
@@ -65,7 +68,9 @@ const props = defineProps<{
   variant?: 'full' | 'chat'
 }>()
 
-const selectedIndex = ref(0)
+const nativeOffer = computed(() => getEditorCompletionOffer(props.editor).value)
+const hostRowCount = computed(() => level.value === 'category' ? filteredCategories.value.length : items.value.length)
+const selectedIndex = ref(-1)
 const popupEl = ref<HTMLElement | null>(null)
 const popupStyle = ref<Record<string, string>>({ bottom: '0px', left: '0px' })
 
@@ -82,6 +87,22 @@ watch(() => props.editor, (editor, _previous, onCleanup) => {
 }, { immediate: true })
 
 const isActive = computed(() => suggestionState.value?.active ?? false)
+const composing = ref(false)
+watch(() => props.editor, (editor, _previous, cleanup) => {
+  const dom = editor.view.dom
+  composing.value = editor.view.composing
+  const start = () => { composing.value = true }
+  const end = () => { composing.value = false }
+  dom.addEventListener('compositionstart', start)
+  dom.addEventListener('compositionend', end)
+  dom.addEventListener('blur', end)
+  cleanup(() => {
+    dom.removeEventListener('compositionstart', start)
+    dom.removeEventListener('compositionend', end)
+    dom.removeEventListener('blur', end)
+  })
+}, { immediate: true })
+const isPopupVisible = computed(() => isActive.value && !composing.value)
 const level = computed(() => suggestionState.value?.level ?? 'category')
 const query = computed(() => suggestionState.value?.query ?? '')
 const selectedCategory = computed(() => suggestionState.value?.selectedCategory ?? null)
@@ -116,21 +137,41 @@ watch([query, level], ([q, lvl]) => {
     categoryQuery: q,
   })
   props.editor.view.dispatch(tr)
-  selectedIndex.value = 0
+  selectedIndex.value = hostRowCount.value ? 0 : -1
 })
 
 const itemQuery = computed(() => (level.value === 'items' ? query.value : ''))
 const { items, categories } = useReferenceItems(selectedCategory, itemQuery, isActive)
 
 watch([filteredCategories, items, level], () => {
-  selectedIndex.value = 0
+  selectedIndex.value = hostRowCount.value ? 0 : -1
+}, { immediate: true })
+watch(() => nativeOffer.value?.id, () => {
+  nextTick(updatePosition)
+  if (selectedIndex.value >= hostRowCount.value) selectedIndex.value = hostRowCount.value ? 0 : -1
 })
 
 function updatePosition() {
-  if (!isActive.value || !suggestionState.value) return
+  if (!isPopupVisible.value || !suggestionState.value) return
 
   try {
-    const coords = props.editor.view.coordsAtPos(suggestionState.value.triggerPos)
+    const view = props.editor.view
+    const coords = view.coordsAtPos(suggestionState.value.triggerPos)
+    const anchor = view.dom.closest('[data-composer-suggestion-anchor]')
+    if (anchor) {
+      const gap = 6
+      const inset = 8
+      const width = Math.min(320, window.innerWidth - inset * 2)
+      const top = Math.min(anchor.getBoundingClientRect().top, window.innerHeight)
+      popupStyle.value = {
+        bottom: `${window.innerHeight - top + gap}px`,
+        left: `${Math.max(inset, Math.min(coords.left, window.innerWidth - inset - width))}px`,
+        width: `${width}px`,
+        minWidth: '0',
+        maxHeight: `${Math.max(0, Math.min(280, top - gap - inset))}px`,
+      }
+      return
+    }
     const left = `${coords.left}px`
 
     if (props.variant === 'full') {
@@ -149,11 +190,15 @@ function updatePosition() {
   }
 }
 
-watch(isActive, (active) => {
-  if (active) {
-    nextTick(updatePosition)
-  }
-})
+watch([isPopupVisible, () => props.editor], ([active, editor], _previous, cleanup) => {
+  if (!active) return
+  updatePosition()
+  const anchor = editor.view.dom.closest('[data-composer-suggestion-anchor]')
+  if (!anchor || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(updatePosition)
+  observer.observe(anchor)
+  cleanup(() => observer.disconnect())
+}, { immediate: true, flush: 'post' })
 
 watch(() => suggestionState.value?.triggerPos, () => {
   if (isActive.value) nextTick(updatePosition)
@@ -174,13 +219,13 @@ onBeforeUnmount(() => {
 })
 
 function handleClickOutside(event: MouseEvent) {
-  if (!isActive.value) return
+  if (!isPopupVisible.value) return
   const target = event.target as Node
   if (popupEl.value?.contains(target)) return
   deactivateAndClean()
 }
 
-watch(isActive, (active) => {
+watch(isPopupVisible, (active) => {
   if (active) {
     document.addEventListener('mousedown', handleClickOutside, true)
   } else {
@@ -196,10 +241,11 @@ function scrollSelectedIntoView() {
 }
 
 function handleKeyDown(event: KeyboardEvent) {
-  if (!isActive.value) return
+  if (!isPopupVisible.value) return
+  if (event.isComposing || event.keyCode === 229 || props.editor.view.composing) return
 
   const currentList = level.value === 'category' ? filteredCategories.value : items.value
-  const maxIndex = Math.max(0, currentList.length - 1)
+  const maxIndex = currentList.length + (nativeOffer.value?.rows.length ?? 0) - 1
 
   switch (event.key) {
     case 'ArrowDown':
@@ -220,6 +266,7 @@ function handleKeyDown(event: KeyboardEvent) {
     case 'Tab':
       event.preventDefault()
       event.stopPropagation()
+      if (selectedIndex.value >= currentList.length) { nativeOffer.value?.rows[selectedIndex.value - currentList.length]?.select(); break }
       if (level.value === 'category') {
         const cat = filteredCategories.value[selectedIndex.value]
         if (cat) selectCategory(cat.id)
@@ -232,6 +279,7 @@ function handleKeyDown(event: KeyboardEvent) {
     case 'Escape':
       event.preventDefault()
       event.stopPropagation()
+      nativeOffer.value?.dismiss()
       deactivateAndClean()
       break
 
@@ -245,7 +293,7 @@ function handleKeyDown(event: KeyboardEvent) {
   }
 }
 
-watch([isActive, () => props.editor], ([active, editor], _previous, onCleanup) => {
+watch([isPopupVisible, () => props.editor], ([active, editor], _previous, onCleanup) => {
   if (!active) return
   const dom = editor.view.dom
   dom.addEventListener('keydown', handleKeyDown, true)

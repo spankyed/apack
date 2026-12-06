@@ -16,7 +16,8 @@
       >
         <span class="command-suggestion-name">/{{ cmd.name }}</span>
       </div>
-      <div v-if="filteredCommands.length === 0" class="command-suggestion-empty">
+      <CompletionRows :offer="nativeOffer" :selected-index="selectedIndex - filteredCommands.length" @hover="selectedIndex = filteredCommands.length + $event" />
+      <div v-if="filteredCommands.length === 0 && !nativeOffer?.rows.length" class="command-suggestion-empty">
         No matching commands
       </div>
     </div>
@@ -24,6 +25,8 @@
 </template>
 
 <script setup lang="ts">
+import CompletionRows from './CompletionRows.vue'
+import { getEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { commandSuggestionKey, COMMAND_TRIGGER_POS } from './extensions/command-suggestion.ts'
@@ -34,7 +37,8 @@ const props = defineProps<{
   editor: Editor
 }>()
 
-const selectedIndex = ref(0)
+const nativeOffer = computed(() => getEditorCompletionOffer(props.editor).value)
+const selectedIndex = ref(-1)
 const popupEl = ref<HTMLElement | null>(null)
 const popupStyle = ref<Record<string, string>>({ bottom: '0px', left: '0px' })
 
@@ -46,33 +50,73 @@ const isActive = computed(() => suggestionState.value?.active ?? false)
 const query = computed(() => suggestionState.value?.query ?? '')
 const selectedCommand = computed(() => suggestionState.value?.selectedCommand ?? null)
 
-const isPopupVisible = computed(() => isActive.value && !selectedCommand.value)
+const composing = ref(false)
+watch(() => props.editor, (editor, _previous, cleanup) => {
+  const dom = editor.view.dom
+  composing.value = editor.view.composing
+  const start = () => { composing.value = true }
+  const end = () => { composing.value = false }
+  dom.addEventListener('compositionstart', start)
+  dom.addEventListener('compositionend', end)
+  dom.addEventListener('blur', end)
+  cleanup(() => {
+    dom.removeEventListener('compositionstart', start)
+    dom.removeEventListener('compositionend', end)
+    dom.removeEventListener('blur', end)
+  })
+}, { immediate: true })
+const isPopupVisible = computed(() => isActive.value && !selectedCommand.value && !composing.value)
 
 const { commands: filteredCommands } = useCommandItems(query)
 
 watch(filteredCommands, () => {
-  selectedIndex.value = 0
+  selectedIndex.value = filteredCommands.value.length ? 0 : -1
+}, { immediate: true })
+watch(() => nativeOffer.value?.id, () => {
+  nextTick(updatePosition)
+  if (selectedIndex.value >= filteredCommands.value.length) selectedIndex.value = filteredCommands.value.length ? 0 : -1
 })
 
 function updatePosition() {
   if (!isPopupVisible.value || !suggestionState.value) return
 
   try {
-    const coords = props.editor.view.coordsAtPos(COMMAND_TRIGGER_POS)
+    const view = props.editor.view
+    const coords = view.coordsAtPos(COMMAND_TRIGGER_POS)
+    const anchor = view.dom.closest('[data-composer-suggestion-anchor]')
+    if (!anchor) {
+      popupStyle.value = {
+        bottom: `${window.innerHeight - coords.top + 4}px`,
+        left: `${coords.left}px`,
+      }
+      return
+    }
+    const gap = 6
+    const inset = 8
+    const width = Math.min(320, window.innerWidth - inset * 2)
+    const top = Math.min(anchor.getBoundingClientRect().top, window.innerHeight)
     popupStyle.value = {
-      bottom: `${window.innerHeight - coords.top + 4}px`,
-      left: `${coords.left}px`,
+      bottom: `${window.innerHeight - top + gap}px`,
+      left: `${Math.max(inset, Math.min(coords.left, window.innerWidth - inset - width))}px`,
+      width: `${width}px`,
+      minWidth: '0',
+      maxHeight: `${Math.max(0, Math.min(280, top - gap - inset))}px`,
     }
   } catch {
     // Position might be invalid during transitions
   }
 }
 
-watch(isPopupVisible, (visible) => {
-  if (visible) {
-    nextTick(updatePosition)
-  }
-})
+watch([isPopupVisible, () => props.editor], ([visible, editor], _previous, cleanup) => {
+  if (!visible) return
+  updatePosition()
+  // Hosts can opt in to keeping all surfaces above the editor clear as the card reflows.
+  const anchor = editor.view.dom.closest('[data-composer-suggestion-anchor]')
+  if (!anchor || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(updatePosition)
+  observer.observe(anchor)
+  cleanup(() => observer.disconnect())
+}, { immediate: true, flush: 'post' })
 
 onMounted(() => {
   window.addEventListener('scroll', updatePosition, true)
@@ -88,7 +132,9 @@ function handleClickOutside(event: MouseEvent) {
   if (!isPopupVisible.value) return
   const target = event.target as Node
   if (popupEl.value?.contains(target)) return
-  deactivateAndClean()
+  const tr = props.editor.state.tr
+  tr.setMeta(commandSuggestionKey, { deactivate: true })
+  props.editor.view.dispatch(tr)
 }
 
 watch(isPopupVisible, (visible) => {
@@ -107,10 +153,15 @@ function scrollToSelected() {
 
 function handleKeyDown(event: KeyboardEvent) {
   if (!isPopupVisible.value) return
+  if (event.isComposing || event.keyCode === 229 || props.editor.view.composing) return
 
-  const maxIndex = filteredCommands.value.length - 1
+  const maxIndex = filteredCommands.value.length + (nativeOffer.value?.rows.length ?? 0) - 1
 
   switch (event.key) {
+    case 'Escape':
+      nativeOffer.value?.dismiss()
+      break
+
     case 'ArrowDown':
       event.preventDefault()
       event.stopPropagation()
@@ -133,6 +184,7 @@ function handleKeyDown(event: KeyboardEvent) {
       {
         const cmd = filteredCommands.value[selectedIndex.value]
         if (cmd) selectCommand(cmd)
+        else nativeOffer.value?.rows[selectedIndex.value - filteredCommands.value.length]?.select()
       }
       break
 
@@ -180,18 +232,7 @@ function selectCommand(cmd: PackCommand) {
   selectedIndex.value = 0
 }
 
-function deactivateAndClean() {
-  const state = suggestionState.value
-  if (!state) return
 
-  const from = COMMAND_TRIGGER_POS
-  const to = props.editor.state.selection.head
-
-  const { tr } = props.editor.state
-  tr.delete(from, to)
-  tr.setMeta(commandSuggestionKey, { deactivate: true })
-  props.editor.view.dispatch(tr)
-}
 </script>
 
 <style scoped>

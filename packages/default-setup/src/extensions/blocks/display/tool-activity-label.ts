@@ -19,7 +19,7 @@ export interface ToolActivityEntry {
   id: string
   tool: string
   summary: string
-  status: 'running' | 'ok' | 'denied' | 'error'
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted'
   durationMs?: number
   outputSummary?: string
   details?: { input?: unknown; output?: string; error?: string }
@@ -99,28 +99,26 @@ export function computeLabel(
   }
 
   const running = entries.filter(e => e.status === 'running')
-  const errored = entries.filter(e => e.status === 'error')
-  const groups = groupByTool(entries)
-
   if (state === 'done' || state === 'error') {
-    if (groups.length === 1) {
-      const { tool, count } = groups[0]
-      const verb = pastVerb(tool)
-      const n = noun(tool, count)
-      const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-      return `${verb} ${count} ${n}${errSuffix}`
-    }
-    if (groups.length === 2) {
-      const [a, b] = groups
-      const aPart = `${pastVerb(a.tool)} ${a.count} ${noun(a.tool, a.count)}`
-      const bPart = `${pastVerb(b.tool).toLowerCase()} ${b.count} ${noun(b.tool, b.count)}`
-      const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-      return `${aPart}, ${bPart}${errSuffix}`
-    }
-    const total = entries.length
-    const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-    return `Ran ${total} tools${errSuffix}`
+    const settled = entries.filter(entry => entry.status !== 'interrupted')
+    const interrupted = entries.length - settled.length
+    const interruption = interrupted === 1 ? '1 tool interrupted' : `${interrupted} tools interrupted`
+    if (settled.length === 0) return interruption
+
+    const errors = settled.filter(entry => entry.status === 'error').length
+    const errSuffix = errors > 0 ? ` · ${errors} error${errors === 1 ? '' : 's'}` : ''
+    const interruptedSuffix = interrupted > 0 ? ` · ${interruption}` : ''
+    const groups = groupByTool(settled)
+    const label = groups.length <= 2
+      ? groups.map(({ tool, count }, index) => {
+        const verb = pastVerb(tool)
+        return `${index === 0 ? verb : verb.toLowerCase()} ${count} ${noun(tool, count)}`
+      }).join(', ')
+      : `Ran ${settled.length} tools`
+    return label + errSuffix + interruptedSuffix
   }
+
+  const groups = groupByTool(entries)
 
   if (running.length === 1 && running[0].tool === 'Bash') {
     const bash = running[0]
