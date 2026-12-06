@@ -23,6 +23,9 @@
       @pointerdown="startResize" @pointermove="moveResize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown="resizeKey">
       <span aria-hidden="true" class="h-0.5 w-8 rounded-full bg-white/10 transition-colors group-hover:bg-white/30 group-focus-visible:bg-blue-400/60" />
     </div>
+    <span aria-hidden="true" class="pointer-events-none invisible absolute left-0 top-0 size-0 overflow-hidden">
+      <span ref="cardCeiling" class="block w-px" style="height: var(--composer-card-max-height, 0px)" />
+    </span>
     <span ref="measure" data-pane-cell-measure aria-hidden="true" class="pointer-events-none invisible fixed -left-[9999px] whitespace-pre font-mono text-[13px]">0000000000</span>
   </section>
 </template>
@@ -70,6 +73,7 @@ function resizeKey(event: KeyboardEvent) {
 const site = ref<HTMLElement | null>(null)
 const scroll = useClaudeSiteScroll({ element: site, cellWidth: () => (measure.value?.getBoundingClientRect().width ?? 0) / 10, state: () => props.panes.scroll, paneId: () => shown.value ?? undefined, emit: event => emit('scroll', event) })
 const panel = ref<HTMLElement | null>(null), header = ref<HTMLElement | null>(null), measure = ref<HTMLElement | null>(null)
+const cardCeiling = ref<HTMLElement | null>(null)
 const hover = useClaudeHoverSurface(); provide(claudeHoverSurface, hover); onBeforeUnmount(() => hover.dispose())
 watch(() => props.panes.body, () => hover.invalidate(), { flush: 'post' })
 let revision = props.initialFocusRevision ?? 0, applying = false, held = false, autoEntering = false
@@ -159,6 +163,8 @@ onMounted(() => {
   const observe = () => {
     observer?.disconnect()
     observer?.observe(body)
+    // The card's ceiling can change while its current content still fits at the same height.
+    if (cardCeiling.value) observer?.observe(cardCeiling.value)
     if (area) observer?.observe(area)
     if (card) {
       observer?.observe(card)

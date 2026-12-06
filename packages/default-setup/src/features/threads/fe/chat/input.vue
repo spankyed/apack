@@ -6,14 +6,14 @@
       @keydown.ctrl.tab.prevent="cycleMode"
       data-composer-form
       class="@container mx-auto w-full flex-shrink-0 overflow-visible px-5 pb-4 pt-3"
-      :class="nativeUi?.panes ? 'max-w-5xl' : 'max-w-4xl'"
+      :class="nativeUi?.panes ? [$style.nativePaneForm, 'max-w-5xl'] : 'max-w-4xl'"
     >
       <div
         ref="inputCardRef"
         data-composer-suggestion-anchor
         class="relative flex min-h-0 flex-col overflow-x-hidden overflow-y-auto rounded-2xl border bg-[#202022]"
-        :style="{ '--composer-history-reserve': nativeHistoryReserve, maxHeight: 'calc(var(--composer-available-height) - var(--composer-navigation-height, 0px) - max(var(--composer-notice-history-reserve, 0px), var(--composer-history-reserve, var(--composer-workspace-history-reserve, var(--composer-default-history-reserve)))))' }"
-        :class="[$style.input, { 'opacity-50': disabled, [$style.inputBackgroundNotes]: nativeBackgrounded, [$style.inputCommandActive]: commandHighlight, [$style.inputDropActive]: isDraggingFile, [$style.inputRecording]: isListening }]"
+        :style="{ '--composer-history-reserve': nativeHistoryReserve }"
+        :class="[$style.input, { [$style.inputWithNativePane]: nativeUi?.panes, 'opacity-50': disabled, [$style.inputBackgroundNotes]: nativeBackgrounded, [$style.inputCommandActive]: commandHighlight, [$style.inputDropActive]: isDraggingFile, [$style.inputRecording]: isListening }]"
         data-onboarding-id="agent-chat-input"
         @focusin="nativeFieldFocused = isNativeField($event.target)"
         @focusout="nativeFieldFocused = isNativeField($event.relatedTarget)"
@@ -1269,6 +1269,12 @@ const handleSubmit = async () => {
 .input :global(.composer-document .ProseMirror) { max-height: none; overflow: visible; }
 .input {
   --composer-default-history-reserve: clamp(8rem, calc(var(--composer-available-height) * 0.3), 10rem);
+  --composer-card-max-height: calc(
+    var(--composer-available-height) - var(--composer-navigation-height, 0px) -
+    max(var(--composer-notice-history-reserve, 0px),
+        var(--composer-history-reserve, var(--composer-workspace-history-reserve, var(--composer-default-history-reserve))))
+  );
+  max-height: var(--composer-card-max-height);
   border-color: rgba(255, 255, 255, 0.09);
   box-shadow: 0 12px 40px -20px rgba(0, 0, 0, 0.6);
   &:focus-within { border-color: rgba(147, 180, 240, 0.32); }
@@ -1285,6 +1291,12 @@ const handleSubmit = async () => {
 .inputBackgroundNotes :global(.ProseMirror) { min-height: 24px; }
 .inputBackgroundNotes :global([data-background-note-hint]) { padding-top: 4px; line-height: 1rem; }
 .inputBackgroundNotes :global([data-composer-toolbar]) { padding-block: 4px; }
+.nativePaneForm { container: claude-pane-composer / inline-size; }
+@media (min-height: 701px) {
+  @container claude-pane-composer (min-width: 960px) {
+    .inputWithNativePane { --composer-default-history-reserve: 4rem; }
+  }
+}
 @media (max-height: 700px) {
   :global([data-composer-form]) { padding-top: 4px; padding-bottom: 4px; }
   .input :global([data-composer-toolbar]) { padding-top: 4px; padding-bottom: 4px; }
