@@ -298,12 +298,12 @@ async function submit() {
   const editor = editorRef.value?.editor, active = bridge
   if (!editor) return
   const { mountId, attachmentId } = props
-  const current = () => alive && bridge === active && !editor.isDestroyed && editorRef.value?.editor === editor
-    && props.mountId === mountId && props.attachmentId === attachmentId
+  const sameEditor = () => alive && !editor.isDestroyed && editorRef.value?.editor === editor
+  const current = () => sameEditor() && bridge === active && props.mountId === mountId && props.attachmentId === attachmentId
+  const staging = !!props.hasAttachments
   let submittedDraft: ReturnType<typeof trackNativeSubmittedDraft> | undefined
   submitting.value = true; emit('pending', true); problem.value = undefined
   try {
-    const staging = !!props.hasAttachments
     const settled = staging ? await active.settleLocalDraft() : await active.settle()
     if (!settled || !current() || props.disabled || staging !== !!props.hasAttachments) throw Error(props.audience === 'background' ? 'Background input changed. Send again.' : 'Agent input changed. Send again.')
     const text = active.readDraft()?.text ?? ''
@@ -329,7 +329,9 @@ async function submit() {
       submittedDraft?.removeAcceptedPrefix()
     }
   } catch (error) {
-    if (current()) problem.value = error instanceof Error ? error.message : (props.audience === 'background' ? 'Background message could not be sent' : 'Agent message could not be sent')
+    if (current() || staging && sameEditor()) {
+      problem.value = error instanceof Error ? error.message : (props.audience === 'background' ? 'Background message could not be sent' : 'Agent message could not be sent')
+    }
   } finally {
     submittedDraft?.dispose()
     submitting.value = false

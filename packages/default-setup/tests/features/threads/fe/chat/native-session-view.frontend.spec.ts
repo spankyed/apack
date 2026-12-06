@@ -4,6 +4,7 @@ import { createApp, h, ref, nextTick, type App } from 'vue'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import ClaudeNativeSession from '#features/threads/fe/chat/ClaudeNativeSession.vue'
 const actor = vi.hoisted(() => ({ send: vi.fn(), getSnapshot: () => ({ status: 'active' }) }))
+const imageHandoff = vi.hoisted(() => vi.fn())
 const drawing = vi.hoisted(() => ({ focus: vi.fn() }))
 const links = vi.hoisted(() => ({ open: vi.fn() }))
 const settingsStatus = ref<'ready' | 'disconnected'>('ready')
@@ -11,8 +12,17 @@ const activeSurface = ref({ id: 'default-setup/threads' })
 const state = ref({ context: { nativeTerminalViews: {} as Record<string, ClaudeTerminalViewSnapshot> } })
 vi.mock('@apackdev/sdk/fe', async () => { const { computed } = await import('vue'); return ({ useSettingsStatus: () => settingsStatus, useState: () => ({ state: computed(() => ({ data: state.value.context })), send: actor.send }),  useSurface: () => actor, useShell: () => ({ activeSurface }), openLink: links.open }) })
 vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ detach: vi.fn(), focus: drawing.focus,setInputBlocked:vi.fn(),setCopyOnSelect:vi.fn(), fit: () => ({ columns: 100, rows: 30 }), write: vi.fn() }) }))
+vi.mock('#features/threads/fe/chat/NativeBackgroundComposer.vue', async () => {
+  const { h } = await import('vue')
+  return { default: { props: ['target', 'stageMedia'], setup(props) {
+    return () => h('button', { onClick: () => {
+      void props.stageMedia(props.target, 'Release notes', [{name:'swatch.png',url:'media://thread/swatch.png'}])
+        .then(() => imageHandoff('staged'), (error: Error) => imageHandoff(error.message))
+    } }, 'Stage test draft')
+  } } }
+})
 let app: App | undefined
-beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); links.open.mockClear(); drawing.focus.mockClear(); activeSurface.value = { id: 'default-setup/threads' }; state.value = { context: { nativeTerminalViews: {} } }; vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
+beforeEach(() => { settingsStatus.value = 'ready'; actor.send.mockClear(); imageHandoff.mockClear(); links.open.mockClear(); drawing.focus.mockClear(); activeSurface.value = { id: 'default-setup/threads' }; state.value = { context: { nativeTerminalViews: {} } }; vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { app?.unmount(); document.body.replaceChildren(); vi.unstubAllGlobals() })
 async function fixture(continuation?:import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeContinuation, canPresentIdleComposerNotice?: () => boolean, activate = true) {
   const active = vi.fn(), root = document.createElement('div'); document.body.append(root)
@@ -746,6 +756,36 @@ it.each(['live', 'exited'] as const)('reveals another surface without retiring t
   expect(actor.send.mock.calls.map(([event]) => event.type)).not.toContain('CLAUDE_TERMINAL_STOP')
   expect(actor.send.mock.calls.map(([event]) => event.type)).not.toContain('CLAUDE_TERMINAL_TASK')
   expect(actor.send.mock.calls.map(([event]) => event.type)).not.toContain('CLAUDE_TERMINAL_UNMOUNT')
+})
+
+it.each([false, true])('settles staging from the published terminal owner (own request: %s)', async ownRequest => {
+  const continuation = {sessionId:'parent',continuedInSessionId:'worker-session',timestamp:'now'}
+  const f = await fixture(continuation, undefined, false)
+  const session = {id:'abcdef12',sessionId:'worker-session',pid:119,cwd:'/owned',state:'working' as const}
+  const desktop = {ownerId:'worker',parentSessionId:'parent',sessionId:session.sessionId,
+    jobSessionId:session.sessionId,jobId:session.id,pid:session.pid,processStart:'start'}
+  const background = {...continuation,operation:'refresh' as const,status:'done' as const,revision:1,session,desktop}
+  const snapshot = {...f.snapshot,canReplyBackground:true,background,backgroundTerminalInUse:false}
+  f.publish(snapshot)
+  await nextTick()
+  const click = (label: string) => [...f.root.querySelectorAll('button')].find(button =>
+    button.textContent?.trim() === label || button.getAttribute('aria-label') === label)!.click()
+  click('Reply')
+  await nextTick()
+  click('Stage test draft')
+  const request = actor.send.mock.calls.find(([event])=>event.type==='CLAUDE_BACKGROUND_OPEN')![0]
+  expect(request.mediaDraft).toMatchObject({worker:desktop,text:'Release notes'})
+  const opening = {...continuation,requestId:'owned-terminal',revision:request.revision,status:'opening' as const,stagingMedia:true as const}
+  f.publish({...snapshot,backgroundTerminalInUse:true,...(ownRequest && {attachment:opening})})
+  await nextTick()
+  if (ownRequest) {
+    expect(imageHandoff).not.toHaveBeenCalled()
+    f.publish({...snapshot,backgroundTerminalInUse:true,attachment:{...opening,status:'ready',mediaStaged:true}})
+    await nextTick()
+    expect(imageHandoff).toHaveBeenCalledExactlyOnceWith('staged')
+  } else {
+    expect(imageHandoff).toHaveBeenCalledExactlyOnceWith('Another window has the background terminal open. Close it there and try again.')
+  }
 })
 
 it('minimizes an attached background drawing on navigation and expands it without closing its client', async () => {

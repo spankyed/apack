@@ -500,12 +500,14 @@ let retireMediaHandoff: (() => void) | undefined
 function openBackgroundWithMedia(worker: ClaudeBackgroundUiTarget, text: string, images: ImageReference[]) {
   const target = props.continuation, state = view.value?.background, threadId = props.threadId
   const problem = 'The background session changed. Your draft was kept.'
+  const terminalInUse = 'Another window has the background terminal open. Close it there and try again.'
   if (retireMediaHandoff || !target || !state || view.value?.attachment || active.value
-    || view.value?.backgroundTerminalInUse || state.desktop?.ownerId !== worker.ownerId
+    || state.desktop?.ownerId !== worker.ownerId
     || state.desktop.sessionId !== worker.sessionId || state.session?.id !== worker.jobId
     || target.sessionId !== worker.parentSessionId || target.continuedInSessionId !== worker.jobSessionId) {
     return Promise.reject(Error(problem))
   }
+  if (view.value?.backgroundTerminalInUse) return Promise.reject(Error(terminalInUse))
   const revision = ++attachmentRevision
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -522,18 +524,22 @@ function openBackgroundWithMedia(worker: ClaudeBackgroundUiTarget, text: string,
     }
     retireMediaHandoff = () => settle(Error(problem))
     let opened = false
-    const stop = watch(() => [props.threadId, props.continuation, view.value?.attachment] as const, ([currentThread, currentTarget, attachment]) => {
-      if (currentThread !== threadId || currentTarget?.sessionId !== target.sessionId
-        || currentTarget.continuedInSessionId !== target.continuedInSessionId || (opened && !attachment)) {
-        settle(Error(problem)); return
-      }
-      if (attachment?.revision !== revision) return
-      opened = true
-      if (attachment.status === 'error') settle(Error(attachment.problem ?? 'The terminal could not open. Your draft was kept.'))
-      else if (attachment.status === 'ready') {
-        settle(attachment.mediaStaged ? undefined : Error('Claude did not confirm the terminal draft. Your draft was kept.'))
-      }
-    }, {flush: 'sync'})
+    const stop = watch(() => [props.threadId, props.continuation, view.value?.attachment, view.value?.backgroundTerminalInUse] as const,
+      ([currentThread, currentTarget, attachment, inUse]) => {
+        if (currentThread !== threadId || currentTarget?.sessionId !== target.sessionId
+          || currentTarget.continuedInSessionId !== target.continuedInSessionId || (opened && !attachment)) {
+          settle(Error(problem)); return
+        }
+        if (attachment?.revision !== revision) {
+          if (inUse && !opened) settle(Error(terminalInUse))
+          return
+        }
+        opened = true
+        if (attachment.status === 'error') settle(Error(attachment.problem ?? 'The terminal could not open. Your draft was kept.'))
+        else if (attachment.status === 'ready') {
+          settle(attachment.mediaStaged ? undefined : Error('Claude did not confirm the terminal draft. Your draft was kept.'))
+        }
+      }, {flush: 'sync'})
     expanded.value = true
     send({type:'CLAUDE_BACKGROUND_OPEN', ...identity(), sessionId:target.sessionId, continuedInSessionId:target.continuedInSessionId,
       jobId:worker.jobId, revision, expectedDesktopOwnerId:worker.ownerId, mediaDraft:{worker,text,images}})
