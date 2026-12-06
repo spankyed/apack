@@ -4,9 +4,21 @@ import { randomUUID } from 'node:crypto'
 import { claudeTerminalAgentInputRuntime } from '#features/code/be/services/claude-code/terminal-agent-input-runtime.ts'
 import { CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/be/services/claude-code/ui-text-limits.ts'
 
+type PickerFiber = { type?: unknown; memoizedProps?: unknown; children?: PickerFiber[] }
+function visitPickerFibers(root?: PickerFiber): PickerFiber[] {
+  return root ? [root, ...(root.children ?? []).flatMap(visitPickerFibers)] : []
+}
+
 function fixture(main = false, background = false) {
   let draft = '', sequence = 1, sessionId = 'session', panelShown = false, finish!: () => void
   const messageId = randomUUID(), rows: unknown[] = [], parentRows: unknown[] = [], notices: { current?: unknown } = {}
+  const picker = () => {}
+  const selector = () => {}
+  const hashes = new Map<unknown, string>([
+    [picker, '92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708'],
+    [selector, '486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c'],
+  ])
+  let pickerRoot: PickerFiber | undefined
   const cancel = vi.fn(() => finish()), confirm = vi.fn(() => finish())
   const localJsx = { show: vi.fn((_element: unknown, _options: unknown) => { panelShown = true; return { nodeId: 'native-node', closed: new Promise<void>(resolve => { finish = () => { panelShown = false; resolve() } }) } }) }
   const dismissPanel = vi.fn((_id: string) => finish()), stdin = { unshift: vi.fn(), emit: vi.fn() }
@@ -28,9 +40,9 @@ function fixture(main = false, background = false) {
     const [name, ...args] = text.slice(1).split(' ')
     return { commandName: name, args: args.join(' ') }
   }
-  const native = { commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
+  const native = { commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, themeRoots: { ai: () => ({ get: () => ({container: {current: pickerRoot}}) }) }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
   const enter = vi.fn(async () => {
-    if (draft === '/compact' || draft === '/clear') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: draft.slice(1) })
+    if (draft === '/compact' || draft === '/clear' || draft === '/rewind') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: draft.slice(1) })
     else if (draft === '/usage') localJsx.show({ type: () => {}, props: {} }, { commandName: 'usage' })
     else if (draft === '/model haiku') notices.current = { key: 'agent-view-command-notice', segments: [{ text: 'Original block notice' }] }
     else if (draft.startsWith('/ultraplan ')) {
@@ -43,15 +55,15 @@ function fixture(main = false, background = false) {
     else { rows.push({ uuid: messageId, type: 'user', origin: { kind: 'human' }, message: { content: draft } }); draft = '' }
     return { entered: true }
   })
-  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nif(config.jobSessionId)submitNativeBackgroundAgentDraft=()=>ownerPost();return { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
-  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH) as {
+  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', 'nativeModelFunctionHash', 'nativeModelFibers', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nif(config.jobSessionId)submitNativeBackgroundAgentDraft=()=>ownerPost();return { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
+  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH, (type: unknown) => hashes.get(type), visitPickerFibers) as {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
     panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string }): Promise<{ open: boolean }>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, picker, selector, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -211,6 +223,63 @@ it('refuses to report a Clear that returned without changing the native conversa
       .rejects.toThrow('Claude did not clear the conversation. Your draft was kept.')
   })
   expect(f.confirm).toHaveBeenCalledOnce()
+})
+
+it('requires the original delayed Rewind picker and projects its mounted history and choices', async () => {
+  const f = fixture(false, true)
+  const mountPicker = Promise.withResolvers<void>()
+  const onClose = () => f.closePanel()
+  const pickerProps = {onClose}
+  f.confirm.mockImplementationOnce(() => {
+    f.closePanel()
+    void mountPicker.promise.then(() => f.localJsx.show({type:f.picker, props:pickerProps}, {commandName:'rewind'}))
+  })
+  const gate = await f.controller.dispatch(f.native, {client_id:'client', text:'/rewind'}, new AbortController())
+  expect(gate.kind).toBe('confirmation')
+  const ticket = {client_id:'client', command_id:gate.id}
+  const result = () => f.controller.answer(f.native, {...ticket, operation:'read'})
+  await expect(f.controller.answer(f.native, {...ticket, decision:'confirm'})).resolves.toEqual({pending:true})
+  await expect(result()).resolves.toEqual({pending:true})
+  f.localJsx.show({type:() => {},props:{onClose}}, {commandName:'rewind'})
+  await expect(result()).resolves.toEqual({pending:true})
+  f.closePanel()
+  mountPicker.resolve()
+  let panelId = ''
+  await vi.waitFor(async () => {
+    const value = await result() as {panel?: {id:string; commandName:string}}
+    expect(value.panel?.commandName).toBe('rewind')
+    panelId = value.panel!.id
+  })
+  const request = {client_id:'client', panel_id:panelId, operation:'rewind-read'}
+  const selectedId = randomUUID()
+  const message = {uuid:selectedId, type:'user', message:{content:'Restore this prior draft'}, timestamp:'2026-01-01T00:00:00Z'}
+  const currentId = randomUUID()
+  const listItem = (props: object, id: string) => ({key:id, props:{children:{props}}})
+  const mount = (...children: PickerFiber[]) => f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:onClose},children}]},
+  ]})
+  mount({memoizedProps:{onSelect:vi.fn(),defaultFocusIndex:1,children:[
+    listItem({message,metadataLoaded:true,metadata:{filesChanged:['note.md']}},selectedId),
+    listItem({message:{uuid:currentId},isCurrent:true},currentId),
+  ]}})
+  const history = await f.controller.panel(f.native,request)
+  expect(history).toMatchObject({open:true,rewind:{stage:'history',selectedIndex:1,rows:[
+    {id:selectedId,text:'Restore this prior draft',kind:'message',filesChanged:1},
+    {id:currentId,text:'(current)',kind:'current'},
+  ]}})
+  expect(await f.controller.panel(f.native,request)).toEqual(history)
+  mount({memoizedProps:{userMessage:message,isCurrent:false}},{memoizedProps:{
+    onChange:vi.fn(),defaultFocusValue:'conversation',options:[
+      {value:'conversation',label:'Restore conversation'},{value:'summarize',label:'Summarize from here',type:'input'},
+    ],
+  }})
+  await expect(f.controller.panel(f.native,request)).resolves.toMatchObject({open:true,rewind:{stage:'options',selectedId,options:[
+    {value:'conversation',label:'Restore conversation',input:false},
+    {value:'summarize',label:'Summarize from here',input:true},
+  ]}})
+  await expect(f.controller.panel(f.native,{...request,client_id:'other-window'})).rejects.toThrow('panel expired')
+  f.move()
+  await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
 })
 
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {

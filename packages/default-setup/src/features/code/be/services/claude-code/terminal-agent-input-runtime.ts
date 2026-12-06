@@ -1,24 +1,36 @@
+import { claudeTerminalRewindRuntime } from './terminal-rewind-runtime.ts'
+
 /** Authored correlation around the original terminal dispatcher; no copied command policy. */
 export const claudeTerminalAgentInputRuntime = String.raw`
+${claudeTerminalRewindRuntime}
 let agentDispatch;
 const agentCommandOutcomeTimeoutMs=90000;
 const agentResetReceiptLifetimeMs=30000;
+const nativeRewindPanelHash='92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708';
+function nativeRewindPicker(type){return nativeModelFunctionHash(type)===nativeRewindPanelHash;}
 const agentCommandHosts=new WeakMap(),agentCommandDialogs=new Map();
 function installAgentCommandObserver(context){
  const host=context.localJsx;if(!host||typeof host.show!=='function'||agentCommandHosts.has(host))return;
  const original=host.show;
  host.show=function(element,options,...rest){
   const request=agentDispatch,props=element?.props,matching=request?.commandName!==undefined&&request.commandName===options?.commandName;
+  const confirmation=request?.dialog;
+  const rewindPicker=matching&&options.commandName==='rewind'&&confirmation?.kind==='confirmation'
+    &&confirmation.effectOutcome?.pending&&!request.successor&&nativeRewindPicker(element?.type);
   const capture=matching&&!request.dialog&&typeof props?.title==='string'&&typeof props?.confirmLabel==='string'&&typeof props?.onConfirm==='function'&&typeof props?.onCancel==='function';
   const model=matching&&!request.dialog&&options.commandName==='model'&&nativeModelPanelHashes.root.includes(nativeModelFunctionHash(element?.type));
   const handle=Reflect.apply(original,this,model?[wrapNativeModelPolicy(request.native,element),options,...rest]:arguments);
   const dialog=context.dialogStore?.getState?.().open?.find(item=>item.kind==='local_jsx'&&item.payload?.nodeId===handle?.nodeId);
-  const panel=matching&&!request.dialog&&!capture&&typeof options?.commandName==='string'&&dialog&&typeof context.dialogStore.dismiss==='function';
+  const panel=matching&&(!request.dialog||rewindPicker)&&!capture&&typeof options?.commandName==='string'&&dialog&&typeof context.dialogStore.dismiss==='function';
   if(capture||panel){
    const entry={context,originalProps:props,originalType:element.type,modelPolicyWrapped:model,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
    if(panel&&options.commandName==='workflows'&&request.parentTicket?.workflowResumeTaskId&&typeof props?.onDone==='function')entry.workflowDone=props.onDone;
    if(capture&&request.effectTicket)entry.effectOperation=request;
-   request.dialog=entry;agentCommandDialogs.set(entry.id,entry);
+   if(rewindPicker){
+    request.successor=entry;
+    entry.restore=async()=>{};
+   }else request.dialog=entry;
+   agentCommandDialogs.set(entry.id,entry);
    entry.done=Promise.resolve(handle.closed).then(async()=>{await entry.restore();entry.closed=true;if(entry.kind!=='panel'&&!entry.effectOutcome)agentCommandDialogs.delete(entry.id);});
    for(const [id,old] of agentCommandDialogs)if(agentCommandDialogs.size>16&&old.closed&&!old.effectOutcome?.pending)agentCommandDialogs.delete(id);
    if(request.backgroundAgent){
@@ -41,6 +53,10 @@ async function answerNativeAgentCommand(n,request){
   entry.current();
   if(!entry.effectOutcome)throw Error('Native command has no pending confirmation');
   if(entry.effectOutcome.problem)throw Error(entry.effectOutcome.problem);
+  if(entry.effectOutcome.panel){
+   const successor=agentCommandDialogs.get(entry.effectOutcome.panel.id);
+   if(!successor||successor.closed||successor.answered)throw Error('Native Rewind picker expired');
+  }
   return entry.effectOutcome;
  }
  if(entry.closed||entry.answered||!['confirm','cancel'].includes(request.decision))throw Error('Native command confirmation expired');
@@ -61,14 +77,21 @@ async function answerNativeAgentCommand(n,request){
 }
 async function settleNativeAgentCommand(entry){
  const operation=entry.effectOperation,ticket=operation.effectTicket;
- const clear=entry.commandName==='clear';
+ const clear=entry.commandName==='clear',rewind=entry.commandName==='rewind';
  // The confirmation closes before Claude finishes the asynchronously submitted command.
  agentDispatch=operation;
  try{
   await entry.confirm();
   while(Date.now()<entry.effectDeadline){
    const run=ticket.lifecycle;
-   if(clear){
+   if(rewind){
+    entry.current();
+    const panel=operation.successor;
+    if(panel&&!panel.answered&&!panel.closed){
+     entry.effectOutcome={panel:{id:panel.id,commandName:panel.commandName}};return;
+    }
+    if(run?.failed)throw Error('Claude did not open the Rewind picker. Your draft was kept.');
+   }else if(clear){
     // Reset can retire the old attachment before the original loader returns.
     if(run?.failed||run?.returned&&(!run.reset||run.sessionAfter===entry.sessionId||!run.emptyText))throw Error('Claude did not clear the conversation. Your draft was kept.');
     if(run?.returned&&run.reset){
@@ -109,6 +132,7 @@ async function nativeAgentPanel(n,request){
  if(!entry||entry.kind!=='panel'||entry.clientId!==request.client_id)throw Error('Native command panel expired');
  entry.current();
  if(request.operation==='read')return {open:!entry.closed};
+ if(request.operation==='rewind-read')return {open:true,rewind:nativeRewindFrame(n,entry).snapshot};
  if(entry.closed||entry.answered)throw Error('Native command panel expired');
  const shown=entry.store.getState().open.some(item=>item.id===entry.dialogId&&item.kind==='local_jsx'&&item.payload?.nodeId===entry.nodeId);
  if(!shown)throw Error('Native command panel is no longer shown');
@@ -223,7 +247,7 @@ async function dispatchNativeInput(n,request,abort,main,parentTicket){
  };
  const restore=async()=>{try{identityCurrent();const draft=await composer.read();identityCurrent();if(draft.text.trimEnd()===text)await writeDraft(original.text);}catch{} };
  const backgroundAgent=!main&&typeof config.jobSessionId==='string';
- const effectTicket=backgroundAgent&&command?.type==='local'&&['compact','clear'].includes(command.name)?{binding}:undefined;
+ const effectTicket=backgroundAgent&&command?.type==='local'&&['compact','clear','rewind'].includes(command.name)?{binding}:undefined;
  if(effectTicket||parentTicket&&(command?.type==='local'||command?.type==='local-jsx'&&command.name==='ultraplan'))observeNativeParentCommand(command);
  const operation={native:n,parentTicket,effectTicket,backgroundAgent,commandDefinition:command,clientId:request.client_id,taskId:facts.view.taskId,sessionId:facts.sessionId,sequence:facts.sequence,commandName:expectedRun?.command,current:viewCurrent,restore,dialog:undefined};
  agentDispatch=operation;installAgentCommandObserver(context);
