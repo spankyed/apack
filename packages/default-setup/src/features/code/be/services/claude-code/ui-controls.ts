@@ -628,7 +628,7 @@ export function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIni
       ]).parse(options)
       if (!(await initialized()).capabilities?.includes('apack_native_view_v1')) throw new ClaudeProtocolError('native Agent panel capability is unavailable')
       return z.object({
-        open: z.boolean(), rewind: claudeRewindSnapshot.optional(), restored: z.literal(true).optional(), recalledDraft: z.string().min(1).max(32768).optional(), problem: z.string().optional(),
+        open: z.boolean(), rewind: claudeRewindSnapshot.optional(), restored: z.literal(true).optional(), recalledDraft: z.string().min(1).max(32768).optional(), terminalDraftRetained: z.literal(true).optional(), problem: z.string().optional(),
         resumed: z.object({sessionId:z.string().uuid(), viewRevision:z.number().int().positive(), taskId:z.string().min(1).max(256).optional()}).strict().optional(),
       }).strict()
         .parse(await request({ subtype: 'apack_ui_agent_panel', ...valid }))

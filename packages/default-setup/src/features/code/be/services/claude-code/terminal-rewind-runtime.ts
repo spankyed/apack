@@ -249,12 +249,12 @@ async function readNativeRewindRecall(entry,expected){
  const composer=entry.rewindBinding.composer;
  const draft=await composer.read();
  entry.current();
- if(draft.text!==expected)return;
- return {text:expected,expiresAt:Date.now()+8000};
+ if(!draft.text)return;
+ return draft.text===expected?{text:expected,expiresAt:Date.now()+8000}:true;
 }
 async function acknowledgeNativeRewindDraft(entry){
  const recall=entry.rewindRecall;
- if(!entry.closed||!recall||recall.expiresAt<=Date.now())return {open:false};
+ if(!entry.closed||!recall||recall===true||recall.expiresAt<=Date.now())return {open:false};
  entry.rewindRecall=undefined;
  const composer=entry.rewindBinding.composer;
  const draft=await composer.read();
@@ -268,7 +268,9 @@ async function acknowledgeNativeRewindDraft(entry){
 async function nativeRewindClosed(entry){
  if(entry.rewindRestored){
   await entry.rewindRecallReading;
-  return {open:false,restored:true,...(entry.rewindRecall&&entry.rewindRecall.expiresAt>Date.now()?{recalledDraft:entry.rewindRecall.text}:{})};
+  const recall=entry.rewindRecall;
+  if(recall===true)return {open:false,restored:true,terminalDraftRetained:true};
+  return {open:false,restored:true,...(recall&&recall.expiresAt>Date.now()?{recalledDraft:recall.text}:{})};
  }
  const attempt=entry.rewindAttempt;
  if(!attempt)return {open:false};
@@ -279,7 +281,7 @@ async function nativeRewindClosed(entry){
   :targetPresent===(attempt.choice==='code')&&(!attempt.direct&&attempt.choice==='conversation'||nativeComplete);
  if(correctHistory){
   entry.rewindRestored=true;
-  if(attempt.recallText){
+  if(entry.backgroundMainRewind&&attempt.recallsDraft){
    entry.rewindRecallReading=readNativeRewindRecall(entry,attempt.recallText).then(recall=>{entry.rewindRecall=recall;},()=>{});
   }
   return nativeRewindClosed(entry);
@@ -337,7 +339,7 @@ async function nativeRewindPanel(n,entry,request){
  if(row){
   if(target){
    const attempt={target,direct:true,choice:'conversation',deadline:Date.now()+30000,
-    recallText:nativeRewindRecallText(entry,target),waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+    recallsDraft:true,recallText:nativeRewindRecallText(entry,target),waiting:{...snapshot,revision:randomUUID(),disabled:true}};
    entry.rewindAttempt=attempt;
    try{await nativeRewindCloseScope.run(attempt,()=>before.control.onSelect(row.index));}
    finally{if(!attempt.started)entry.rewindAttempt=undefined;}
@@ -345,7 +347,7 @@ async function nativeRewindPanel(n,entry,request){
  }else if(choice||summaryOption){
   const recall=choice?.value==='conversation'||choice?.value==='both'||action.kind==='summarize'&&action.direction==='from';
   const attempt={target,deadline,choice:choice?.value??summaryOption.value,
-   recallText:recall?nativeRewindRecallText(entry,target):undefined,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
+   recallsDraft:recall,recallText:recall?nativeRewindRecallText(entry,target):undefined,waiting:{...snapshot,revision:randomUUID(),disabled:true}};
   entry.rewindAttempt=attempt;
   try{
    let controls=before.control;

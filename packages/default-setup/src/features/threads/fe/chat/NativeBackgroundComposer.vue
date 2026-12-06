@@ -7,6 +7,11 @@
     <NativeRewindPanel v-else-if="rewindPanel" :key="rewindPanel.panel?.id" :state="rewindPanel.rewind"
       can-resume-previous :can-open-terminal="active !== false && !disabled" :opening-terminal="!!terminalHandoff"
       @action="runRewindAction" @dismiss="dismissRewind" @open-terminal="handoffRewind" />
+    <div v-if="terminalRewindDraftRetained" class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+      <p role="status" class="min-w-0 text-neutral-300">Claude restored a draft in the terminal.</p>
+      <button type="button" :disabled="active === false || disabled"
+        class="rounded border border-white/15 px-2 py-1 text-white hover:bg-white/10 disabled:opacity-50" @click="openRecalledDraft">Open terminal</button>
+    </div>
     <NativeAgentComposer v-show="!state?.question && !state?.approval && !rewindPanel" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled || !!openingRewind" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
       :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :submit-label="rewindDraft ? 'Review Rewind' : undefined" :send="submit"
@@ -57,6 +62,19 @@ const openingRewind = ref<number>()
 const terminalHandoff = ref<{revision: number; panelId: string}>()
 const rewindProblem = ref<string>()
 let commandRevision = 0, commandDraft: string | undefined
+const handledTerminalDraft = ref<number>()
+const terminalRewindDraftRetained = computed(() => {
+  const input = rewindInput.value
+  return attachment.value?.attachmentId && ['live', 'rendering'].includes(state.value?.status ?? '')
+    && !state.value?.approval && !state.value?.question && input?.revision === commandRevision
+    && input.revision !== handledTerminalDraft.value && input.status === 'command_done'
+    && input.decision === 'confirm' && input.terminalRewindDraftRetained
+})
+function openRecalledDraft() {
+  if (!terminalRewindDraftRetained.value || props.active === false || props.disabled) return
+  handledTerminalDraft.value = commandRevision
+  emit('open-native')
+}
 const selection = provideClaudeUiSelection(() => root.value ?? null)
 watch(() => attachment.value?.attachmentId, selection.clear)
 provideClaudeHoverGroups(() => mountId.value && attachment.value?.attachmentId && ['live', 'rendering'].includes(state.value?.status ?? '')

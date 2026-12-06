@@ -171,7 +171,8 @@ export function mountClaudeUi(options: {
       if (!result.open) agentInput = result.problem
         ? {revision:state.revision,status:'error',problem:result.problem}
         : {revision:state.revision,status:'command_done',decision:result.restored ? 'confirm' : 'cancel',
-          ...(result.restored && result.recalledDraft ? {recalledRewindDraft:{panelId:panel.id,text:result.recalledDraft}} : {})}
+          ...(result.restored && result.recalledDraft ? {recalledRewindDraft:{panelId:panel.id,text:result.recalledDraft}} : {}),
+          ...(result.restored && result.terminalDraftRetained ? {terminalRewindDraftRetained:true as const} : {})}
       else {
         if (!action && prior?.status === 'ready' && prior.snapshot?.revision === result.rewind?.revision && !result.problem) return
         state.rewind = {status:result.problem ? 'error' : 'ready',snapshot:result.rewind,problem:result.problem}

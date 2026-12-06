@@ -116,3 +116,31 @@ it.each([false, true])('adopts recalled text only while the original Reply draft
  expect(acknowledgements).toEqual(edited?[]:[[{type:'CLAUDE_UI_COMMAND_PANEL',threadId:'thread',mountId:mount.mountId,
    revision:1,panelId:'rewind',rewindDraftAdopted:true}]])
 })
+
+it('opens the addressed terminal for a native Rewind draft without altering or acknowledging it', async () => {
+ const target=reactive<ClaudeBackgroundUiTarget>({ownerId:'child',parentSessionId:'parent',sessionId:'child',jobSessionId:'child',jobId:'11111111',pid:119,processStart:'one'})
+ const root=document.createElement('div')
+ document.body.append(root)
+ const openNative=vi.fn(), saveDraft=vi.fn()
+ app=createApp({render:()=>h(NativeBackgroundComposer,{threadId:'thread',target,draft:'/rewind',active:true,disabled:false,
+   send:async()=>{},onOpenNative:openNative,onDraft:saveDraft})})
+ app.mount(root)
+ const mount=send.mock.calls.find(([event])=>event.type==='CLAUDE_UI_MOUNT')![0]
+ context.nativeUiViews[mount.mountId]={threadId:'thread',attachmentId:'attachment',state:{status:'live'}}
+ await nextTick()
+ const button=(name:string)=>[...root.querySelectorAll('button')].find(item=>item.textContent?.trim()===name)!
+ button('Review Rewind').click()
+ context.nativeUiViews[mount.mountId]!.state.agentInput={status:'command_done',decision:'confirm',revision:1,terminalRewindDraftRetained:true}
+ await nextTick()
+ expect(root.textContent).toContain('Claude restored a draft in the terminal.')
+ expect(root.querySelector('textarea')?.value).toBe('/rewind')
+ const open=button('Open terminal')
+ open.click()
+ expect(openNative).toHaveBeenCalledOnce()
+ expect(saveDraft).not.toHaveBeenCalled()
+ expect(send.mock.calls.some(([event])=>event.rewindDraftAdopted)).toBe(false)
+ target.ownerId='replacement'
+ await nextTick()
+ expect(open.isConnected).toBe(false)
+ expect(root.textContent).not.toContain('Claude restored a draft in the terminal.')
+})
