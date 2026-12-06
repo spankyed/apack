@@ -29,6 +29,7 @@ export async function action(
     pendingDirectorySelect: {
       jsonSchema?: unknown;
       systemPromptSnapshot?: boolean;
+      autoCompactWindow?: string;
       pickerMessageId: string;
       text: string;
       mode?: string;
@@ -83,6 +84,7 @@ export async function action(
     systemPrompt: pendingDirectorySelect.systemPrompt,
     jsonSchema: pendingDirectorySelect.jsonSchema,
     systemPromptSnapshot: pendingDirectorySelect.systemPromptSnapshot,
+    autoCompactWindow: pendingDirectorySelect.autoCompactWindow,
     messageId: pendingDirectorySelect.messageId,
     references: pendingDirectorySelect.references,
   });

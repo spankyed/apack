@@ -189,7 +189,7 @@ export function clearHandle(key: string): void {
   } else stop(key)
 }
 
-export type ClaudeNativeTerminalHandoffOptions = Pick<ClaudeNativeTerminalOptions, 'cliPath' | 'env' | 'columns' | 'rows' | 'signal' | 'prePlanMode'> & { resume?: ClaudeNativeLaunch }
+export type ClaudeNativeTerminalHandoffOptions = Pick<ClaudeNativeTerminalOptions, 'cliPath' | 'env' | 'columns' | 'rows' | 'signal' | 'prePlanMode' | 'autoCompactWindow'> & { resume?: ClaudeNativeLaunch }
 export function getNativeTerminal(key: string): ClaudeNativeTerminalOwner | undefined { return terminals.get(key) }
 
 /** Read launch intent from the current original owner; never persist settings or credentials. */
@@ -219,7 +219,7 @@ async function waitForHandoff<T>(start: () => Promise<T>, signal: AbortSignal): 
 
 /** Explicit handoff/reopen; reservation and a fresh settings probe keep one session writer. */
 export async function openNativeTerminal(key: string, options: ClaudeNativeTerminalHandoffOptions, prepare: (options: ClaudeNativeTerminalOptions, backgroundObserver?: ClaudeBackgroundStatusObserver, teammateRecoveryThread?: string) => Promise<ClaudePreparedNativeTerminal>, readResume?: (options: ClaudeNativeLaunch & Pick<ClaudeNativeTerminalOptions, 'cliPath' | 'env' | 'signal' | 'columns' | 'rows'>) => Promise<Pick<ClaudeNativeTerminalOptions, 'settings' | 'permissionMode'>>): Promise<ClaudeNativeTerminalOwner> {
-  const {resume: saved, signal, ...overrides} = options
+  const {resume: saved, signal, autoCompactWindow, ...overrides} = options
   if (signal?.aborted) throw new Error('Native terminal startup was cancelled')
   const previous = conversations.get(key), retained = terminalResumes.get(key), resume = saved ? ClaudeNativeLaunchSchema.parse(saved) : retained
   if ((!previous && (!resume || !readResume)) || previous?.owner.closing || previous && !previous.owner.sessionId || isConversationBusy(key) || terminals.has(key) || terminalTransitions.has(key)) throw new Error('Native terminal handoff needs an idle live Claude conversation or a stopped native session')
@@ -256,7 +256,8 @@ export async function openNativeTerminal(key: string, options: ClaudeNativeTermi
     }
     if (!current()) throw new Error('Claude conversation changed during native terminal handoff')
     if (typeof launch.cwd !== 'string' || !launch.cwd) throw new Error('Native terminal handoff has no current working directory')
-    prepared = await prepare({ ...launch, settings, signal: abort.signal }, backgroundObservers.get(key)?.observer.parentSessionId === launch.sessionId ? backgroundObservers.get(key)?.observer : undefined, key)
+    // A native /autocompact edit clears the override. Keep it on this launch only.
+    prepared = await prepare({ ...launch, autoCompactWindow, settings, signal: abort.signal }, backgroundObservers.get(key)?.observer.parentSessionId === launch.sessionId ? backgroundObservers.get(key)?.observer : undefined, key)
     if (!current()) throw new Error('Claude conversation changed before terminal startup')
     await previous?.owner.close()
     if (abort.signal.aborted || starting.get(key) !== ticket) throw new Error('Native terminal handoff was cancelled')

@@ -470,6 +470,8 @@ export interface QueryOptions {
   effort?: Effort
   thinking?: Thinking
   maxThinkingTokens?: number
+  /** Override the auto-compact window for this process launch. */
+  autoCompactWindow?: import('../../../common/native-auto-compact.ts').ClaudeAutoCompactWindow
   maxTurns?: number
   maxBudgetUsd?: number
   betas?: string[]

@@ -1,3 +1,4 @@
+import { parseClaudeAutoCompactWindow, type ClaudeAutoCompactWindow } from '../../../common/native-auto-compact.ts'
 import { z } from 'zod'
 import type { ClaudeTranscriptMcpApp } from '../../../common/print-mcp-authentication.ts'
 import type { ClaudeMcpAppConnection } from './mcp-app-connection.ts'
@@ -128,6 +129,7 @@ export interface ClaudeNativeTerminalOptions {
   allowedTools?: string[]
   disallowedTools?: string[]
   appendSystemPrompt?: string
+  autoCompactWindow?: ClaudeAutoCompactWindow
   systemPromptSnapshot?: boolean
   addDir?: string[]
   pluginDir?: string[]
@@ -137,6 +139,7 @@ export interface ClaudeNativeTerminalOptions {
 
 /** One native terminal process; no print sidecar and no independent status-command scheduler. */
 export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalOptions, backgroundObserver?: import('./background-status-observer.ts').ClaudeBackgroundStatusObserver, teammateRecoveryThread?: string): Promise<ClaudePreparedNativeTerminal> {
+  const autoCompactWindow = options.autoCompactWindow === undefined ? undefined : parseClaudeAutoCompactWindow(options.autoCompactWindow)
   // **Three POSIX dependencies, named so the next reader knows what Windows needs rather than that it is
   // unsupported.** The pty is the broker's and portable; these are not: `session.signal` below, which the
   // terminal service refuses off POSIX because Windows has no signals; the bridge's unix sockets, which
@@ -288,6 +291,7 @@ export async function prepareClaudeNativeTerminal(options: ClaudeNativeTerminalO
       for (const directory of options.pluginDir ?? []) args.push('--plugin-dir', directory)
       if (options.channels?.length) args.push('--channels', ...copyClaudeChannelSelection(options.channels))
       if (options.model) args.push('--model', options.model)
+      if (autoCompactWindow !== undefined) args.push('--autocompact', String(autoCompactWindow))
       if (options.allowedTools?.length) args.push('--allowed-tools', ...options.allowedTools)
       if (options.disallowedTools?.length) args.push('--disallowed-tools', ...options.disallowedTools)
       if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt)

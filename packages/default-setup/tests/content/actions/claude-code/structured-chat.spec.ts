@@ -106,6 +106,36 @@ it('keeps the saved snapshot choice and changes it in the same conversation when
   await fixture.idle();
 });
 
+it('applies an auto-compact window only to the explicitly requested process', async () => {
+  const fixture = setup();
+  fixture.execute.mockImplementation((_label, params) => chat(params, services));
+  const input = {threadId: fixture.id, text: 'Review the fixture'};
+  expect(await chat({...input, autoCompactWindow: '99k'}, services)).toMatchObject({success: false});
+  expect(fixture.opened).not.toHaveBeenCalled();
+
+  expect(await chat({...input, autoCompactWindow: '180k'}, services)).toMatchObject({streaming: true});
+  expect(fixture.opened.mock.calls[0][2].autoCompactWindow).toBe(180000);
+  fixture.result();
+  await fixture.idle();
+  expect(getClaudeState(services, fixture.id)?.nativeLaunch).not.toHaveProperty('autoCompactWindow');
+
+  expect(await chat(input, services)).toMatchObject({streaming: true});
+  expect(fixture.opened).toHaveBeenCalledOnce();
+  expect(await chat({...input, autoCompactWindow: 'auto'}, services)).toMatchObject({queued: true});
+  fixture.result();
+  await vi.waitFor(() => expect(fixture.opened).toHaveBeenCalledTimes(2));
+  expect(fixture.opened.mock.calls[1][2]).toMatchObject({resume: 'fixture-session', autoCompactWindow: 'auto'});
+  fixture.result();
+  await fixture.idle();
+
+  await store.closeIdleConversation(fixture.id);
+  expect(await chat(input, services)).toMatchObject({streaming: true});
+  expect(fixture.opened.mock.calls[2][2].resume).toBe('fixture-session');
+  expect(fixture.opened.mock.calls[2][2].autoCompactWindow).toBeUndefined();
+  fixture.result();
+  await fixture.idle();
+});
+
 it('snapshots a queued schema and forwards it when replayed', async () => {
   const fixture = setup({ cwd: '/fixture', forkPending: true });
   const requested = structuredClone(schema);

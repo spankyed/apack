@@ -1057,6 +1057,7 @@ export async function replayQueuedMessage(
       references: queued.references,
       jsonSchema: queued.jsonSchema,
       systemPromptSnapshot: queued.systemPromptSnapshot,
+      autoCompactWindow: queued.autoCompactWindow,
     });
   } catch (drainErr: any) {
     // If the replayed chat action threw *before* its own try/catch (lines

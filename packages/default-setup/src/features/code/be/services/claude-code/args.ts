@@ -1,3 +1,4 @@
+import { parseClaudeAutoCompactWindow } from '../../../common/native-auto-compact.ts'
 import { copyClaudeChannelSelection } from '../../../common/native-channels.ts'
 /**
  * Pure translation from `QueryOptions` to the argv the CLI expects.
@@ -32,6 +33,7 @@ export function argsFromOptions(opts: QueryOptions): string[] {
   if (opts.effort) args.push('--effort', opts.effort)
   if (opts.thinking) args.push('--thinking', opts.thinking)
   if (opts.maxThinkingTokens !== undefined) args.push('--max-thinking-tokens', String(opts.maxThinkingTokens))
+  if (opts.autoCompactWindow !== undefined) args.push('--autocompact', String(parseClaudeAutoCompactWindow(opts.autoCompactWindow)))
   if (opts.maxTurns !== undefined) args.push('--max-turns', String(opts.maxTurns))
   if (opts.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(opts.maxBudgetUsd))
   if (opts.agent) args.push('--agent', opts.agent)

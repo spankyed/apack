@@ -43,6 +43,21 @@ it.each([null, 'configured-model'])('resumes with only an explicit launch model 
   await openNativeTerminal('thread', {}, mocks.prepare)
   expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ model: model ?? undefined }), undefined, 'thread')
 })
+it('passes an explicit auto-compact override to one native owner and omits it on reopen', async () => {
+  await printOwner()
+  const native = terminal(), replacement = terminal()
+  mocks.prepare.mockResolvedValueOnce({ start: async () => native, dispose: async () => {} })
+    .mockResolvedValueOnce({ start: async () => replacement, dispose: async () => {} })
+  await openNativeTerminal('thread', { autoCompactWindow: 180000 }, mocks.prepare)
+  expect(mocks.prepare.mock.calls[0][0].autoCompactWindow).toBe(180000)
+  expect(await getNativeLaunch('thread')).not.toHaveProperty('autoCompactWindow')
+  await native.close()
+
+  await openNativeTerminal('thread', {}, mocks.prepare,
+    async () => ({ settings: { effective: {}, sources: [] }, permissionMode: 'plan' }))
+  expect(mocks.prepare.mock.calls[1][0]).toMatchObject({ sessionId: session })
+  expect(mocks.prepare.mock.calls[1][0].autoCompactWindow).toBeUndefined()
+})
 it('keeps the print process available when preparation fails', async () => {
   const first = await printOwner()
   mocks.prepare.mockRejectedValueOnce(new Error('Configuration cannot be wrapped'))

@@ -702,6 +702,8 @@ interface ClaudeAgentHandback {
     warning?: string;
 }
 
+type ClaudeAutoCompactWindow = 'auto' | number;
+
 interface ClaudeBackgroundAgentListItem {
     taskId: string;
     name: string;
@@ -2134,7 +2136,7 @@ interface ClaudeNativeTaskInputReceipt {
     mode: 'queued' | 'resumed';
 }
 
-type ClaudeNativeTerminalHandoffOptions = Pick<ClaudeNativeTerminalOptions, 'cliPath' | 'columns' | 'env' | 'prePlanMode' | 'rows' | 'signal'> & {
+type ClaudeNativeTerminalHandoffOptions = Pick<ClaudeNativeTerminalOptions, 'autoCompactWindow' | 'cliPath' | 'columns' | 'env' | 'prePlanMode' | 'rows' | 'signal'> & {
     resume?: ClaudeNativeLaunch;
 };
 
@@ -2158,6 +2160,7 @@ interface ClaudeNativeTerminalOptions {
     allowedTools?: string[];
     disallowedTools?: string[];
     appendSystemPrompt?: string;
+    autoCompactWindow?: ClaudeAutoCompactWindow;
     systemPromptSnapshot?: boolean;
     addDir?: string[];
     pluginDir?: string[];
@@ -9265,6 +9268,8 @@ interface QueryOptions {
     effort?: Effort;
     thinking?: Thinking;
     maxThinkingTokens?: number;
+    /** Override the auto-compact window for this process launch. */
+    autoCompactWindow?: ClaudeAutoCompactWindow;
     maxTurns?: number;
     maxBudgetUsd?: number;
     betas?: string[];

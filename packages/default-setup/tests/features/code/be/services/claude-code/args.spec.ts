@@ -142,6 +142,13 @@ describe('argsFromOptions', () => {
     })
   })
 
+  it('sends an explicitly requested auto-compact window in native launch units', () => {
+    expect(argsFromOptions({})).not.toContain('--autocompact')
+    expectContains(argsFromOptions({ autoCompactWindow: 'auto' }), ['--autocompact', 'auto'])
+    expectContains(argsFromOptions({ autoCompactWindow: 180000 }), ['--autocompact', '180000'])
+    expect(() => argsFromOptions({ autoCompactWindow: 99000 })).toThrow('autoCompactWindow')
+  })
+
   describe('system prompt', () => {
     it('leaves the default to Claude and sends either explicit snapshot choice', () => {
       expect(argsFromOptions({})).not.toContain('--system-prompt-snapshot')
