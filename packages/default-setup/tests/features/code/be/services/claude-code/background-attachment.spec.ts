@@ -10,6 +10,8 @@
 // pack module apply at all — `tests/setup.ts` imports `pack-entry.ts`, so without the reset these modules
 // are already in the graph — and the reset gives this file its own copy of the harness too.
 import {tmpdir} from 'node:os'
+import {mkdtemp, realpath, rm, symlink} from 'node:fs/promises'
+import {join} from 'node:path'
 import {openBackgroundAttachment} from '#features/code/be/services/claude-code/background-attachment.ts'
 const f = vi.hoisted(() => {
   vi.resetModules()
@@ -48,6 +50,16 @@ it('launches the exact linked job in its own cwd without another resume writer o
     expect(owner.snapshot.terminalSession.id).not.toBe(owner.snapshot.id)
     expect(owner.snapshot.terminalSession.id).not.toBe(job.sessionId)
   } finally {await owner.close()}
+})
+it('resolves a PATH-selected Claude executable before opening the attach client',async()=>{
+  const bin=await mkdtemp(join(tmpdir(),'claude-attach-path-'))
+  try{
+    await symlink(process.execPath,join(bin,'claude'))
+    const owner=await openBackgroundAttachment(continuation,job.id,{cliPath:'claude',env:{PATH:bin}})
+    try{
+      expect(f.open).toHaveBeenCalledWith(expect.objectContaining({shell:await realpath(process.execPath),args:['attach',job.id],cwd:job.cwd}),expect.anything())
+    }finally{await owner.close()}
+  }finally{await rm(bin,{recursive:true,force:true})}
 })
 it('refuses changed child identity before starting any native client',async()=>{
   f.query.mockResolvedValue({...job,sessionId:continuation.sessionId})

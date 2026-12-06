@@ -1,12 +1,12 @@
 import { CLAUDE_NATIVE_TERMINAL_COLORS } from '../../terminal-colors.ts'
-import {access, stat} from 'node:fs/promises'
-import {constants} from 'node:fs'
+import {stat} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import type {TerminalSignal} from '@apackdev/sdk/services'
 import {services} from '#generated/services.ts'
 import {resolveForService} from '../../utils/resolve-cli.ts'
 import {buildChildEnv, DENIED_TO_A_CHILD} from './runner.ts'
 import {backgroundSession} from './background-sessions.ts'
+import {resolveClaudeExecutable} from './native-executable.ts'
 import type {SubcommandOptions} from './subcommand.ts'
 import type {ClaudeNativeContinuation} from './terminal-session.ts'
 import type {ClaudeBackgroundAttachmentSnapshot} from '../../../common/native-background.ts'
@@ -29,9 +29,8 @@ export async function openBackgroundAttachment(continuation: ClaudeNativeContinu
   if (options.signal?.aborted) throw new Error('Background attachment cancelled')
   const session = await backgroundSession(continuation, {operation: 'refresh'}, options)
   if (!session || session.id !== jobId || session.sessionId !== continuation.continuedInSessionId) throw new Error('Background session changed; refresh before opening it')
-  const executable = options.cliPath ?? await resolveForService('claude-code')
-  await access(executable, constants.X_OK)
   if (!(await stat(session.cwd)).isDirectory()) throw new Error('Background session directory is unavailable')
+  const executable = await resolveClaudeExecutable(options.cliPath ?? await resolveForService('claude-code'), session.cwd, buildChildEnv(options.env).PATH)
   if (options.signal?.aborted) throw new Error('Background attachment cancelled')
   return openClaudeTerminalAttachment(executable, ['attach', session.id], session, options)
 }
