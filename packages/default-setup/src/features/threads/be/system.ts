@@ -1,3 +1,4 @@
+import { stageBackgroundAttachment } from '#features/code/be/services/claude-code/background-media-attachment.ts';
 import { createClaudeDraftVim } from './claude-draft-vim.ts';
 import { operateClaudePrintMcp, retireClaudePrintMcpThread, retireClaudePrintMcpWindow } from './claude-print-mcp.ts';
 import { claudeProfileOptions, sameClaudeProfile } from '#features/code/common/native-profile.ts';
@@ -117,6 +118,16 @@ const terminalViews = createClaudeTerminalViews({
     }
     return services.cli.claudeCode.replyBackgroundSession(continuation, request,
       { cwd: repository.threadQueries.byId(key as EARS.EntityId)?.context?.claudeCode?.cwd, ...claudeProfileOptions(repository.threadQueries.byId(key as EARS.EntityId)?.context?.claudeCode), timeoutMs: 15000 })
+  },
+  async stageBackgroundMedia(key, draft, attachment, current, signal) {
+    const worker = draft.worker
+    const owner = getNativeBackgroundDesktopOwner(key, {sessionId: worker.parentSessionId, continuedInSessionId: worker.jobSessionId})
+    if (!owner || !matchesClaudeBackgroundUiTarget(owner, worker) || !current()) throw Error('The background session changed. Your draft was kept.')
+    const input = await prepareClaudeNativeInput(draft.text, {images: draft.images}, services.chat.resolveReferences)
+    await stageBackgroundAttachment({
+      jobId: worker.jobId, jobSessionId: worker.jobSessionId, activeSessionId: worker.sessionId,
+      owner, attachment, input: {text:draft.text, images:input.images}, current, signal,
+    })
   },
   openAttachment: (continuation,jobId,key,signal) => services.cli.claudeCode.openBackgroundAttachment(continuation,jobId,{cwd:repository.threadQueries.byId(key as EARS.EntityId)?.context?.claudeCode?.cwd,...claudeProfileOptions(repository.threadQueries.byId(key as EARS.EntityId)?.context?.claudeCode),timeoutMs:15000,signal}),
   continuation(key) {

@@ -25,6 +25,12 @@ export type ClaudeQueuedPromptEdit = {
   viewRevision: number; turnId: string; queueRevision: string; sequence: number; itemId: string
 }
 
+type BackgroundMediaDraft = {
+  worker: ClaudeBackgroundUiTarget
+  text: string
+  images: NonNullable<MessageReferences['images']>
+}
+
 type WindowPresence = { ownerId: string; sessionId: string; focused: boolean; terminal: boolean }
 
 export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & (
@@ -46,7 +52,7 @@ export type ClaudeTerminalViewRequest = { threadId: string; mountId: string } & 
   | { type: 'CLAUDE_TERMINAL_MCP_FORM'; ownerId: string; sequence: number; request: import('#features/code/common/native-mcp-form.ts').ClaudeNativeMcpFormRequest }
   | ({ type: 'CLAUDE_TERMINAL_BACKGROUND'; sessionId: string; continuedInSessionId: string; revision: number } & (ClaudeBackgroundSessionRequest | ClaudeBackgroundReplyRequest | ClaudeBackgroundTurnInterruptRequest))
   | { type: 'CLAUDE_TEAMMATE_TERMINAL_OPEN'; ownerId: string; sessionId: string; taskId: string; revision: number; recoveryId?: string }
-  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget; expectedDesktopOwnerId?: string }
+  | { type: 'CLAUDE_BACKGROUND_OPEN'; sessionId: string; continuedInSessionId: string; jobId: string; revision: number; reopenRequestId?: string; expectedQuestion?: ClaudeBackgroundQuestionTarget; expectedDesktopOwnerId?: string; mediaDraft?: BackgroundMediaDraft }
   | ({ type: 'CLAUDE_BACKGROUND_AGENT'; worker: ClaudeBackgroundUiTarget } &
       ({ operation: 'list' } | { operation: 'open'; taskId: string } | { operation: 'return'; source: ClaudeBackgroundAgentView }))
   | { type: 'CLAUDE_BACKGROUND_INPUT'; attachmentId: string; text: string }
@@ -114,6 +120,8 @@ export interface ClaudeBackgroundAttachmentView {
   continuedInSessionId: string
   teammate?: { ownerId: string; taskId: string; recoveryId?: string }
   status: 'opening' | 'ready' | 'closing' | 'error'
+  stagingMedia?: true
+  mediaStaged?: true
   state?: ClaudeBackgroundAttachmentSnapshot
   problem?: string
 }
@@ -211,6 +219,8 @@ interface View {
 /** Window leases own subscriptions; detaching a view never stops the native session. */
 export function createClaudeTerminalViews(dependencies: {
   replyBackground?(continuation: ClaudeNativeContinuation, request: ClaudeBackgroundReplyRequest, threadId: string): Promise<ClaudeBackgroundSession | undefined>
+  stageBackgroundMedia?(threadId: string, draft: BackgroundMediaDraft, attachment: ClaudeBackgroundAttachment,
+    current: () => boolean, signal: AbortSignal): Promise<void>
   openAttachment?(continuation: ClaudeNativeContinuation, jobId: string, threadId: string, signal: AbortSignal): Promise<ClaudeBackgroundAttachment>
   continuation?(threadId: string): ClaudeNativeContinuation | undefined
   background?(continuation: ClaudeNativeContinuation, request: ClaudeBackgroundSessionRequest, threadId: string): Promise<ClaudeBackgroundSession | undefined>
@@ -388,6 +398,11 @@ export function createClaudeTerminalViews(dependencies: {
     const attachment = view.attachment
     return view.expires > Date.now() && attachment && !attachment.teammate && attachmentCurrent(view)
       && (attachment.status === 'opening' || attachment.status === 'closing' || view.attachmentOwner?.snapshot.status === 'live')
+  }
+  function backgroundMediaTargetCurrent(threadId: string, worker: ClaudeBackgroundUiTarget) {
+    return dependencies.desktopCurrent?.(threadId, worker) === true
+      && ![...views.values()].some(view => view.threadId === threadId && view.expires > Date.now()
+        && view.backgroundAgent?.worker.ownerId === worker.ownerId && view.backgroundAgent.selection)
   }
   function backgroundTerminalInUse(threadId: string) {
     return [...views.values()].some(view => view.threadId === threadId && activeBackgroundTerminal(view))
@@ -902,7 +917,7 @@ export function createClaudeTerminalViews(dependencies: {
       if (event.type === 'CLAUDE_BACKGROUND_OPEN') {
         const continuation = dependencies.continuation?.(event.threadId)
         if (!continuation || !dependencies.openAttachment || [...views.values()].some(view => view.threadId === event.threadId
-          && view.expires > Date.now() && view.backgroundAgent?.status === 'pending') || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
+          && view.expires > Date.now() && (view.backgroundAgent?.status === 'pending' || view.attachment?.stagingMedia && view.attachment.status === 'opening' && activeBackgroundTerminal(view))) || event.sessionId !== continuation.sessionId || event.continuedInSessionId !== continuation.continuedInSessionId
           || !Number.isSafeInteger(event.revision) || event.revision <= (target.attachmentRevision ?? 0) || (target.attachment?.status === 'opening' || target.attachment?.status === 'closing')
           || target.background?.session?.id !== event.jobId || target.background.sessionId !== continuation.sessionId || target.background.continuedInSessionId !== continuation.continuedInSessionId) return
         const question = event.expectedQuestion
@@ -922,6 +937,17 @@ export function createClaudeTerminalViews(dependencies: {
             && worker.pid === target.background?.session?.pid && !!dependencies.desktopCurrent?.(event.threadId, worker)
         }
         if (!questionCurrent() || !desktopCurrent()) return
+        const mediaDraft = event.mediaDraft ? structuredClone(event.mediaDraft) : undefined
+        const mediaCurrent = () => !mediaDraft || (views.get(key) === target && target.expires > Date.now()
+          && backgroundMediaTargetCurrent(event.threadId, mediaDraft.worker))
+        if (mediaDraft && (!dependencies.stageBackgroundMedia || question || event.reopenRequestId || target.attachment
+          || backgroundTerminalInUse(event.threadId) || mediaDraft.worker?.agent || mediaDraft.worker?.jobId !== event.jobId
+          || mediaDraft.worker.parentSessionId !== event.sessionId || mediaDraft.worker.jobSessionId !== event.continuedInSessionId
+          || typeof mediaDraft.text !== 'string' || mediaDraft.text.length > CLAUDE_UI_TEXT_MAX_LENGTH
+          || !Array.isArray(mediaDraft.images) || !mediaDraft.images.length
+          || mediaDraft.images.some(image => !image || typeof image.name !== 'string'
+            || typeof image.url !== 'string' || !image.url.startsWith(`media://${event.threadId}/`))
+          || !mediaCurrent())) return
         if (event.reopenRequestId !== undefined) {
           const attachment = target.attachment
           if (!attachment || attachment.teammate || attachment.requestId !== event.reopenRequestId || !attachmentCurrent(target)
@@ -939,14 +965,25 @@ export function createClaudeTerminalViews(dependencies: {
         const selectedAgent = !!desktop && [...views.values()].some(view => view.threadId === target.threadId
           && view.expires > Date.now() && view.backgroundAgent?.worker.ownerId === desktop.ownerId && view.backgroundAgent.selection)
         if (desktop) dependencies.retireBackgroundAgent?.(target.threadId, desktop)
-        const operation: ClaudeBackgroundAttachmentView = {...continuation, requestId:randomUUID(), revision:event.revision, status:'opening'}
+        const operation: ClaudeBackgroundAttachmentView = {...continuation, requestId:randomUUID(), revision:event.revision, status:'opening', ...(mediaDraft && {stagingMedia:true})}
         openAttachment(key, target, operation, async signal => {
-          const resume = selectedAgent ? await dependencies.beforeViewChange?.(target.client, event.threadId) : undefined
+          const resume = selectedAgent || mediaDraft ? await dependencies.beforeViewChange?.(target.client, event.threadId) : undefined
           try {
             signal.throwIfAborted()
             if (!questionCurrent()) throw Error('The background question changed. Close this connection to return to the conversation.')
             if (!desktopCurrent()) throw Error('The background session changed. Close this connection to return to the conversation.')
-            return await dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
+            if (!mediaCurrent()) throw Error('The background session changed. Your draft was kept.')
+            const client = await dependencies.openAttachment!(continuation, event.jobId, event.threadId, signal)
+            if (!mediaDraft) return client
+            try {
+              await dependencies.stageBackgroundMedia!(event.threadId, mediaDraft, client,
+                () => target.attachment === operation && attachmentCurrent(target) && mediaCurrent(), signal)
+              operation.mediaStaged = true
+              return client
+            } catch (error) {
+              await client.close().catch(() => {})
+              throw error
+            }
           } finally { resume?.() }
         }, 'Background attachment failed')
         publishBackgroundPeers(target.threadId, key)

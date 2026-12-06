@@ -3,7 +3,7 @@
     <NativeBackgroundReview v-for="panel in leftArrowPanel ? [leftArrowPanel] : []" :key="JSON.stringify([panel.ownerId, panel.sessionId, panel.id])" :panel-id="panel.id" :state="panel.state" @answer="answerLeftArrow(panel, $event)" />
     <NativeBackgroundSession v-if="continuation" :continuation="continuation" :vim-scope="{ threadId, mountId }" :state="view?.background" :agent-state="view?.backgroundAgent" :agent-terminal-in-use="view?.backgroundTerminalInUse" :attached="!!view?.attachment || active" :info="view?.backgroundInfo" :can-reply="view?.canReplyBackground === true" @operate="operateBackground" @open="openBackground" @open-agent="openBackgroundAgent" @list-agents="listBackgroundAgents" @composing="backgroundComposing = $event">
       <template #composer="composer">
-        <NativeBackgroundComposer :key="composer.target.ownerId" @open-native="composer.openNative" @leave="composer.close" :thread-id="threadId" :target="composer.target" :active="composer.active" :draft="composer.draft" :draft-snapshot="composer.draftSnapshot" :disabled="composer.pending" :send="composer.send" @draft="composer.updateDraft" @draft-snapshot="composer.saveSnapshot" />
+        <NativeBackgroundComposer :key="composer.target.ownerId" @open-native="composer.openNative" @leave="composer.close" :thread-id="threadId" :target="composer.target" :active="composer.active" :draft="composer.draft" :draft-snapshot="composer.draftSnapshot" :disabled="composer.pending" :send="composer.send" :stage-media="openBackgroundWithMedia" :capture-media-caption="composer.captureMediaCaption" @draft="composer.updateDraft" @draft-snapshot="composer.saveSnapshot" />
       </template>
       <template #agent>
         <NativeAgentView v-if="backgroundAgentTarget && inlineAgentDraft && view?.backgroundAgent?.selection" :key="JSON.stringify(backgroundAgentTarget)"
@@ -176,8 +176,9 @@ import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import { claudeWindowStorageKey } from './native-window-storage.ts'
 import { readDurableClaudeWindowDraft, saveDurableClaudeWindowDraft } from './native-window-draft-storage.ts'
 import NativeBackgroundComposer from './NativeBackgroundComposer.vue'
+import type {ImageReference} from '#generated/types.ts'
 import type { ClaudeNativeContinuation } from '#features/code/be/services/claude-code/terminal-session.ts'
-import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundQuestionTarget } from '#features/code/common/native-background.ts'
+import type { ClaudeBackgroundSessionRequest, ClaudeBackgroundReplyRequest, ClaudeBackgroundTurnInterruptRequest, ClaudeBackgroundQuestionTarget, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import { claudeBillingText } from '#features/code/common/native-billing.ts'
 import { describeClaudeUiProblem } from '#features/code/common/native-ui-problem.ts'
 import { isClaudeNativeNoticeDecision, type ClaudeNativeNoticeResponse } from '#features/code/common/native-notice.ts'
@@ -495,6 +496,50 @@ function operateBackground(target: ClaudeNativeContinuation, request: ClaudeBack
     revision: (view.value?.background?.revision ?? 0) + 1, ...request })
 }
 let attachmentRevision = 0
+let retireMediaHandoff: (() => void) | undefined
+function openBackgroundWithMedia(worker: ClaudeBackgroundUiTarget, text: string, images: ImageReference[]) {
+  const target = props.continuation, state = view.value?.background, threadId = props.threadId
+  const problem = 'The background session changed. Your draft was kept.'
+  if (retireMediaHandoff || !target || !state || view.value?.attachment || active.value
+    || view.value?.backgroundTerminalInUse || state.desktop?.ownerId !== worker.ownerId
+    || state.desktop.sessionId !== worker.sessionId || state.session?.id !== worker.jobId
+    || target.sessionId !== worker.parentSessionId || target.continuedInSessionId !== worker.jobSessionId) {
+    return Promise.reject(Error(problem))
+  }
+  const revision = ++attachmentRevision
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const attachment = view.value?.attachment
+      if (attachment?.revision === revision && attachment.status === 'opening') closeBackground(attachment.requestId)
+      settle(Error('Claude did not confirm the terminal draft. Your draft was kept.'))
+    }, 45000)
+    function settle(error?: Error) {
+      clearTimeout(timer)
+      stop()
+      retireMediaHandoff = undefined
+      if (error) reject(error)
+      else resolve()
+    }
+    retireMediaHandoff = () => settle(Error(problem))
+    let opened = false
+    const stop = watch(() => [props.threadId, props.continuation, view.value?.attachment] as const, ([currentThread, currentTarget, attachment]) => {
+      if (currentThread !== threadId || currentTarget?.sessionId !== target.sessionId
+        || currentTarget.continuedInSessionId !== target.continuedInSessionId || (opened && !attachment)) {
+        settle(Error(problem)); return
+      }
+      if (attachment?.revision !== revision) return
+      opened = true
+      if (attachment.status === 'error') settle(Error(attachment.problem ?? 'The terminal could not open. Your draft was kept.'))
+      else if (attachment.status === 'ready') {
+        settle(attachment.mediaStaged ? undefined : Error('Claude did not confirm the terminal draft. Your draft was kept.'))
+      }
+    }, {flush: 'sync'})
+    expanded.value = true
+    send({type:'CLAUDE_BACKGROUND_OPEN', ...identity(), sessionId:target.sessionId, continuedInSessionId:target.continuedInSessionId,
+      jobId:worker.jobId, revision, expectedDesktopOwnerId:worker.ownerId, mediaDraft:{worker,text,images}})
+  })
+}
+
 function openTeammateTerminal(task: { id: string; ownerId: string; sessionId: string }) {
   const state = view.value?.state
   if (!state || state.ownerId !== task.ownerId || state.sessionId !== task.sessionId || view.value?.attachment) return
@@ -611,7 +656,7 @@ watch(() => JSON.stringify([props.continuation?.sessionId, props.continuation?.c
   if (props.continuation) operateBackground({ ...props.continuation }, { operation: 'refresh' })
 }, { immediate: true, flush: 'post' })
 const heartbeat = setInterval(renew, 10000)
-onBeforeUnmount(() => { window.removeEventListener('focus', renewPresence); window.removeEventListener('blur', renewPresence); clearInterval(heartbeat); detach(); unmountView('CLAUDE_TERMINAL_UNMOUNT', identity()); emit('active', false); emit('background-composing', false) })
+onBeforeUnmount(() => { retireMediaHandoff?.(); window.removeEventListener('focus', renewPresence); window.removeEventListener('blur', renewPresence); clearInterval(heartbeat); detach(); unmountView('CLAUDE_TERMINAL_UNMOUNT', identity()); emit('active', false); emit('background-composing', false) })
 </script>
 
 <style scoped>

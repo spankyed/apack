@@ -12,10 +12,22 @@
       <button type="button" :disabled="active === false || disabled"
         class="rounded border border-white/15 px-2 py-1 text-white hover:bg-white/10 disabled:opacity-50" @click="openRecalledDraft">Open terminal</button>
     </div>
-    <NativeAgentComposer v-show="!state?.question && !state?.approval && !rewindPanel" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled || !!openingRewind" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
+    <NativeAgentComposer v-show="!state?.question && !state?.approval && !rewindPanel" :thread-id="threadId" audience="background" :draft="draft" :draft-snapshot="draftSnapshot" :operation-pending="disabled || !!openingRewind || !!(stageMedia && (attachmentsLoading || imageTransferPending))" :disabled="!attachment?.attachmentId || !['live', 'rendering'].includes(state?.status ?? '')"
       :mount-id="mountId" :attachment-id="attachment?.attachmentId" :prompt-revision="attachment?.promptRevision" :prompt="attachment?.prompt"
-      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :submit-label="rewindDraft ? 'Review Rewind' : undefined" :send="submit"
-      @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
+      :host-request="attachment?.promptHostRequest" :completions="attachment?.completions" :completion-revision="attachment?.completionRevision" :focus="attachment?.focus" :ui="state" :has-attachments="pendingImages.length > 0" :take-images="stageMedia && !attachmentsLoading ? captureTransferredImages : undefined"
+      :submit-label="pendingImages.length ? 'Open terminal with draft' : rewindDraft ? 'Review Rewind' : undefined"  :send="submit"
+      @leave="emit('leave')" @draft="emit('draft', $event)" @draft-snapshot="emit('draft-snapshot', $event)" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus">
+      <template v-if="pendingImages.length || imageTransferPending || imageTransferProblem" #attachments>
+        <p v-if="imageTransferPending" role="status" class="mb-2 text-xs text-neutral-300">Preparing images…</p>
+        <p v-if="imageTransferProblem" role="alert" class="mb-2 text-xs text-red-300">{{ imageTransferProblem }}</p>
+        <ul v-if="pendingImages.length" aria-label="Draft images" class="mb-2 flex gap-2 overflow-x-auto">
+          <li v-for="(image, index) in pendingImages" :key="index" class="relative shrink-0" :title="image.name">
+            <img :src="image.dataUrl" :alt="image.name" class="size-12 rounded border border-white/15 object-contain" />
+            <button type="button" :disabled="mediaPending" :aria-label="`Remove ${image.name}`" class="absolute right-0 top-0 rounded bg-neutral-950/90 px-1 leading-none text-white" @click="removeImage(index)">×</button>
+          </li>
+        </ul>
+      </template>
+    </NativeAgentComposer>
     <div v-if="rewindProblem && !state?.approval && !state?.question" class="flex items-center gap-2 px-3 py-2 text-xs">
       <p role="alert" class="min-w-0 text-red-300">{{ rewindProblem }}</p>
       <button v-if="!rewindPanel && rewindDraft && active !== false && !disabled" type="button"
@@ -43,8 +55,10 @@ import type {ClaudeAgentComposerSubmitResult} from './native-submit.ts'
 import type {ClaudeAgentDraftSnapshot} from './native-agent-draft.ts'
 import type {ClaudeBackgroundUiTarget, ClaudeBackgroundQuestionTarget} from '#features/code/common/native-background.ts'
 import type {ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent} from '#generated/types.ts'
+import {useAttachments} from './composables/useAttachments.ts'
+import type {ImageReference} from '#generated/types.ts'
 import type {ThreadsState} from '../state.ts'
-const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
+const props = defineProps<{threadId: string; target: ClaudeBackgroundUiTarget; active?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; captureMediaCaption?(text: string): () => void; stageMedia?(worker: ClaudeBackgroundUiTarget, text: string, images: ImageReference[]): Promise<void>; send(text: string): Promise<ClaudeAgentComposerSubmitResult>}>()
 const emit = defineEmits<{leave: []; 'open-native': [question?: ClaudeBackgroundQuestionTarget]; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]}>()
 const actor: ThreadsState = useSurface(), root = ref<HTMLElement>(), mountId = ref<string>()
 const { state: threads, send: sendToThreads } = useState(actor)
@@ -58,6 +72,10 @@ const rewindPanel = computed(() => {
   const input = rewindInput.value
   return input?.status === 'panel' && input.panel?.commandName === 'rewind' ? input : undefined
 })
+const mediaPending = ref(false)
+const { pendingImages, attachmentsLoading, captureTransferredImages, imageTransferPending, imageTransferProblem, captureAttachments, removeImage } = useAttachments(
+  () => JSON.stringify([props.threadId, props.target.parentSessionId, props.target.jobSessionId]), 'background-reply-attachments',
+)
 const openingRewind = ref<number>()
 const terminalHandoff = ref<{revision: number; panelId: string}>()
 const rewindProblem = ref<string>()
@@ -84,6 +102,27 @@ let heartbeat: ReturnType<typeof setInterval> | undefined
 function renew() { if (mountId.value) sendToThreads({type: 'CLAUDE_UI_MOUNT', ...identity(), promptFocused: props.active !== false && !state.value?.question && !state.value?.approval && !rewindPanel.value && document.hasFocus(), backgroundView: {...props.target}}) }
 watch([() => props.active, () => !!state.value?.question, () => !!state.value?.approval, () => !!rewindPanel.value], renew)
 async function submit(text: string): Promise<ClaudeAgentComposerSubmitResult> {
+  if (pendingImages.value.length) {
+    const stage = props.stageMedia, worker = {...props.target}, threadId = props.threadId
+    const available = () => props.active !== false && !props.disabled && !state.value?.approval && !state.value?.question
+      && props.threadId === threadId && props.target.ownerId === worker.ownerId
+      && props.target.sessionId === worker.sessionId && props.target.jobSessionId === worker.jobSessionId
+      && props.target.pid === worker.pid && props.target.processStart === worker.processStart
+    if (!stage || mediaPending.value || !available()) {
+      throw Error('Background images need the original session terminal. Your draft was kept.')
+    }
+    const capture = captureAttachments(), clearCaption = props.captureMediaCaption?.(text)
+    mediaPending.value = true
+    try {
+      const references = await capture.collect(threadId)
+      if (!references?.images?.length || !available())
+        throw Error('The background session changed. Your draft was kept.')
+      await stage(worker, text, references.images)
+      capture.clear()
+      clearCaption?.()
+      return {draftRetained:true}
+    } finally { mediaPending.value = false }
+  }
   if (!isClaudeRewindCommand(text)) return props.send(text)
   const attachmentId = attachment.value?.attachmentId
   if (!mountId.value || !attachmentId || props.active === false || props.disabled

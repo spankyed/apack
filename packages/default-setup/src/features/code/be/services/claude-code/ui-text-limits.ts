@@ -11,4 +11,5 @@ export const CLAUDE_UI_TEXT_MESSAGE_MAX_BYTES = 6 * CLAUDE_UI_TEXT_MAX_LENGTH + 
 export const CLAUDE_UI_PROMPT_RPC_SUBTYPES = [
   'ui_prompt_edit', 'ui_prompt_autocomplete', 'apack_ui_parent_command', 'apack_ui_vim',
   'apack_ui_agent_dispatch', 'apack_prepare_prompt', 'apack_terminal_draft', 'apack_prompt_outcome',
+  'apack_prepare_background_media',
 ] as const

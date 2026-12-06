@@ -80,7 +80,7 @@ function attachmentDraft(storageKey: string | undefined) {
   }
 }
 
-export function useAttachments(threadId: () => string | undefined) {
+export function useAttachments(threadId: () => string | undefined, scope: 'parent-attachments' | 'background-reply-attachments' = 'parent-attachments') {
   // The composer stays mounted across conversations. In-flight reads, uploads and
   // pickers belong to the draft that started them, even after its tab is hidden.
   const drafts = new Map<string | undefined, ReturnType<typeof attachmentDraft>>()
@@ -89,7 +89,7 @@ export function useAttachments(threadId: () => string | undefined) {
     let draft = drafts.get(owner)
     if (!draft) {
       const storageKey = owner && typeof indexedDB !== 'undefined'
-        ? claudeWindowStorageKey('parent-attachments', owner) : undefined
+        ? claudeWindowStorageKey(scope, owner) : undefined
       draft = attachmentDraft(storageKey)
       drafts.set(owner, draft)
     }
@@ -154,6 +154,37 @@ export function useAttachments(threadId: () => string | undefined) {
         addPendingImage(draft, file, file.name || undefined)
       }
     }
+  }
+
+  const imageTransfers = ref(0)
+  const imageTransferPending = computed(() => imageTransfers.value > 0)
+  const imageTransferProblem = ref<string>()
+  function captureTransferredImages(transfer: DataTransfer): boolean {
+    const files = transfer.files.length ? Array.from(transfer.files) : Array.from(transfer.items)
+      .filter(item => item.kind === 'file').map(item => item.getAsFile())
+    if (!files.length || files.some(file => !file || !ALLOWED_IMAGE_TYPES.has(file.type)
+      || !file.size || file.size > MAX_IMAGE_SIZE)) return false
+    const draft = activeDraft()
+    imageTransferProblem.value = undefined
+    imageTransfers.value++
+    const reads = files.map(file => new Promise<{dataUrl:string; file:File}>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve({dataUrl: String(reader.result), file: file!})
+      reader.onerror = () => reject(reader.error)
+      reader.onabort = () => reject(new Error('Image file read was interrupted'))
+      reader.readAsDataURL(file!)
+    }))
+    void Promise.all(reads).then(results => {
+      const names = new Set(draft.images.value.map(image => image.name))
+      const images = results.map(({dataUrl, file}) => {
+        const name = getUniqueName(file.name || 'image.' + file.type.slice(6), names)
+        names.add(name)
+        return {dataUrl, name}
+      })
+      draft.setImages([...draft.images.value, ...images])
+    }).catch(() => { imageTransferProblem.value = 'Claude could not read the pasted images.' })
+      .finally(() => { imageTransfers.value-- })
+    return true
   }
 
   const restoreQueuedImages = (images: readonly import('#features/code/be/services/claude-code/terminal-session.ts').ClaudeNativeImage[]) => {
@@ -299,6 +330,9 @@ export function useAttachments(threadId: () => string | undefined) {
     hasAttachments,
     attachmentsLoading,
     handlePaste,
+    captureTransferredImages,
+    imageTransferPending,
+    imageTransferProblem,
     handleFileDrop,
     addImageFromUrl,
     removeImage,

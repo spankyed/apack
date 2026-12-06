@@ -43,7 +43,7 @@
     <div v-if="canReply && !viewingAgent && agentState?.status !== 'pending' && (replyOpen || hasRequest && requestOpened) && panel.session?.pid && ['working','blocked'].includes(panel.session.state) && state?.desktop && $slots.composer" class="background-session__composer" v-show="replyOpen && !attached">
       <slot name="composer" :active="replyOpen && !attached" :open-native="(question?: ClaudeBackgroundQuestionTarget) => openSession(panel.target, panel.session!.id, question)"
       :target="state!.desktop!" :draft="draft" :draft-snapshot="draftSnapshot" :update-draft="(text: string) => updateDraft(panel.target, text)" :save-snapshot="(snapshot: ClaudeAgentDraftSnapshot) => saveSnapshot(panel.target, snapshot)" :close="() => replyOpen = false" :pending="panel.pending"
-      :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
+      :capture-media-caption="(text: string) => captureMediaCaption(panel.target, text)" :send="(text: string) => sendReply(panel.target, panel.session!, text, true)" />
     </div>
     <form v-else-if="plainReplyAvailable && panel.session && !viewingAgent" v-show="replyOpen && !attached" class="background-session__reply" data-native-background-reply @submit.prevent="reply(panel.target, panel.session)">
       <div class="background-session__reply-heading">
@@ -188,6 +188,14 @@ let submitted: {
 } | undefined
 function retireSubmission() { submitted?.reject(Error('Background session changed before acknowledgment')); submitted = undefined }
 function draftCurrent(target: ClaudeNativeContinuation) { return props.continuation.sessionId === target.sessionId && props.continuation.continuedInSessionId === target.continuedInSessionId }
+function captureMediaCaption(target: ClaudeNativeContinuation, text: string) {
+  const revision = draftRevision
+  return () => {
+    if (!draftCurrent(target) || draftRevision !== revision || draft.value !== text) return
+    draft.value = ''
+    draftSnapshot.value = undefined
+  }
+}
 function updateDraft(target: ClaudeNativeContinuation, text: string) { if (draftCurrent(target)) draft.value = text }
 function saveSnapshot(target: ClaudeNativeContinuation, snapshot: ClaudeAgentDraftSnapshot) { if (draftCurrent(target) && snapshot.text === draft.value) draftSnapshot.value = snapshot }
 onBeforeUnmount(() => { retireSubmission(); emit('composing', false) })

@@ -13,6 +13,7 @@
     </div>
     <div v-show="!confirmationPending" ref="actionsRef" class="native-agent-actions shrink-0 px-4 pb-3 pt-2">
       <p v-if="audience === 'background' && attachmentRefused" role="status" class="mb-2 text-xs text-amber-200">{{ CLAUDE_BACKGROUND_TEXT_ONLY_MESSAGE }}</p>
+      <slot name="attachments" />
       <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 items-center gap-2">
           <button v-if="openSettings" type="button" aria-label="Claude settings" title="Claude settings" :disabled="submissionBlocked" class="shrink-0 rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-neutral-200 disabled:opacity-40" @click="openNativeSettings"><Settings2 :size="16" /></button>
@@ -22,7 +23,7 @@
           <span v-else-if="composerVimMode" class="text-[11px] text-neutral-400" role="status">Vim · {{ composerVimMode }}</span>
           <span v-else-if="audience !== 'background'" class="truncate text-[11px] text-neutral-500">{{ disabled ? (audience === 'background' ? 'Background input unavailable' : 'Agent input unavailable') : 'Enter to send · Shift+Enter for a new line' }}</span>
         </div>
-        <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || !draft.trim()">{{ submitting ? 'Sending…' : submitLabel ?? (audience === 'background' ? 'Send message' : 'Send to Agent') }}</button>
+        <button type="submit" class="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" :disabled="submissionBlocked || agentDraftTooLong || (!draft.trim() && !hasAttachments)">{{ submitting ? 'Sending…' : submitLabel ?? (audience === 'background' ? 'Send message' : 'Send to Agent') }}</button>
       </div>
     </div>
   </form>
@@ -51,7 +52,7 @@ import { setEditorCompletionOffer } from '@apackdev/sdk/fe'
 import { holdEditorCommandSuggestions } from '@apackdev/sdk/fe'
 import { nativePromptEditors } from '#extensions/tiptap/native-prompt-scope.ts'
 import type { ClaudePromptHostRequest, ClaudePromptHostResponse, ClaudePromptEdit, ClaudePromptReply, ClaudePromptCompletionRequest, ClaudePromptCompletionReply, ClaudePromptCompletionRow, ClaudeUiFieldEvent, ClaudeUiMountState, ClaudeUiFocusReply, ClaudeUiFocusEvent, ClaudeUiScrollEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
-const props = defineProps<{ threadId?: string; audience?: 'background'; localDraft?: boolean; liveDraftSnapshot?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; confirmationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; submitLabel?: string; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
+const props = defineProps<{ threadId?: string; audience?: 'background'; localDraft?: boolean; liveDraftSnapshot?: boolean; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; disabled: boolean; operationPending?: boolean; confirmationPending?: boolean; mountId?: string; attachmentId?: string; promptRevision?: number; prompt?: ClaudePromptReply; hostRequest?: ClaudePromptHostRequest; completions?: ClaudePromptCompletionReply; completionRevision?: number; ui?: ClaudeUiMountState; focus?: ClaudeUiFocusReply; statusText?: string; submitLabel?: string; hasAttachments?: boolean; takeImages?(transfer: DataTransfer): boolean; send(text: string): Promise<ClaudeAgentComposerSubmitResult>; openSettings?: () => Promise<void> }>()
 const emit = defineEmits<{ leave: []; draft: [text: string]; 'draft-snapshot': [snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; edit: [value: ClaudePromptEdit, attachmentId: string]; complete: [value: ClaudePromptCompletionRequest, attachmentId: string]; host: [value: ClaudePromptHostResponse]; press: [id: string, href?: string]; field: [value: ClaudeUiFieldEvent]; scroll: [value: ClaudeUiScrollEvent]; notice: [value: ClaudeUiNoticeEvent]; 'focus-report': [value: ClaudeUiFocusEvent] }>()
 const toolsExpanded = ref(false)
 const composerRef = ref<HTMLElement | null>(null)
@@ -82,7 +83,7 @@ watch([() => statusLineRef.value?.$el, actionsRef, toolsExpanded, () => statusLi
 const editorRef = ref<InstanceType<typeof TiptapEditor>>(), problem = ref<string>(), nativeProblem = ref<string>(), submitting = ref(false)
 const attachmentRefused = ref<ReturnType<typeof transferredAttachment>>()
 const agentPasteKey = new PluginKey('claudeAgentPaste')
-let mixedImagePaste: ClipboardEvent | undefined
+let mixedImagePaste: ClipboardEvent | undefined, retainedMixedImagePaste = false
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
 const offers = ref<(ClaudePromptCompletionRow & { offerId: string })[]>([])
 const submissionBlocked = computed(() => props.disabled || props.operationPending || submitting.value)
@@ -244,6 +245,15 @@ function handleAttachmentTransfer(event: ClipboardEvent | DragEvent) {
   const transfer = clipboard ? event.clipboardData : event.dataTransfer
   const attachment = transfer && transferredAttachment(transfer)
   if (!attachment) return
+  if (attachment === 'image' && props.takeImages && !submissionBlocked.value && props.takeImages(transfer)) {
+    if (clipboard && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
+      mixedImagePaste = event
+      retainedMixedImagePaste = true
+      setTimeout(() => { if (mixedImagePaste === event) { mixedImagePaste = undefined; retainedMixedImagePaste = false } }, 0)
+    } else event.preventDefault()
+    attachmentRefused.value = undefined
+    return
+  }
   if (clipboard && attachment === 'image' && (transfer.getData('text/plain') || transfer.getData('text/html'))) {
     mixedImagePaste = event
     setTimeout(() => { if (mixedImagePaste === event) mixedImagePaste = undefined }, 0)
@@ -255,7 +265,8 @@ function handleAttachmentTransfer(event: ClipboardEvent | DragEvent) {
 function reportMixedImagePaste(event: ClipboardEvent) {
   if (mixedImagePaste !== event) return
   mixedImagePaste = undefined
-  if (alive) attachmentRefused.value = 'image'
+  if (alive && !retainedMixedImagePaste) attachmentRefused.value = 'image'
+  retainedMixedImagePaste = false
 }
 function updateDraft(text: string) {
   const editor = editorRef.value?.editor
@@ -294,7 +305,7 @@ async function submit() {
   try {
     if (!await active.settle() || !current() || props.disabled) throw Error(props.audience === 'background' ? 'Background input changed. Send again.' : 'Agent input changed. Send again.')
     const text = active.readDraft()?.text ?? ''
-    if (!text.trim()) return
+    if (!text.trim() && !props.hasAttachments) return
     const doc = editor.state.doc
     submittedDraft = trackNativeSubmittedDraft(editor, doc)
     const result = await props.send(text)

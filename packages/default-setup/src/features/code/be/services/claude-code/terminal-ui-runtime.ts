@@ -634,6 +634,7 @@ function installHosts(n){
  n.runtime.Zao(wrappedContext);
 }
 let preparedPrompt;
+let backgroundMediaPreparation;
 const desktopQueuedPrompts=new Map();
 function nativeUnknownCommandRefusal(n,messages){
  if(typeof preparedPrompt?.text!=='string')return;
@@ -852,7 +853,11 @@ function isSingleQueuedImagePaste(n,previous,next){
  return left+right===previous||left.endsWith(' ')&&left.slice(0,-1)+right===previous
   ||right.startsWith(' ')&&left+right.slice(1)===previous;
 }
-async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=false,queueTurnId,imagePreview){
+function backgroundMediaComposerCurrent(n,context,abort){
+ const tool=context.toolContext(abort),turn=n.runtime.lpe();
+ return tool.getAppState().viewingAgentTaskId===undefined&&tool.dialogStore.getState().open.length===0&&(!turn||turn.cancelled());
+}
+async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=false,queueTurnId,imagePreview,backgroundAbort){
  if(typeof text!=='string'||!allowEmpty&&!text.trim()||text.length>nativeUiTextMaxLength)throw Error('Native terminal draft is invalid');
  if(!n.gate.ioe({isRemoteTransport:false,redactsWhatItPersists:false}))throw Error('Native local UI eligibility refused this operation');
  const context=originalContext??n.runtime.ey(),composer=context?.composer;
@@ -860,6 +865,7 @@ async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=f
  if(context.toolContext(new AbortController()).getAppState().viewingAgentTaskId!==undefined)throw Error('Return to the native main view before submitting a parent prompt');
  const prior=(await composer.read()).text;
  if(queueTurnId!==undefined&&(!queueRequested||!ownsActiveQueuedTurn(n,queueTurnId)))return {filled:false};
+ if(backgroundAbort&&(prior||preparedPrompt?.backgroundHandoff||!backgroundMediaComposerCurrent(n,context,backgroundAbort)))return {filled:false};
  if(prior&&prior!==preparedPrompt?.text)return {filled:false};
  const before=new Set((context.messages?.()??[]).map(row=>row.uuid));
  const queue=queueRequested?context.toolContext(new AbortController()).messageQueue:undefined;
@@ -867,8 +873,13 @@ async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=f
  const beforeQueue=queue?new Set(queue.getCommandQueueSnapshot().map(item=>item.uuid)):undefined;
  const normalize=n.runtime.ilo();
  const core={name:'core',isCore:true,budgetMs:0,run:async input=>{
+  if(backgroundAbort){
+   if((await composer.read()).text!==''||!backgroundMediaComposerCurrent(n,context,backgroundAbort))return false;
+   backgroundAbort.signal.throwIfAborted();
+  }
   if(queueTurnId!==undefined&&((await composer.read()).text!==prior||!ownsActiveQueuedTurn(n,queueTurnId)))return false;
   const value=normalize(input.text);let decorations=input.decorations;
+  if(backgroundAbort&&value!==text)return false;
   if(decorations&&value!==input.text){
    const offsets=new Uint32Array(input.text.length+1);let from=0,to=0;
    for(const character of input.text){const next=String.fromCodePoint(value.codePointAt(to)??0),kept=to<value.length&&(character===next||((next==='\n'||next==='\uFFFD')&&normalize(character)===next));for(let unit=0;unit<character.length;unit++)offsets[from+unit]=to+(kept?unit:0);from+=character.length;if(kept)to+=next.length;}
@@ -887,9 +898,40 @@ async function prepareTerminalPrompt(n,text,id,allowEmpty=false,queueRequested=f
    ?{text:imagePreview.text,imageCount:imagePreview.imageCount}:undefined;
   const parsed=actual.trimStart().startsWith('/')?n.commandInput.IS(actual.trimEnd()):undefined;
   const skill=parsed&&n.engine.Rs(parsed.commandName,context.commands())?.type==='prompt'?parsed:undefined;
-  preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId,queueImagePreview,skill};
+  preparedPrompt={id,text:actual,before,queue,beforeQueue,queueTurnId,queueImagePreview,skill,backgroundHandoff:!!backgroundAbort};
  }
  return {filled};
+}
+async function backgroundMediaDraftControl(n,request,abort){
+ if(request.subtype==='apack_prepare_background_media'){
+  if(typeof config.jobSessionId!=='string'||typeof request.submission_id!=='string'||!/^[a-f0-9-]{36}$/i.test(request.submission_id))throw Error('Native background worker or draft is unavailable');
+  if(backgroundMediaPreparation||preparedPrompt?.backgroundHandoff)return {filled:false};
+  const preparing={id:request.submission_id,cancelled:false};
+  backgroundMediaPreparation=preparing;
+  try{
+   const result=await prepareTerminalPrompt(n,request.text,request.submission_id,true,false,undefined,undefined,abort);
+   if(result.filled&&(preparing.cancelled||abort.signal.aborted)){
+    await backgroundMediaDraftControl(n,{subtype:'apack_finish_background_media',submission_id:preparing.id,cancel:true},new AbortController());
+    return {filled:false};
+   }
+   return result;
+  }finally{backgroundMediaPreparation=undefined;}
+ }
+ if(request.subtype==='apack_finish_background_media'){
+  if(request.cancel===true&&backgroundMediaPreparation?.id===request.submission_id)backgroundMediaPreparation.cancelled=true;
+  const draft=preparedPrompt,context=originalContext??n.runtime.ey(),composer=context?.composer;
+  if(!draft?.backgroundHandoff||draft.id!==request.submission_id||!composer)return {finished:false};
+  const box=await composer.read();
+  if(draft!==preparedPrompt||context.toolContext(abort).getAppState().viewingAgentTaskId!==undefined)return {finished:false};
+  if(request.cancel===true){
+   if(box.text!==draft.text&&!isSingleQueuedImagePaste(n,draft.text,box.text))return {finished:false};
+   abort.signal.throwIfAborted();
+   await composer.write('','replace');
+  }else if(box.text!==draft.text||!backgroundMediaComposerCurrent(n,context,abort))return {finished:false};
+  if(draft!==preparedPrompt)return {finished:false};
+  preparedPrompt=undefined;
+  return {finished:true};
+ }
 }
 function nativeTurnControl(n,request,signal,sessionId){
  if(request.session_id!==sessionId)throw Error('Native turn session changed');
@@ -1880,16 +1922,20 @@ async function control(request,abort){
  if(request.subtype==='apack_terminal_draft'){
   const draft=preparedPrompt;
   if(draft?.id!==request.submission_id)throw Error('Native prepared prompt identity changed');
-  const box=await (originalContext??n.runtime.ey()).composer.read();
+  const context=originalContext??n.runtime.ey();
+  const box=await context.composer.read();
   if(draft!==preparedPrompt)throw Error('Native prepared prompt identity changed');
+  if(draft.backgroundHandoff&&!backgroundMediaComposerCurrent(n,context,abort))
+   throw Error('The background terminal changed during image preparation');
   const images=[...box.text.matchAll(/\[image\s*#\d+\]/gi)].length;
   if(request.remember===true){
-   if(draft.queueTurnId!==undefined&&!isSingleQueuedImagePaste(n,draft.text,box.text))throw Error('Native draft changed while attaching a queued image');
+   if((draft.backgroundHandoff||draft.queueTurnId!==undefined)&&!isSingleQueuedImagePaste(n,draft.text,box.text))throw Error('Native draft changed while attaching an image');
    draft.text=box.text;
   }
   if(draft.queueTurnId!==undefined&&(!ownsActiveQueuedTurn(n,draft.queueTurnId)||request.confirm===true&&box.text!==draft.text))throw Error('Native turn or draft changed during image preparation');
   return {...box,images};
  }
+ if(request.subtype==='apack_prepare_background_media'||request.subtype==='apack_finish_background_media')return backgroundMediaDraftControl(n,request,abort);
  if(request.subtype==='apack_prepare_prompt')return prepareTerminalPrompt(n,request.text,request.submission_id,request.allow_empty===true,request.queue===true,request.queue_turn_id,request.queue_image_preview);
  let boundQuestion;
  if(request.subtype==='apack_render_question_dialog'){

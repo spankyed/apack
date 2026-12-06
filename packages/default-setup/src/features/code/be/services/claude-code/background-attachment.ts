@@ -16,6 +16,7 @@ export interface ClaudeBackgroundAttachment {
   readonly endedTeammate?: boolean
   subscribe(listener: () => void): () => void
   input(id: string, text: string): boolean
+  pasteImage?(id: string, path: string): Promise<void>
   resize(id: string, columns: number, rows: number, cell?: {width:number;height:number}): boolean
   close(): Promise<void>
 }
@@ -97,6 +98,11 @@ export async function openClaudeTerminalAttachment(executable: string, args: str
     get snapshot(): ClaudeBackgroundAttachmentSnapshot {return {id, terminalSession:{id:client.id,target:client.target},inputBlocked:ended||closing, jobId:session.id, sessionId:session.sessionId, cwd:session.cwd, clientPid:client.pid, status:ended?'exited':'live', exitCode, output:[...chunks]}},
     subscribe(listener) {listeners.add(listener); return () => listeners.delete(listener)},
     input(ownerId,text) {if (ownerId !== id || ended || closing || typeof text !== 'string' || text.length > 32768) return false; bestEffort(client.write(text)); return true},
+    async pasteImage(ownerId, path) {
+      options.signal?.throwIfAborted()
+      if (ownerId !== id || ended || closing) throw new Error('Background terminal attachment was retired')
+      await client.write('\x1b[200~' + path + '\x1b[201~')
+    },
     resize(ownerId,columns,rows,cell) {if (ownerId !== id || ended || closing || !Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns < 2 || columns > 500 || rows < 2 || rows > 200) return false; if(cell&&(!Number.isFinite(cell.width)||!Number.isFinite(cell.height)||cell.width<=0||cell.height<=0||cell.width>65535||cell.height>65535))return false;bestEffort(client.resize(columns,rows,cell)); return true},
     close,
   }
