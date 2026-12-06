@@ -8,7 +8,7 @@ import { claudeTerminalVimRuntime } from './terminal-vim-runtime.ts'
 import { CLAUDE_UI_TEXT_MAX_LENGTH } from './ui-text-limits.ts'
 
 /** Runs inside the original print CLI; authored UI modules stay in its original sandbox. */
-export function createClaudePrintClientRuntime(config: { socketPath: string; token: string; epoch: string; originalBunOptions?: string; costProof?: string }): string {
+export function createClaudePrintClientRuntime(config: { socketPath: string; token: string; epoch: string; launcherPid?: number; originalBunOptions?: string; costProof?: string }): string {
   return withClaudeNativePlatformRuntime(`import {createServer} from 'node:http';import {randomUUID,createHash} from 'node:crypto';import {readFileSync} from 'node:fs';import {AsyncLocalStorage} from 'node:async_hooks';
 const config=${JSON.stringify(config)};
 ${claudeTerminalClientRuntime}
@@ -21,6 +21,13 @@ ${claudeManagedSettingsDiagnosticRuntime}
 ` + String.raw`
 if(createHash('sha256').update(readFileSync(process.execPath)).digest('hex')==='5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37'){
 if(config.originalBunOptions===undefined)delete process.env.BUN_OPTIONS;else process.env.BUN_OPTIONS=config.originalBunOptions;
+// The print CLI can outlive an abruptly terminated API while waiting on a model response.
+if(config.launcherPid===process.ppid){
+ setInterval(()=>{
+  if(process.ppid!==config.launcherPid)process.exit(1);
+ },1000).unref();
+}
+
 // Observe the original price calculation without taking over its saver or rounding the total.
 if(config.costProof){
  const session=await import('/$bunfs/root/chunk-hdxpvbx1.js');

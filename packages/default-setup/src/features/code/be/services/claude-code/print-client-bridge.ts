@@ -30,7 +30,7 @@ const hasClient = (tree: unknown): boolean => {
 /** Per-print-process Client channel. Public render admission completes before any projection. */
 export async function prepareClaudePrintClients(options: { bunOptions?: string; currentPid(): number | undefined; observeCost?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), 'cc-print-clients-'))
-  const config = { socketPath: join(directory, 'clients.sock'), token: randomBytes(32).toString('hex'), epoch: randomUUID(), originalBunOptions: options.bunOptions, costProof: options.observeCost ? randomBytes(32).toString('hex') : undefined }
+  const config = { socketPath: join(directory, 'clients.sock'), token: randomBytes(32).toString('hex'), epoch: randomUUID(), launcherPid: process.pid, originalBunOptions: options.bunOptions, costProof: options.observeCost ? randomBytes(32).toString('hex') : undefined }
   const preload = join(directory, 'clients.mjs')
   await writeFile(preload, createClaudePrintClientRuntime(config), { mode: 0o600 })
   let closed = false, sequence = 0, nativePid: number | undefined, handshake: Promise<void> | undefined
