@@ -7,6 +7,13 @@ function indexed(value: number): string | undefined {
   const levels = [0, 95, 135, 175, 215, 255], n = value - 16
   return `rgb(${levels[Math.floor(n / 36)]}, ${levels[Math.floor(n / 6) % 6]}, ${levels[n % 6]})`
 }
+function extendedColor(mode: string | undefined, components: string[]): string | undefined {
+  const values = components.map(component => component === '' ? NaN : Number(component))
+  if (mode === '5' && values.length === 1) return indexed(values[0]!)
+  if (mode === '2' && values.length === 3 && values.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {
+    return `rgb(${values.join(', ')})`
+  }
+}
 const webLinkProtocols = ['https:', 'http:']
 /** Whitelisted SGR, with optional web links for the terminal status surfaces. */
 export function parseClaudeStatus(text: string, terminalLinks = false): ClaudeStatusSpan[] {
@@ -46,10 +53,31 @@ function parseNativeText(text: string, linkProtocols?: readonly string[]): Claud
       continue
     }
     // eslint-disable-next-line no-control-regex -- Match or reject native terminal control sequences explicitly.
-    if (!/^\x1b\[[0-9;]*m$/.test(match[0])) continue
-    const codes = match[0].slice(2, -1).split(';').map(value => Number(value || 0))
-    for (let i = 0; i < codes.length; i++) {
-      const code = codes[i]!
+    if (!/^\x1b\[[0-9;:]*m$/.test(match[0])) continue
+    const parameters = match[0].slice(2, -1).split(';')
+    for (let i = 0; i < parameters.length; i++) {
+      const [parameter, ...subparameters] = parameters[i]!.split(':')
+      const code = Number(parameter)
+      if (code === 38 || code === 48 || code === 58) {
+        let color: string | undefined
+        if (subparameters.length) {
+          const [mode, ...components] = subparameters.filter(value => value !== '')
+          // Claude accepts both omitted and explicit color-space operands in RGB groups.
+          const offset = mode === '2' && components.length === 4 ? 1 : 0
+          color = extendedColor(mode, components.slice(offset))
+        } else {
+          const mode = parameters[i + 1]
+          const count = mode === '5' ? 1 : mode === '2' ? 3 : 0
+          if (count) {
+            color = extendedColor(mode, parameters.slice(i + 2, i + 2 + count))
+            i += count + 1
+          }
+        }
+        if (color && code === 38) foreground = color
+        if (color && code === 48) background = color
+        continue
+      }
+      if (subparameters.length) continue
       if (code === 0) { style = {}; foreground = background = undefined; inverse = underline = strikethrough = false }
       else if (code === 1) style.fontWeight = '600'
       else if (code === 2) style.opacity = '0.65'
@@ -68,16 +96,6 @@ function parseNativeText(text: string, linkProtocols?: readonly string[]): Claud
       else if (code >= 90 && code <= 97) foreground = palette[code - 90 + 8]
       else if (code >= 40 && code <= 47) background = palette[code - 40]
       else if (code >= 100 && code <= 107) background = palette[code - 100 + 8]
-      else if (code === 38 || code === 48) {
-        let color: string | undefined
-        if (codes[i + 1] === 5) { color = indexed(codes[i + 2]!); i += 2 }
-        else if (codes[i + 1] === 2) {
-          const rgb = codes.slice(i + 2, i + 5)
-          if (rgb.length === 3 && rgb.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) color = `rgb(${rgb.join(', ')})`
-          i += 4
-        }
-        if (color) { if (code === 38) foreground = color; else background = color }
-      }
     }
   }
   append(text.slice(cursor)); return spans

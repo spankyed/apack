@@ -12,6 +12,18 @@ it('supports indexed and truecolor native status without accepting invalid color
   ])
   expect(parseClaudeStatus('\x1b[38;2;999;2;3mPlain')).toEqual([{ text: 'Plain', style: {} }])
 })
+it('paints grouped RGB and indexed ANSI colors without consuming the next style', () => {
+  expect(parseClaudeStatus('\x1b[38:2::135:211:103;48:5:24;1mReview\x1b[39;48:2:0:4:6:8;22m notes\x1b[0m now')).toEqual([
+    { text: 'Review', style: { fontWeight: '600', color: 'rgb(135, 211, 103)', backgroundColor: 'rgb(0, 95, 135)' } },
+    { text: ' notes', style: { backgroundColor: 'rgb(4, 6, 8)' } },
+    { text: ' now', style: {} },
+  ])
+  expect(parseClaudeStatus('\x1b[38:2::999:1:3;48:5:256;31mRed\x1b[58;5;1m plain red')).toEqual([
+    { text: 'Red', style: { color: '#f87171' } },
+    { text: ' plain red', style: { color: '#f87171' } },
+  ])
+})
+
 it('removes terminal commands and OSC links while leaving markup as inert text', () => {
   const spans = parseClaudeStatus('\x1b[2J\x1b]8;;javascript:alert(1)\x07<img onerror="bad()">\x1b]8;;\x1b\\\x00\x07')
   expect(spans).toEqual([{ text: '<img onerror="bad()">', style: {} }])
