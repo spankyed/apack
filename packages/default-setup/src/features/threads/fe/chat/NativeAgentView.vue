@@ -90,15 +90,15 @@
       </div>
     </section>
     <p v-show="!panelDecisionPending" v-if="state?.agentInput?.status === 'blocked'" role="status" class="mx-4 mb-2 text-xs text-amber-200">{{ state.agentInput.problem }}</p>
-    <section v-show="!panelDecisionPending" v-if="commandActive && state?.agentInput?.command" ref="commandPanel" aria-label="Native command confirmation" class="mx-4 mb-3 shrink-0 rounded-xl border border-amber-300/20 bg-amber-300/5 p-3">
-      <p class="text-sm text-neutral-200 [overflow-wrap:anywhere]">{{ state.agentInput.command.title }}</p>
+    <section v-show="!panelDecisionPending" v-if="commandConfirmation" ref="commandPanel" aria-label="Native command confirmation" class="native-agent-confirmation mx-4 mb-3 shrink-0 rounded-xl border border-amber-300/20 bg-amber-300/5 p-3">
+      <p class="text-sm text-neutral-200 [overflow-wrap:anywhere]">{{ commandConfirmation.title }}</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button ref="cancelCommand" type="button" :disabled="commandSending" class="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:bg-white/5 disabled:opacity-40" @click="decideCommand('cancel')">Cancel</button>
         <button type="button" :disabled="commandSending" class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40" @click="decideCommand('confirm')">{{ commandConfirmLabel }}</button>
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
-    <NativeAgentComposer v-if="!backgroundWorker || backgroundComposerOpen" :local-draft="!!backgroundWorker" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || (!selectedOwner && !backgroundWorker) || backgroundReturning || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="backgroundWorker ? undefined : state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="backgroundWorker ? undefined : openSettings"
+    <NativeAgentComposer v-if="!backgroundWorker || backgroundComposerOpen" :local-draft="!!backgroundWorker" :confirmation-pending="!!commandConfirmation" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || (!selectedOwner && !backgroundWorker) || backgroundReturning || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="backgroundWorker ? undefined : state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="backgroundWorker ? undefined : openSettings"
       @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="backgroundWorker ? toggleBackgroundComposer() : returnToParent()" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <slot name="decision" :restore-focus="restoreComposerFocus" />
   </section>
@@ -267,6 +267,7 @@ const commandConfirmLabel = computed(() => {
   return input?.command?.confirmLabel
 })
 const commandActive = computed(() => panelActive.value || commandSending.value || state.value?.agentInput?.status === 'confirmation' || state.value?.agentInput?.status === 'deciding')
+const commandConfirmation = computed(() => commandActive.value ? state.value?.agentInput?.command : undefined)
 let commandFocusOwned = false
 let commandDraft: { revision: number; text: string } | undefined
 const pending = ref(false), returning = ref(false), stopping = ref(false), problem = ref<string>()
@@ -501,6 +502,7 @@ onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cance
   .native-agent-details[open] ~ .native-agent-messages {
     min-height: clamp(0px, calc(100cqh - 13rem), 6.5rem);
   }
+  .native-agent-view:has(> .native-agent-confirmation) > .native-agent-messages { min-height: 0; }
 }
 @container claude-agent-pane (max-height: 18rem) {
   .native-agent-messages > [role="region"] { padding-block: .25rem; }
