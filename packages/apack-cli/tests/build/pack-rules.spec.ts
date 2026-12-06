@@ -409,12 +409,21 @@ describe('every rule', () => {
         '// comment mentioning s.state should not trigger; neither should this.state',
         'export const ok = (props: { state: number }) => [s.within, props.state, Date.now()];',
       ].join('\n') + '\n',
+      'src/features/memos/be/host-ns-builder.ts': [
+        "import * as hostMod from '../../../state.ts';",
+        'export const t = [hostMod.hostState, Date.now()];',
+      ].join('\n') + '\n',
+      'src/features/memos/be/host-dynamic-builder.ts': [
+        "export const load = async () => { const { hostState } = await import('../../../state.ts'); return [hostState, Date.now()]; };",
+      ].join('\n') + '\n',
     });
     expect(problems(dir, 'state-module-sends')).toEqual([
       'src/features/memos/fe/deep/any-name.ts:2: tell from #generated/events.ts',
     ]);
     expect(problems(dir, 'state-wall-clock')).toEqual([
       'src/features/memos/be/custom-fornet.ts:2: Date.now()',
+      'src/features/memos/be/host-dynamic-builder.ts:1: Date.now()',
+      'src/features/memos/be/host-ns-builder.ts:2: Date.now()',
       'src/features/memos/be/namespace-builder.ts:3: Date.now()',
       'src/features/memos/fe/deep/any-name.ts:3: Date.now()',
     ]);

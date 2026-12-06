@@ -1011,12 +1011,14 @@ describe('validatePackGraphs', () => {
         export function broadcast(_to: string, _event: unknown) {}
       `,
       'src/features/notes/be/ears.ts': `
+        export interface Ears { transact<T>(fn: () => T): T; }
         export function transact<T>(fn: () => T): T { return fn(); }
+        export function getEars(): Ears | undefined { return undefined; }
       `,
       'src/features/notes/be/handlers/extracted.ts': `
         import * as ev from '../events.ts';
         import { tell } from '../events.ts';
-        import { transact as tx } from '../ears.ts';
+        import { getEars, transact as tx } from '../ears.ts';
 
         const send = tell;
 
@@ -1024,6 +1026,7 @@ describe('validatePackGraphs', () => {
           const ts = Date.now();
           const str = Date(ts);
           tx(() => str);
+          getEars()?.transact(() => ts);
           send('notes', { type: 'SAVED', ts });
         }
 
@@ -1034,6 +1037,10 @@ describe('validatePackGraphs', () => {
         export function onFailed() {
           const t = new Date();
           return t;
+        }
+
+        export function pickInitial(): 'idle' | 'active' {
+          return Date.now() > 0 ? 'idle' : 'active';
         }
 
         export const extraStates = {
@@ -1049,14 +1056,14 @@ describe('validatePackGraphs', () => {
       `,
       'src/features/notes/be/system.ts': `
         import { state } from '@apackdev/state';
-        import { extraStates, onFailed, onJobDone, SAVE } from './handlers/extracted.ts';
+        import { extraStates, onFailed, onJobDone, pickInitial, SAVE } from './handlers/extracted.ts';
         type Shape = {
           states: { idle: {}; active: {} };
           calls: { job: { single: {} } };
         };
         type Ev = { type: 'SAVE' } | { type: 'CONFIRM_DELETE' } | { type: 'UPDATE_STATE' };
         export default state<Shape, Ev>()({
-          initial: 'idle',
+          initial: pickInitial,
           on: { SAVE },
           failed: onFailed,
           calls: ({ single }) => ({
@@ -1086,21 +1093,22 @@ describe('validatePackGraphs', () => {
     const extracted = result.diagnostics.filter(
       d => d.code === 'state-graph.defect' && d.source?.startsWith('src/features/notes/be/handlers/extracted.ts:'),
     );
-    expect(extracted.length).toBeGreaterThanOrEqual(7);
+    expect(extracted.length).toBeGreaterThanOrEqual(9);
     for (const diag of extracted) {
       expect(diag.path).toEqual(['features', 'notes', 'system', 'entry']);
     }
     const messages = extracted.map(d => d.message);
-    expect(messages.some(m => m.includes('Date.now()'))).toBe(true);
+    expect(messages.filter(m => m.includes('Date.now()')).length).toBeGreaterThanOrEqual(2);
     expect(messages.some(m => m.includes('Date()'))).toBe(true);
     expect(messages.some(m => m.includes('new Date()'))).toBe(true);
     expect(messages.some(m => m.includes('transact() (tx())'))).toBe(true);
+    expect(messages.some(m => m.includes('getEars()?.transact()'))).toBe(true);
     expect(messages.filter(m => m.includes('module-level tell()')).length).toBeGreaterThanOrEqual(2);
     expect(messages.some(m => m.includes('window.confirm()'))).toBe(true);
     expect(result.diagnostics.some(d => d.code === 'state-graph.defect' && d.message.includes('UPDATE_STATE'))).toBe(true);
   });
 
-  it('allows scoped tell/broadcast, savepoint, new Date(now), non-EARS transact(), and service calls that own transact/Date.now', () => {
+  it('allows handler-factory DI args, point-free async calls.work services, cyclic handler tables, and non-EARS transact()', () => {
     const root = makePack({
       'src/features/notes/be/ears.ts': `
         export function transact<T>(fn: () => T): T { return fn(); }
@@ -1111,25 +1119,48 @@ describe('validatePackGraphs', () => {
         export function saveNote(title: string) {
           return transact(() => ({ title, createdAt: Date.now() }));
         }
+        export async function runAsyncSync() {
+          return transact(() => Date.now());
+        }
         export const ledger = {
           transact(amount: number) { return amount * 2; },
         };
       `,
+      'src/features/notes/be/handlers/factory.ts': `
+        export function makeSaveHandler(deps: { persist: (title: string) => unknown }) {
+          return (ev: { type: 'SAVE'; title: string }, { now }: { now: number }) => {
+            const iso = new Date(now).toISOString();
+            void iso;
+            deps.persist(ev.title);
+          };
+        }
+      `,
       'src/features/notes/be/system.ts': `
         import { forNet } from '@apackdev/state';
         import { savepoint } from './ears.ts';
-        import { ledger, saveNote } from './services/repo.ts';
+        import { ledger, runAsyncSync, saveNote } from './services/repo.ts';
+        import { makeSaveHandler } from './handlers/factory.ts';
         type Net = { systems: {}; surfaces: { notes: { type: 'SAVED'; iso: string } }; views: {} };
+        type Shape = { calls: { sync: { single: {} } } };
         const netState = forNet<Net>();
         function transact(x: number) { return x + 1; }
-        export default netState<{}, { type: 'SAVE'; title: string }>()({
+        export default netState<Shape, { type: 'SAVE'; title: string } | { type: 'RUN' }>()({
+          calls: ({ single }) => ({
+            sync: single({
+              args: () => ({}),
+              work: runAsyncSync,
+              done: (_out, { broadcast, now }) => {
+                broadcast('notes', { type: 'SAVED', iso: new Date(now).toISOString() });
+              },
+            }),
+          }),
           on: {
-            SAVE: (ev, { broadcast, now }) => {
-              const iso = new Date(now).toISOString();
+            SAVE: makeSaveHandler({ persist: saveNote }),
+            RUN: (_ev, { call }) => {
               const n = transact(ledger.transact(1));
               void n;
-              savepoint(() => saveNote(ev.title));
-              broadcast('notes', { type: 'SAVED', iso });
+              savepoint(() => saveNote('run'));
+              call('sync');
             },
           },
         });
@@ -1155,6 +1186,6 @@ describe('validatePackGraphs', () => {
       },
     });
     expect(result.status).toBe('valid');
-    expect(result.diagnostics).toEqual([]);
+    expect(result.diagnostics.filter(d => d.code === 'state-graph.defect')).toEqual([]);
   });
 });

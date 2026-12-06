@@ -132,6 +132,7 @@ const FEATURE_COMPONENT = /^features\/[^/]+\/fe\/.*\.vue$/;
 const BACKEND_PATH = /^(features\/[^/]+\/be\/|features\/hooks\.ts$|migrations\/|extensions\/)/;
 const STATE_BUILDER_MODULE = /^(?:@apackdev\/state|#generated\/state(?:\.[cm]?[jt]s)?)$/;
 const STATE_BUILDER_NAMES: ReadonlySet<string> = new Set(['state', 'forNet']);
+const HOST_STATE_NAMES: ReadonlySet<string> = new Set(['hostState']);
 const FRONTEND_OR_TEST_PATH = /\.vue$|(^|\/)(fe|register-fe)\.ts$|^extensions\/(tiptap|artifacts\/viewers|blocks\/[^/]+)\/|(^|\/)__tests__\/|\.(spec|test)\.ts$/;
 
 /** True when `source` reads any member in `members` from namespace identifier `ns` (dot, bracket, or destructuring). */
@@ -189,6 +190,7 @@ function readsNamespaceMember(source: ts.SourceFile, ns: string, members: Readon
 function isStateMachineModule(view: SourceView): boolean {
   for (const { source } of view.blocks) {
     const stateNamespaces: string[] = [];
+    const hostNamespaces: string[] = [];
     for (const stmt of source.statements) {
       if (!ts.isImportDeclaration(stmt) || !stmt.importClause || stmt.importClause.isTypeOnly) continue;
       const mod = moduleOf(stmt);
@@ -198,6 +200,7 @@ function isStateMachineModule(view: SourceView): boolean {
       const isStatePkg = STATE_BUILDER_MODULE.test(mod);
       if (ts.isNamespaceImport(bindings)) {
         if (isStatePkg) stateNamespaces.push(bindings.name.text);
+        else hostNamespaces.push(bindings.name.text);
         continue;
       }
       if (!ts.isNamedImports(bindings)) continue;
@@ -205,29 +208,33 @@ function isStateMachineModule(view: SourceView): boolean {
         if (el.isTypeOnly) continue;
         const importedName = (el.propertyName ?? el.name).text;
         if (isStatePkg && STATE_BUILDER_NAMES.has(importedName)) return true;
-        if (importedName === 'hostState') return true;
+        if (HOST_STATE_NAMES.has(importedName)) return true;
       }
     }
     for (const ns of stateNamespaces) {
       if (readsNamespaceMember(source, ns, STATE_BUILDER_NAMES)) return true;
     }
-    // Check dynamic `await import('@apackdev/state')` / `await import('#generated/state.ts')` bindings.
+    for (const ns of hostNamespaces) {
+      if (readsNamespaceMember(source, ns, HOST_STATE_NAMES)) return true;
+    }
+    // Check dynamic `await import(...)` bindings for `state`/`forNet` (from state modules) or `hostState`.
     let dynamicFound = false;
     const walkDynamic = (node: ts.Node): void => {
       if (dynamicFound) return;
       if (ts.isVariableDeclaration(node) && node.initializer) {
         const call = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
         const mod = moduleOf(call);
-        if (mod !== undefined && STATE_BUILDER_MODULE.test(mod)) {
+        if (mod !== undefined) {
+          const names = STATE_BUILDER_MODULE.test(mod) ? STATE_BUILDER_NAMES : HOST_STATE_NAMES;
           if (ts.isObjectBindingPattern(node.name)) {
             for (const el of node.name.elements) {
               const key = propertyNameText(el.propertyName ?? el.name);
-              if (key !== undefined && STATE_BUILDER_NAMES.has(key)) {
+              if (key !== undefined && names.has(key)) {
                 dynamicFound = true;
                 return;
               }
             }
-          } else if (ts.isIdentifier(node.name) && readsNamespaceMember(source, node.name.text, STATE_BUILDER_NAMES)) {
+          } else if (ts.isIdentifier(node.name) && readsNamespaceMember(source, node.name.text, names)) {
             dynamicFound = true;
             return;
           }

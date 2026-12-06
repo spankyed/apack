@@ -7,10 +7,14 @@ import type { PackDiagnostic } from '@apackdev/pack-format';
 const DIALOG_GLOBALS: ReadonlySet<string> = new Set(['confirm', 'alert', 'prompt']);
 const WINDOW_GLOBALS: ReadonlySet<string> = new Set(['window', 'globalThis', 'self']);
 const EVENTS_SPECIFIER = /^(?:#generated\/events(?:\.[cm]?[jt]s)?|.*\/events(?:\.[cm]?[jt]s)?)$/;
-const EVENTS_FILE_PATH = /(?:^|[\\/])(?:__generated__[\\/])?events(?:\.[cm]?[jt]s)?$/;
+const EVENTS_FILE_PATH = /(?:^|[\\/])(?:__generated__[\\/])?events(?:\.d)?(?:\.[cm]?[jt]s)?$/;
 const EARS_SPECIFIER = /^(?:@apackdev\/sdk\/ears|@elmdb\/ears(?:\.[cm]?[jt]s)?|#generated\/ears(?:\.[cm]?[jt]s)?|.*\/ears(?:\.[cm]?[jt]s)?)$/;
-const EARS_FILE_PATH = /(?:@elmdb[\\/]ears[\\/]|@apackdev[\\/]sdk[\\/](?:src|dist)[\\/]ears[\\/]|(?:^|[\\/])(?:__generated__[\\/])?ears(?:\.[cm]?[jt]s)?$)/;
-const EARS_RECEIVER_TYPES: ReadonlySet<string> = new Set(['Ears', 'EarsEngine']);
+const EARS_FILE_PATH = /(?:(?:@elmdb|elmdb[\\/]packages)[\\/]ears[\\/]|(?:@apackdev[\\/]sdk|apack-sdk)[\\/](?:src|dist)[\\/]ears[\\/]|(?:^|[\\/])(?:__generated__[\\/])?ears(?:\.d)?(?:\.[cm]?[jt]s)?$)/;
+const EARS_RECEIVER_TYPES: ReadonlySet<string> = new Set(['Ears', 'EarsEngine', 'TypedEars']);
+/** Synchronous step-callback keys on `@apackdev/state` builder options (`calls`/`follows`/`loads`/`arms`/`starts`); explicitly excludes async `work`. */
+const BUILDER_STEP_CALLBACK_KEYS: ReadonlySet<string> = new Set([
+  'args', 'done', 'progress', 'updated', 'failed', 'expired', 'given', 'after',
+]);
 
 function toPosix(filePath: string): string {
   return filePath.split(path.sep).join('/');
@@ -230,29 +234,10 @@ function collectMachineHandlers(
   const resolveLocal = (expr: ts.Expression): ts.Node[] =>
     resolveToLocalDeclarations(expr, checker, realPackRoot, canonicalOf);
 
-  const collectValueHandlers = (expr: ts.Expression): void => {
-    const inner = unwrapExpr(expr);
-    // Builder entries like `single({ work: runSave, done: onSaveDone })` or `follow('f', 'v', { updated: onUpdated })`
-    // call helper functions declared in `@apackdev/state`: inspect their object-literal option arguments.
-    if (ts.isCallExpression(inner)) {
-      for (const arg of inner.arguments) {
-        if (ts.isSpreadElement(arg)) continue;
-        const resolvedArgs = resolveLocal(arg);
-        for (const argNode of resolvedArgs) {
-          if (ts.isObjectLiteralExpression(argNode)) {
-            collectTableEntries(arg);
-          } else {
-            recordRoot(argNode);
-          }
-        }
-      }
-    }
-    for (const target of resolveLocal(expr)) {
-      recordRoot(target);
-    }
-  };
+  const seenTables = new Set<ts.Node>();
 
-  const collectTableEntries = (tableExpr: ts.Expression, seenTables = new Set<ts.Node>()): void => {
+  /** Collects handler functions from a plain table (`on`, `internal`, `answers`, `invariants`) without scraping DI arguments of factory calls. */
+  const collectTableEntries = (tableExpr: ts.Expression): void => {
     for (const node of resolveLocal(tableExpr)) {
       if (seenTables.has(node)) continue;
       seenTables.add(node);
@@ -260,11 +245,11 @@ function collectMachineHandlers(
         recordRoot(node);
         for (const prop of node.properties) {
           if (ts.isSpreadAssignment(prop)) {
-            collectTableEntries(prop.expression, seenTables);
+            collectTableEntries(prop.expression);
           } else if (ts.isPropertyAssignment(prop)) {
-            collectValueHandlers(prop.initializer);
+            for (const target of resolveLocal(prop.initializer)) recordRoot(target);
           } else if (ts.isShorthandPropertyAssignment(prop)) {
-            collectValueHandlers(prop.name);
+            for (const target of resolveLocal(prop.name)) recordRoot(target);
           } else if (ts.isMethodDeclaration(prop)) {
             recordRoot(prop);
           }
@@ -275,17 +260,66 @@ function collectMachineHandlers(
     }
   };
 
-  const collectFunctionReturnedTable = (fn: ts.FunctionLikeDeclarationBase): void => {
-    recordRoot(fn);
+  /** Collects synchronous step callbacks (`args`, `done`, `progress`, `updated`, `failed`, `expired`, `given`, `after`) from builder option objects while excluding async `work`. */
+  const collectBuilderOptions = (optExpr: ts.Expression): void => {
+    for (const node of resolveLocal(optExpr)) {
+      if (seenTables.has(node)) continue;
+      seenTables.add(node);
+      if (!ts.isObjectLiteralExpression(node)) continue;
+      for (const prop of node.properties) {
+        if (ts.isSpreadAssignment(prop)) {
+          collectBuilderOptions(prop.expression);
+          continue;
+        }
+        if (ts.isMethodDeclaration(prop)) {
+          const name = propertyNameText(prop.name);
+          if (name && BUILDER_STEP_CALLBACK_KEYS.has(name)) recordRoot(prop);
+          continue;
+        }
+        if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+        const name = propertyNameText(prop.name);
+        if (!name || !BUILDER_STEP_CALLBACK_KEYS.has(name)) continue;
+        const valueExpr = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
+        for (const target of resolveLocal(valueExpr)) recordRoot(target);
+      }
+    }
+  };
+
+  /** Collects entries of a `@apackdev/state` builder table (`calls`, `follows`, `loads`, `arms`, `starts`). */
+  const collectBuilderEntries = (tableExpr: ts.Expression): void => {
+    for (const node of resolveLocal(tableExpr)) {
+      if (seenTables.has(node)) continue;
+      seenTables.add(node);
+      if (!ts.isObjectLiteralExpression(node)) continue;
+      for (const prop of node.properties) {
+        if (ts.isSpreadAssignment(prop)) {
+          collectBuilderEntries(prop.expression);
+          continue;
+        }
+        if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+        const valueExpr = unwrapExpr(ts.isPropertyAssignment(prop) ? prop.initializer : prop.name);
+        if (ts.isCallExpression(valueExpr)) {
+          for (const arg of valueExpr.arguments) {
+            if (!ts.isSpreadElement(arg)) collectBuilderOptions(arg);
+          }
+        } else {
+          // Direct options/entry object or identifier (e.g. `starts: { child: myChild }`).
+          collectBuilderOptions(valueExpr);
+        }
+      }
+    }
+  };
+
+  const collectFunctionReturnedBuilderTable = (fn: ts.FunctionLikeDeclarationBase): void => {
     if (!fn.body) return;
     if (!ts.isBlock(fn.body)) {
-      collectTableEntries(fn.body);
+      collectBuilderEntries(fn.body);
       return;
     }
     const walkReturns = (node: ts.Node): void => {
       if (node !== fn.body && ts.isFunctionLike(node)) return;
       if (ts.isReturnStatement(node) && node.expression) {
-        collectTableEntries(node.expression);
+        collectBuilderEntries(node.expression);
         return;
       }
       ts.forEachChild(node, walkReturns);
@@ -296,14 +330,14 @@ function collectMachineHandlers(
   const collectBuilderTable = (builderExpr: ts.Expression): void => {
     for (const node of resolveLocal(builderExpr)) {
       if (ts.isObjectLiteralExpression(node)) {
-        collectTableEntries(builderExpr);
+        collectBuilderEntries(builderExpr);
       } else if (
         ts.isArrowFunction(node)
         || ts.isFunctionExpression(node)
         || ts.isFunctionDeclaration(node)
         || ts.isMethodDeclaration(node)
       ) {
-        collectFunctionReturnedTable(node);
+        collectFunctionReturnedBuilderTable(node);
       }
     }
   };
@@ -335,12 +369,12 @@ function collectMachineHandlers(
         }
         if (ts.isMethodDeclaration(prop)) {
           const name = propertyNameText(prop.name);
-          if (name === 'setup' || name === 'run' || name === 'failed' || name === 'invariants') {
+          if (name === 'setup' || name === 'run' || name === 'failed' || name === 'initial') {
             recordRoot(prop);
           } else if (
             name === 'calls' || name === 'follows' || name === 'loads' || name === 'arms' || name === 'starts'
           ) {
-            collectFunctionReturnedTable(prop);
+            collectFunctionReturnedBuilderTable(prop);
           }
           continue;
         }
@@ -350,7 +384,7 @@ function collectMachineHandlers(
         const valueExpr = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
         if (name === 'on' || name === 'internal' || name === 'answers' || name === 'invariants') {
           collectTableEntries(valueExpr);
-        } else if (name === 'setup' || name === 'run' || name === 'failed') {
+        } else if (name === 'setup' || name === 'run' || name === 'failed' || name === 'initial') {
           for (const target of resolveLocal(valueExpr)) {
             recordRoot(target);
           }
@@ -517,11 +551,15 @@ function isEarsReceiver(expr: ts.Expression, checker: ts.TypeChecker): boolean {
     }
   }
   const type = checker.getTypeAtLocation(inner);
-  const typeSym = type.getSymbol();
-  if (typeSym && EARS_RECEIVER_TYPES.has(typeSym.name)) return true;
-  if (typeSym?.declarations?.some(d => EARS_FILE_PATH.test(d.getSourceFile().fileName))) return true;
-  const propSym = resolveAliasedSymbol(type.getProperty('transact'), checker);
-  if (propSym?.declarations?.some(d => EARS_FILE_PATH.test(d.getSourceFile().fileName))) return true;
+  const constituents = type.isUnion() ? type.types : [type];
+  for (const part of constituents) {
+    if (part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) continue;
+    const typeSym = part.getSymbol();
+    if (typeSym && EARS_RECEIVER_TYPES.has(typeSym.name)) return true;
+    if (typeSym?.declarations?.some(d => EARS_FILE_PATH.test(d.getSourceFile().fileName))) return true;
+    const propSym = resolveAliasedSymbol(part.getProperty('transact'), checker);
+    if (propSym?.declarations?.some(d => EARS_FILE_PATH.test(d.getSourceFile().fileName))) return true;
+  }
   return false;
 }
 
@@ -719,7 +757,7 @@ function pruneContainedRoots(roots: Map<ts.Node, readonly string[]>): Array<[ts.
     list.sort((a, b) => a[0].pos - b[0].pos || b[0].end - a[0].end);
     const active: ts.Node[] = [];
     for (const [node, manifestPath] of list) {
-      while (active.length > 0 && active[active.length - 1]!.end < node.pos) {
+      while (active.length > 0 && active[active.length - 1]!.end <= node.pos) {
         active.pop();
       }
       const enclosing = active[active.length - 1];
@@ -802,22 +840,10 @@ export function checkMachineHandlerDiscipline(input: MachineHandlerCheckInput): 
     }
   }
 
-  if (byFile.size === 0 || files.length === 0) return diagnostics;
+  if (files.length === 0) return diagnostics;
 
   // 2. TypeChecker-resolved handler inspection across all state(...) definitions in discovered files.
-  const cachedSources = new Map<string, ts.SourceFile | undefined>();
-  const cachingHost: ts.CompilerHost = {
-    ...host,
-    getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) {
-      if (!shouldCreateNewSourceFile && cachedSources.has(fileName)) {
-        return cachedSources.get(fileName);
-      }
-      const sf = host.getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
-      cachedSources.set(fileName, sf);
-      return sf;
-    },
-  };
-  const program = ts.createProgram([...files], options, cachingHost);
+  const program = ts.createProgram([...files], options, host);
   const checker = program.getTypeChecker();
   const handlerRoots = new Map<ts.Node, readonly string[]>();
 
