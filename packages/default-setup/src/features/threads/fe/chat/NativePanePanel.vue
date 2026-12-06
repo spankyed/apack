@@ -41,9 +41,8 @@ const emit = defineEmits<{ resize: [rows: number | undefined]; operate: [event: 
 const shown = computed(() => props.panes.roster.shown_id)
 const activePane = computed(() => props.panes.roster.panes.find(pane => pane.id === shown.value))
 const title = computed(() => activePane.value?.title ?? 'Claude pane')
-const minRows = 2, rowPixels = ref(20), availableHeight = ref(768)
-// The surface reserves space for the composer, toolbar and pane header before granting body rows.
-const maxRows = computed(() => Math.max(minRows, Math.floor((availableHeight.value - 200) / rowPixels.value)))
+const minRows = 2, rowPixels = ref(20), bodyHeightBudget = ref(568), availableHeight = ref(768)
+const maxRows = computed(() => Math.max(minRows, Math.floor(bodyHeightBudget.value / rowPixels.value)))
 const bodyRows = computed(() => Math.max(minRows, Math.min(maxRows.value, props.preferredRows ?? activePane.value?.rows ?? Math.floor(availableHeight.value / rowPixels.value / 3))))
 let drag: { id: number; y: number; rows: number; element: HTMLElement } | undefined
 function startResize(event: PointerEvent) {
@@ -130,18 +129,50 @@ function reportLayout() {
   const line = Number.parseFloat(getComputedStyle(element).lineHeight) || 20
   emit('operate', { kind: 'layout', id, columns: Math.max(1, Math.floor(element.clientWidth / cell)), rows: Math.max(1, Math.floor(element.clientHeight / line)), offset: Math.max(0, Math.floor(element.scrollTop / line)) })
 }
-let observer: ResizeObserver | undefined
+let observer: ResizeObserver | undefined, siblings: MutationObserver | undefined
 onMounted(() => {
-  const area = panel.value?.closest<HTMLElement>('[data-testid="chat-composer-area"]')
+  const pane = panel.value
+  const body = site.value
+  if (!pane || !body) return
+  const area = pane.closest<HTMLElement>('[data-testid="chat-composer-area"]')
+  const card = pane.parentElement
   const update = () => {
     availableHeight.value = area?.clientHeight || window.innerHeight || 768
-    rowPixels.value = Number.parseFloat(site.value ? getComputedStyle(site.value).lineHeight : '') || 20
+    rowPixels.value = Number.parseFloat(getComputedStyle(body).lineHeight) || 20
+    const cardLimit = card && Number.parseFloat(getComputedStyle(card).maxHeight)
+    bodyHeightBudget.value = availableHeight.value - 200
+    if (card && cardLimit && Number.isFinite(cardLimit)) {
+      // The sticky toolbar covers the draft if a pane takes space the card has already
+      // reserved for the transcript. Measure the remaining space in this card.
+      let reserved = pane.offsetHeight - body.offsetHeight + card.offsetHeight - card.clientHeight
+      for (const sibling of card.children) {
+        if (!(sibling instanceof HTMLElement) || sibling === pane || !sibling.offsetHeight) continue
+        const style = getComputedStyle(sibling)
+        if (style.position === 'absolute' || style.position === 'fixed') continue
+        reserved += sibling.offsetHeight + (Number.parseFloat(style.marginTop) || 0) + (Number.parseFloat(style.marginBottom) || 0)
+      }
+      bodyHeightBudget.value = Math.min(bodyHeightBudget.value, cardLimit - reserved)
+    }
     reportLayout()
   }
-  observer = new ResizeObserver(update); if (site.value) observer.observe(site.value); if (area) observer.observe(area)
-  update()
+  observer = new ResizeObserver(update)
+  const observe = () => {
+    observer?.disconnect()
+    observer?.observe(body)
+    if (area) observer?.observe(area)
+    if (card) {
+      observer?.observe(card)
+      for (const child of card.children) observer?.observe(child)
+    }
+    update()
+  }
+  if (card) {
+    siblings = new MutationObserver(observe)
+    siblings.observe(card, { childList: true })
+  }
+  observe()
 })
-onBeforeUnmount(() => { endResize(); observer?.disconnect() })
+onBeforeUnmount(() => { endResize(); siblings?.disconnect(); observer?.disconnect() })
 watch(shown, () => { selectFocus.reset(); held = false; void nextTick(reportLayout) })
 watch([() => props.panes.roster.focused_id, () => props.grantFocus, () => props.panes.body.status], async ([id, grant, status]) => {
   if (!grant) consumedGrant = null

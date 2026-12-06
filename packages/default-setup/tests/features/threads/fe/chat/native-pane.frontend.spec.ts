@@ -63,6 +63,58 @@ it('resizes with keyboard bounds, keeps the user size across requests and reopen
 })
 
 
+it('fits the native pane above the draft and toolbar, and restores its requested size when space returns', async () => {
+  const observers: (() => void)[] = []
+  const measure = () => { for (const update of observers.slice()) update() }
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(update: () => void) { observers.push(update) }
+    observe() {}
+    disconnect() {}
+  })
+  const panes: ClaudeUiPanePresentation = {
+    roster: { panes: [{ id: 'diff', title: 'Diff', plugin: 'fixture', rows: 11 }], shown_id: 'diff', focused_id: null, focus_requested_id: null },
+    body: { status: 'live', tree: { kind: 'text', text: 'Change summary' } },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const resized = vi.fn()
+  const app = createApp({ render: () => h('div', { style: { maxHeight: '260px' } }, [
+    h(NativePanePanel, { panes, onResize: resized }),
+    h('div', { 'data-testid': 'draft' }),
+    h('div', { 'data-testid': 'toolbar' }),
+  ]) })
+  app.mount(root)
+  try {
+    const card = root.firstElementChild as HTMLElement
+    const browserStyle = getComputedStyle
+    let cardLimit = 260
+    vi.stubGlobal('getComputedStyle', (element: Element) =>
+      element === card ? { maxHeight: cardLimit + 'px' } : browserStyle(element))
+    const pane = root.querySelector<HTMLElement>('[data-native-pane-panel]')!
+    const body = root.querySelector<HTMLElement>('[role="tabpanel"]')!
+    const separator = root.querySelector<HTMLElement>('[role="separator"]')!
+    Object.defineProperties(card, { offsetHeight: { value: 260 }, clientHeight: { value: 258 } })
+    Object.defineProperty(pane, 'offsetHeight', { value: 258 })
+    Object.defineProperty(body, 'offsetHeight', { value: 220 })
+    Object.defineProperty(root.querySelector('[data-testid="draft"]'), 'offsetHeight', { value: 80 })
+    Object.defineProperty(root.querySelector('[data-testid="toolbar"]'), 'offsetHeight', { value: 40 })
+
+    measure()
+    await nextTick()
+    expect(body.style.height).toBe('100px')
+    expect(separator.getAttribute('aria-valuemax')).toBe('5')
+    expect(separator.getAttribute('aria-valuenow')).toBe('5')
+
+    cardLimit = 400
+    measure()
+    await nextTick()
+    expect(body.style.height).toBe('220px')
+    expect(separator.getAttribute('aria-valuenow')).toBe('11')
+    expect(resized).not.toHaveBeenCalled()
+  } finally { app.unmount(); root.remove(); vi.unstubAllGlobals() }
+})
+
+
 it('keeps focus revisions increasing when the same native Pane is reopened', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const panes: ClaudeUiPanePresentation = {
