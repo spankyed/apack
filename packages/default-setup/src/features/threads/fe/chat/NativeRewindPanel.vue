@@ -25,10 +25,18 @@
         <p class="text-xs text-neutral-400">Restore to the point before this message.</p>
         <p class="my-2 rounded-md border border-white/10 px-2 py-1.5 text-xs text-neutral-200 [overflow-wrap:anywhere]">{{ snapshot.text }}</p>
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white enabled:hover:bg-blue-500 disabled:opacity-50"
-            :disabled="disabled || !snapshot.options.some(option => option.value === 'conversation')" @click="restore">Restore conversation</button>
+          <button v-for="option in restoreChoices" :key="option.choice" type="button"
+            class="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white enabled:hover:bg-white/10 disabled:opacity-50"
+            :disabled="disabled" @click="restore(option.choice)">{{ option.label }}</button>
         </div>
-        <p v-if="snapshot.options.some(option => !['conversation','nevermind'].includes(option.value))" class="mt-2 text-xs text-neutral-400">Open the expanded terminal to use Claude’s other restore options.</p>
+        <template v-if="snapshot.files">
+          <p class="mt-2 text-xs text-neutral-300 break-words">
+            Code restore affects {{ snapshot.files.names.join(', ') }}<template v-if="snapshot.files.count > snapshot.files.names.length"> and {{ snapshot.files.count - snapshot.files.names.length }} more</template>.
+            <span class="whitespace-nowrap">+{{ snapshot.files.insertions }} −{{ snapshot.files.deletions }}</span>
+          </p>
+          <p class="mt-1 text-xs text-neutral-400">Rewind leaves files edited manually or through Bash untouched.</p>
+        </template>
+        <p v-if="hasTerminalOnlyChoices" class="mt-2 text-xs text-neutral-400">Open the expanded terminal for the other Rewind options.</p>
       </template>
       <p v-else-if="snapshot?.stage === 'notice'" role="status" class="text-xs text-neutral-300">{{ snapshot.paragraphs.join(' ') }}</p>
     </div>
@@ -43,6 +51,18 @@ const props = defineProps<{state?: {status: 'pending' | 'ready' | 'error'; snaps
 const emit = defineEmits<{action: [value: ClaudeRewindAction]; dismiss: []}>()
 const snapshot = computed(() => props.state?.snapshot)
 const disabled = computed(() => props.state?.status === 'pending' || (snapshot.value?.stage !== 'notice' && snapshot.value?.disabled === true))
+type RestoreChoice = NonNullable<Extract<ClaudeRewindAction, {kind:'restore'}>['choice']>
+const restoreChoices = computed(() => {
+  const current = snapshot.value
+  if (current?.stage !== 'options') return []
+  return current.options.flatMap<{choice:RestoreChoice;label:string}>(({value,label,input}) =>
+    !input && (value === 'conversation' || current.files && (value === 'code' || value === 'both')) ? [{choice:value,label}] : [])
+})
+const hasTerminalOnlyChoices = computed(() => {
+  const current = snapshot.value
+  return current?.stage === 'options' && current.options.some(option =>
+    option.input || (!current.files && (option.value === 'code' || option.value === 'both')))
+})
 const region = ref<HTMLElement>()
 const cancelButton = ref<HTMLButtonElement>()
 function cancel() {
@@ -53,8 +73,8 @@ function cancel() {
 function chooseRow(id: string) {
   if (!disabled.value && snapshot.value?.stage === 'history') emit('action',{kind:'row',id,revision:snapshot.value.revision})
 }
-function restore() {
-  if (!disabled.value && snapshot.value?.stage === 'options') emit('action',{kind:'restore',revision:snapshot.value.revision})
+function restore(choice: RestoreChoice) {
+  if (!disabled.value && snapshot.value?.stage === 'options') emit('action',{kind:'restore',revision:snapshot.value.revision,choice})
 }
 function moveFocus(event: KeyboardEvent) {
   if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key) || snapshot.value?.stage !== 'history') return

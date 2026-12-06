@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { claudeTerminalFileCompletionRuntime } from '#features/code/be/services/claude-code/terminal-file-completion-runtime.ts'
 import { claudeTerminalParentCommandRuntime } from '#features/code/be/services/claude-code/terminal-parent-command-runtime.ts'
 import { randomUUID } from 'node:crypto'
@@ -15,14 +16,17 @@ function fixture(main = false, background = false) {
   const picker = () => {}
   const selector = () => {}
   const choices = () => {}
+  const filePreview = () => {}
   const hashes = new Map<unknown, string>([
     [picker, '92e62b954bbf655ecd7b1cf3e7a5be36e1a3da484e545df19548c09bd0f19708'],
     [choices, '0b150b8f2b7cf9d0b6626c3c9bb48f124bfa8e660bd23a8d9251e24fdfd699e3'],
+    [filePreview, '5fc9193a26820edff18f8568582d3d2966a2a3043a78f2b4df77fcc19cce057f'],
     [selector, '486f0ede84af808daea9d610d913310c0aa1a77be856f8b1ce3d093b9eefbe9c'],
   ])
   let pickerRoot: PickerFiber | undefined, parentRowsReadable = true
   const cancel = vi.fn(() => finish()), confirm = vi.fn(() => finish())
-  const localJsx = { show: vi.fn((_element: unknown, _options: unknown) => { panelShown = true; return { nodeId: 'native-node', closed: new Promise<void>(resolve => { finish = () => { panelShown = false; resolve() } }) } }) }
+  const show = vi.fn((_element: unknown, _options: unknown) => { panelShown = true; return { nodeId: 'native-node', closed: new Promise<void>(resolve => { finish = () => { panelShown = false; resolve() } }) } })
+  const localJsx = { show }
   const dismissPanel = vi.fn((_id: string) => finish()), stdin = { unshift: vi.fn(), emit: vi.fn() }
   const task = { id: 'registry', type: 'local_agent', status: 'completed' }
   const context = { dialogStore: { dismiss: dismissPanel, getState: () => ({ open: panelShown ? [{ id: 'native-dialog', kind: 'local_jsx', payload: { nodeId: 'native-node' } }] : [] }) }, localJsx, getAppState: () => ({ notifications: notices }), taskRegistry: { all: () => ({ registry: task }), getTranscript: () => ({ messages: rows }) } }
@@ -42,7 +46,7 @@ function fixture(main = false, background = false) {
     const [name, ...args] = text.slice(1).split(' ')
     return { commandName: name, args: args.join(' ') }
   }
-  const native = { commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, themeRoots: { ai: () => ({ get: () => ({container: {current: pickerRoot}}) }) }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
+  const native = { jsx: { e: (type: unknown, props: unknown) => ({ type, props }) }, commandTags: { Ms: () => null }, questionOptions: { q: () => sessionId }, commandInput: { IS: parseCommand }, engine: { Rs: command, Cie: (command: { name: string }, args = '') => ({ command: command.name, args }) }, commandOutput: { s4t: (text: string) => ({ message: { content: [{ type: 'text', text }] } }) }, gate: { _Jo: async () => {} }, themeRoots: { ai: () => ({ get: () => ({container: {current: pickerRoot}}) }) }, runtime: { flt: () => ({ id: 'agent' }), GYt: (text: string) => ({ input: text, removed: { removedTotal: 0 } }) } }
   const enter = vi.fn(async () => {
     if (draft === '/compact' || draft === '/clear' || draft === '/rewind') localJsx.show({ props: { title: 'Original parent confirmation', confirmLabel: 'Original confirm', onConfirm: confirm, onCancel: cancel } }, { commandName: draft.slice(1) })
     else if (draft === '/usage') localJsx.show({ type: () => {}, props: {} }, { commandName: 'usage' })
@@ -57,15 +61,15 @@ function fixture(main = false, background = false) {
     else { rows.push({ uuid: messageId, type: 'user', origin: { kind: 'human' }, message: { content: draft } }); draft = '' }
     return { entered: true }
   })
-  const make = new Function('randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', 'nativeModelFunctionHash', 'nativeModelFibers', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nif(config.jobSessionId)submitNativeBackgroundAgentDraft=()=>ownerPost();return { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
-  const controller = make(randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH, (type: unknown) => hashes.get(type), visitPickerFibers) as {
+  const make = new Function('AsyncLocalStorage', 'randomUUID', 'clients', 'clientViewCurrent', 'nativeViewFacts', 'originalContext', 'config', 'ownerPost', 'process', 'nativeUiTextMaxLength', 'nativeModelFunctionHash', 'nativeModelFibers', claudeTerminalFileCompletionRuntime + claudeTerminalAgentInputRuntime + claudeTerminalParentCommandRuntime + '\nif(config.jobSessionId)submitNativeBackgroundAgentDraft=()=>ownerPost();return { dispatch:dispatchNativeAgentInput, answer:answerNativeAgentCommand, retire:retireNativeAgentCommands, panel:nativeAgentPanel, parentOperation:nativeParentCommand };')
+  const controller = make(AsyncLocalStorage, randomUUID, new Set(['client']), () => true, () => ({ sessionId, sequence, view: main ? { kind: 'main' } : { kind: 'agent', taskId: 'agent' } }), binding, background ? {jobSessionId: 'job'} : {}, enter, { stdin }, CLAUDE_UI_TEXT_MAX_LENGTH, (type: unknown) => hashes.get(type), visitPickerFibers) as {
     dispatch(n: unknown, request: { client_id: string; text: string }, abort: AbortController): Promise<{ kind: string; id: string; messageId: string; message: string }>
     parentOperation(n: unknown, request: { client_id: string; operation: string; text?: string; command_id?: string }): Promise<{ kind: string; id: string; result?: Record<string, unknown> }>
     answer(n: unknown, request: { client_id: string; command_id: string; decision: string } | { client_id: string; command_id: string; operation: 'read'; source_session_id?: string }): Promise<unknown>
-    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string} }): Promise<{open:boolean;rewind?:{revision:string}}>
+    panel(n: unknown, request: { client_id: string; panel_id: string; operation: string; text?: string; action?: {kind:string;revision:string;choice?:'conversation'|'code'|'both'} }): Promise<{open:boolean;rewind?:{revision:string}}>
     retire(n: unknown, client: string): Promise<void>
   }
-  return { controller, native, picker, selector, choices, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
+  return { controller, native, picker, selector, choices, filePreview, setParentRowsReadable: (value: boolean) => { parentRowsReadable = value }, setPickerRoot: (root: PickerFiber) => { pickerRoot = root }, module, command, task, closePanel: () => finish(), changeSession: (id: string) => { sessionId = id; sequence++ }, composer, enter, cancel, confirm, dismissPanel, localJsx, show, notices, stdin, messageId, rows, parentRows, draft: () => draft, setDraft: (value: string) => { draft = value }, move: () => { sequence++ } }
 }
 it('correlates the original human UUID and leaves native blocking policy in the dispatcher', async () => {
   const f = fixture()
@@ -227,8 +231,7 @@ it('refuses to report a Clear that returned without changing the native conversa
   expect(f.confirm).toHaveBeenCalledOnce()
 })
 
-it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewind panel bound through %s', async (scenario) => {
-  const f = fixture(false, true)
+async function openRewindPicker(f: ReturnType<typeof fixture>) {
   const mountPicker = Promise.withResolvers<void>()
   const onClose = () => f.closePanel()
   const pickerProps = {onClose}
@@ -252,7 +255,13 @@ it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewi
     expect(value.panel?.commandName).toBe('rewind')
     panelId = value.panel!.id
   })
-  const request = {client_id:'client', panel_id:panelId, operation:'rewind-read'}
+  const mounted = f.show.mock.lastCall![0] as {props:{onClose:()=>void}}
+  return { request: {client_id:'client', panel_id:panelId, operation:'rewind-read'}, pickerProps:mounted.props }
+}
+
+it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewind panel bound through %s', async (scenario) => {
+  const f = fixture(false, true)
+  const { request, pickerProps } = await openRewindPicker(f)
   if (scenario === 'unmounted') {
     await expect(f.controller.panel(f.native,request)).rejects.toThrow('Rewind picker is not visible')
     await expect(f.controller.panel(f.native,{...request,operation:'close',client_id:'other-window'})).rejects.toThrow('panel expired')
@@ -265,7 +274,7 @@ it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewi
   const currentId = randomUUID()
   const listItem = (props: object, id: string) => ({key:id, props:{children:{props}}})
   const mount = (...children: PickerFiber[]) => f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
-    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:onClose},children}]},
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children}]},
   ]})
   mount({memoizedProps:{onSelect:vi.fn(),defaultFocusIndex:1,children:[
     listItem({message,metadataLoaded:true,metadata:{filesChanged:['note.md']}},selectedId),
@@ -311,6 +320,57 @@ it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewi
   await expect(f.controller.panel(f.native,request)).resolves.toEqual(outcome)
   f.move()
   await expect(f.controller.panel(f.native,request)).rejects.toThrow('selection changed')
+})
+
+it.each([
+  { mode:'code', closedByAction:true },
+  { mode:'both', closedByAction:true },
+  { mode:'both', closedByAction:false },
+] as const)('requires an action-scoped native close for $mode (matched: $closedByAction)', async ({mode,closedByAction}) => {
+  const f = fixture(false, true)
+  const { request, pickerProps } = await openRewindPicker(f)
+  const message = {uuid:randomUUID(), type:'user', message:{content:'Write a release note'}}
+  f.parentRows.push(message)
+  const started = Promise.withResolvers<void>()
+  const continueOriginal = Promise.withResolvers<void>()
+  const onChange = vi.fn(async () => {
+    started.resolve()
+    await continueOriginal.promise
+    if (mode === 'both') f.parentRows.length = 0
+    if (closedByAction) pickerProps.onClose()
+  })
+  const options = [
+    {value:'both',label:'Restore code and conversation'},
+    {value:'conversation',label:'Restore conversation'},
+    {value:'code',label:'Restore code'},
+  ]
+  const preview = {type:f.filePreview,memoizedProps:{canRestoreCode:true,
+    diffStatsForRestore:{filesChanged:['/project/note.md'],insertions:2,deletions:1}}}
+  const mount = (previews: PickerFiber[]) => f.setPickerRoot({type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[
+      {memoizedProps:{userMessage:message,isCurrent:false}},
+      {type:f.choices,memoizedProps:{onChange,defaultFocusValue:'both',options}},
+      ...previews,
+    ]}]},
+  ]})
+  mount([])
+  const revisionWithoutPreview = (await f.controller.panel(f.native,request)).rewind!.revision
+  const action = (revision: string) => ({...request,operation:'rewind-action',action:{kind:'restore',revision,choice:mode}})
+  await expect(f.controller.panel(f.native,action(revisionWithoutPreview))).rejects.toThrow('file restore preview is unavailable')
+  expect(onChange).not.toHaveBeenCalled()
+  mount([preview])
+  const frame = await f.controller.panel(f.native,request)
+  expect(frame).toMatchObject({rewind:{files:{count:1,names:['note.md'],insertions:2,deletions:1}}})
+  const restore = f.controller.panel(f.native,action(frame.rewind!.revision))
+  await started.promise
+  if (!closedByAction) pickerProps.onClose()
+  continueOriginal.resolve()
+  const outcome = closedByAction
+    ? {open:false,restored:true}
+    : {open:false,problem:'Claude did not confirm the rewind. Your draft was kept.'}
+  await expect(restore).resolves.toEqual(outcome)
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(mode)
+  expect(f.parentRows.includes(message)).toBe(mode === 'code')
 })
 
 it('preserves an unrelated native draft and refuses an old view confirmation', async () => {

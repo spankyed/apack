@@ -19,14 +19,26 @@ function installAgentCommandObserver(context){
     &&confirmation.effectOutcome?.pending&&!request.successor&&nativeRewindPicker(element?.type);
   const capture=matching&&!request.dialog&&typeof props?.title==='string'&&typeof props?.confirmLabel==='string'&&typeof props?.onConfirm==='function'&&typeof props?.onCancel==='function';
   const model=matching&&!request.dialog&&options.commandName==='model'&&nativeModelPanelHashes.root.includes(nativeModelFunctionHash(element?.type));
-  const handle=Reflect.apply(original,this,model?[wrapNativeModelPolicy(request.native,element),options,...rest]:arguments);
+  let mountedElement=element,rewindEntry;
+  if(rewindPicker&&typeof props.onClose==='function'){
+   function observeRewindClose(...args){
+    const result=Reflect.apply(props.onClose,this,args);
+    // The native file callback closes only after success. Unrelated dismissal has a different scope.
+    const attempt=nativeRewindCloseScope.getStore();
+    if(attempt&&attempt===rewindEntry?.rewindAttempt)attempt.nativeClosed=true;
+    return result;
+   }
+   mountedElement=request.native.jsx.e(element.type,{...props,onClose:observeRewindClose},element.key??undefined);
+  }else if(model)mountedElement=wrapNativeModelPolicy(request.native,element);
+  const handle=Reflect.apply(original,this,mountedElement===element?arguments:[mountedElement,options,...rest]);
   const dialog=context.dialogStore?.getState?.().open?.find(item=>item.kind==='local_jsx'&&item.payload?.nodeId===handle?.nodeId);
   const panel=matching&&(!request.dialog||rewindPicker)&&!capture&&typeof options?.commandName==='string'&&dialog&&typeof context.dialogStore.dismiss==='function';
   if(capture||panel){
-   const entry={context,originalProps:props,originalType:element.type,modelPolicyWrapped:model,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
+   const entry={context,originalProps:rewindPicker?mountedElement.props:props,originalType:element.type,modelPolicyWrapped:model,kind:panel?'panel':'confirmation',id:randomUUID(),nodeId:handle.nodeId,dialogId:dialog?.id,store:context.dialogStore,clientId:request.clientId,taskId:request.taskId,sessionId:request.sessionId,sequence:request.sequence,title:props.title,confirmLabel:props.confirmLabel,commandName:options?.commandName,confirm:props.onConfirm,cancel:panel?()=>context.dialogStore.dismiss(dialog.id):props.onCancel,closed:false,current:request.current,restore:request.restore};
    if(panel&&options.commandName==='workflows'&&request.parentTicket?.workflowResumeTaskId&&typeof props?.onDone==='function')entry.workflowDone=props.onDone;
    if(capture&&request.effectTicket)entry.effectOperation=request;
    if(rewindPicker){
+    rewindEntry=entry;
     request.successor=entry;
     entry.restore=async()=>{};
     entry.rewindBinding=request.effectTicket.binding;
@@ -139,7 +151,7 @@ async function nativeAgentPanel(n,request){
  if(!shown)throw Error('Native command panel is no longer shown');
  if(request.operation==='close'&&entry.commandName==='permissions')return closeNativePermissionsPanel(n,entry);
  if(request.operation==='close'&&entry.commandName==='ide')return closeNativeIdePanel(n,entry);
- if(request.operation==='close'&&entry.commandName==='rewind'&&entry.rewindAttempt&&Date.now()<entry.rewindAttempt.deadline)
+ if(request.operation==='close'&&entry.commandName==='rewind'&&nativeRewindActionPending(entry.rewindAttempt))
   throw Error('Claude is still restoring the conversation.');
  if(request.operation==='close'){
   const cancel=entry.commandName==='help'?nativeHelpDismissCallback(n,entry):nativeAgentPanelCancel(n,entry);
