@@ -558,7 +558,7 @@ export function mountClaudeUi(options: {
         if (!current() || agentInput?.status !== 'panel' || agentInput.revision !== revision || agentInput.panel?.id !== panelId) return
         if (agentInput.panel.commandName === 'rewind') {
           if (rewind) return updateRewind(agentInput, rewind)
-          else if (text === undefined && agentInput.rewind?.status === 'error' && !agentInput.rewind.snapshot) {
+          else if (text === undefined && agentInput.rewind?.status !== 'pending' && !agentInput.rewind?.snapshot) {
             const state = agentInput
             const result = await owner.handle.ui.agentPanel({client_id:client.client_id,panel_id:panelId,operation:'close'})
             if (current() && agentInput === state && !result.open) {

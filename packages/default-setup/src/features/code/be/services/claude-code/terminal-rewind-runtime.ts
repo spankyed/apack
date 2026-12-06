@@ -134,13 +134,18 @@ function nativeRewindFilePreview(body){
  if(names.some(name=>!name||name.length>1024))return;
  return {count:filesChanged.length,names,insertions,deletions};
 }
-function nativeRewindFrame(n,entry){
+function nativeRewindFrame(n,entry,allowUnrendered=false){
  entry.current();
  if(entry.commandName!=='rewind'||entry.closed||entry.answered||!nativeRewindPicker(entry.originalType))throw Error('Native Rewind picker expired');
  if(!entry.store.getState().open.some(row=>row.id===entry.dialogId&&row.kind==='local_jsx'&&row.payload?.nodeId===entry.nodeId))throw Error('Native Rewind picker was replaced');
  const fibers=nativeModelFibers(n.themeRoots.ai().get(process.stdout)?.container?.current);
  const owners=fibers.filter(fiber=>fiber.type===entry.originalType&&fiber.memoizedProps?.onClose===entry.originalProps.onClose);
- if(owners.length===0)throw Error('Claude’s Rewind picker is not visible.');
+ if(owners.length===0){
+  // A registered dialog can be temporarily hidden by Claude's dialog host.
+  entry.rewindFrame=undefined;
+  if(allowUnrendered)return;
+  throw Error('Claude’s Rewind picker is not visible.');
+ }
  if(owners.length!==1)throw Error('Claude has multiple matching Rewind pickers.');
  const selectors=nativeModelFibers(owners[0]).filter(fiber=>nativeModelFunctionHash(fiber.type)===nativeRewindSelectorHash);
  if(selectors.length!==1)throw Error('Native Rewind selector changed');
@@ -254,7 +259,9 @@ async function nativeRewindPanel(n,entry,request){
   if(request.operation==='rewind-read')return {open:true,rewind:inFlight.waiting};
   throw Error('Claude is still restoring the conversation.');
  }
- const before=nativeRewindFrame(n,entry),snapshot=before.snapshot,action=request.action;
+ const before=nativeRewindFrame(n,entry,request.operation==='rewind-read');
+ if(!before)return {open:true};
+ const snapshot=before.snapshot,action=request.action;
  if(request.operation==='rewind-read')return {open:true,rewind:snapshot};
  if(!action||action.revision!==snapshot.revision||snapshot.disabled||before.consumed)throw Error('Native Rewind controls changed; refresh before choosing.');
  const row=action.kind==='row'&&snapshot.stage==='history'?snapshot.rows.find(row=>row.id===action.id):undefined;

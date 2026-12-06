@@ -305,11 +305,37 @@ it('waits for a legacy direct Rewind to settle and for its active history to upd
   await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:false,restored:true})
 })
 
+it('withdraws Rewind actions while Claude hides a registered picker and issues a new revision on reveal', async () => {
+  const f = fixture(false, true)
+  const {request,pickerProps} = await openRewindPicker(f)
+  const id = randomUUID(), onSelect = vi.fn()
+  const root: PickerFiber = {type:f.picker,memoizedProps:pickerProps,children:[
+    {type:f.selector,children:[{memoizedProps:{title:'Rewind',onCancel:pickerProps.onClose},children:[
+      {memoizedProps:{onSelect,children:[{key:id,props:{children:{props:{message:{uuid:id},isCurrent:true}}}}]}},
+    ]}]},
+  ]}
+  f.setPickerRoot(root)
+  const first = await f.controller.panel(f.native,request)
+  expect(first.rewind?.revision).toBeTruthy()
+  const oldAction = {kind:'row',id,revision:first.rewind!.revision}
+  f.setPickerRoot({})
+  await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:true})
+  await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:oldAction}))
+    .rejects.toThrow('Rewind picker is not visible')
+  f.setPickerRoot(root)
+  const fresh = await f.controller.panel(f.native,request)
+  expect(fresh.rewind?.revision).toBeTruthy()
+  expect(fresh.rewind?.revision).not.toBe(oldAction.revision)
+  await expect(f.controller.panel(f.native,{...request,operation:'rewind-action',action:oldAction}))
+    .rejects.toThrow('Rewind controls changed')
+  expect(onSelect).not.toHaveBeenCalled()
+})
+
 it.each(['restore', 'unconfirmed', 'unmounted'] as const)('keeps the native Rewind panel bound through %s', async (scenario) => {
   const f = fixture(false, true)
   const { request, pickerProps } = await openRewindPicker(f)
   if (scenario === 'unmounted') {
-    await expect(f.controller.panel(f.native,request)).rejects.toThrow('Rewind picker is not visible')
+    await expect(f.controller.panel(f.native,request)).resolves.toEqual({open:true})
     await expect(f.controller.panel(f.native,{...request,operation:'close',client_id:'other-window'})).rejects.toThrow('panel expired')
     await expect(f.controller.panel(f.native,{...request,operation:'close'})).resolves.toEqual({open:false})
     expect(f.dismissPanel).toHaveBeenCalledExactlyOnceWith('native-dialog')

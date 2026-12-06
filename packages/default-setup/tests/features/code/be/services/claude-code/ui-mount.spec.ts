@@ -576,6 +576,22 @@ it('keeps native panel input scoped and blocks worker submission until original 
 })
 
 
+it('can cancel a registered Rewind picker while waiting for its native controls', async () => {
+  const f = fixture(), panelId = '12345678-1234-1234-1234-123456789abc'
+  Object.assign(f.owner, { nativeView: { session_id: 'session', revision: 2, agent_id: 'agent' } })
+  f.ui.submitAgent.mockResolvedValueOnce({ kind: 'panel', id: panelId, commandName: 'rewind' })
+  f.ui.agentPanel.mockResolvedValueOnce({ open: true })
+  const mount = f.mount(); await mount.ready; await mount.submitAgent(1, '/rewind')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(f.states.at(-1)?.agentInput).toMatchObject({ status: 'panel', rewind: { status: 'ready', snapshot: undefined } })
+  await mount.agentPanel(1, 'foreign')
+  expect(f.ui.agentPanel).toHaveBeenCalledTimes(1)
+  await mount.agentPanel(1, panelId)
+  expect(f.ui.agentPanel).toHaveBeenLastCalledWith(expect.objectContaining({ panel_id: panelId, operation: 'close' }))
+  expect(f.states.at(-1)?.agentInput).toEqual({ revision: 1, status: 'command_done', decision: 'cancel' })
+  await mount.dispose()
+})
+
 it('classifies ordinary main input without execution and refuses to discard command references', async () => {
   const f = fixture(), view = f.mount(); await view.ready
   expect(await view.submitParentCommand(1, 'Ordinary prompt', true)).toEqual({ kind: 'not_command' })

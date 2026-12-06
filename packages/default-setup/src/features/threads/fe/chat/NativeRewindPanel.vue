@@ -1,10 +1,10 @@
 <template>
   <section ref="region" class="mx-4 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#202022]"
-    role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending'" @keydown.esc.stop.prevent="cancel">
+    role="dialog" aria-label="Claude Code Rewind" :aria-busy="state?.status === 'pending' || (!snapshot && !state?.problem)" @keydown.esc.stop.prevent="cancel">
     <header class="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
       <h3 class="text-sm font-medium text-neutral-100">Rewind</h3>
       <button ref="cancelButton" type="button" class="rounded-md px-2 py-1 text-xs text-neutral-200 hover:bg-white/10"
-        :disabled="disabled || (!snapshot && state?.status !== 'error')" @click="cancel">{{ snapshot?.stage === 'options' ? 'Back' : 'Cancel' }}</button>
+        :disabled="disabled" @click="cancel">{{ snapshot?.stage === 'options' ? 'Back' : 'Cancel' }}</button>
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" @keydown="moveFocus">
       <p v-if="state?.problem" role="alert" class="mb-2 text-xs text-red-300">{{ state.problem }}</p>
@@ -119,7 +119,7 @@ const cancelButton = ref<HTMLButtonElement>()
 function cancel() {
   if (disabled.value) return
   if (snapshot.value) emit('action', {kind:'cancel',revision:snapshot.value.revision})
-  else if (props.state?.status === 'error') emit('dismiss')
+  else emit('dismiss')
 }
 function chooseRow(id: string) {
   if (!disabled.value && snapshot.value?.stage === 'history') emit('action',{kind:'row',id,revision:snapshot.value.revision})
