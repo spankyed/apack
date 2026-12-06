@@ -3943,6 +3943,11 @@ type ClaudeUiMountState = ({
         };
         command?: ClaudeNativeAgentCommandConfirmation;
         decision?: 'cancel' | 'confirm';
+        recalledRewindDraft?: {
+            panelId: string;
+            text: string;
+        };
+        terminalRewindDraftRetained?: true;
         review?: ClaudeNativeAgentInputReview;
         problem?: string;
     };
@@ -4565,6 +4570,7 @@ type ClaudeUiViewRequest = ({
     mountId: string;
     revision: number;
     panelId: string;
+    rewindDraftAdopted?: true;
     text?: string;
     rewind?: ClaudeRewindAction;
 } | {
@@ -4579,6 +4585,12 @@ type ClaudeUiViewRequest = ({
     threadId: string;
     mountId: string;
     before: string;
+} | {
+    type: 'CLAUDE_UI_BACKGROUND_REWIND';
+    threadId: string;
+    mountId: string;
+    attachmentId: string;
+    revision: number;
 } | {
     type: 'CLAUDE_UI_AGENT_INPUT';
     threadId: string;
@@ -12086,7 +12098,7 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
         client_id: string;
         panel_id: string;
     } & ({
-        operation: "close" | "read";
+        operation: "close" | "read" | "rewind-draft-adopted";
     } | {
         operation: "input";
         text: string;
@@ -12137,6 +12149,8 @@ declare function createClaudeUiControls(initialized: () => Promise<Pick<ClaudeIn
             paragraphs: string[];
         } | undefined;
         restored?: true | undefined;
+        recalledDraft?: string | undefined;
+        terminalDraftRetained?: true | undefined;
         problem?: string | undefined;
         resumed?: {
             sessionId: string;
