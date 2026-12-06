@@ -178,7 +178,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
  if(request.operation==='list'){
   const registry=binding.toolContext(abort).taskRegistry;
   const agents=Object.values(registry.all()).flatMap(task=>{
-   const id=task.type==='local_agent'?n.runtime.flt(task)?.id:undefined;
+   const id=n.transcriptState.Ldt(task)?n.runtime.flt(task)?.id:undefined;
    return typeof id==='string'&&id&&id.length<=256?[{taskId:id,name:String(task.description??task.agentType??id).slice(0,256),status:String(task.status??'').slice(0,64)}]:[];
   }).slice(0,256);
   return {selection:source,agents};
@@ -228,6 +228,7 @@ async function nativeBackgroundAgentControl(n,binding,request,abort,readConfig,h
   if(hasDesktopClients()||context.dialogStore.getState().open.length)throw Error('Finish the background prompt or dialog before opening an Agent');
   const matches=Object.values(context.taskRegistry.all()).filter(task=>task.type==='local_agent'&&n.runtime.flt(task)?.id===request.task_id);
   if(matches.length!==1)throw Error('Local Agent is no longer owned by this background worker');
+  if(!n.transcriptState.Ldt(matches[0]))throw Error('Claude does not show this Agent in its task list.');
  }
  const result=await nativeTaskControl(n,binding,{
   operation:request.operation,task_id:request.task_id,

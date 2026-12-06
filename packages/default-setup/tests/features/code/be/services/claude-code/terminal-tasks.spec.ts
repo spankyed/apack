@@ -810,6 +810,15 @@ it('binds background Agent selection, reads and return to the selected worker re
   await expect(worker('inspect', {revision: 4})).rejects.toThrow('The native background Agent view changed')
 })
 
+it('withdraws a background Agent when the native task list stops admitting it', async () => {
+  const {worker, tasks, show} = fixture()
+  await expect(worker('list')).resolves.toMatchObject({agents: [{taskId: 'agent-a'}]})
+  tasks[0]!.evictAfter = 0
+  await expect(worker('list')).resolves.toMatchObject({agents: []})
+  await expect(worker('foreground')).rejects.toThrow('Claude does not show this Agent')
+  expect(show).not.toHaveBeenCalled()
+})
+
 it('drops a background Agent transcript if its selection changes during a saved read', async () => {
   const {worker, changeSelectionRevision, saved} = fixture()
   await worker('foreground')

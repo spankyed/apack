@@ -519,6 +519,10 @@ export function createClaudeTerminalViews(dependencies: {
       && dependencies.backgroundAgentCurrent?.(view.threadId, backgroundAgent.worker, backgroundAgent.selection) === false) {
       view.backgroundAgent = {...backgroundAgent, selection: undefined}
     }
+    if (view.backgroundAgent?.roster && backgroundTerminalInUse(view.threadId)) {
+      // The terminal can change the native task list while Apack has no selected Agent.
+      view.backgroundAgent = {...view.backgroundAgent, roster: undefined}
+    }
     if (view.background) {
       view.background.turn = view.background.desktop ? dependencies.backgroundTurn?.(view.threadId, view.background.desktop) : undefined
       const priorApproval = view.background.approval

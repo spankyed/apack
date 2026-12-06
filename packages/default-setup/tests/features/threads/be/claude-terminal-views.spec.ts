@@ -1773,11 +1773,13 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
   const retireMount = Promise.withResolvers<() => void>()
   const beforeViewChange = vi.fn(() => retireMount.promise)
   const openAttachment = vi.fn(async () => child)
+  const initialRoster = [{taskId: 'agent-one', name: 'Worker', status: 'completed'}]
+  const listBackgroundAgents = vi.fn().mockResolvedValueOnce(initialRoster).mockResolvedValueOnce([])
   const resume = vi.fn()
   const views = createClaudeTerminalViews({
     get: () => undefined, open: vi.fn(), continuation: () => link, background: async () => job,
     desktop: async () => worker, desktopCurrent: () => true, beforeViewChange, openAttachment,
-    selectBackgroundAgent: select, backgroundAgentCurrent: (_thread, _worker, source) => source.selectionId === currentSelection?.selectionId,
+    listBackgroundAgents, selectBackgroundAgent: select, backgroundAgentCurrent: (_thread, _worker, source) => source.selectionId === currentSelection?.selectionId,
     retireBackgroundAgent: () => { currentSelection = undefined },
   })
   const request = {...mount, type: 'CLAUDE_BACKGROUND_AGENT' as const, worker}
@@ -1799,6 +1801,8 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     views.handle(selectAgent, 'second', second)
     await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
     const retired = secondState().backgroundAgent.selection
+    views.handle({...request, operation:'list'}, 'first', first)
+    await vi.waitFor(() => expect(firstState()?.backgroundAgent?.roster).toEqual(initialRoster))
     views.handle({...mount, type: 'CLAUDE_BACKGROUND_OPEN', ...link, jobId: job.id, revision: 1}, 'first', first)
     await vi.waitFor(() => expect(beforeViewChange).toHaveBeenCalledWith('first', mount.threadId))
     expect(firstState()?.attachment?.status).toBe('opening')
@@ -1809,6 +1813,7 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     expect(resume).toHaveBeenCalledOnce()
     expect(secondState()?.backgroundTerminalInUse).toBe(true)
     expect(secondState()?.backgroundAgent?.selection).toBeUndefined()
+    expect(firstState()?.backgroundAgent?.roster).toBeUndefined()
     const count = select.mock.calls.length
     views.handle(selectAgent, 'second', second)
     expect(select).toHaveBeenCalledTimes(count)
@@ -1822,6 +1827,8 @@ it('retires peer Agent selections on Return and raw handoff, including a reacqui
     detach.resolve()
     await vi.waitFor(() => expect(secondState()?.backgroundTerminalInUse).toBe(false))
     expect(child.close).toHaveBeenCalledOnce()
+    views.handle({...request, operation:'list'}, 'first', first)
+    await vi.waitFor(() => expect(firstState()?.backgroundAgent?.roster).toEqual([]))
     views.handle(selectAgent, 'second', second)
     await vi.waitFor(() => expect(secondState()?.backgroundAgent?.selection).toBeDefined())
     const reacquired = secondState().backgroundAgent.selection
