@@ -132,12 +132,24 @@ it('keeps composition preview local across redraws and commits Unicode once in e
  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
  await nextTick();expect(region.querySelector('[data-native-client-composition]')?.textContent).toBe('にほん');expect(input.value).toBe('にほん');expect(send).not.toHaveBeenCalled()
  input.value='日本語';input.dispatchEvent(new CompositionEvent('compositionend',{data:'日本語',bubbles:true}))
- input.value='日本語';input.dispatchEvent(new InputEvent('input',{data:'日本語',bubbles:true}))
+ input.value='日本語';input.dispatchEvent(new InputEvent('input',{data:'日本語',inputType:'insertCompositionText',bubbles:true}))
  expect(send.mock.calls).toEqual(['日','本','語'].map(key=>[id,{kind:'key',key}]))
  send.mockClear();input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
  input.value='😀';input.dispatchEvent(new InputEvent('input',{data:'😀',isComposing:true,bubbles:true}))
  input.dispatchEvent(new CompositionEvent('compositionend',{data:'😀',bubbles:true}))
  expect(send).toHaveBeenCalledExactlyOnceWith(id,{kind:'key',key:'😀'})
+})
+
+it.each(['insertFromPaste', 'insertText'])('accepts identical text from a fresh %s after an IME commit', async inputType => {
+ const {region,send}=await mount()
+ const input=region.querySelector<HTMLTextAreaElement>('[data-native-client-text-input]')!
+ region.focus()
+ send.mockClear()
+ input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+ input.dispatchEvent(new CompositionEvent('compositionend',{data:'語',bubbles:true}))
+ input.value='語'
+ input.dispatchEvent(new InputEvent('input',{data:'語',inputType,bubbles:true}))
+ expect(send.mock.calls).toEqual([[id,{kind:'key',key:'語'}],[id,{kind:'key',key:'語'}]])
 })
 
 it('keeps the keyboard position on a visible Client when its text input is withdrawn',async()=>{

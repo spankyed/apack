@@ -52,7 +52,7 @@ function compositionEnd(event:CompositionEvent){
  if(!ownsTextInput(event))return
  compositionPreview.value=''
  const text=event.data,current=compositionClient===props.node.id
- composing=false;compositionClient=undefined;completedComposition=text
+ composing=false;compositionClient=undefined;completedComposition=current && text ? text : undefined
  if(textInput.value)textInput.value.value=''
  if(current){commitText(text);emit('composition-change',false)}
 }
@@ -61,7 +61,11 @@ function textChanged(event:Event){
  const input=event as InputEvent;if(composing||input.isComposing){compositionPreview.value=textInput.value?.value||input.data||'';return}
  const text=textInput.value?.value||input.data||''
  if(textInput.value)textInput.value.value=''
- if(completedComposition!==undefined){const duplicate=text===completedComposition;completedComposition=undefined;if(duplicate)return}
+ const fromComposition = input.inputType === 'insertCompositionText' || input.inputType === 'insertFromComposition'
+ const duplicate = fromComposition && text === completedComposition
+ completedComposition = undefined
+ // A paste or ordinary insertion may intentionally repeat the just-committed text.
+ if (duplicate) return
  commitText(text)
 }
 let suppressPointerClick=false
