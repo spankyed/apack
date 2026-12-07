@@ -233,6 +233,65 @@ it('applies the latest sibling order after native Client composition commits', a
   expect(f.clientInput.mock.calls).toEqual([['review', { kind: 'key', key: '仮' }], ['review', { kind: 'key', key: '名' }]])
 })
 
+it('keeps a composing Client under its keyed Box when Claude reorders an ancestor', async () => {
+  const box = (boxKey: string, children: ClaudeUiNode[]): ClaudeUiNode => ({ kind: 'box', boxKey, plugin: 'review', children })
+  const text = (value: string): ClaudeUiNode => ({ kind: 'text', text: value })
+  const review = (label: string): ClaudeUiNode => box('review', [
+    box('review-body', [{ kind: 'client', id: 'review-input', keys: true, pointer: false, children: [text(label)] }]),
+  ])
+  const tree = (children: ClaudeUiNode[]): ClaudeUiMountState => ({ status: 'live', tree: box('root', children) })
+  const f = await mount({ nativeUi: tree([box('summary', [text('Summary')]), review('Review notes')]) })
+  const input = f.root.querySelector<HTMLTextAreaElement>('[data-native-client-text-input="review-input"]')!
+  const composer = f.root.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')!
+  composer.value = 'Keep the separate prompt.'
+  const rootBox = f.root.querySelector('.native-box')!
+  const reviewBox = rootBox.lastElementChild!
+  const order = () => [...rootBox.children].map(node => node.querySelector('.native-text-run')?.textContent)
+
+  input.focus()
+  input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  input.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'かな', bubbles: true }))
+  f.clientInput.mockClear()
+
+  f.state.nativeUi = tree([review('Updated review'), box('summary', [text('Updated summary')])])
+  await nextTick()
+  expect(order()).toEqual(['Updated summary', 'Updated review'])
+  expect(reviewBox.querySelector('[data-native-client-composition]')?.textContent).toBe('かな')
+  expect(rootBox.lastElementChild).toBe(reviewBox)
+  expect(document.activeElement).toBe(input)
+  expect(f.clientInput).not.toHaveBeenCalled()
+
+  const insertBefore = Node.prototype.insertBefore
+  const move = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <T extends Node>(this: Node, node: T, before: Node | null): T {
+    if ((node as Node) === reviewBox && reviewBox.parentNode === this) input.blur()
+    return insertBefore.call(this, node, before) as T
+  })
+  const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    input.dispatchEvent(new CompositionEvent('compositionend', { data: '仮名', bubbles: true }))
+    await nextTick()
+    expect(order()).toEqual(['Updated review', 'Updated summary'])
+    expect(rootBox.firstElementChild).toBe(reviewBox)
+    expect(document.activeElement).toBe(input)
+    expect(f.clientInput.mock.calls.filter(([, event]) => event.kind === 'key'))
+      .toEqual([['review-input', { kind: 'key', key: '仮' }], ['review-input', { kind: 'key', key: '名' }]])
+    f.clientInput.mockClear()
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.dispatchEvent(new CompositionEvent('compositionupdate', { data: '古い', bubbles: true }))
+    f.state.nativeUi = tree([box('summary', [text('Updated summary')]), box('replacement', [review('New review')])])
+    await nextTick()
+    expect(input.isConnected).toBe(false)
+    expect(f.root.querySelector('[data-native-client-composition]')).toBeNull()
+    input.dispatchEvent(new CompositionEvent('compositionend', { data: '古い', bubbles: true }))
+    expect(f.clientInput.mock.calls.filter(([, event]) => event.kind === 'key')).toEqual([])
+    expect(composer.value).toBe('Keep the separate prompt.')
+    expect(f.submit).not.toHaveBeenCalled()
+  } finally {
+    move.mockRestore()
+    windowFocus.mockRestore()
+  }
+})
+
 it('keeps the native Input in place while a sibling redraw arrives during composition', async () => {
   const input = { kind: 'input' as const, actionId: 'release-notes', revision: 0, rows: 2,
     submitLabel: 'Save', label: 'Review notes', value: '', autoFocus: false }

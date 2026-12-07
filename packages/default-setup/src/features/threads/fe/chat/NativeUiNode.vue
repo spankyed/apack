@@ -1,6 +1,6 @@
 <template>
   <div v-if="node.kind === 'box'" :ref="hoverElement" class="min-w-0 native-box" :data-native-scroll-id="node.scrollId" :style="boxStyle" :data-native-border-dim="boxPaint?.borderDimColor === true ? 'true' : undefined" :data-native-plugin="node.plugin">
-    <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @composition-change="setChildComposition(child, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
+    <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @composition-change="setChildComposition(child, key, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </div>
   <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('composition-change', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="childKey(child, index)" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
   <NativeUiBrokerImage v-else-if="node.kind === 'broker-image'" :node="node" />
@@ -74,17 +74,30 @@ function childKey(child: ClaudeUiNode, index: number) {
   if (child.kind === 'input' || child.kind === 'select') return child.actionId ?? index
   return index
 }
-function compositionKey(child: ClaudeUiNode) {
+function boxIdentity(child: ClaudeUiNode) {
+  if (child.kind === 'box' && typeof child.boxKey === 'string') return 'box:' + JSON.stringify([child.plugin, child.boxKey])
+}
+function compositionKey(child: ClaudeUiNode, key: string | number) {
+  if (child.kind === 'box' && typeof key === 'string') return key
   if (child.kind === 'client') return `client:${child.id}`
   if (child.kind === 'input') return child.actionId
 }
 const composition = shallowRef<{ key: string; order: (string | number)[] }>()
 const boxChildren = computed(() => {
   if (props.node.kind !== 'box') return []
-  const children = props.node.children.map((child, index) => ({ child, index, key: childKey(child, index) }))
+  const identities = props.node.children.map(boxIdentity)
+  const counts = new Map<string, number>()
+  for (const key of identities) {
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const children = props.node.children.map((child, index) => {
+    const identity = identities[index]
+    const key = identity && counts.get(identity) === 1 ? identity : childKey(child, index)
+    return { child, index, key }
+  })
   const held = composition.value
-  if (!held || !children.some(({ child }) => compositionKey(child) === held.key && (child.kind !== 'client' || child.keys))) return children
-  // Reordering a focused textarea can discard Chromium's active IME range.
+  if (!held || !children.some(({ child, key }) => compositionKey(child, key) === held.key && (child.kind !== 'client' || child.keys))) return children
+  // Reordering a focused textarea or one of its ancestors can discard Chromium's IME range.
   // Keep surviving siblings in order until composition ends, using the latest nodes and callbacks.
   const remaining = new Map(children.map(entry => [entry.key, entry]))
   const retained = held.order.flatMap(key => {
@@ -95,18 +108,26 @@ const boxChildren = computed(() => {
   })
   return [...retained, ...remaining.values()]
 })
-function setChildComposition(child: ClaudeUiNode, active: boolean) {
-  const key = compositionKey(child)
+function setChildComposition(child: ClaudeUiNode, childRenderKey: string | number, active: boolean) {
+  const key = compositionKey(child, childRenderKey)
   if (key === undefined) return
-  if (active) composition.value = { key, order: boxChildren.value.map(entry => entry.key) }
-  else if (composition.value?.key === key) composition.value = undefined
+  if (active) {
+    composition.value = { key, order: boxChildren.value.map(entry => entry.key) }
+    emit('composition-change', true)
+  } else if (composition.value?.key === key) {
+    composition.value = undefined
+    emit('composition-change', false)
+  }
 }
+onBeforeUnmount(() => {
+  if (composition.value) emit('composition-change', false)
+})
 let movingFocus: HTMLButtonElement | HTMLTextAreaElement | undefined
 onBeforeUpdate(() => {
   const active = document.activeElement
   movingFocus = undefined
   if (props.node.kind !== 'box' || !active || !registeredElement?.contains(active)) return
-  if (active instanceof HTMLButtonElement || active instanceof HTMLTextAreaElement && active.closest('.native-field')) movingFocus = active
+  if (active instanceof HTMLButtonElement || active instanceof HTMLTextAreaElement && (active.closest('.native-field') || active.matches('[data-native-client-text-input]'))) movingFocus = active
 })
 onUpdated(() => {
   const target = movingFocus
