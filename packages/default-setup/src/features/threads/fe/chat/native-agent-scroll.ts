@@ -67,7 +67,18 @@ export function useClaudeAgentScroll(options: {
   }
   function schedule() { if (frame === undefined) frame = requestAnimationFrame(reconcile) }
   function intent(event: Event) {
-    if (event instanceof KeyboardEvent && (event.target === focusedControl || !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key))) return
+    if (event instanceof KeyboardEvent) {
+      if (event.target === focusedControl || !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return
+      const viewport = options.viewport.value
+      if (event.key === 'Home' && viewport && event.target === viewport && options.active() &&
+        !event.defaultPrevented && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        // A live redraw can restore the old anchor before the browser delivers its Home scroll event.
+        event.preventDefault()
+        viewport.scrollTop = 0
+        keepReading()
+        return
+      }
+    }
     focusedControl = undefined
     intentUntil = performance.now() + 500; intentRevision++
     if (event.type === 'pointerdown') pointer = true
@@ -119,12 +130,14 @@ export function useClaudeAgentScroll(options: {
     mutation.observe(content, { childList: true, subtree: true, characterData: true })
     viewport.addEventListener('scroll', scrolled, { passive: true })
     viewport.addEventListener('focusin', focusControl)
-    for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown']) viewport.addEventListener(name, intent, { passive: true })
+    for (const name of ['wheel', 'pointerdown', 'touchstart']) viewport.addEventListener(name, intent, { passive: true })
+    viewport.addEventListener('keydown', intent)
     window.addEventListener('pointerup', released); window.addEventListener('pointercancel', released)
     disconnect = () => {
       resize.disconnect(); mutation.disconnect(); viewport.removeEventListener('scroll', scrolled)
       viewport.removeEventListener('focusin', focusControl)
-      for (const name of ['wheel', 'pointerdown', 'touchstart', 'keydown']) viewport.removeEventListener(name, intent)
+      for (const name of ['wheel', 'pointerdown', 'touchstart']) viewport.removeEventListener(name, intent)
+      viewport.removeEventListener('keydown', intent)
       window.removeEventListener('pointerup', released); window.removeEventListener('pointercancel', released)
     }
     schedule()

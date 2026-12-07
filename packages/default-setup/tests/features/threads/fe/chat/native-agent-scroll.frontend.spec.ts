@@ -53,6 +53,16 @@ it('follows replies, anchors readers through reflow, restores saved positions an
     active.value = true; await nextTick(); flush(); expect(element.scrollTop).toBe(300)
     scroll.latest(); flush(); expect(element.scrollTop).toBe(height - 100)
     expect(scroll.following.value).toBe(true)
+
+    // A live frame can trigger layout before Chromium delivers Home's scroll event.
+    const home = new KeyboardEvent('keydown', { key: 'Home', cancelable: true })
+    if (element.dispatchEvent(home)) element.scrollTop = 0
+    observers[0]([], {} as ResizeObserver); flush()
+    element.dispatchEvent(new Event('scroll'))
+    expect(element.scrollTop).toBe(0)
+    expect(scroll.following.value).toBe(false)
+    expect(saved.at(-1)?.top).toBe(0)
+
     observers[0]([], {} as ResizeObserver); app.unmount(); expect(callbacks.size).toBe(0)
   } finally { if (root.firstChild) app.unmount(); root.remove(); vi.unstubAllGlobals() }
 })
