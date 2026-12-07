@@ -44,7 +44,7 @@ it('resizes with keyboard bounds, keeps the user size across requests and reopen
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const state = reactive<ClaudeUiPanePresentation>({ roster: { panes: [{ id: 'a', title: 'Review', plugin: 'fixture', rows: 6 }], shown_id: 'a', focused_id: null, focus_requested_id: null }, body: { status: 'live', tree: { kind: 'text', text: 'Native pane body' } } })
   const preferred = ref<number>(), visible = ref(true), root = document.createElement('div'); document.body.append(root)
-  const app = createApp({ render: () => visible.value ? h(NativePanePanel, { panes: state, preferredRows: preferred.value, onResize: (rows: number | undefined) => { preferred.value = rows } }) : null }); app.mount(root)
+  const app = createApp({ render: () => visible.value ? h(NativePanePanel, { panes: state, preferredRows: preferred.value, onResizeRows: (rows: number | undefined) => { preferred.value = rows } }) : null }); app.mount(root)
   const separator = () => root.querySelector<HTMLElement>('[role="separator"]')!
   const key = async (value: string) => { separator().dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })); await nextTick() }
   try {
@@ -79,7 +79,7 @@ it('fits the native pane above the draft and toolbar, and restores its requested
   document.body.append(root)
   const resized = vi.fn()
   const app = createApp({ render: () => h('div', { style: { maxHeight: '260px' } }, [
-    h(NativePanePanel, { panes, onResize: resized }),
+    h(NativePanePanel, { panes, onResizeRows: resized }),
     h('div', { 'data-testid': 'draft' }),
     h('div', { 'data-testid': 'toolbar' }),
   ]) })
@@ -138,4 +138,66 @@ it('keeps focus revisions increasing when the same native Pane is reopened', asy
     site().focus()
     expect(reports.filter(event => event.isHeld).map(({ paneId, revision }) => [paneId, revision])).toEqual([['review', 1], ['review', 2]])
   } finally { app.unmount(); root.remove(); vi.unstubAllGlobals() }
+})
+
+it('moves the same Pane between inline and dock and keeps the chosen width separate from its height', async () => {
+  const observers: (() => void)[] = []
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(update: () => void) { observers.push(update) }
+    observe() {}
+    disconnect() {}
+  })
+  const root = document.createElement('div'), dock = document.createElement('div')
+  root.dataset.nativePaneWorkspace = ''
+  root.append(dock)
+  document.body.append(root)
+  let width = 680
+  Object.defineProperties(root, { clientWidth: { get: () => width }, clientHeight: { value: 680 } })
+  const panes = reactive<ClaudeUiPanePresentation>({
+    roster: { panes: [{ id: 'review', title: 'Review', plugin: 'fixture', rows: 6, columns: 36 }], shown_id: 'review', focused_id: null, focus_requested_id: null },
+    body: { status: 'live', tree: { kind: 'text', text: 'Migration checklist' } },
+  })
+  const preferredColumns = ref<number>()
+  const inline = document.createElement('div')
+  root.append(inline)
+  const app = createApp({ render: () => h(NativePanePanel, {
+    panes, dockTarget: dock, preferredColumns: preferredColumns.value,
+    onResizeColumns: value => { preferredColumns.value = value },
+  }) })
+  app.mount(inline)
+  const refresh = async (pixels: number) => {
+    width = pixels
+    for (const observe of observers) observe()
+    await nextTick()
+  }
+  try {
+    const cellMeasure = inline.querySelector('[data-pane-cell-measure]')!
+    cellMeasure.getBoundingClientRect = () => new DOMRect(0, 0, 80, 20)
+    const pane = inline.querySelector('[data-native-pane-panel]')!
+    const grip = pane.querySelector('[role="separator"]')!
+    await refresh(680)
+    expect(inline.contains(pane)).toBe(true)
+    expect(grip.getAttribute('aria-valuetext')).toBe('6 rows')
+
+    await refresh(1200)
+    expect(dock.querySelector('[data-native-pane-panel]')).toBe(pane)
+    expect(grip.getAttribute('aria-orientation')).toBe('vertical')
+    expect(grip.getAttribute('aria-valuetext')).toBe('36 columns')
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(grip.getAttribute('aria-valuetext')).toBe('37 columns')
+    panes.roster.panes[0].columns = 48
+    await refresh(680)
+    expect(inline.querySelector('[data-native-pane-panel]')).toBe(pane)
+    expect(grip.getAttribute('aria-valuetext')).toBe('6 rows')
+    await refresh(1200)
+    expect(grip.getAttribute('aria-valuetext')).toBe('37 columns')
+    pane.querySelector<HTMLButtonElement>('button[aria-label="Use requested pane width"]')!.click()
+    await nextTick()
+    expect(grip.getAttribute('aria-valuetext')).toBe('48 columns')
+  } finally {
+    app.unmount()
+    root.remove()
+    vi.unstubAllGlobals()
+  }
 })

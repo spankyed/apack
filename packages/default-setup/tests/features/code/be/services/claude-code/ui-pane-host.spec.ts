@@ -29,12 +29,44 @@ it('reads the roster on mount, draws the shown native site and forwards measured
   const f = fixture(); await f.host.start(); await vi.advanceTimersByTimeAsync(50)
   expect(f.ui.panes).toHaveBeenCalledWith('view')
   expect(f.ui.render).toHaveBeenLastCalledWith(expect.not.objectContaining({ viewport: expect.anything() }))
-  await f.host.operate({ kind: 'layout', id: 'a', columns: 54, rows: 7, offset: 2 }); await vi.advanceTimersByTimeAsync(50)
+  await f.host.operate({ kind: 'layout', id: 'a', columns: 54, rows: 7, offset: 2, placement: 'inline', viewport: { columns: 92, rows: 34 } }); await vi.advanceTimersByTimeAsync(50)
   expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
     component: 'Pane',
     instance_id: 'a',
-    viewport: { columns: 54, rows: 7 },
-    props: expect.objectContaining({ bodyColumns: 54, scroll: { offset: 2, bodyRows: 7 } }),
+    viewport: { columns: 92, rows: 34, isFullscreen: true },
+    props: expect.objectContaining({ bodyColumns: 54, placement: 'inline', scroll: { offset: 2, bodyRows: 7 } }),
+  }))
+  f.host.dispose()
+})
+it('redraws the same native Pane on dock and resize with independent surface and body cells', async () => {
+  const f = fixture()
+  await f.host.start()
+  await vi.advanceTimersByTimeAsync(50)
+
+  const compact = { kind: 'layout', id: 'a', placement: 'inline', columns: 103, rows: 6, offset: 0, viewport: { columns: 109, rows: 35 } } as const
+  await f.host.operate(compact)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
+    instance_id: 'a', viewport: { columns: 109, rows: 35, isFullscreen: true },
+    props: expect.objectContaining({ placement: 'inline', bodyColumns: 103 }),
+  }))
+
+  await f.host.operate({ ...compact, placement: 'dock' })
+  await vi.advanceTimersByTimeAsync(50)
+  expect(f.ui.render).toHaveBeenCalledTimes(2)
+
+  const dock = { ...compact, placement: 'dock', columns: 36, rows: 40, viewport: { columns: 140, rows: 44 } } as const
+  await f.host.operate(dock)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
+    instance_id: 'a',
+    viewport: { columns: 140, rows: 44, isFullscreen: true },
+    props: expect.objectContaining({ placement: 'dock', bodyColumns: 36, scroll: { offset: 0, bodyRows: 40 } }),
+  }))
+  await f.host.operate({ ...dock, columns: 44 })
+  await vi.advanceTimersByTimeAsync(50)
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
+    instance_id: 'a', props: expect.objectContaining({ placement: 'dock', bodyColumns: 44 }),
   }))
   f.host.dispose()
 })
@@ -95,7 +127,7 @@ it('reports focus and release for the same visible Pane field during a layout re
   await vi.advanceTimersByTimeAsync(50)
   const [button, field] = f.nodes()
   if (button.kind !== 'button' || field.kind !== 'input' || !field.focusId) throw Error('expected focusable field')
-  await f.host.operate({ kind: 'layout', id: 'a', columns: 46, rows: 5, offset: 0 })
+  await f.host.operate({ kind: 'layout', id: 'a', columns: 46, rows: 5, offset: 0, placement: 'inline', viewport: { columns: 74, rows: 28 } })
   expect(f.host.state?.body.status).toBe('live')
   await f.host.focus({ paneId: 'a', revision: 1, focusId: button.focusId, isHeld: true, by: 'person' })
   expect(f.ui.focusPane).not.toHaveBeenCalled()

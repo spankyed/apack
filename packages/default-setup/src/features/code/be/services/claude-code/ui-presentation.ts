@@ -116,7 +116,8 @@ export interface ClaudeUiPanePresentation {
   body: { status: 'connecting' | 'rendering' | 'error'; message?: string } | { status: 'live'; tree: ClaudeUiNode }
 }
 export type ClaudeUiPaneEvent = { kind: 'show' | 'focus' | 'close'; id: string | null }
-  | { kind: 'layout'; id: string; columns: number; rows: number; offset: number }
+  | { kind: 'layout'; id: string; columns: number; rows: number; offset: number
+      placement: 'dock' | 'inline'; viewport: { columns: number; rows: number } }
 export type ClaudeUiNoticeEvent = { kind: 'dismiss'; id: string } | { kind: 'hold'; id: string; isHeld: boolean }
 
 export interface ClaudeUiNotices {

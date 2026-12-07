@@ -13,7 +13,7 @@
         data-composer-suggestion-anchor
         class="relative flex min-h-0 flex-col overflow-x-hidden overflow-y-auto rounded-2xl border bg-[#202022]"
         :style="{ '--composer-history-reserve': nativeHistoryReserve }"
-        :class="[$style.input, { [$style.inputWithNativePane]: nativeUi?.panes, 'opacity-50': disabled, [$style.inputBackgroundNotes]: nativeBackgrounded, [$style.inputCommandActive]: commandHighlight, [$style.inputDropActive]: isDraggingFile, [$style.inputRecording]: isListening }]"
+        :class="[$style.input, { [$style.inputWithNativePane]: nativeUi?.panes && !paneDocked, 'opacity-50': disabled, [$style.inputBackgroundNotes]: nativeBackgrounded, [$style.inputCommandActive]: commandHighlight, [$style.inputDropActive]: isDraggingFile, [$style.inputRecording]: isListening }]"
         data-onboarding-id="agent-chat-input"
         @focusin="nativeFieldFocused = isNativeField($event.target)"
         @focusout="nativeFieldFocused = isNativeField($event.relatedTarget)"
@@ -22,7 +22,10 @@
         @dragleave="onDragLeave"
         @dragover.prevent
         @drop.prevent="onDrop">
-        <NativePanePanel v-if="nativeUi?.panes" :preferred-rows="paneRowsPreference" @resize="paneRowsPreference = $event" :panes="nativeUi.panes" :focus="nativeFocus" :grant-focus="paneFocusGrant" :initial-focus-revision="nativePaneFocusRevision" @operate="emit('native-ui-pane', $event)" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="reportNativePaneFocus" @return-focus="focusComposer" />
+        <NativePanePanel v-if="nativeUi?.panes && nativePaneDock" :dock-target="nativePaneDock" :attachment-id="nativePrompt?.attachmentId" :preferred-rows="paneRowsPreference" :preferred-columns="paneColumnsPreference"
+          :panes="nativeUi.panes" :focus="nativeFocus" :grant-focus="paneFocusGrant" :initial-focus-revision="nativePaneFocusRevision"
+          @resize-rows="paneRowsPreference = $event" @resize-columns="paneColumnsPreference = $event" @dock="paneDocked = $event"
+          @operate="emit('native-ui-pane', $event)" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="reportNativePaneFocus" @return-focus="focusComposer" />
         <StatusIndicator v-if="!nativeConnectionInterrupted || isBusy" :anchor="inputCardRef" />
         <StatusLine :reconnect="() => emit('native-ui-reconnect')" ref="statusLineRef" :status-line="statusLine" :native-status="nativeStatus" :native-permission-mode="nativePermissionMode" :last-claude-permission-mode="lastClaudePermissionMode" :native-goal-active="nativeGoalActive" :cwd="statusLineCwd" :native-ui="nativeUi" :attachment-scope="nativePrompt?.attachmentId ? nativePrompt.mountId + ':' + nativePrompt.attachmentId : undefined" :native-focus="nativeFocus"
           @tools-expanded="nativeToolsExpanded = $event; emit('native-tools-expanded', $event)" @return-focus="focusComposer" @click="emit('statusline-click')" @press="(actionId, href) => emit('native-ui-press', actionId, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="emit('native-ui-focus', $event)" />
@@ -376,6 +379,7 @@ const props = defineProps<{
   nativeBackgrounded?: boolean
   nativeSubmit?: (text: string, references: MessageReferences) => Promise<ClaudeComposerSubmitResult>
   nativeUi?: ClaudeUiMountState
+  nativePaneDock?: HTMLElement | null
 }>()
 
 // Define emits including new button actions
@@ -503,6 +507,8 @@ const nativeDraftTooLong = computed(() => nativePromptProblem.value === CLAUDE_U
 const hostPopupActive = ref(false)
 // Keep the person's pane size when panes close/reopen or the plugin changes its request.
 const paneRowsPreference = ref<number>()
+const paneColumnsPreference = ref<number>()
+const paneDocked = ref(false)
 const paneFocusGrant = ref<string | null>(null)
 // Closing the final Pane unmounts the panel, but the native composer still owns its focus sequence.
 let nativePaneFocusRevision = 0

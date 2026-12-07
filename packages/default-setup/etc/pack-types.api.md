@@ -4162,6 +4162,11 @@ type ClaudeUiPaneEvent = {
     columns: number;
     rows: number;
     offset: number;
+    placement: 'dock' | 'inline';
+    viewport: {
+        columns: number;
+        rows: number;
+    };
 };
 
 interface ClaudeUiPanePresentation {

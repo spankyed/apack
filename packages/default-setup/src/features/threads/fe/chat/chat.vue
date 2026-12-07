@@ -71,8 +71,10 @@
             </div>
           </template>
         </NativeAgentView>
+        <div v-show="!nativeTerminalActive && !focusedAgent && !agentSelection" ref="nativePaneWorkspace" data-native-pane-workspace
+          class="flex min-h-0 flex-1 overflow-hidden" :class="{ 'chat-composer-area--background': nativeSessionBackgrounded, 'chat-composer-area--background-reply': nativeBackgroundReplyActive }" @keydown.capture="nativeActionKey($event, nativePaneWorkspace)" @focusout="nativeActionKey.leave($event, nativePaneWorkspace)">
         <!-- Shrinkable content area -->
-        <div v-show="!nativeTerminalActive && !focusedAgent && !agentSelection" class="flex flex-col flex-grow overflow-hidden min-h-0" :class="{ 'chat-composer-area--background': nativeSessionBackgrounded, 'chat-composer-area--background-reply': nativeBackgroundReplyActive }" ref="composerAreaRef" data-testid="chat-composer-area" @keydown.capture="nativeActionKey($event, composerAreaRef)" @focusout="nativeActionKey.leave($event, composerAreaRef)">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" ref="composerAreaRef" data-testid="chat-composer-area">
           <p v-if="nativeUiDrawing?.gestureProblem" role="alert" class="px-4 py-2 text-sm text-amber-200">{{ nativeUiDrawing.gestureProblem }}</p>
           <NativeCommandPanel
             v-if="desktopMcpImport?.status === 'live'"
@@ -207,8 +209,8 @@
           </div>
           <!-- Keep the draft/editor mounted while the native process needs a decision. -->
           <!-- Input -->
-          <div v-show="!nativeBackgroundReplyActive && !mainPanelActive && !mainOutputExpanded && !pendingNativeApproval && !pendingPrintApproval && !pendingNativeQuestion && !pendingNativePlan" class="flex-shrink-0 w-full" :class="$style.inputContainer">
-            <ChatInput ref="mainComposer" @native-ui-reconnect="reconnectNativeUi" @native-tools-expanded="nativeToolsExpanded = $event"
+          <div v-show="mainComposerVisible" class="flex-shrink-0 w-full" :class="$style.inputContainer">
+            <ChatInput ref="mainComposer" :native-pane-dock="nativePaneDock" @native-ui-reconnect="reconnectNativeUi" @native-tools-expanded="nativeToolsExpanded = $event"
               :disabled="!nativeSessionBackgrounded && (nativeAgentsDecisionPending || mainCommandActive || !!taskView?.[1].state && taskView[1].state.view?.kind !== 'main')"
               :disabled-reason="!nativeSessionBackgrounded && taskView?.[1].state ? taskView[1].state.view?.kind === 'agent' ? 'Return to the main conversation in the native interface' : taskView[1].state.view ? undefined : 'Connecting to Claude input' : undefined"
               :native-decision-pending="nativeQuotaDecisionPending"
@@ -261,6 +263,8 @@
               @statusline-click="handleStatuslineClick"
             />
           </div>
+        </div>
+          <div v-show="mainComposerVisible" ref="nativePaneDock" class="flex shrink-0" />
         </div>
         <div v-if="focusedAgent && !nativeTerminalActive && !agentSelection && pendingNativeApproval" class="min-h-0 overflow-hidden px-4 py-2" :class="$style.approvalContainer">
           <NativeToolApproval :key="JSON.stringify(pendingNativeApproval.pauseScope ?? pendingNativeApproval.messageId)" v-bind="pendingNativeApproval"
@@ -428,6 +432,10 @@ watchPostEffect(() => {
 const isOnboarding = shell.isOnboarding;
 // The input's budget excludes tabs/recent threads and follows panel resizing, not the window.
 const composerAreaRef = ref<HTMLElement | null>(null)
+const nativePaneWorkspace = ref<HTMLElement | null>(null)
+const nativePaneDock = ref<HTMLElement | null>(null)
+const mainComposerVisible = computed(() => !nativeBackgroundReplyActive.value && !mainPanelActive.value && !mainOutputExpanded.value
+  && !pendingNativeApproval.value && !pendingPrintApproval.value && !pendingNativeQuestion.value && !pendingNativePlan.value)
 watch(composerAreaRef, (element, _previous, onCleanup) => {
   if (!element) return
   const update = () => element.style.setProperty('--composer-available-height', `${element.clientHeight}px`)

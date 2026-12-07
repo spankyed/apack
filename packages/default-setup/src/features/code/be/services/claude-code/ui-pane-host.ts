@@ -21,7 +21,7 @@ export function createClaudePaneHost(options: {
   let drawing: ClaudeUiDrawing | undefined, fields: ClaudeUiDrawing | undefined
   let scheduled: ReturnType<typeof setTimeout> | undefined
   const scrolls = new Map<string, ReturnType<typeof createClaudeSiteScroll>>()
-  const layouts = new Map<string, { columns: number; rows: number; offset: number }>()
+  const layouts = new Map<string, Omit<Extract<ClaudeUiPaneEvent, { kind: 'layout' }>, 'kind' | 'id'>>()
   const revisions = new Map<string, number>(), completed = new Map<string, number>(), focusRevisions = new Map<string, number>()
   const current = () => !disposed && options.current()
   const publish = () => { if (current()) options.publish() }
@@ -68,9 +68,9 @@ export function createClaudePaneHost(options: {
       const result = await ui.render({
         ...client, component: 'Pane', instance_id: id,
         // Built-in panes can gate content on viewport width independently of the body layout.
-        ...(layout ? { viewport: { columns: layout.columns, rows: layout.rows } } : {}),
+        ...(layout ? { viewport: { ...layout.viewport, isFullscreen: true } } : {}),
         props: {
-          title: pane.title, isFocused: roster.focused_id === id, bodyColumns: layout?.columns ?? 80, placement: 'inline',
+          title: pane.title, isFocused: roster.focused_id === id, bodyColumns: layout?.columns ?? 80, placement: layout?.placement ?? 'inline',
           scroll: { offset: layout?.offset ?? 0, bodyRows: layout?.rows ?? pane.rows ?? 12 }, view: {},
         },
       })
@@ -135,8 +135,12 @@ export function createClaudePaneHost(options: {
     ownsField(id: string) { return fields?.fields.has(id) === true },
     async operate(event: ClaudeUiPaneEvent) {
       if (event.kind === 'layout') {
-        if (!current() || event.id !== roster?.shown_id || ![event.columns, event.rows, event.offset].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000) || event.columns < 1 || event.rows < 1) return
-        const next = { columns: event.columns, rows: event.rows, offset: event.offset }
+        if (!current() || event.id !== roster?.shown_id || (event.placement !== 'dock' && event.placement !== 'inline')) return
+        const { columns, rows, offset, placement, viewport } = event
+        const validCells = (value: number) => Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000
+        if (!viewport || ![columns, rows, viewport.columns, viewport.rows].every(validCells) || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) return
+        if (columns > viewport.columns || rows > viewport.rows || (placement === 'dock' && viewport.columns < 110)) return
+        const next = { columns, rows, offset, placement, viewport: { columns: viewport.columns, rows: viewport.rows } }
         if (JSON.stringify(layouts.get(event.id)) !== JSON.stringify(next)) { layouts.set(event.id, next); invalidate() }
         return
       }
