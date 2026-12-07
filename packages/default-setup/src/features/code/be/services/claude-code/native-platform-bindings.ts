@@ -686,6 +686,8 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe"
   },
   "functionHashes": {
+    // Original terminal Raster drawing owner.
+    "9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44": "ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441",
     // Original Help owner and command list, and IDE chooser, setup and context.
     "0213a1edea00aa0432c363c9a0e878160305d7586b51b8944e2edfc7967bfd7c": "070e5819763820f34cc9ad3f553c8e6551f01bb3bf939145a8d7253c4be7acb5",
     "0f320d22293cf6a9efcd7b1b853d73882db9f67b3901c4aed6d915c26d9a9936": "2769c59607086f715df3b4d768ee939feb9ecd289d35dcde4971ac6727494ad7",

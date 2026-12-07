@@ -9,7 +9,7 @@ const terminalDefaultSignatures={
  InfoNotice:{name:'yd',hash:'b9e8fced6d2763d7e2373765523e8c6219f677ea5cdd8473f5c292ed9639787f',slot:2}
 };
 const terminalRasterHashes=new Set([
- // Original Raster renderer on the pinned Darwin and Linux ARM64 executables.
+ // Original Raster renderer on the pinned Claude Code executables.
  '9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44',
  'ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441'
 ]);

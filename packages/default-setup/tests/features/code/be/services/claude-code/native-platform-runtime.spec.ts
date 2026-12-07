@@ -7,6 +7,7 @@ import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/cod
 import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary, rewriteClaudeNativePlatformSelectors } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
 import { claudeTerminalHelpRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-help-runtime.ts'
+import { claudeTerminalHistoryPlacementRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-history-placement-runtime.ts'
 import { claudeTerminalIdeRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ide-runtime.ts'
 import { claudeTerminalThemePanelRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-theme-panel-runtime.ts'
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
@@ -97,6 +98,14 @@ it('uses the reviewed x64 Model panel, picker and effort producers', () => {
     expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
     expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
   }
+})
+
+it('admits the original x64 Raster drawing owner in transcript placements', () => {
+  const { context } = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
+  const selectors = rewriteClaudeNativePlatformSelectors(claudeTerminalHistoryPlacementRuntime)
+  const hashes = vm.runInNewContext(selectors + ';terminalRasterHashes', context)
+  expect(hashes.has('6b9a1cb637e9b6778d6539a9f4f808c5121065acd399931915224e2850ce6ea4')).toBe(true)
+  expect(hashes.has('9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44')).toBe(false)
 })
 
 it('uses the reviewed x64 Help and IDE producers in the authored adapter', () => {
