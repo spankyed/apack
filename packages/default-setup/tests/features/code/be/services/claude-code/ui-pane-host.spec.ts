@@ -101,6 +101,35 @@ it('refuses foreign pane controls, hidden-site fields and callbacks from the pre
   await expect(f.host.field({ actionId: input.actionId, revision: 2, kind: 'change', value: 'foreign' })).resolves.toEqual({ handled: false })
   f.host.dispose()
 })
+it('retires the old body before publishing a different native pane as shown', async () => {
+  const f = fixture()
+  await f.host.start()
+  await vi.advanceTimersByTimeAsync(50)
+  const previous = f.nodes()[1]
+  if (previous.kind !== 'input') throw Error('input')
+
+  const replacementBodies: string[] = []
+  f.publish.mockImplementation(() => {
+    const state = f.host.state
+    if (state?.roster.shown_id === 'b') replacementBodies.push(state.body.status)
+  })
+  const roster: ClaudeUiPaneRoster = {
+    panes: [{ id: 'a', title: 'A', plugin: 'fixture' }, { id: 'b', title: 'B', plugin: 'fixture' }],
+    shown_id: 'b', focused_id: null, focus_requested_id: null,
+  }
+  f.roster(roster)
+  f.host.receive({ type: 'system', subtype: 'ui_panes' })
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(replacementBodies.length).toBeGreaterThan(0)
+  expect(new Set(replacementBodies)).toEqual(new Set(['rendering']))
+  await expect(f.host.field({ actionId: previous.actionId, revision: 1, kind: 'change', value: 'old pane' }))
+    .resolves.toEqual({ handled: false })
+  await vi.advanceTimersByTimeAsync(50)
+  expect(replacementBodies.at(-1)).toBe('live')
+  expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({ instance_id: 'b' }))
+  f.host.dispose()
+})
 it('never publishes or applies actions after replacement/disposal', async () => {
   const f = fixture(); await f.host.start(); await vi.advanceTimersByTimeAsync(50)
   const button = f.nodes()[0]; if (button.kind !== 'button') throw Error('button')

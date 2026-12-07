@@ -112,6 +112,7 @@ export function createClaudePaneHost(options: {
         const changed = JSON.stringify(next) !== JSON.stringify(roster)
         if (next.shown_id !== roster?.shown_id) {
           epoch++; drawing = undefined; fields = undefined; revisions.clear(); completed.clear()
+          body = { status: 'rendering' }
         }
         if (actionKeys) options.actionKeys?.(actionKeys)
         roster = next
