@@ -71,98 +71,7 @@
       </div>
 
       <!-- Normal message rendering -->
-      <div v-show="!isSystem && (!message.autoHide || !message.asideText || expanded)" class="relative">
-      <!-- Floating hover UI -->
-      <div
-        class="absolute z-10 pointer-events-none opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
-        :class="isClaudeCodeThread && isUser ? 'bottom-0 right-0' : '-bottom-3 -right-4'"
-      >
-        <div class="flex items-center overflow-hidden border rounded-lg shadow-lg bg-neutral-800 border-neutral-700">
-          <!-- Timestamp -->
-          <span v-if="message.createdAt && !bodyTimestamp && !assistantTimestamps.size" class="text-xs text-neutral-400 px-3 py-1.5 border-r border-neutral-700 whitespace-nowrap">
-            {{ formatMessageTime(new Date(message.createdAt)) }}
-          </span>
-
-          <!-- Revert — shared across all user message states (hidden on stale cancelled) -->
-          <button
-            v-if="isUser && (isTail || !message.status)"
-            @click="$emit('revert', message.id)"
-            @contextmenu.prevent="!message.status && openRevertMenu($event)"
-            class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-            :title="message.status ? 'Revert to input' : 'Revert (right-click for options)'"
-          >
-            <Undo2 :size="16" />
-          </button>
-
-          <!-- Status-specific actions -->
-          <template v-if="isUser && message.status === 'queued'">
-            <button
-              @click="$emit('unqueue', message.id)"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Cancel queued message"
-            >
-              <X :size="16" />
-            </button>
-          </template>
-
-          <template v-else-if="isUser && message.status === 'cancelled'">
-            <button
-              @click="copyMessageText"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Copy message text"
-            >
-              <Copy :size="16" />
-            </button>
-            <button
-              v-if="isTail"
-              @click="$emit('resend', message.id, userMessageText, message.references)"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Resend message"
-            >
-              <RotateCcw :size="16" />
-            </button>
-          </template>
-
-          <template v-else>
-            <button
-              v-if="canFork"
-              :disabled="forking"
-              @click="forking = true; $emit('fork', message.id)"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300 disabled:opacity-30 disabled:pointer-events-none"
-              title="Fork conversation"
-            >
-              <GitFork :size="16" />
-            </button>
-
-            <button
-              v-if="message.autoHide && expanded"
-              @click="expanded = false"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Collapse"
-            >
-              <ChevronsUpDown :size="16" />
-            </button>
-
-            <button
-              v-if="isUser && isTruncated && userExpanded"
-              @click="userExpanded = false"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Collapse"
-            >
-              <ChevronsUpDown :size="16" />
-            </button>
-
-            <button
-              @click="copyMessageText"
-              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
-              title="Copy message text"
-            >
-              <Copy :size="16" />
-            </button>
-          </template>
-        </div>
-      </div>
-
+      <div v-show="!isSystem && (!message.autoHide || !message.asideText || expanded)" class="message-layout relative">
       <!-- Bubble (visual styling + overflow constraint) -->
       <div
         :class="[
@@ -256,6 +165,99 @@
           <span v-else class="text-xs text-neutral-400 flex items-center gap-1"><ChevronDown :size="14" /> Click to view</span>
         </div>
       </div>
+
+      <!-- Message actions -->
+      <div
+        data-message-actions
+        class="message-actions absolute z-10 pointer-events-none opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+        :class="isClaudeCodeThread && isUser ? 'bottom-0 right-0' : '-bottom-3 -right-4'"
+      >
+        <div class="flex items-center overflow-hidden border rounded-lg shadow-lg bg-neutral-800 border-neutral-700">
+          <!-- Timestamp -->
+          <span v-if="message.createdAt && !bodyTimestamp && !assistantTimestamps.size" class="text-xs text-neutral-400 px-3 py-1.5 border-r border-neutral-700 whitespace-nowrap">
+            {{ formatMessageTime(new Date(message.createdAt)) }}
+          </span>
+
+          <!-- Revert — shared across all user message states (hidden on stale cancelled) -->
+          <button
+            v-if="isUser && (isTail || !message.status)"
+            @click="$emit('revert', message.id)"
+            @contextmenu.prevent="!message.status && openRevertMenu($event)"
+            class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+            :title="message.status ? 'Revert to input' : 'Revert (right-click for options)'"
+          >
+            <Undo2 :size="16" />
+          </button>
+
+          <!-- Status-specific actions -->
+          <template v-if="isUser && message.status === 'queued'">
+            <button
+              @click="$emit('unqueue', message.id)"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Cancel queued message"
+            >
+              <X :size="16" />
+            </button>
+          </template>
+
+          <template v-else-if="isUser && message.status === 'cancelled'">
+            <button
+              @click="copyMessageText"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Copy message text"
+            >
+              <Copy :size="16" />
+            </button>
+            <button
+              v-if="isTail"
+              @click="$emit('resend', message.id, userMessageText, message.references)"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Resend message"
+            >
+              <RotateCcw :size="16" />
+            </button>
+          </template>
+
+          <template v-else>
+            <button
+              v-if="canFork"
+              :disabled="forking"
+              @click="forking = true; $emit('fork', message.id)"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300 disabled:opacity-30 disabled:pointer-events-none"
+              title="Fork conversation"
+            >
+              <GitFork :size="16" />
+            </button>
+
+            <button
+              v-if="message.autoHide && expanded"
+              @click="expanded = false"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Collapse"
+            >
+              <ChevronsUpDown :size="16" />
+            </button>
+
+            <button
+              v-if="isUser && isTruncated && userExpanded"
+              @click="userExpanded = false"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Collapse"
+            >
+              <ChevronsUpDown :size="16" />
+            </button>
+
+            <button
+              @click="copyMessageText"
+              class="p-1.5 hover:bg-neutral-700 transition-colors text-neutral-300"
+              title="Copy message text"
+            >
+              <Copy :size="16" />
+            </button>
+          </template>
+        </div>
+      </div>
+
       </div>
 
       <!-- Status indicator (queued / cancelled) -->
@@ -544,6 +546,14 @@ const copyMessageText = async () => {
 </script>
 
 <style lang="scss" scoped>
+// Interactive fields keep the toolbar below the bubble and after the field in tab order.
+.message-layout:has(:deep(.native-field)) > .message-actions {
+  position: static;
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 0.375rem;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
