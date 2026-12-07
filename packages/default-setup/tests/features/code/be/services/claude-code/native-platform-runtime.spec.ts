@@ -123,6 +123,22 @@ it('uses Linux producer names/hashes in the actual composed adapter without chan
   expect(values.terminalPlacementSignatures.Lo).toMatchObject({ component: 'InfoNotice', slot: 8 })
 })
 
+it.each([
+  ['darwin', mac, 'arm64', '8e4ca278c03aa64a7d666f3951ff4a1e343a5269a5acf07a03e21d7489ad37ff'],
+  ['linux', claudeNativeLinuxBindings.binarySha256, 'arm64', 'c8a050b9b1f2b0cdd458b6ebee147fb759d6eb7d9bc2f2dea9b53d2c140b7bcd'],
+  ['linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64', '3dcb29bbbcf0c63ee8d906cf5a1de7c3369c21964cc970469926ffc98682fc2e'],
+])('admits the original local Permissions owner on %s %s %s', (platform, binary, arch, producer) => {
+  const source = claudeTerminalUiRuntime
+  const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
+  const owners = ast.body.find(node => node.type === 'VariableDeclaration'
+    && node.declarations.some(item => item.id.type === 'Identifier' && item.id.name === 'nativePermissionOwners'))
+  expect(owners).toBeDefined()
+  const f = fixture(platform, binary, arch)
+  const permissions = vm.runInNewContext(source.slice(owners!.start, owners!.end) + ';nativePermissionOwners', f.context)
+  expect(permissions.local).toContain(producer)
+  expect(permissions.remote).not.toContain(producer)
+})
+
 it('both composed preloads parse and route native module imports through the platform gate', () => {
   for (const source of [claudeTerminalUiRuntime, createClaudePrintClientRuntime({ socketPath: '/synthetic', token: 'synthetic', epoch: 'synthetic' })]) {
     expect(() => parse(source, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow()
