@@ -26,12 +26,13 @@ it('rejects unavailable native history before creating or copying a thread', asy
 });
 it('validates the native boundary before creating a fork with matching session state', async () => {
   const f=fixture();
+  repository.threadCommands.update(f.id,{context:{claudeCode:{sessionId:'native-session',cwd:'/fixture',useWorktree:true,sessionWorktree:true}}});
   const result=await action({threadId:f.id},services);
   expect(result.success).toBe(true);
   expect(f.validate).toHaveBeenCalledWith({sessionId:'native-session',messageUuid:'native-assistant',cwd:'/fixture'});
   expect(f.validate.mock.invocationCallOrder[0]).toBeLessThan(f.create.mock.invocationCallOrder[0]);
   const newId=f.create.mock.results[0].value.id;
-  expect(repository.threadQueries.byId(newId)?.context).toMatchObject({claudeCode:{sessionId:'native-session',forkFrom:{sessionId:'native-session',cliUuid:'native-assistant'}}});
+  expect(repository.threadQueries.byId(newId)?.context).toMatchObject({claudeCode:{sessionId:'native-session',useWorktree:true,sessionWorktree:true,forkFrom:{sessionId:'native-session',cliUuid:'native-assistant'}}});
   expect(repository.chatQueries.threadData(newId)?.messages).toHaveLength(1);
   expect(f.open).toHaveBeenCalledWith(newId);
   expect(f.open.mock.invocationCallOrder[0]).toBeGreaterThan(f.create.mock.invocationCallOrder[0]!);

@@ -153,7 +153,7 @@ async function importCcSessions(services: Services, toImport: any[], profile: Cl
       const thread = services.repository.threadQueries.byId(newThreadId) as any;
       services.repository.threadCommands.update(newThreadId, {
         context: { ...thread?.context, claudeCode: { sessionId: session.id, profile, cwd: cwd || undefined,
-          sessionWorktree: false, chatState: 'idle', permissionMode: 'default', ...importedSessionMetadata(transcript, session.id, cwd || undefined) } },
+          chatState: 'idle', permissionMode: 'default', ...importedSessionMetadata(transcript, session.id, cwd || undefined) } },
         tags: [...(thread?.tags || ['imported']), 'claude-code'],
       });
 

@@ -1,6 +1,8 @@
 import type { EntityId, Services } from '#generated/services.ts';
 import { sameClaudeProfile, type ClaudeNativeProfile } from '../../../../features/code/common/native-profile.ts';
 import { parseClaudeCommandEnvelope } from '../../../../features/code/common/claude-command-envelope.ts';
+import { readClaudeWorktreeOrigin } from './worktree-session.ts';
+
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 /** Native transcript facts used by each saved-session import route. */
@@ -33,7 +35,8 @@ export function importedSessionMetadata(transcript: readonly Record<string, unkn
       turns.add(typeof row.uuid === 'string' ? row.uuid : String(index));
     }
   }
-  return { nativeLaunch: cwd ? {sessionId,cwd} : undefined, totalCostUsd, model, turns: turns.size, toolCallCount: tools.size,
+  const worktree = readClaudeWorktreeOrigin(transcript, sessionId, cwd) !== undefined;
+  return { useWorktree: worktree, sessionWorktree: worktree, nativeLaunch: cwd ? {sessionId,cwd} : undefined, totalCostUsd, model, turns: turns.size, toolCallCount: tools.size,
     ...(startedAt !== undefined ? { startedAt } : {}), ...(lastTurnAt !== undefined ? { lastTurnAt } : {}) };
 }
 

@@ -48,7 +48,7 @@ it('bulk import retains native cumulative cost without charging a new turn', asy
 
 it('projects native model, turn UUIDs, tools and timestamps without counting tool-result or meta inputs', () => {
  const user={type:'user',uuid:'human',timestamp:'2026-10-18T01:00:00Z',message:{content:'Hello'}}
- expect(importedSessionMetadata([user,user,{type:'user',uuid:'tool',message:{content:[{type:'tool_result'}]}},{type:'user',isMeta:true,message:{content:'Meta'}},{type:'assistant',timestamp:'2026-10-18T01:00:02Z',message:{model:'native-model',content:[{type:'tool_use',id:'tool-id'}]}},{type:'assistant',message:{model:'<synthetic>',content:[{type:'tool_use',id:'tool-id'}]}},{type:'cost-state',totalCostUSD:1.25}], 'native-session', '/fixture')).toEqual({nativeLaunch:{sessionId:'native-session',cwd:'/fixture'},model:'native-model',turns:1,toolCallCount:1,startedAt:Date.parse('2026-10-18T01:00:00Z'),lastTurnAt:Date.parse('2026-10-18T01:00:02Z'),totalCostUsd:1.25})
+ expect(importedSessionMetadata([user,user,{type:'user',uuid:'tool',message:{content:[{type:'tool_result'}]}},{type:'user',isMeta:true,message:{content:'Meta'}},{type:'assistant',timestamp:'2026-10-18T01:00:02Z',message:{model:'native-model',content:[{type:'tool_use',id:'tool-id'}]}},{type:'assistant',message:{model:'<synthetic>',content:[{type:'tool_use',id:'tool-id'}]}},{type:'cost-state',totalCostUSD:1.25}], 'native-session', '/fixture')).toEqual({nativeLaunch:{sessionId:'native-session',cwd:'/fixture'},model:'native-model',turns:1,toolCallCount:1,startedAt:Date.parse('2026-10-18T01:00:00Z'),lastTurnAt:Date.parse('2026-10-18T01:00:02Z'),totalCostUsd:1.25,useWorktree:false,sessionWorktree:false})
 });
 
 it('keeps saved compaction out of the turn count and last-turn timestamp', () => {
@@ -160,3 +160,50 @@ it.each(['cc-resume','cc-import','onboarding'])('reuses a conversation published
  expect(repository.chatQueries.threadData(represented[0]!.id)?.messages?.map(message=>message.context?.cliUuid)).toEqual([uuid])
  expect(repository.threadQueries.byId(caller.id)?.context?.claudeCode?.sessionId).toBeUndefined()
 })
+
+it.each(['cc-resume', 'cc-import', 'onboarding'])('retains an original worktree on %s', async route => {
+  const caller = repository.threadCommands.create({ topic: 'Import worktree', instructions: '' })
+  const sessionId = '11111111-1111-4111-8111-111111111111'
+  const originalCwd = '/fixture/project'
+  const cwd = originalCwd + '/.claude/worktrees/release'
+  const session = { id: sessionId, cwd }
+  const transcript = [
+    { type: 'worktree-state', sessionId, worktreeSession: { sessionId, originalCwd, worktreePath: cwd } },
+    { type: 'user', sessionId, uuid: '22222222-2222-4222-8222-222222222222', cwd,
+      message: { role: 'user', content: 'Check the release notes' } },
+  ];
+  if (route === 'onboarding') repository.threadCommands.update(caller.id, {
+    context: { onboarding: { step: 'import-threads', threadId: caller.id, pendingMessageId: 'Message-choice', data: { ccSessionCount: 1 } } },
+  })
+  mockService<Services, 'cli'>('cli', { claudeCode: {
+    profile: () => ({ configDir: '/fixture/profile' }),
+    listSessions: vi.fn(async () => [session]), listAllSessions: vi.fn(async () => [session]),
+    viewSession: vi.fn(async () => transcript), getNativeTerminal: vi.fn(), getConversation: vi.fn(),
+  } as never })
+  mockService<Services, 'threads'>('threads', { updateChatState: vi.fn() })
+  mockService<Services, 'chat'>('chat', { ...chatService, showThread: vi.fn(),
+    sendBlockMessage: vi.fn(() => ({ messageId: 'Message-progress' as const })),
+    updateMessageState: vi.fn(), sendChoiceBlock: vi.fn(() => ({ messageId: 'Message-choice' as const })),
+  })
+
+  if (route === 'onboarding') await onboardImport({ threadId: caller.id, response: ['cc'] }, services)
+  else await action({ command: route, text: route === 'cc-resume' ? sessionId : undefined, threadId: caller.id }, services)
+
+  const represented = repository.threadQueries.all().filter(thread => thread.context?.claudeCode?.sessionId === sessionId)
+  expect(represented).toHaveLength(1)
+  expect(represented[0]?.context?.claudeCode).toMatchObject({
+    cwd, useWorktree: true, sessionWorktree: true, nativeLaunch: { sessionId, cwd }, turns: 1,
+  })
+})
+
+it.each([null, { sessionId: 'different', originalCwd: '/fixture', worktreePath: '/fixture/isolated' },
+  { sessionId: 'current', originalCwd: '/fixture', worktreePath: '/other' }])(
+  'uses the latest native Worktree state and ignores retired or mismatched records (%j)', worktreeSession => {
+    const cwd = '/fixture/isolated'
+    expect(importedSessionMetadata([
+      { type: 'worktree-state', sessionId: 'current',
+        worktreeSession: { sessionId: 'current', originalCwd: '/fixture', worktreePath: cwd } },
+      { type: 'worktree-state', sessionId: 'current', worktreeSession },
+    ], 'current', cwd)).toMatchObject({ useWorktree: false, sessionWorktree: false })
+  },
+)

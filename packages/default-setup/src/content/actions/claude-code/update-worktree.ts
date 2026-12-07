@@ -7,8 +7,7 @@ import type { EntityId, Services } from '#generated/services.ts';
 import { claudeProfileOptions } from '../../../features/code/common/native-profile.ts';
 import { persistClaudeState, getClaudeState } from './_helpers/thread-context.ts';
 
-// Native journals record fully qualified paths, including drive and UNC paths.
-const absoluteDirectory = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
+import { readClaudeWorktreeOrigin } from './_helpers/worktree-session.ts';
 
 export const meta: ActionMeta = {
   label: 'CC: Update Worktree',
@@ -50,17 +49,11 @@ export async function action(
     const rows = cwd ? await services.cli.claudeCode.viewSession(prior.sessionId, {
       cwd, ...claudeProfileOptions(prior),
     }).catch(() => undefined) : undefined;
-    const entry = rows?.findLast(row => row.type === 'worktree-state' && row.sessionId === prior.sessionId);
-    const state = entry?.worktreeSession as {
-      sessionId?: unknown;
-      worktreePath?: unknown;
-      originalCwd?: unknown;
-    } | undefined;
-    if (!state || state.sessionId !== prior.sessionId || state.worktreePath !== cwd ||
-        typeof state.originalCwd !== 'string' || !absoluteDirectory.test(state.originalCwd) || state.originalCwd === cwd) {
+    const origin = rows && readClaudeWorktreeOrigin(rows, prior.sessionId, cwd);
+    if (!origin) {
       return refuse('Claude could not verify the original project directory. Open that project in a new thread to edit it directly.');
     }
-    cwd = state.originalCwd;
+    cwd = origin;
   }
 
   const current = getClaudeState(services, threadId);

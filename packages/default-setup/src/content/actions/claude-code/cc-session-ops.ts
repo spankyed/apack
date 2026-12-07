@@ -169,9 +169,8 @@ async function handleResume(
     sessionId,
     profile,
     historyError: undefined,
-    ...importedSessionMetadata(transcript, sessionId, (session as any).cwd),
-    cwd: (session as any).cwd || '',
-    sessionWorktree: false,
+    ...importedSessionMetadata(transcript, sessionId, session.cwd),
+    cwd: session.cwd || '',
   });
   ensureSessionMarker(services, targetThreadId as any);
   updateChatState(services, targetThreadId as any, 'idle');
@@ -275,8 +274,8 @@ async function handleImport(
       // The session state with an import's defaults, written in one update
       const thread = services.repository.threadQueries.byId(newThreadId) as any;
       const ccState = {
-        sessionId: session.id, profile:selectedProfile, sessionWorktree: false, cwd: (session as any).cwd || undefined,
-        chatState: 'idle', permissionMode: 'default', ...importedSessionMetadata(transcript, session.id, (session as any).cwd),
+        sessionId: session.id, profile:selectedProfile, cwd: session.cwd || undefined,
+        chatState: 'idle', permissionMode: 'default', ...importedSessionMetadata(transcript, session.id, session.cwd),
       };
 
       // Write full session state to thread context (source of truth).
