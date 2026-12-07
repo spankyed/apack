@@ -91,7 +91,8 @@ onBeforeUnmount(() => { sizeObserver?.disconnect(); window.removeEventListener('
 // Frozen native ui_input bound; a drawn value may be longer than its callback permits.
 const nativeInputLimit = 16384
 const problem = ref<string>()
-const draft = ref(props.node.value)
+const originalSelection = computed(() => props.node.kind === 'select' ? props.node.selectedValue : undefined)
+const draft = ref(originalSelection.value ?? props.node.value)
 const visible = inject(claudeNativeSiteVisible, computed(() => true))
 const selectOpen = ref(false)
 const textareaEpoch = ref(0)
@@ -125,8 +126,10 @@ function setComposing(active: boolean) {
 onBeforeUnmount(() => setComposing(false))
 let replacement: { value: string | undefined } | undefined
 const focused = ref(false)
-watch(() => [props.node.value, props.node.revision, props.node.kind === 'select' ? props.node.options.map(option => option.value).join('\u0000') : ''] as const, ([value, completed]) => {
+watch(() => [props.node.value, props.node.revision, props.node.kind === 'select' ? props.node.options.map(option => option.value).join('\u0000') : '', originalSelection.value] as const, ([value, completed, , selected], [, previousCompletion]) => {
   if (value !== nativeValue || (props.node.kind === 'select' && !props.node.options.some(option => option.value === draft.value))) replacement = { value }
+  // A native ui.select hook can rewrite the pick before invoking the callback.
+  if (selected !== undefined && completed === revision && completed > previousCompletion) replacement = { value: selected }
   nativeValue = value
   if (!composing) applyReplacement(completed)
 })

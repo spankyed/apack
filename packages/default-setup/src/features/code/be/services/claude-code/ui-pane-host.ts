@@ -1,5 +1,5 @@
 import { createClaudeSiteScroll } from './ui-site-scroll.ts'
-import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
+import { completeClaudeUiField, createClaudeUiDrawing, stampClaudeUiFields, type ClaudeUiDrawing, type ClaudeUiFieldCompletion } from './ui-tree.ts'
 import type { ClaudeUiControls, ClaudeUiPaneRoster, ClaudeUiActionKeyState } from './ui-controls.ts'
 import type { ClaudeUiPanePresentation, ClaudeUiPaneEvent, ClaudeUiFieldEvent, ClaudeUiFocusEvent, ClaudeUiFocusReply } from './ui-presentation.ts'
 
@@ -25,7 +25,7 @@ export function createClaudePaneHost(options: {
   let scheduled: ReturnType<typeof setTimeout> | undefined
   const scrolls = new Map<string, ReturnType<typeof createClaudeSiteScroll>>()
   const layouts = new Map<string, Omit<Extract<ClaudeUiPaneEvent, { kind: 'layout' }>, 'kind' | 'id'>>()
-  const revisions = new Map<string, number>(), completed = new Map<string, number>(), focusRevisions = new Map<string, number>()
+  const revisions = new Map<string, number>(), completed = new Map<string, ClaudeUiFieldCompletion>(), focusRevisions = new Map<string, number>()
   const current = () => !disposed && options.current()
   const publish = () => { if (current()) options.publish() }
   function siteScroll(id: string) {
@@ -79,11 +79,7 @@ export function createClaudePaneHost(options: {
       })
       if (!current() || epoch !== generation || roster.shown_id !== id) return
       drawing = createClaudeUiDrawing(result.tree, fields)
-      function stamp(node: import('./ui-presentation.ts').ClaudeUiNode) {
-        if (node.kind === 'input' || node.kind === 'select') node.revision = settled.get(node.actionId) ?? 0
-        else if ('children' in node) node.children?.forEach(stamp)
-      }
-      stamp(drawing.tree); fields = drawing
+      stampClaudeUiFields(drawing.tree, settled); fields = drawing
       for (const key of revisions.keys()) if (!drawing.fields.has(key)) { revisions.delete(key); completed.delete(key) }
       options.actionKeys?.(result._apack_action_keys)
       body = { status: 'live', tree: drawing.tree }; publish()
@@ -212,7 +208,7 @@ export function createClaudePaneHost(options: {
       revisions.set(event.actionId, event.revision)
       const request = { ...client, component: 'Pane', instance_id: id, plugin: field.plugin, handle: field.handle, key: field.key, value: event.value }
       const result = field.type === 'select' ? await ui.select(request) : await ui.input({ ...request, kind: event.kind as 'change' | 'submit' })
-      if (current() && roster?.shown_id === id && fields?.fields.has(event.actionId)) { completed.set(event.actionId, event.revision); invalidate() }
+      if (current() && roster?.shown_id === id && fields?.fields.has(event.actionId)) { completeClaudeUiField(completed, event, result); invalidate() }
       return { handled: current() && result.handled }
     },
     async focus(event: ClaudeUiFocusEvent): Promise<ClaudeUiFocusReply | undefined> {

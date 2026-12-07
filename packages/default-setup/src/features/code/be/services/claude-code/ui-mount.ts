@@ -11,7 +11,7 @@ import { createClaudeUiNotices } from './ui-notices.ts'
 import { createClaudeSiteScroll } from './ui-site-scroll.ts'
 import { createClaudePaneHost } from './ui-pane-host.ts'
 import { randomUUID } from 'node:crypto'
-import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
+import { completeClaudeUiField, createClaudeUiDrawing, stampClaudeUiFields, type ClaudeUiDrawing, type ClaudeUiFieldCompletion } from './ui-tree.ts'
 import type { ClaudeUiControls } from './ui-controls.ts'
 import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '../../../common/native-background.ts'
 import type { ClaudeUiVimInput } from '../../../common/native-vim.ts'
@@ -71,7 +71,7 @@ export function mountClaudeUi(options: {
   let drawing: ClaudeUiDrawing | undefined
   let fieldDrawing: ClaudeUiDrawing | undefined
   const fieldRevisions = new Map<string, number>()
-  const completedFields = new Map<string, number>()
+  const completedFields = new Map<string, ClaudeUiFieldCompletion>()
   let focusRevision = 0
   let promptRevision = 0
   let completionRevision = 0
@@ -263,11 +263,7 @@ export function mountClaudeUi(options: {
       drawing = createClaudeUiDrawing(result.tree, fieldDrawing, drawing)
       ide = result._apack_ide ? {...result._apack_ide,actionId:randomUUID()} : undefined
       actionKeyState = result._apack_action_keys
-      function stamp(node: import('./ui-presentation.ts').ClaudeUiNode): void {
-        if (node.kind === 'box' || node.kind === 'client') node.children.forEach(stamp)
-        else if (node.kind === 'input' || node.kind === 'select') node.revision = completed.get(node.actionId) ?? 0
-      }
-      stamp(drawing.tree)
+      stampClaudeUiFields(drawing.tree, completed)
       for (const id of fieldRevisions.keys()) if (!drawing.fields.has(id)) { fieldRevisions.delete(id); completedFields.delete(id) }
       fieldDrawing = drawing
       publish({ status: 'live', tree: drawing.tree })
@@ -738,7 +734,7 @@ export function mountClaudeUi(options: {
       const result = field.type === 'select' ? await owner.handle.ui.select(identity)
         : await owner.handle.ui.input({ ...identity, kind: event.kind as 'change' | 'submit' })
       if (current() && fieldDrawing?.fields.has(event.actionId)) {
-        completedFields.set(event.actionId, Math.max(completedFields.get(event.actionId) ?? 0, event.revision))
+        completeClaudeUiField(completedFields, event, result)
         invalidate()
       }
       return { handled: current() && result.handled }

@@ -1,6 +1,6 @@
 import type { ClaudeUiToolGroup, ClaudeUiComposerPlacement, ClaudeUiTerminalPlacement } from './ui-controls.ts'
 import { stripVTControlCharacters } from 'node:util'
-import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
+import { completeClaudeUiField, createClaudeUiDrawing, stampClaudeUiFields, type ClaudeUiDrawing, type ClaudeUiFieldCompletion } from './ui-tree.ts'
 import { claudeAssistantDisplayText } from '../../../common/claude-message-display.ts'
 import type { ClaudeTranscriptTimestamp, ClaudeUiControls } from './ui-controls.ts'
 import type { ClaudeUiTranscriptFrame, ClaudeUiTranscriptRow, ClaudeUiFieldEvent, ClaudeUiNode } from './ui-presentation.ts'
@@ -27,7 +27,7 @@ type Entry = {
   drawing?: ClaudeUiDrawing
   fields?: ClaudeUiDrawing
   revisions: Map<string, number>
-  completed: Map<string, number>
+  completed: Map<string, ClaudeUiFieldCompletion>
 }
 function inert(node: ClaudeUiNode): ClaudeUiNode {
   if (node.kind === 'button' || node.kind === 'markdown') { const { actionId: _, ...rest } = node; return rest }
@@ -192,11 +192,7 @@ export function createClaudeTranscriptMessageHost(options: {
               : entry.row.component === 'UserMessage' ? { text: entry.row.text, origin: entry.row.origin, isExpanded: entry.row.isExpanded } : {} })
           if (!valid(entry) || epoch !== entry.epoch) { if (!present(entry)) void release(entry); continue }
           const drawing = createClaudeUiDrawing(result.tree, entry.fields)
-          function stamp(node: ClaudeUiNode) {
-            if (node.kind === 'input' || node.kind === 'select') node.revision = completed.get(node.actionId) ?? 0
-            else if ('children' in node) node.children?.forEach(stamp)
-          }
-          stamp(drawing.tree)
+          stampClaudeUiFields(drawing.tree, completed)
           entry.drawing = drawing; entry.fields = drawing
           entry.displayText = typeof result.props.text === 'string' ? entry.row.component === 'CommandOutput' ? stripVTControlCharacters(result.props.text).trim() : entry.row.component === 'UserMessage' && result.rewritten ? result.props.text.slice(0, 100000) : result.props.text : originalDisplayText(entry.row)
           if(entry.row.component==='ToolGroup'){
@@ -337,7 +333,7 @@ export function createClaudeTranscriptMessageHost(options: {
       const identity = { ...options.client, plugin: field.plugin, handle: field.handle, key: field.key, component: entry.row.component, instance_id: entry.row.uuid, instance_revision: entry.instanceRevision, value: event.value }
       try {
         const result = field.type === 'select' ? await options.ui.select(identity) : await options.ui.input({ ...identity, kind: event.kind as 'change' | 'submit' })
-        if (valid(entry) && entry.fields?.fields.has(event.actionId)) { entry.completed.set(event.actionId, Math.max(entry.completed.get(event.actionId) ?? 0, event.revision)); invalidate(entry) }
+        if (valid(entry) && entry.fields?.fields.has(event.actionId)) { completeClaudeUiField(entry.completed, event, result); invalidate(entry) }
         return { handled: valid(entry) && result.handled }
       } catch {
         // Late failures cannot erase a newer drawing or a later edit of this field.

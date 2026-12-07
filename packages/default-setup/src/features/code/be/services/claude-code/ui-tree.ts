@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { ClaudeProtocolError } from './errors.ts'
 import type { ClaudeUiPress } from './ui-controls.ts'
 
-import type { ClaudeUiNode } from './ui-presentation.ts'
+import type { ClaudeUiFieldEvent, ClaudeUiNode } from './ui-presentation.ts'
 
 export interface ClaudeUiDrawing {
   clientActions: ReadonlyMap<string,{instance:string;key:string;type:string;plugin:string}>
@@ -17,6 +17,26 @@ export interface ClaudeUiDrawing {
   tree: ClaudeUiNode
   /** Backend authority only: never serialize this map into plugin state or durable data. */
   actions: ReadonlyMap<string, Omit<ClaudeUiPress, 'client_id' | 'surface'>>
+}
+
+export type ClaudeUiFieldCompletion = { revision: number; selectedValue?: string }
+
+export function completeClaudeUiField(completions: Map<string, ClaudeUiFieldCompletion>, event: ClaudeUiFieldEvent, result: { handled: boolean; value?: string }) {
+  if (event.revision <= (completions.get(event.actionId)?.revision ?? 0)) return
+  completions.set(event.actionId, {
+    revision: event.revision,
+    ...(event.kind === 'select' && result.handled && result.value !== undefined ? { selectedValue: result.value } : {}),
+  })
+}
+
+export function stampClaudeUiFields(node: ClaudeUiNode, completed: ReadonlyMap<string, ClaudeUiFieldCompletion>) {
+  if (node.kind === 'input' || node.kind === 'select') {
+    const completion = completed.get(node.actionId)
+    node.revision = completion?.revision ?? 0
+    if (node.kind === 'select' && completion?.selectedValue !== undefined) node.selectedValue = completion.selectedValue
+  } else if ('children' in node) {
+    node.children?.forEach(child => stampClaudeUiFields(child, completed))
+  }
 }
 
 const limits = { depth: 32, values: 8192, nodes: 1024, bytes: 262144 } as const

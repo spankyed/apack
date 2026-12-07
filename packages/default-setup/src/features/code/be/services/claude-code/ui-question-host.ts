@@ -1,6 +1,6 @@
 import { ClaudeQuestionAnswerSchema, ClaudeQuestionCountdownEventSchema, type ClaudeQuestionImage, type ClaudeQuestionPartialAnswer } from '../../../common/native-question.ts'
 import { randomUUID } from 'node:crypto'
-import { createClaudeUiDrawing, type ClaudeUiDrawing } from './ui-tree.ts'
+import { completeClaudeUiField, createClaudeUiDrawing, stampClaudeUiFields, type ClaudeUiDrawing, type ClaudeUiFieldCompletion } from './ui-tree.ts'
 import type { ClaudeUiControls } from './ui-controls.ts'
 import type { ClaudeUiOwner } from './ui-mount.ts'
 import type { ClaudeUiFieldEvent, ClaudeUiNode, ClaudeUiQuestionFrame, ClaudeUiQuestionRow } from './ui-presentation.ts'
@@ -12,7 +12,7 @@ function inert(node: ClaudeUiNode): ClaudeUiNode {
   if ('children' in node && node.children) return { ...node, children: node.children.map(inert) }
   return node
 }
-type Entry = { partialSequence?: number; stagingPartial?: Promise<void>; countdownSequence?: number; row: ClaudeUiQuestionRow; frame: ClaudeUiQuestionFrame; epoch: number; dirty: boolean; pressing: boolean; heldToken?: string; holding?: Promise<void>; answering?: boolean; drawing?: ClaudeUiDrawing; fields?: ClaudeUiDrawing; revisions: Map<string, number> }
+type Entry = { partialSequence?: number; stagingPartial?: Promise<void>; countdownSequence?: number; row: ClaudeUiQuestionRow; frame: ClaudeUiQuestionFrame; epoch: number; dirty: boolean; pressing: boolean; heldToken?: string; holding?: Promise<void>; answering?: boolean; drawing?: ClaudeUiDrawing; fields?: ClaudeUiDrawing; revisions: Map<string, number>; completed: Map<string, ClaudeUiFieldCompletion> }
 
 /** A question drawing belongs to this view and the still-pending native dialog. */
 export function createClaudeQuestionHost(options: {
@@ -33,7 +33,7 @@ export function createClaudeQuestionHost(options: {
     const row = options.row()
     if (!options.source || !row) { if (entry) { entry = undefined; publish() }; return }
     if (entry && same(entry.row, row)) return
-    entry = { row, frame: { messageId: row.messageId, id: row.id, revision: row.revision, draftActionId: randomUUID(), body: { status: 'rendering' } }, epoch: 0, dirty: true, pressing: false, revisions: new Map() }
+    entry = { row, frame: { messageId: row.messageId, id: row.id, revision: row.revision, draftActionId: randomUUID(), body: { status: 'rendering' } }, epoch: 0, dirty: true, pressing: false, revisions: new Map(), completed: new Map() }
     publish()
   }
   function schedule() {
@@ -48,17 +48,16 @@ export function createClaudeQuestionHost(options: {
   }
   async function render() {
     if (!entry || !options.source || !entry.dirty || !current() || rendering) return
-    const target = entry, epoch = target.epoch
+    const target = entry, epoch = target.epoch, completed = new Map(target.completed)
     rendering = true; target.dirty = false
     try {
       const result = await options.source.render({ ...target.row, clientId: options.client.client_id })
       if (!valid(target) || epoch !== target.epoch) return
       const drawing = createClaudeUiDrawing(result.tree, target.fields)
-      function stamp(node: ClaudeUiNode) {
-        if (node.kind === 'input' || node.kind === 'select') node.revision = target.revisions.get(node.actionId) ?? 0
-        else if ('children' in node) node.children?.forEach(stamp)
+      stampClaudeUiFields(drawing.tree, completed)
+      for (const id of target.revisions.keys()) if (id !== target.frame.draftActionId && !drawing.fields.has(id)) {
+        target.revisions.delete(id); target.completed.delete(id)
       }
-      stamp(drawing.tree)
       target.drawing = drawing; target.fields = drawing
       target.frame = { ...target.frame, token: result.question.token, shownInput: result.question.shownInput, presentation: result.question.presentation, body: { status: 'live', tree: drawing.tree } }
       publish()
@@ -178,7 +177,10 @@ export function createClaudeQuestionHost(options: {
       target.revisions.set(event.actionId, event.revision)
       const identity = { ...options.client, plugin: field.plugin, handle: field.handle, key: field.key, component: 'AskUserQuestion', instance_id: target.row.requestId, value: event.value }
       const result = field.type === 'select' ? await options.ui.select(identity) : await options.ui.input({ ...identity, kind: event.kind as 'change' | 'submit' })
-      if (valid(target)) invalidate()
+      if (valid(target) && target.fields?.fields.has(event.actionId)) {
+        completeClaudeUiField(target.completed, event, result)
+        invalidate()
+      }
       return { handled: valid(target) && result.handled }
     },
     async press(id: string, href?: string): Promise<{ handled: boolean }> {

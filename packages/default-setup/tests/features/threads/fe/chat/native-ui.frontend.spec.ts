@@ -373,6 +373,38 @@ it('uses native select values and leaves the message composer untouched', async 
 })
 
 
+it('shows the latest original Select acknowledgement, including a rewritten choice', async () => {
+  const field = { kind: 'select' as const, revision: 0, actionId: 'rewritten-select', label: 'Release scope',
+    value: 'review', autoFocus: false, options: [{ value: 'review', label: 'Review' }, { value: 'full', label: 'Full' }, { value: 'summary', label: 'Summary' }] }
+  const f = await mount({ nativeUi: { status: 'live', tree: field } })
+  const trigger = f.root.querySelector<HTMLElement>('[role=combobox]')!
+  const choose = async (label: string) => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    const option = await vi.waitFor(() => {
+      const row = [...document.body.querySelectorAll<HTMLElement>('[role=option]')].find(element => element.textContent === label)
+      expect(row).toBeDefined()
+      return row!
+    })
+    option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
+  }
+  await choose('Full')
+  expect(trigger.textContent).toContain('Full')
+  f.state.nativeUi = { status: 'live', tree: { ...field, revision: 1, selectedValue: 'summary' } }
+  await nextTick()
+  expect(trigger.textContent).toContain('Summary')
+
+  await choose('Review')
+  expect(trigger.textContent).toContain('Review')
+  f.state.nativeUi = { status: 'live', tree: { ...field, revision: 1, selectedValue: 'full' } }
+  await nextTick()
+  expect(trigger.textContent).toContain('Review')
+  f.state.nativeUi = { status: 'live', tree: { ...field, revision: 2, selectedValue: 'review' } }
+  await nextTick()
+  expect(trigger.textContent).toContain('Review')
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
 it('keeps each native Select option identity through a reordered drawing', async () => {
   const alpha = { value: 'alpha', label: 'Alpha' }
   const beta = { value: '', label: 'Beta' }
