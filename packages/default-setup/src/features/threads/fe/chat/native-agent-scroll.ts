@@ -98,6 +98,9 @@ export function useClaudeAgentScroll(options: {
   }
   function keepReading() {
     focusedControl = undefined
+    // A pagination click is complete. Reflow must not inherit its scroll intent.
+    intentUntil = 0
+    pointer = false
     following.value = false
     intentRevision++
     capture()

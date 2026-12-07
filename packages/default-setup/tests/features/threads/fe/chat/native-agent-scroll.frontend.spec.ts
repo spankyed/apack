@@ -34,7 +34,16 @@ it('follows replies, anchors readers through reflow, restores saved positions an
     element.scrollTop = 220; element.dispatchEvent(new Event('scroll'))
     expect(scroll.following.value).toBe(false)
     expect(saved.at(-1)?.anchor).toEqual({ uuid: 'native-uuid', offset: -20 })
-    messageTop += 80; height += 80; observers[0]([], {} as ResizeObserver); flush()
+    // Clicking Load earlier ends the gesture. A transient scroll clamp while its page
+    // is rendering must not replace the saved reading anchor or activate tail follow.
+    element.dispatchEvent(new Event('pointerdown'))
+    element.dispatchEvent(new Event('pointerup', { bubbles: true }))
+    scroll.keepReading()
+    height = 100
+    element.scrollTop = 0; element.dispatchEvent(new Event('scroll'))
+    expect(scroll.following.value).toBe(false)
+    expect(saved.at(-1)?.anchor).toEqual({ uuid: 'native-uuid', offset: -20 })
+    messageTop += 80; height = 880; observers[0]([], {} as ResizeObserver); flush()
     expect(element.scrollTop).toBe(300)
     const revision = scroll.intentRevision()
     element.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }))
