@@ -517,6 +517,7 @@ async function initialize(){
 
   const settingsDetector=await import('/$bunfs/root/chunk-ayzz9bjs.js');
   const modelPolicyStore=await import('/$bunfs/root/chunk-ged0ft2g.js');
+  const refreshPermissionRules=source=>settingsDetector.Ta.notifyChange(source);
   let fileSuggestionPolicyRevision=0;
   settingsDetector.Ta.subscribe(source=>{if(source==='policySettings')fileSuggestionPolicyRevision++;});
   const fileSuggestionSettings=()=>runtime.bgr(readEffectiveSettings().fileSuggestion);
@@ -532,7 +533,7 @@ async function initialize(){
   runtime.k7t().subscribe(()=>{for(const site of sites.values())refreshSite(modules,site);});
   roster.Ui().subscribe(()=>{synchronizePanes(modules);const current=paneRoster(modules),encoded=JSON.stringify(current);if(encoded===previousRoster)return;previousRoster=encoded;publish({type:'system',subtype:'ui_panes',...current});});
   observeNativeManagedSettings(settingsDetector.Ta,refreshNativeModelPolicy);
-  return native={hookPresence,mcpInputTiming,globalConfig,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,modelPolicyStore,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,invalidateSettings,drainSettingsWrites,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
+  return native={hookPresence,mcpInputTiming,globalConfig,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,modelPolicyStore,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,invalidateSettings,drainSettingsWrites,refreshPermissionRules,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
  })();
  return initializing;
 }
@@ -2278,7 +2279,19 @@ async function ownerPost(path,body){
  return new Promise((resolve,reject)=>{const request=http.request({socketPath:config.socketPath,path,method:'POST',headers:{'x-apack-native-token':config.token,'content-type':'application/json'},timeout:2000},response=>{const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>{try{if(response.statusCode!==200)throw Object.assign(Error('Native owner broker refused'),{status:response.statusCode});resolve(JSON.parse(Buffer.concat(chunks).toString()));}catch(error){reject(error);}});});request.on('error',reject);request.on('timeout',()=>request.destroy(Error('Native owner broker timeout')));request.end(JSON.stringify({sessionId:JSON.parse(readFileSync(configUrl,'utf8')).sessionId,...body,ownerEpoch:config.transportEpoch}));});
 }
 // Keep the grant attached to the native process, independently of the renderer RPC.
-function acquireNativePermissionWrite(){
+const nativePrivateRuleSources=['localSettings','projectSettings','userSettings'];
+let nativePermissionWriteActive=false;
+const seenPermissionRuleRevisions=new Map();
+function refreshWrittenPermissionRules(revisions){
+ if(!native||!revisions||nativePermissionWriteActive)return;
+ for(const source of nativePrivateRuleSources){
+  const revision=revisions[source];
+  if(!Number.isSafeInteger(revision)||revision<=(seenPermissionRuleRevisions.get(source)??0))continue;
+  native.refreshPermissionRules(source);
+  seenPermissionRuleRevisions.set(source,revision);
+ }
+}
+function acquireNativePermissionWrite(source){
  const current=JSON.parse(readFileSync(configUrl,'utf8'));
  return new Promise((resolve,reject)=>{
   const request=http.request({socketPath:config.socketPath,path:'/permission-rule-write',method:'POST',agent:false,
@@ -2290,6 +2303,7 @@ function acquireNativePermissionWrite(){
    }
    request.setTimeout(0);
    response.on('error',reject);
+   response.resume();
    resolve({
     check(){if(request.destroyed||response.destroyed)throw Error('Claude permission write reservation expired');},
     release(){request.destroy();},
@@ -2297,7 +2311,7 @@ function acquireNativePermissionWrite(){
   });
   request.on('error',reject);
   request.on('timeout',()=>request.destroy(Error('Claude permission write reservation timed out')));
-  request.end(JSON.stringify({sessionId:current.sessionId,ownerEpoch:current.transportEpoch,pid:process.pid}));
+  request.end(JSON.stringify({sessionId:current.sessionId,ownerEpoch:current.transportEpoch,pid:process.pid,source}));
  });
 }
 function ownerAgents(facts){
@@ -2347,6 +2361,7 @@ const ownerTimer=setInterval(async()=>{
    const response=await ownerPost('/native-view',{sessionId:gate.sessionId,pid:process.pid,view:gate.view,sequence:gate.sequence,heartbeat:true,promptQueue:gate.promptQueue,copyOnSelect:gate.copyOnSelect,prefersReducedMotion:gate.prefersReducedMotion});
    reportedView=viewKey;viewHeartbeat=0;
    bootstrapOwner=response?.bootstrapOwner===true;
+   refreshWrittenPermissionRules(response?.permissionRuleRevisions);
    const command=response?.prepareQueuedPrompt;
    if(command){
     let filled=false;

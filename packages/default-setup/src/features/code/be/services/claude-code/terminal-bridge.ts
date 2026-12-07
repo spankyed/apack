@@ -28,6 +28,8 @@ import type { ClaudeSettings } from './host-controls.ts'
 import { PermissionModeSchema } from './types.ts'
 
 // Every native owner in this app can write the same user settings.
+const permissionRuleRevisions = { userSettings: 0, projectSettings: 0, localSettings: 0 }
+let permissionRuleRevision = 0
 let activePermissionWrite: object | undefined
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
@@ -62,6 +64,7 @@ export async function createClaudeTerminalBridge(options: {
   const directory = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'cc-app-'))
   const uiSocketPath = join(directory, 'ui.sock')
   const socketPath = join(directory, 'bridge.sock'), token = randomBytes(32).toString('hex')
+  const initialPermissionRuleRevision = permissionRuleRevision
   const projection = createClaudeTerminalStatus(options.sessionId)
   const session = createClaudeTerminalSession(options.sessionId)
   const billing = createClaudeBillingState(); billing.reset(options.sessionId)
@@ -278,10 +281,16 @@ export async function createClaudeTerminalBridge(options: {
       if (request.url === '/permission-rule-write') {
         if (response.destroyed || observerPid === undefined || value.pid !== observerPid
           || value.sessionId !== projection.sessionId || value.ownerEpoch !== transportEpoch) return reply(409, {})
+        const source = value.source
+        if (source !== 'userSettings' && source !== 'projectSettings' && source !== 'localSettings') return reply(400, {})
         if (activePermissionWrite) return reply(423, {})
         const lease = {}
         activePermissionWrite = lease
-        response.once('close', () => { if (activePermissionWrite === lease) activePermissionWrite = undefined })
+        response.once('close', () => {
+          if (activePermissionWrite !== lease) return
+          permissionRuleRevisions[source] = ++permissionRuleRevision
+          activePermissionWrite = undefined
+        })
         response.writeHead(200)
         response.flushHeaders()
         return
@@ -533,16 +542,18 @@ export async function createClaudeTerminalBridge(options: {
           promptQueue = nextQueue
           options.changed()
         }
+        const replyView = (body: Record<string, unknown> = {}) => reply(200, value.heartbeat === true
+          && permissionRuleRevision > initialPermissionRuleRevision ? { ...body, permissionRuleRevisions } : body)
         const submission = pending
         if (next.kind !== 'main' || !submission || submission.sessionId !== value.sessionId) {
           // A confirmed native prompt view exists even if the private plugin didn't load.
-          return reply(200, !ready && next.kind === 'main' && value.heartbeat === true ? {bootstrapOwner: true} : {})
+          return replyView(!ready && next.kind === 'main' && value.heartbeat === true ? {bootstrapOwner: true} : {})
         }
         // While a turn is running, the CLI can service its view heartbeat even when the hook does not poll.
         if (submission.queue && value.heartbeat === true) {
           if (!submission.sent) {
             submission.sent = true
-            if (!submission.queueImageScope) return reply(200, { prepareQueuedPrompt: { id: submission.id, text: submission.text } })
+            if (!submission.queueImageScope) return replyView({ prepareQueuedPrompt: { id: submission.id, text: submission.text } })
             // Keep the heartbeat free to receive turn and view changes while the terminal pastes images.
             void prepareSubmission(submission).catch(async error => {
               await abandonQueuedImages(submission)
@@ -550,9 +561,9 @@ export async function createClaudeTerminalBridge(options: {
             })
           }
           if (submission.queueImageScope && submission.prepared && !submission.entered)
-            return reply(200, { prepareQueuedPrompt: { id: submission.id, prepared: true } })
+            return replyView({ prepareQueuedPrompt: { id: submission.id, prepared: true } })
         }
-        return reply(200, submission.entered && submission.prepared ? {
+        return replyView(submission.entered && submission.prepared ? {
           pendingSubmissionId: submission.id, ...(submission.queue ? { queue: true } : {}),
         } : {})
       }

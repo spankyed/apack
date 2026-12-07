@@ -28,7 +28,7 @@ function fixture() {
   const n = { managedPermissionRulesOnly, invalidateSettings, drainSettingsWrites, terminalComponents: {n:textType}, themeRoots: { ai: () => new Map([[undefined, { container: { current: root } }]]) } }
   // The authored runtime uses process.stdout only as the original root-map key.
   const globalProcess = { stdout: undefined }
-  const context = vm.createContext({ createHash, randomUUID, setTimeout, acquireNativePermissionWrite, process: globalProcess, nativeModelFunctionHash: (fn: any) => fn.hash })
+  const context = vm.createContext({ createHash, randomUUID, setTimeout, acquireNativePermissionWrite, nativePermissionWriteActive: false, nativePrivateRuleSources: ['localSettings', 'projectSettings', 'userSettings'], process: globalProcess, nativeModelFunctionHash: (fn: any) => fn.hash })
   const runtime = vm.runInContext(walk + claudeTerminalPermissionsRuntime + ';({frame:nativePermissionsFrame,act:nativePermissionsPanel,close:closeNativePermissionsPanel})', context)
   const read = () => runtime.frame(n, entry)
   const act = (revision: string, command: object) => runtime.act(n, entry, { operation: 'permissions', revision, command }, new AbortController())

@@ -48,22 +48,28 @@ it('admits one private permission writer across native owners until its socket c
       resolve({ status: response.statusCode!, close: () => req.destroy() })
     })
     req.on('error', reject)
-    req.end(JSON.stringify({ sessionId: conf.sessionId, ownerEpoch: conf.transportEpoch, pid }))
+    req.end(JSON.stringify({ sessionId: conf.sessionId, ownerEpoch: conf.transportEpoch, pid, source: 'userSettings' }))
   })
   try {
     expect((await connect(peerConfig, peerPid, '/observer-ready')).status).toBe(200)
     expect((await connect(first, process.pid, '/observer-ready')).status).toBe(200)
     expect((await connect(first, peerPid)).status).toBe(409)
     expect((await connect({ ...first, transportEpoch: 'old' }, process.pid)).status).toBe(409)
+    const heartbeat = { sessionId: session, pid: process.pid, sequence: 1, view: {kind: 'main'}, heartbeat: true }
+    expect((await request('/native-view', heartbeat)).value).not.toHaveProperty('permissionRuleRevisions')
     const held = await connect(first, process.pid)
     try {
       expect(held.status).toBe(200)
       expect((await connect(peerConfig, peerPid)).status).toBe(423)
+      expect((await request('/native-view', heartbeat)).value).not.toHaveProperty('permissionRuleRevisions')
     } finally { held.close() }
     await vi.waitFor(async () => {
       const resumed = await connect(peerConfig, peerPid)
       resumed.close()
       expect(resumed.status).toBe(200)
+    })
+    expect((await request('/native-view', heartbeat)).value.permissionRuleRevisions).toEqual({
+      userSettings: expect.any(Number), projectSettings: 0, localSettings: 0,
     })
   } finally { await peer.close() }
 })

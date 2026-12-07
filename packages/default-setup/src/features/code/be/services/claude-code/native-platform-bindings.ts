@@ -78,6 +78,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
       "exports": {
         "D_": "D_",
         "E1t": "cHt",
+        "g2e": "aze",
         "me": "me",
         "ut": "ut"
       }
@@ -113,6 +114,7 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "chunk-2s2bwwdh.js": {
       "module": "chunk-p93azzpt.js",
       "exports": {
+        "dr": "dr",
         "yi": "yi"
       }
     },
