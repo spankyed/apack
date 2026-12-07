@@ -1,7 +1,7 @@
 <template>
   <section ref="selectionRoot" v-show="active" data-native-pane-workspace aria-label="Focused Agent conversation" class="flex min-h-0 min-w-0 flex-1"
     :tabindex="backgroundWorker ? -1 : undefined" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
-  <div class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'native-agent-view--background': backgroundWorker }">
+  <div class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'native-agent-view--background': backgroundWorker, 'native-agent-view--inline-pane': pane && !paneDocked }">
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
@@ -639,6 +639,13 @@ onBeforeUnmount(() => { window.removeEventListener('blur', nativeActionKey.cance
 .native-agent-view:has(> [data-native-managed-settings][open]) > :deep(.native-agent-composer) {
   margin-bottom: 0;
 }
+/* A compact split has to fit the inline pane, a readable history row, and the Send row above navigation. */
+.native-agent-view--inline-pane {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.native-agent-view--inline-pane > .native-agent-messages { min-height: 2rem; }
+.native-agent-view--inline-pane > :deep(.native-agent-composer) { margin-bottom: .25rem; }
 /* Expanded tools reserve their draft and Send rows. Let the transcript use the space left in the pane. */
 .native-agent-view:has(.native-agent-composer--tools) {
   overflow-y: auto;
