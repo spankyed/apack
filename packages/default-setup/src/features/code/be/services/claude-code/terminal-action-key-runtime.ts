@@ -31,7 +31,7 @@ function readNativeActionKeyProvider(n){
  return {owner,props,context,node:captures[0],capture:captures[0]._eventHandlers.onKeyDownCapture};
 }
 function createNativeActionKeyBridge({current,view,changed,provider=readNativeActionKeyProvider,requestId=(n,scope)=>scope.instance_id,nativeActions=()=>[],knownClients=()=>[]}){
- const frames=new Map(),published=new Map();let sequence=0,pendingClient,pendingRef,pendingValue,pendingBindings,pendingNativeSources;
+ const frames=new Map(),published=new Map();let sequence=0,pendingClient,pendingRef,pendingValue,pendingSourcesHash;
  const frameKey=s=>JSON.stringify([s.client_id,s.component,s.instance_id]);
  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
  function held(n,frame,button){
@@ -48,7 +48,19 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
  function cancelPending(n,client){
   if(pendingClient!==client)return;
   const p=provider(n);if(ownedPending(p))p.context.setPendingChord(null);
-  pendingClient=undefined;pendingRef=undefined;pendingValue=undefined;pendingBindings=undefined;pendingNativeSources=undefined;
+  pendingClient=undefined;pendingRef=undefined;pendingValue=undefined;pendingSourcesHash=undefined;
+ }
+ function buttonScope({frame,button}){return [frame.scope.component,frame.scope.instance_id,button.identity,button.sequence];}
+ function pendingSources(n,value,prefix){
+  const matches=chord=>chord.length>prefix.length&&prefix.every((key,index)=>n.nativeKeyBindings.FUe(key,chord[index]));
+  const desktop=value.entries.filter(({button})=>value.chordsByAction.get(button.action)?.some(matches)).map(buttonScope);
+  return hash([value.bindingHash,value.nativeEntries,desktop]);
+ }
+ function cancelStalePending(n,client,value){
+  if(pendingClient!==client)return false;
+  if(ownedPending(value.p)&&!value.blocked&&(value.entries.length||value.nativeEntries.length)
+    &&pendingSources(n,value,pendingValue)===pendingSourcesHash)return false;
+  cancelPending(n,client);return true;
  }
  function state(n,client){
   const p=provider(n),entries=buttons(n,client),binding= n.runtime.ey();
@@ -58,18 +70,23 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
   const blockedActions=new Set(nativeEntries.filter(e=>e.blocked).map(e=>e.action));
   const actions=new Set([...entries.map(e=>e.button.action),...nativeEntries.filter(e=>!e.blocked).map(e=>e.action)].filter(action=>!blockedActions.has(action)));
   const contexts=new Set(p?.props.bindings.map(b=>b.context));
-  const bindings=[];
-  if(!blocked)for(const action of actions)for(const context of contexts)for(const chord of n.nativeKeyBindings.o_o(action,context,p.props.bindings))if(chord.length)bindings.push(chord);
+  const chordsByAction=new Map();
+  if(!blocked)for(const action of actions){
+   const chords=[];
+   for(const context of contexts)for(const chord of n.nativeKeyBindings.o_o(action,context,p.props.bindings))if(chord.length)chords.push(chord);
+   chordsByAction.set(action,chords);
+  }
+  const bindings=[...chordsByAction.values()].flat();
   const foreignPending=p?.props.pendingChordRef.current!=null&&!ownedPending(p);
   const effective=foreignPending?[]:bindings;
-  const revision=hash([view(n),client,blocked,bindingHash,entries.map(e=>[e.frame.scope.component,e.frame.scope.instance_id,e.button.identity,e.button.sequence]),p?[...p.props.activeContexts]:[],nativeEntries]);
+  const revision=hash([view(n),client,blocked,bindingHash,entries.map(buttonScope),p?[...p.props.activeContexts]:[],nativeEntries]);
   const continuations=[],seenContinuations=new Set();
   if(effective.length)for(const binding of p.props.bindings){
    if(typeof binding.action!=='string'||!Array.isArray(binding.chord)||binding.chord.length<2||!effective.some(chord=>n.nativeKeyBindings.FUe(chord[0],binding.chord[0])))continue;
    const pair=JSON.stringify([binding.action,binding.context]);if(seenContinuations.has(pair))continue;seenContinuations.add(pair);
    for(const chord of n.nativeKeyBindings.o_o(binding.action,binding.context,p.props.bindings))if(chord.length>1&&effective.some(candidate=>n.nativeKeyBindings.FUe(candidate[0],chord[0])))continuations.push(chord);
   }
-  return {p,entries,nativeEntries,blocked,bindingHash,keys:{revision,bindings:effective,continuations,pending:!blocked&&pendingClient===client&&ownedPending(p)?pendingValue:null}};
+  return {p,entries,nativeEntries,blocked,bindingHash,chordsByAction,keys:{revision,bindings:effective,continuations,pending:!blocked&&pendingClient===client&&ownedPending(p)?pendingValue:null}};
  }
  function snapshot(n,client){try{
   const keys=state(n,client).keys;
@@ -99,7 +116,7 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
  function retire(scope){frames.delete(frameKey(scope));}
  function detach(n,client){cancelPending(n,client);for(const[key,frame]of frames)if(frame.scope.client_id===client)frames.delete(key);published.delete(client);}
  function poll(n){
-  if(pendingClient!==undefined){const value=state(n,pendingClient);if(value.blocked||!value.entries.length&&!value.nativeEntries.length||value.bindingHash!==pendingBindings||hash(value.nativeEntries)!==pendingNativeSources)cancelPending(n,pendingClient);}
+  if(pendingClient!==undefined)cancelStalePending(n,pendingClient,state(n,pendingClient));
   const clients=new Set([...knownClients(),...[...frames.values()].map(frame=>frame.scope.client_id)]);for(const client of published.keys())clients.add(client);
   for(const client of clients){const keys=snapshot(n,client),encoded=JSON.stringify(keys);if(published.get(client)!==encoded){published.set(client,encoded);changed(client,keys);}}
  }
@@ -109,10 +126,12 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
   abort.signal.throwIfAborted();
   let before=state(n,request.client_id),p=before.p;
   if(before.blocked||!p){cancelPending(n,request.client_id);return {handled:false,action_keys:snapshot(n,request.client_id)};}
-  if(ownedPending(p)&&pendingClient===request.client_id&&(pendingBindings!==before.bindingHash||pendingNativeSources!==hash(before.nativeEntries))){cancelPending(n,request.client_id);before=state(n,request.client_id);p=before.p;}
-  const continuing=pendingClient===request.client_id&&ownedPending(p)&&pendingBindings===before.bindingHash;
+  if(cancelStalePending(n,request.client_id,before)){
+   before=state(n,request.client_id);p=before.p;
+   if(before.blocked||!p)return {handled:false,action_keys:snapshot(n,request.client_id)};
+  }
+  const continuing=pendingClient===request.client_id&&ownedPending(p);
   if(request.revision!==before.keys.revision&&!continuing)return {handled:false,action_keys:snapshot(n,request.client_id)};
-  if(continuing&&!before.entries.length&&!before.nativeEntries.length){cancelPending(n,request.client_id);return {handled:false,action_keys:snapshot(n,request.client_id)};}
   const name=input.key==='enter'?'return':input.key===' '?'space':input.key;
   // Native construction falls back from meta to option; plain chord keys need explicit false.
   const event=new n.nativeKeyEvents.zDe({name,sequence:input.key==='enter'?'\r':input.key==='escape'?'\x1b':input.key.length===1?input.key:'',ctrl:input.ctrl,shift:input.shift,meta:input.alt,option:false,super:input.super,fn:false});
@@ -140,8 +159,9 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
    return !now.blocked&&now.bindingHash===before.bindingHash&&now.p?.props.handlerRegistryRef===p.props.handlerRegistryRef&&p.props.handlerRegistryRef.current.get(entry.action)?.has(entry)===true&&now.nativeEntries.some(item=>item.action===source.action&&item.revision===source.revision&&!item.blocked);
   }:undefined);
   const pending=p.props.pendingChordRef.current;
-  if(pending!=null){pendingClient=request.client_id;pendingRef=p.props.pendingChordRef;pendingValue=pending;pendingBindings=before.bindingHash;pendingNativeSources=hash(before.nativeEntries);}
-  else if(pendingClient===request.client_id){pendingClient=undefined;pendingRef=undefined;pendingValue=undefined;pendingBindings=undefined;pendingNativeSources=undefined;}
+  // A continuation may only use the mounted sources that could finish its original prefix.
+  if(Array.isArray(pending)&&pending.length){pendingClient=request.client_id;pendingRef=p.props.pendingChordRef;pendingValue=pending;pendingSourcesHash=pendingSources(n,before,pending);}
+  else cancelPending(n,request.client_id);
   let handled=event.defaultPrevented===true;
   if(admitted){
    abort.signal.throwIfAborted();

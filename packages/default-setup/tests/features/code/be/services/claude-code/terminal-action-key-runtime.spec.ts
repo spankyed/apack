@@ -41,9 +41,9 @@ function fixture(extraOptions: Record<string, unknown> = {}) {
   }
   const options = { current: (_n: any, scope: any) => scope.instance_revision === activeRevision, view: () => selectedView, changed, provider: () => provider, ...extraOptions }
   const bridge = createBridge(options)
-  const draw = (component: string, id: string, handle: number, client = 'main-window') => {
+  const draw = (component: string, id: string, handle: number, client = 'main-window', key = 'review', action = 'review') => {
     held.set(handle, { component, requestId: id })
-    bridge.capture(n, { client_id: client, surface: 'desktop', component, instance_id: id, instance_revision: 1 }, { type: 'Button', props: { action: 'review', key: 'review' }, press: { plugin: 'review-plugin', handle } })
+    bridge.capture(n, { client_id: client, surface: 'desktop', component, instance_id: id, instance_revision: 1 }, { type: 'Button', props: { action, key }, press: { plugin: 'review-plugin', handle } })
   }
   const event = { key: 'u', ctrl: true, alt: true, shift: false, super: false, from_composer: true }
   const key = (revision = bridge.snapshot(n, 'main-window').revision) => bridge.key(n, { client_id: 'main-window', revision, event }, new AbortController(), press)
@@ -119,6 +119,45 @@ it.each(['a stale binding revision', 'an unbound key'] as const)('keeps a pendin
   await f.bridge.key(f.n, { client_id: 'other-window', revision: current.revision, event: f.event }, new AbortController(), f.press)
   expect(f.bridge.snapshot(f.n, 'main-window').pending).toBeNull()
   expect(f.bridge.snapshot(f.n, 'other-window').pending).toBe(pending)
+})
+
+it.each(['replacement', 'stable redraw', 'unrelated redraw'] as const)('keeps native chord authority through %s', async change => {
+  const f = fixture()
+  const first = f.props.bindings[0]!.chord[0]!
+  const second = { ...first, key: 'z', ctrl: false, alt: false }
+  f.props.bindings[0]!.chord.push(second)
+  f.props.bindings.push({ action: 'unrelated', context: 'Global', chord: [{ ...first, key: 'y' }] })
+  f.draw('AbovePrompt', 'above', 1)
+  f.draw('Pane', 'other', 2, 'main-window', 'unrelated-1', 'unrelated')
+  const pending = [first]
+  const capture = f.provider.capture
+  f.provider.capture = vi.fn(event => {
+    if (event.key === first.key) f.context.setPendingChord(pending)
+    else if (event.key === second.key && f.props.pendingChordRef.current === pending) {
+      f.context.setPendingChord(null)
+      capture(event)
+    }
+  })
+  await f.key()
+  expect(f.bridge.snapshot(f.n, 'main-window').pending).toBe(pending)
+  if (change === 'unrelated redraw') f.draw('Pane', 'other', 3, 'main-window', 'unrelated-2', 'unrelated')
+  else f.draw('AbovePrompt', 'above', 3, 'main-window', change === 'replacement' ? 'new-button' : 'review')
+  f.bridge.poll(f.n)
+  const state = f.bridge.snapshot(f.n, 'main-window')
+  Object.assign(f.event, second)
+  if (change === 'replacement') {
+    expect(state.pending).toBeNull()
+    expect(await f.key()).toMatchObject({ handled: false })
+    expect(f.press).not.toHaveBeenCalled()
+    Object.assign(f.event, first)
+    await f.key()
+    Object.assign(f.event, second)
+  } else expect(state.pending).toBe(pending)
+
+  expect(await f.key()).toMatchObject({ handled: true })
+  expect(f.press).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    instance_id: 'above', key: change === 'replacement' ? 'new-button' : 'review',
+  }))
 })
 
 it('leaves text editing in the desktop composer when the original capture does not consume the key', async () => {
