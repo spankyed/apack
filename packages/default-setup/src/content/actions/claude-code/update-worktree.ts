@@ -3,8 +3,11 @@
  */
 
 import type { ActionMeta } from '@apackdev/sdk/build';
-import type { Services } from '#generated/services.ts';
+import type { EntityId, Services } from '#generated/services.ts';
+import { claudeProfileOptions } from '../../../features/code/common/native-profile.ts';
 import { persistClaudeState, getClaudeState } from './_helpers/thread-context.ts';
+
+import { readClaudeWorktreeOrigin } from './_helpers/worktree-session.ts';
 
 export const meta: ActionMeta = {
   label: 'CC: Update Worktree',
@@ -20,20 +23,48 @@ export async function action(
   params: Record<string, any>,
   services: Services,
 ) {
-  const { threadId, useWorktree } = params as { threadId: string; useWorktree: boolean };
+  const { threadId, useWorktree } = params as { threadId: EntityId; useWorktree: boolean };
   if (!threadId) return { success: false, reason: 'missing threadId' };
 
   const prior = getClaudeState(services, threadId);
-  const wasWorktree = prior?.useWorktree ?? false;
-  const isChanging = wasWorktree !== useWorktree;
+  if ((prior?.useWorktree ?? false) === useWorktree) return { success: true };
 
-  // If worktree mode is actually changing and a session exists, clear the
-  // sessionId — the CLI can't resume a session across CWD changes because
-  // --worktree shifts the project bucket the session JSONL is looked up from.
+  if (!prior?.sessionId) {
+    persistClaudeState(services, threadId, { useWorktree });
+    return { success: true };
+  }
+
+  const refuse = (reason: string) => {
+    services.chat.sendBlockMessage({ threadId, text: reason, blocks: [] });
+    return { success: false, reason };
+  };
+
+  if (!await services.cli.claudeCode.closeIdleConversation(threadId)) {
+    return refuse('Pause the current Claude turn before changing Worktree mode.');
+  }
+
+  let cwd = prior.cwd;
+  if (!useWorktree && prior.sessionWorktree) {
+    // Claude records the original directory even when the thread predates this action.
+    const rows = cwd ? await services.cli.claudeCode.viewSession(prior.sessionId, {
+      cwd, ...claudeProfileOptions(prior),
+    }).catch(() => undefined) : undefined;
+    const origin = rows && readClaudeWorktreeOrigin(rows, prior.sessionId, cwd);
+    if (!origin) {
+      return refuse('Claude could not verify the original project directory. Open that project in a new thread to edit it directly.');
+    }
+    cwd = origin;
+  }
+
+  const current = getClaudeState(services, threadId);
+  if (current?.sessionId !== prior.sessionId || current.cwd !== prior.cwd ||
+      current.useWorktree !== prior.useWorktree || services.cli.claudeCode.isConversationBusy(threadId)) {
+    return refuse('The Claude session changed while updating Worktree mode. Try again once it is idle.');
+  }
+
+  // A mode change starts a fresh provider session in the selected directory.
   persistClaudeState(services, threadId, {
-    useWorktree,
-    ...(isChanging && prior?.sessionId && { sessionId: undefined }),
+    cwd, useWorktree, sessionId: undefined, nativeLaunch: undefined, sessionWorktree: undefined,
   });
-
   return { success: true };
 }

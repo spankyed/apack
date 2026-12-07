@@ -7,6 +7,7 @@
  */
 
 import { argsFromOptions } from '#features/code/be/services/claude-code/args.ts'
+import { EffortSchema } from '#features/code/be/services/claude-code/types.ts'
 import type { QueryOptions } from '#features/code/be/services/claude-code/types.ts'
 
 /** Assert that `needles` appear in `haystack` in the given order (contiguous). */
@@ -60,6 +61,7 @@ describe('argsFromOptions', () => {
       [{ model: 'sonnet' }, ['--model', 'sonnet']],
       [{ fallbackModel: 'haiku' }, ['--fallback-model', 'haiku']],
       [{ effort: 'high' }, ['--effort', 'high']],
+      [{ effort: 'xhigh' }, ['--effort', 'xhigh']],
       [{ thinking: 'enabled' }, ['--thinking', 'enabled']],
       [{ maxThinkingTokens: 1024 }, ['--max-thinking-tokens', '1024']],
       [{ maxTurns: 10 }, ['--max-turns', '10']],
@@ -70,8 +72,11 @@ describe('argsFromOptions', () => {
       expectContains(argsFromOptions(opts), needles)
     })
 
-    it('serialises --agents as JSON', () => {
-      const agents = { Explore: { description: 'd', prompt: 'p' } }
+    it('serialises native inline agent definitions without dropping options', () => {
+      const agents = {
+        Reviewer: { description: 'Review release notes', prompt: 'Review the draft', tools: [], autoCompactWindow: 100_000, maxTurns: 2, effort: 10 },
+        Writer: { description: 'Write release notes', prompt: 'Draft the summary' },
+      } satisfies NonNullable<QueryOptions['agents']>
       const args = argsFromOptions({ agents })
       expectContains(args, ['--agents', JSON.stringify(agents)])
     })
@@ -97,6 +102,15 @@ describe('argsFromOptions', () => {
     it('emits --dangerously-skip-permissions only when flagged', () => {
       expect(argsFromOptions({}).includes('--dangerously-skip-permissions')).toBe(false)
       expect(argsFromOptions({ dangerouslySkipPermissions: true }).includes('--dangerously-skip-permissions')).toBe(true)
+    })
+
+    it('makes bypass available only when requested, without selecting it as the starting mode', () => {
+      const args = argsFromOptions({ allowDangerouslySkipPermissions: true, permissionMode: 'default' })
+      expect(args).toContain('--allow-dangerously-skip-permissions')
+      expectContains(args, ['--permission-mode', 'default'])
+      expect(args).not.toContain('--dangerously-skip-permissions')
+      expect(argsFromOptions({})).not.toContain('--allow-dangerously-skip-permissions')
+      expect(argsFromOptions({ allowDangerouslySkipPermissions: false })).not.toContain('--allow-dangerously-skip-permissions')
     })
 
     it('spreads allowedTools / disallowedTools', () => {
@@ -128,7 +142,20 @@ describe('argsFromOptions', () => {
     })
   })
 
+  it('sends an explicitly requested auto-compact window in native launch units', () => {
+    expect(argsFromOptions({})).not.toContain('--autocompact')
+    expectContains(argsFromOptions({ autoCompactWindow: 'auto' }), ['--autocompact', 'auto'])
+    expectContains(argsFromOptions({ autoCompactWindow: 180000 }), ['--autocompact', '180000'])
+    expect(() => argsFromOptions({ autoCompactWindow: 99000 })).toThrow('autoCompactWindow')
+  })
+
   describe('system prompt', () => {
+    it('leaves the default to Claude and sends either explicit snapshot choice', () => {
+      expect(argsFromOptions({})).not.toContain('--system-prompt-snapshot')
+      expectContains(argsFromOptions({ systemPromptSnapshot: true }), ['--system-prompt-snapshot', 'on'])
+      expectContains(argsFromOptions({ systemPromptSnapshot: false }), ['--system-prompt-snapshot', 'off'])
+    })
+
     it('maps each system prompt variant', () => {
       const args = argsFromOptions({
         systemPrompt: 'sp',
@@ -178,6 +205,15 @@ describe('argsFromOptions', () => {
       const args = argsFromOptions({ settingSources: ['user', 'project'] })
       expectContains(args, ['--setting-sources', 'user,project'])
     })
+  })
+
+  it('preserves an explicit empty setting-source selection rather than inheriting defaults', () => {
+    expectContains(argsFromOptions({ settingSources: [] }), ['--setting-sources', ''])
+    expect(argsFromOptions({})).not.toContain('--setting-sources')
+  })
+
+  it('accepts xhigh through the public effort schema', () => {
+    expect(EffortSchema.parse('xhigh')).toBe('xhigh')
   })
 
   describe('structured output', () => {
@@ -234,4 +270,16 @@ describe('argsFromOptions', () => {
       expect(argsFromOptions({ [key]: false } as Partial<QueryOptions>)).not.toContain(flag)
     })
   })
+})
+
+it('passes explicit approved-channel selection as native argv without development-channel bypass', () => {
+  const args = argsFromOptions({channels:['plugin:review@owned','plugin:notes@owned']})
+  expectContains(args,['--channels','plugin:review@owned','plugin:notes@owned'])
+  expect(args).not.toContain('--dangerously-load-development-channels')
+  expect(argsFromOptions({channels:[]})).not.toContain('--channels')
+})
+
+it('rejects a channel selector that could introduce a different CLI flag',()=>{
+ expect(()=>argsFromOptions({channels:['--dangerously-load-development-channels']})).toThrow('not CLI flags')
+ expect(()=>argsFromOptions({channels:['review\nother']})).toThrow('not CLI flags')
 })

@@ -1,25 +1,10 @@
-/**
- * Frontend copy of `computeLabel` / `computeBadge` for the tool-activity block.
- *
- * This is a duplicate of the backend helper at
- * `packages/default-setup/src/actions/claude-code/_helpers/tool-activity-label.ts`
- * — the plan explicitly accepts duplication because:
- *   1. The default-setup package uses an esbuild sandbox that can't import
- *      from the renderer package.
- *   2. The label logic is ~30 lines of pure functions with no deps.
- *   3. The backend writer is the source of truth for live labels; the
- *      frontend only re-computes them as a fallback if `props.label`
- *      is missing or to keep tooltips/badges in sync with late-arriving
- *      prop updates.
- *
- * Keep in sync if the copy rules change.
- */
+/** Labels for the settled and in-progress tool activity shown in chat. */
 
 export interface ToolActivityEntry {
   id: string
   tool: string
   summary: string
-  status: 'running' | 'ok' | 'denied' | 'error'
+  status: 'running' | 'ok' | 'denied' | 'error' | 'interrupted'
   durationMs?: number
   outputSummary?: string
   details?: { input?: unknown; output?: string; error?: string }
@@ -90,37 +75,37 @@ function formatDuration(ms: number): string {
 
 export function computeLabel(
   entries: ToolActivityEntry[],
-  state: 'streaming' | 'done' | 'error',
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error',
   phase?: string,
 ): string {
+  if (state === 'awaiting-response') return 'Waiting for your response'
   const streamingLabel = phase === 'Plan' ? 'Planning' : 'Working'
   if (entries.length === 0) {
     return state === 'streaming' ? streamingLabel : 'No activity'
   }
 
   const running = entries.filter(e => e.status === 'running')
-  const errored = entries.filter(e => e.status === 'error')
-  const groups = groupByTool(entries)
-
   if (state === 'done' || state === 'error') {
-    if (groups.length === 1) {
-      const { tool, count } = groups[0]
-      const verb = pastVerb(tool)
-      const n = noun(tool, count)
-      const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-      return `${verb} ${count} ${n}${errSuffix}`
-    }
-    if (groups.length === 2) {
-      const [a, b] = groups
-      const aPart = `${pastVerb(a.tool)} ${a.count} ${noun(a.tool, a.count)}`
-      const bPart = `${pastVerb(b.tool).toLowerCase()} ${b.count} ${noun(b.tool, b.count)}`
-      const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-      return `${aPart}, ${bPart}${errSuffix}`
-    }
-    const total = entries.length
-    const errSuffix = errored.length > 0 ? ` · ${errored.length} error${errored.length === 1 ? '' : 's'}` : ''
-    return `Ran ${total} tools${errSuffix}`
+    const completed = entries.filter(entry => entry.status === 'ok')
+    const groups = groupByTool(completed)
+    const label = groups.length <= 2
+      ? groups.map(({ tool, count }, index) => {
+        const verb = pastVerb(tool)
+        return `${index === 0 ? verb : verb.toLowerCase()} ${count} ${noun(tool, count)}`
+      }).join(', ')
+      : `Ran ${completed.length} tools`
+    const errors = entries.filter(entry => entry.status === 'error').length
+    const denied = entries.filter(entry => entry.status === 'denied').length
+    const interrupted = entries.filter(entry => entry.status === 'interrupted').length
+    return [
+      label,
+      errors && `${errors} error${errors === 1 ? '' : 's'}`,
+      denied && `${denied} tool${denied === 1 ? '' : 's'} denied`,
+      interrupted && `${interrupted} tool${interrupted === 1 ? '' : 's'} interrupted`,
+    ].filter(Boolean).join(' · ') || 'No completed tools'
   }
+
+  const groups = groupByTool(entries)
 
   if (running.length === 1 && running[0].tool === 'Bash') {
     const bash = running[0]
@@ -139,10 +124,10 @@ export function computeLabel(
 
 export function computeBadge(
   entries: ToolActivityEntry[],
-  state: 'streaming' | 'done' | 'error',
+  state: 'streaming' | 'awaiting-response' | 'done' | 'error',
   totalDurationMs?: number,
 ): string | null {
-  if (state === 'streaming') return null
+  if (state === 'streaming' || state === 'awaiting-response') return null
   if (entries.length === 0) return null
   const count = entries.length
   if (totalDurationMs != null && totalDurationMs > 0) {
