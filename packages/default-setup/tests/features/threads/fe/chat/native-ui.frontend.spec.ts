@@ -1205,6 +1205,51 @@ it('reveals the focused field label on viewport resize without moving focus from
   expect(document.activeElement).toBe(draft)
 })
 
+it('reveals a focused native field after a same-height sibling reorder without undoing a later scroll', async () => {
+  let frameId = 0
+  const frames = new Map<number, FrameRequestCallback>()
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback)
+    return frameId
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  const flushFrame = async () => {
+    await nextTick()
+    await Promise.resolve()
+    for (const [id, callback] of [...frames]) {
+      if (frames.delete(id)) callback(0)
+    }
+  }
+  const input = { kind: 'input' as const, revision: 0, submitLabel: 'Save', actionId: 'notes',
+    focusId: 'native-notes', label: 'Migration notes', value: 'Retained input', rows: 2, autoFocus: false }
+  const checklist = { ...input, actionId: 'checklist', focusId: 'native-checklist', label: 'Release checklist' }
+  const drawing = (children: ClaudeUiNode[]): ClaudeUiMountState => ({ status: 'live', tree: { kind: 'box', children } })
+  const f = await mount({ nativeUi: drawing([input, checklist]) })
+  const site = f.root.querySelector<HTMLElement>('.native-extension-surface')!
+  const control = site.querySelector<HTMLTextAreaElement>('[aria-label="Migration notes"]')!
+  const field = control.closest('label')!
+  const siblings = field.parentElement!
+  Object.defineProperties(site, { clientHeight: { value: 100 }, scrollHeight: { value: 160 } })
+  site.getBoundingClientRect = () => ({ top: 0, bottom: 100, height: 100, width: 300 }) as DOMRect
+  field.getBoundingClientRect = () => {
+    const top = (siblings.firstElementChild === field ? 0 : 80) - site.scrollTop
+    return { top, bottom: top + 80, height: 80, width: 300 } as DOMRect
+  }
+  control.focus()
+  await flushFrame()
+  expect(site.scrollTop).toBe(0)
+  f.state.nativeUi = drawing([checklist, input])
+  await flushFrame()
+  expect(site.scrollTop).toBe(60)
+  expect(document.activeElement).toBe(control)
+  expect(control.value).toBe('Retained input')
+  site.scrollTop = 0
+  f.state.nativeUi = drawing([checklist, input, { kind: 'text', text: 'Checklist updated' }])
+  await flushFrame()
+  expect(site.scrollTop).toBe(0)
+  expect(f.field).not.toHaveBeenCalled()
+})
+
 it('lets default text paragraphs choose their direction while plain nested runs share the paragraph', async () => {
   const tree: Extract<ClaudeUiNode, { kind: 'text' }> = { kind: 'text', text: '', children: [
     { kind: 'text', text: 'אבגדה', style: { bold: true } },

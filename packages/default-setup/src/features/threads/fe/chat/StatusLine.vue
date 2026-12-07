@@ -88,13 +88,23 @@ const nativeSitePaint = computed(() => {
   if (color && backgroundColor) return { color, backgroundColor }
 }), cellMeasure = ref<HTMLElement | null>(null)
 const scroll = useClaudeSiteScroll({ element: nativeSite, cellWidth: () => (cellMeasure.value?.getBoundingClientRect().width ?? 0) / 10, state: () => props.nativeUi?.scroll, emit: event => emit('scroll', event) })
-// Resizing must reveal the complete focused field, even when focus itself does not change.
-function revealFocusedField() {
+let focusedFieldLayout: { field: HTMLElement; top: number } | undefined
+// A sibling redraw can move a focused field without changing the site height.
+function revealFocusedField(onlyIfMoved = false) {
   const site = nativeSite.value, active = document.activeElement
-  if (!site || !(active instanceof HTMLElement) || !site.contains(active) || !active.matches('input, textarea, select, [role="textbox"]') || active.closest('[data-native-client]')) { minimumHeight.value = undefined; return }
+  if (!site || !(active instanceof HTMLElement) || !site.contains(active) || !active.matches('input, textarea, select, [role="textbox"]') || active.closest('[data-native-client]')) {
+    focusedFieldLayout = undefined
+    minimumHeight.value = undefined
+    return
+  }
   const field = active.closest<HTMLElement>('[data-native-scroll-id]')
   if (!field) return
   const bounds = site.getBoundingClientRect(), control = field.getBoundingClientRect()
+  const top = control.top - bounds.top + site.scrollTop
+  const moved = focusedFieldLayout?.field !== field || Math.abs(focusedFieldLayout.top - top) > 0.5
+  focusedFieldLayout = { field, top }
+  // Compare the field's content position, so scrolling by itself never triggers a reveal.
+  if (onlyIfMoved && (!moved || !document.hasFocus())) return
   if (strip.value && site.clientHeight && active.matches('textarea, select')) {
     const paint = getComputedStyle(active), sitePaint = getComputedStyle(site)
     const number = (value: string) => parseFloat(value) || 0
@@ -108,26 +118,43 @@ function revealFocusedField() {
 }
 watch(nativeSite, (site, _previous, cleanup) => {
   if (!site) return
-  const measure = () => {
+  const measure = (onlyIfMoved: boolean) => {
     const content = site.querySelector<HTMLElement>('[data-native-scroll-content]'), owner = strip.value
     if (content && owner) {
       const paint = getComputedStyle(site)
       const padding = (parseFloat(paint.paddingTop) || 0) + (parseFloat(paint.paddingBottom) || 0)
       naturalMinimumHeight.value = Math.ceil(owner.getBoundingClientRect().height - site.getBoundingClientRect().height + padding + content.scrollHeight)
     }
-    revealFocusedField()
+    revealFocusedField(onlyIfMoved)
   }
-  let live = true, frame: number | undefined
-  const schedule = () => {
-    if (live && frame === undefined) frame = requestAnimationFrame(() => { frame = undefined; if (live) measure() })
+  let resized = false, frame: number | undefined
+  const schedule = (afterResize: boolean) => {
+    resized ||= afterResize
+    if (frame !== undefined) return
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      const onlyIfMoved = !resized
+      resized = false
+      measure(onlyIfMoved)
+    })
   }
-  const observer = new ResizeObserver(schedule)
+  const observer = new ResizeObserver(() => schedule(true))
   observer.observe(site)
   // Feedback and row fitting can resize a focused field while its site stays unchanged.
   const content = site.querySelector<HTMLElement>('[data-native-scroll-content]')
-  if (content) observer.observe(content)
-  schedule()
-  cleanup(() => { live = false; observer.disconnect(); if (frame !== undefined) cancelAnimationFrame(frame); naturalMinimumHeight.value = undefined })
+  const mutations = new MutationObserver(() => schedule(false))
+  if (content) {
+    observer.observe(content)
+    mutations.observe(content, { childList: true, subtree: true })
+  }
+  schedule(true)
+  cleanup(() => {
+    observer.disconnect()
+    mutations.disconnect()
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    focusedFieldLayout = undefined
+    naturalMinimumHeight.value = undefined
+  })
 }, { flush: 'post' })
 let focusRevision = 0
 let applyingFocus = false
