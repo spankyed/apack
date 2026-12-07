@@ -6,6 +6,7 @@ import { repository } from '#generated/repository.ts';
 import { action as chat } from '../../../../src/content/actions/claude-code/chat.ts';
 import { finalizeSessionError } from '../../../../src/content/actions/claude-code/_helpers/stream-consumer.ts';
 import { action as reset } from '../../../../src/content/actions/claude-code/reset-session.ts';
+import { action as updateWorktree } from '../../../../src/content/actions/claude-code/update-worktree.ts';
 for(const state of [{sessionId:'native-session',historyError:'boundary unavailable'},{revertTo:{cliUuid:'native-assistant'}}]){
  it(`blocks continuation of unresolved history ${JSON.stringify(state)}`,async()=>{
   const{id}=repository.threadCommands.create({topic:'Blocked history',instructions:''});
@@ -73,6 +74,42 @@ it('resumes an isolated session in its saved worktree without requesting another
   expect(options).toMatchObject({ resume: 'native-session', cwd });
   expect(options).not.toHaveProperty('worktree');
 });
+
+it.each(['/fixture/project', 'relative-path', undefined])(
+  'uses only the latest verified original worktree directory (%s)',
+  async originalCwd => {
+    const { id } = repository.threadCommands.create({ topic: 'Worktree mode', instructions: '' });
+    const cwd = '/fixture/project/.claude/worktrees/existing';
+    const sessionId = 'native-session';
+    const profile = { configDir: '/fixture/saved-profile' };
+    const prior = { cwd, sessionId, useWorktree: true, sessionWorktree: true, profile };
+    repository.threadCommands.update(id, { context: { claudeCode: prior } });
+    const viewSession = vi.fn(async () => [
+      { type: 'worktree-state', sessionId, worktreeSession: { sessionId, worktreePath: cwd, originalCwd: '/old-root' } },
+      { type: 'worktree-state', sessionId, worktreeSession: { sessionId, worktreePath: cwd, originalCwd } },
+      { type: 'worktree-state', sessionId: 'other-session', worktreeSession: { originalCwd: '/foreign-root' } },
+    ]);
+    const sendBlockMessage = vi.fn();
+    mockService<Services, 'cli'>('cli', { claudeCode: {
+      viewSession, closeIdleConversation: vi.fn(async () => true), isConversationBusy: vi.fn(() => false),
+    } as never });
+    mockService<Services, 'chat'>('chat', { sendBlockMessage });
+
+    const result = await updateWorktree({ threadId: id, useWorktree: false }, services);
+
+    expect(viewSession).toHaveBeenCalledWith(sessionId, { cwd, env: expect.objectContaining({ CLAUDE_CONFIG_DIR: profile.configDir }) });
+    const saved = repository.threadQueries.byId(id)?.context?.claudeCode;
+    if (originalCwd === '/fixture/project') {
+      expect(result.success).toBe(true);
+      expect(saved).toMatchObject({ cwd: originalCwd, useWorktree: false, profile });
+      expect(saved?.sessionId).toBeUndefined();
+    } else {
+      expect(result.success).toBe(false);
+      expect(saved).toMatchObject(prior);
+      expect(sendBlockMessage).toHaveBeenCalledOnce();
+    }
+  },
+);
 
 it('drains the idle owner before reset so its final journal cannot restore the old session',async()=>{
  const{id}=repository.threadCommands.create({topic:'Native reset',instructions:''});
