@@ -13,8 +13,8 @@
  */
 
 import * as fs from 'fs';
-import * as path from 'path';
 import { createLogger } from '@apackdev/sdk/logger';
+import { publishFile } from '../durable-file.ts';
 import { resolveAppEnvironment } from '@apackdev/sdk/env';
 import { PACK_ID_PATTERN } from '@apackdev/sdk/ids';
 
@@ -113,22 +113,20 @@ export function disabledPackIds(installedPacksPath = getInstalledPacksPath()): R
   return new Set(readInstalledPacks(installedPacksPath).filter(e => !e.enabled).map(e => e.id));
 }
 
-/** Writes the record, reporting whether it reached disk: a caller acting on a user's decision says so. */
+/**
+ * Writes the record, reporting whether it reached disk: a caller acting on a user's decision says so.
+ *
+ * Durably, file and directory both synced before it reports success, because the packs system answers for an
+ * install, an update, an enable or a removal once this returns: a record a power loss could revert would
+ * undo a decision the user was told had been made.
+ */
 export function writeInstalledPacks(entries: PackRecord[], installedPacksPath = getInstalledPacksPath()): boolean {
-  const dir = path.dirname(installedPacksPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-
   const data: InstalledPacksFile = { packs: entries };
-  const tmpPath = installedPacksPath + '.tmp';
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, installedPacksPath);
+    publishFile(installedPacksPath, JSON.stringify(data, null, 2), { durable: true });
     return true;
   } catch (err) {
     logger.error('Failed to write the installed packs:', err as Error);
-    try { fs.unlinkSync(tmpPath); } catch {}
     return false;
   }
 }

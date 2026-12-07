@@ -1,16 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createLogger } from '@apackdev/sdk/logger';
-import { boundEars } from '@apackdev/sdk/ears';
 import { resolveAppEnvironment, getAppVersion } from '@apackdev/sdk/env';
 import { packSystemIds, type PackRegistry } from '../registry.ts';
 import { installShippedPacks } from '../installer.ts';
 import { disabledPackIds } from '../installed.ts';
 import { PACK_SNAPSHOT_FORMAT } from '@apackdev/pack-format';
 import { loadSingleExternalPack, clearPackRequireCache, registerExternalPacks } from './loader.ts';
-import { runPackMigrations } from '../../migrations/index.ts';
-import { applyPacks } from './apply.ts';
-import { acceptInstalledPack, replacePackRuntime, type PackBusTarget } from './lifecycle.ts';
+import { acceptInstalledPack, initializePack, replacePackRuntime, type PackBusTarget } from './lifecycle.ts';
 
 const logger = createLogger('pack-reload');
 
@@ -182,9 +179,7 @@ export async function preparePackReload(
       // torn down, and nothing ever stopped or respawned.
       try {
         registry.refreshCatalog(packsDir);
-        if (loaded.registration.lifecycle?.onInit) boundEars().transact(() => loaded.registration.lifecycle!.onInit!());
-        runPackMigrations(registry.packMigrationTargets('pack', [packId]));
-        applyPacks(registry.packContentTargets([packId]));
+        initializePack(registry, loaded.registration);
       } catch (err) {
         logger.error(`Pack ${packId} reloaded, but the work after registering it failed:`, err as Error);
       }

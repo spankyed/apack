@@ -1,8 +1,9 @@
 // Publish a complete directory, retaining the prior tree until synchronous acceptance succeeds.
 //
 // The mechanism, not the policy: where a caller stages its work and what it calls the staging directory are
-// the caller's. installer publication is one (an installed pack replaced by a newly staged one), the package builds are
-// another (`dist` and the staged publish tree), and `apack pack build` a third (a pack's own `dist`).
+// the caller's. The package builds are one (`dist` and the staged publish tree), `apack pack build` another (a
+// pack's own `dist`). An installed pack is not: its placement is journaled and synced (`placePack`,
+// `packs/staging.ts`), because the packs system answers the user for it; it shares only the staging name.
 //
 // **Why anything needs this.** A tree that is cleared and refilled does not exist for the length of the
 // build, and every reader of a derived tree in this repo treats absent as *not built* — so a build publishes
@@ -18,7 +19,7 @@ export type StagingKind = 'installing' | 'previous' | 'retired';
  * **The format of a staging directory's name, with the one thing that reads it beside it**: `.<id>.<kind>-<pid>`
  * or `.<id>.<kind>-<pid>-<random>`, unique per process, so a crashed process's leftovers never collide with a
  * later process that reuses its pid. `recoverStagingDirs` (`packs/staging.ts`) is the reader — it takes the pid
- * back out to decide whether a leftover belongs to a process that is gone.
+ * back out to decide whether a leftover no journal names belongs to a process that is gone.
  *
  * Here rather than there because this is the module that makes one, and because a pack's staging recovery
  * reaches the SDK and the host's own data dirs: with the format over there, every package build imported that
@@ -40,8 +41,7 @@ export function stagingDirName(id: string, kind: StagingKind): string {
  * **It never renames onto an existing directory**, because that is not a portable operation: `fs.renameSync`
  * onto a directory "either throws or replaces depending on the platform and whether it is empty, and neither
  * is an answer to 'rename this'" (`apack-cli/src/app/profiles.ts`). So the old tree is moved aside first,
- * and the window this leaves — `dest` absent between two renames — is the one `recoverStagingDirs` repairs
- * for a pack, and the one a build simply redoes.
+ * and the window this leaves — `dest` absent between two renames — is one a build simply redoes.
  *
  * `staged` must be on the same filesystem as `dest`, which every caller gets by staging inside the directory
  * it is publishing into. A rename across filesystems fails with `EXDEV` and there is no atomic answer to it.
@@ -51,7 +51,7 @@ export function stagingDirName(id: string, kind: StagingKind): string {
  * for a pack's — whereas the directory holding `dest` is usually tracked, and a `.dist.previous-*` appearing
  * there for the length of two renames is a directory that `git ls-files -co` reports: the population eight of
  * this repo's specs derive from. Beside `staged` it is on the same filesystem by the same argument as above
- * and ignored by the one the caller already made. For installer publication the two are the same directory anyway.
+ * and ignored by the one the caller already made.
  *
  * Throws with `staged` removed and `dest` untouched, so a failed build leaves the previous one in place —
  * which is the half that makes this worth doing rather than merely tidier.
@@ -59,8 +59,7 @@ export function stagingDirName(id: string, kind: StagingKind): string {
 export function replaceDir(staged: string, dest: string, accept?: (previous?: string) => undefined): void {
   const parent = path.dirname(staged);
   try {
-    // Named for what it is and whose it is: `recoverStagingDirs` reads the pid to decide whether a leftover
-    // belongs to a process that is gone, and the random suffix is what stops a recycled pid colliding with it
+    // Named for what it is and whose it is, and the random suffix is what stops a recycled pid colliding with it
     const previous = fs.existsSync(dest) ? path.join(parent, stagingDirName(path.basename(dest), 'previous')) : null;
     const retired = previous ? path.join(parent, stagingDirName(path.basename(dest), 'retired')) : null;
     const candidate = fs.lstatSync(staged);
@@ -90,7 +89,7 @@ export function replaceDir(staged: string, dest: string, accept?: (previous?: st
     // Outside the guarded region, and best-effort: by here the swap has happened, so a failure to remove the
     // tree it replaced is litter rather than a failed publish — throwing would report a build that did not
     // happen and have its caller drop a stamp that describes the tree now in place. A leftover is named for
-    // its maker, so `recoverStagingDirs` collects a pack's and a build's sits in an ignored staging directory.
+    // its maker, in the ignored staging directory its caller chose.
     if (previous && retired) {
       try {
         // A previous tree is still uncommitted. Recovery must never mistake cleanup litter for one.
