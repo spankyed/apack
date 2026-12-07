@@ -42,6 +42,47 @@ it.each(['enable','disable'] as const)('preserves native %s confirmation values'
   const s=setup(stage);s.change.mockImplementation(()=>{s.entry.closed=true})
   await s.act('no');expect(s.change).toHaveBeenCalledExactlyOnceWith('no');expect(s.select).not.toHaveBeenCalled()
 })
+function enableConfirmation() {
+  const app=setup('enable'),screen=app.owner.child
+  function Selection() {}
+  app.hashes.set(Selection,'ca8753bdcfe036129fea578fb07787a09acf9099b7c4891c848ff337e0c40b2f')
+  const selectionRow=Array(45),enableRow=Array(20)
+  const target={port:12345,name:'Owned editor',url:'ws://127.0.0.1:12345',authToken:'private-token'}
+  const selection={type:Selection,memoizedProps:{availableIDEs:[target]},child:screen,updateQueue:{memoCache:{data:[selectionRow]}}}
+  screen.updateQueue={memoCache:{data:[enableRow]}}
+  app.owner.child=selection
+  function render(ide=target,key='guard',change=app.change) {
+    const options=[{...ide}],complete=vi.fn()
+    selection.memoizedProps.availableIDEs=options
+    screen.memoizedProps={onComplete:complete}
+    selectionRow[2]=options;selectionRow[4]=selectionRow[26]=complete;selectionRow[27]=String(ide.port)
+    selectionRow[28]={props:screen.memoizedProps}
+    app.control.key=key
+    app.control.memoizedProps={...app.control.memoizedProps,onChange:change}
+    enableRow[7]=change;enableRow[15]={key,props:app.control.memoizedProps}
+  }
+  render()
+  return {...app,render,target}
+}
+
+it('keeps the displayed auto-connect decision across a redraw of the same editor and uses the live callback',async()=>{
+  const s=enableConfirmation(),displayed=s.read(),latest=vi.fn(()=>{s.entry.closed=true})
+  s.render(s.target,'guard',latest)
+  expect(s.read().revision).toBe(displayed.revision)
+  expect(JSON.stringify(s.read())).not.toMatch(/private-token|12345/)
+  expect((await s.act('no',displayed.revision)).snapshot.ide.stage).toBe('finished')
+  expect(latest).toHaveBeenCalledExactlyOnceWith('no')
+  expect(s.change).not.toHaveBeenCalled()
+})
+
+it.each(['target','guard'] as const)('refuses an old auto-connect decision when the native %s changes',async(kind)=>{
+  const s=enableConfirmation(),revision=s.read().revision,next=vi.fn()
+  s.render(kind==='target'?{...s.target,authToken:'different-token'}:s.target,kind==='guard'?'fresh-guard':'guard',next)
+  await expect(s.act('no',revision)).rejects.toThrow('changed')
+  expect(next).not.toHaveBeenCalled()
+  expect(s.change).not.toHaveBeenCalled()
+})
+
 it('refuses stale callback identity even when labels match',async()=>{
   const s=setup(),revision=s.read().revision
   s.control.memoizedProps={...s.control.memoizedProps,onSelect:vi.fn()}

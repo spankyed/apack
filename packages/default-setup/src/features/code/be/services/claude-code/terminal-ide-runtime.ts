@@ -2,6 +2,23 @@
 export const claudeTerminalIdeRuntime = String.raw`
 const nativeIdeHashes={"root":["20cb9825565dde5e85ba7802108b241b58ca2e8c38c7d51ddbbfff04de3e02cf","11d1d2c9dc4b56180d339dceedebd13f7f75c60aa099c64cfed6a81d73ec3d8e"],"selection":["ca8753bdcfe036129fea578fb07787a09acf9099b7c4891c848ff337e0c40b2f","784108bfb84b78b089645992e5806566aa0a215ec9602bac82794b35e40990e7"],"enable":["d5e83fa9b83ff1e82135fc882f0c9c8f28acff933c6491c60100f394b9d6d218","de1e2a61c987b7987b2bdfbd883371e4ef5d4bf4c7a06e201fd54bc67e47edee"],"disable":["b7a8f585e422cf738455c2cc9412803b1bbdd358f1c74816a72b98260a64fb1a","643c670597c0898193999078e94f1baa611b87e03185b2ae50f442e9902b3360"]};
 function nativeIdeWalk(root,visit,rootSibling=true){const pending=[root],seen=new Set();while(pending.length){const fiber=pending.pop();if(!fiber||seen.has(fiber))continue;if(seen.size>=4096)throw Error('Native IDE traversal exceeded bound');seen.add(fiber);if(fiber.sibling&&(fiber!==root||rootSibling))pending.push(fiber.sibling);if(visit(fiber)!==false&&fiber.child)pending.push(fiber.child);}}
+// The pinned chooser's 45-slot memo captures the selected port for the
+// enable screen. Its 20-slot memo supplies the current refusal guard key.
+function nativeIdeEnableTarget(selection,screen,control){
+ const options=selection?.memoizedProps?.availableIDEs;if(!Array.isArray(options))return;
+ const selected=selection.updateQueue?.memoCache?.data?.filter(row=>Array.isArray(row)&&row.length===45
+  &&row[2]===options&&row[26]===row[4]&&row[28]?.props===screen.memoizedProps);
+ const guard=screen.updateQueue?.memoCache?.data?.filter(row=>Array.isArray(row)&&row.length===20
+  &&row[7]===control.props.onChange&&row[15]?.props===control.props&&row[15]?.key===control.fiber.key);
+ if(selected?.length!==1||guard?.length!==1)return;
+ const port=selected[0][27];if(typeof port!=='string')return;
+ const targets=options.filter(ide=>String(ide?.port)===port);if(targets.length!==1)return;
+ const target=targets[0];
+ if(typeof target.name!=='string'||typeof target.url!=='string'
+  ||target.authToken!==undefined&&typeof target.authToken!=='string'
+  ||target.ideRunningInWindows!==undefined&&typeof target.ideRunningInWindows!=='boolean')return;
+ return {screen,identity:createHash('sha256').update(JSON.stringify([port,target.name,target.url,target.authToken,target.ideRunningInWindows,control.fiber.key])).digest('hex')};
+}
 function nativeIdeFrame(n,entry){
  entry.current();if(entry.closed||entry.answered||entry.commandName!=='ide'||!nativeIdeHashes.root.includes(nativeModelFunctionHash(entry.originalType)))throw Error('Native IDE panel expired or changed');
  const owners=[];nativeIdeWalk(n.themeRoots.ai().get(process.stdout)?.container?.current,fiber=>{if(fiber.type===entry.originalType&&fiber.memoizedProps===entry.originalProps)owners.push(fiber);});
@@ -25,10 +42,19 @@ function nativeIdeFrame(n,entry){
  for(const element of bodyElements){if(!element||typeof element!=='object')continue;const roots=[];nativeIdeWalk(screen.fiber.child,f=>{if(f.type===element.type&&f.memoizedProps===element.props)roots.push(f);});if(roots.length!==1)throw Error('Native IDE body is not uniquely mounted');nativeIdeWalk(roots[0],f=>{if(f===control?.fiber)return false;if(f.type==='ink-text'){let text='';nativeIdeWalk(f.child,c=>{if(c.tag===6&&typeof c.memoizedProps==='string')text+=c.memoizedProps;});if(text)paragraphs.push(text);return false;}},false);}
  if(paragraphs.length>256||paragraphs.some(p=>p.length>65536)||wrapper.title.length>65536||wrapper.subtitle!==undefined&&typeof wrapper.subtitle!=='string')throw Error('Native IDE text exceeds bounds');
  const selectedValue=control?.kind==='index'&&Number.isInteger(control.props.defaultFocusIndex)&&control.props.defaultFocusIndex>=0?String(control.props.defaultFocusIndex):typeof control?.props.defaultFocusValue==='string'?control.props.defaultFocusValue:undefined;
- return nativeIdeLease(entry,{stage:screen.stage,title:wrapper.title,...wrapper.subtitle?{description:wrapper.subtitle}:{},paragraphs,options:items,...selectedValue!==undefined?{selectedValue}:{},disabled:control?.props.isDisabled===true},screen.fiber.memoizedProps,control,wrapper.onCancel);
+ const enableTarget=screen.stage==='enable'&&control?nativeIdeEnableTarget(screens.find(s=>s.stage==='selection')?.fiber,screen.fiber,control):undefined;
+ return nativeIdeLease(entry,{stage:screen.stage,title:wrapper.title,...wrapper.subtitle?{description:wrapper.subtitle}:{},paragraphs,options:items,...selectedValue!==undefined?{selectedValue}:{},disabled:control?.props.isDisabled===true},screen.fiber.memoizedProps,control,wrapper.onCancel,enableTarget);
 }
-function nativeIdeLease(entry,ide,props,control,cancel){
- const encoded=JSON.stringify(ide),before=entry.ideFrame;if(!before||before.encoded!==encoded||before.props!==props||before.control?.props!==control?.props||before.cancel!==cancel)entry.ideFrame={encoded,props,control,cancel,snapshot:{revision:createHash('sha256').update(encoded+randomUUID()).digest('hex'),rows:[],ide}};
+function nativeIdeLease(entry,ide,props,control,cancel,enableTarget){
+ const encoded=JSON.stringify(ide),before=entry.ideFrame,previousTarget=before?.enableTarget;
+ const sameTarget=enableTarget&&previousTarget?.identity===enableTarget.identity
+  &&(previousTarget.screen===enableTarget.screen||previousTarget.screen.alternate===enableTarget.screen);
+ const sameCallbacks=before?.props===props&&before?.control?.props===control?.props&&before?.cancel===cancel;
+ if(before?.encoded===encoded&&(previousTarget||enableTarget ? sameTarget : sameCallbacks)){
+  // Native discovery may recreate the closures without replacing the selected
+  // editor or confirmation. Keep the displayed decision and call its live handler.
+  Object.assign(before,{props,control,cancel,enableTarget});
+ }else entry.ideFrame={encoded,props,control,cancel,enableTarget,snapshot:{revision:createHash('sha256').update(encoded+randomUUID()).digest('hex'),rows:[],ide}};
  return entry.ideFrame;
 }
 async function nativeIdePanel(n,entry,request,abort){
