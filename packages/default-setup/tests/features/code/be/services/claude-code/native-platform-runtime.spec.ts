@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
 import { claudeNativeLinuxBindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings.ts'
 import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings-x64.ts'
-import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
+import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary, rewriteClaudeNativePlatformSelectors } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { createClaudePrintClientRuntime } from '../../../../../../src/features/code/be/services/claude-code/print-client-runtime.ts'
@@ -81,6 +81,21 @@ it('uses the x64 native module identities and the same reviewed API surface', as
   expect(f.api.nativeFunctionName('nvt')).toBe(x64.functionNames.nvt)
   const hash = Object.keys(arm.functionHashes)[0]
   expect(f.api.nativeFunctionHash(hash)).toBe(x64.functionHashes[hash])
+})
+
+it('rewrites native Settings selectors for the exact reviewed Linux binaries', () => {
+  const arm = fixture()
+  const x64 = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
+  for (const [selector, armHash, x64Hash] of [
+    ['50d817c838179e7eb8d6ce44d64db75544aa713210f62fc5892691a00f498615', '8a56a17e7c83ad4879b026f7d8498fb45fea80c549f97547bcfdb4ef3b9725ee', '1e0d6dc1874981946d39437915c53b14030237d275ff22a8e7e7684dbe1234f0'],
+    ['a1aa9ebc9d9b0fd2c2c81e4ebf23ba9357260ebd2ddf924aa4322931122d6df0', 'f9c1d43d75a5b3536ba40462166d47979c88ee4e471ccbe19e493a83984d0707', 'f4fc6e728cee9dfb7fdcc162c6a3092747315850d73ef0aaae7305aeb495ddc4'],
+    ['7b371fd2243d1b95fd31ce55c7de6550de8b106f8067fd92cde73dff232a6c6b', '8c89bb757b28a8a05a69fdc7d3beebb9b5bd02e74fc0bf54a238dc7b1921cf29', '579e0ceb4ac8970eb9b3990dbc0601b8247c1c02ad150b12360dfbbead601fc8'],
+    ['33a5a00834bcbb04d57467449df7d6714daad5bc891700b415a029d0bca890ef', 'c5b3f64e5af1267c75634025ba8c60e8b06fe422e02a157926deb0dc9af555d6', 'bb8f5d82b39adee3cb5f1b550995258497dc2c24454741191bb4bf168cff3a97'],
+  ]) {
+    expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
+    expect(arm.api.nativeFunctionHash(selector)).toBe(armHash)
+    expect(x64.api.nativeFunctionHash(selector)).toBe(x64Hash)
+  }
 })
 
 it.each([
