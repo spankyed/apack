@@ -303,7 +303,7 @@ export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, fram
     const parsed = parse(frame.text)
     // Parse all requested source boundaries together, avoiding a parse per decoration.
     const canonicalText = serialize(parsed), canonicalSource = canonicalText === frame.text
-    const requested = [...new Set([frame.cursor, ...(canonicalSource ? [] : offsets)])].sort((a, b) => a - b)
+    const requested = [...new Set([frame.cursor, ...offsets])].sort((a, b) => a - b)
     if (requested.some(offset => !Number.isInteger(offset) || offset < 0 || offset > frame.text.length)) return
     const locate = (requested: readonly number[]) => {
       let prefix = '\uE000apackNativeOffset'
@@ -343,9 +343,12 @@ export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, fram
       if (caret) return { doc: parsed, sourcePositions: new Map([[frame.cursor, caret.position]]), markerMarks: caret.marks ?? parsed.resolve(caret.position).marks() }
     }
     let located = locate(requested), sourceOffsets: ReadonlyMap<number, number> | undefined
-    // Marking an autolink changes its visible text and destination. The
-    // serializer can prove a caret without inserting a marker in the source.
-    if (!located && canonicalSource) located = locateSerializedCaret(frame.cursor)
+    const mappedCanonicalPaint = canonicalSource && located !== undefined
+    // Hidden syntax can spoil the batch without invalidating the caret. Leave its
+    // paint to the existing inward projection on the unchanged canonical text.
+    if (!located && canonicalSource) {
+      located = (requested.length > 1 ? locate([frame.cursor]) : undefined) ?? locateSerializedCaret(frame.cursor)
+    }
     if (!located && !canonicalSource && offsets.length) {
       // A global diff is quadratic across many normalized list markers. Probe the visible
       // list boundaries directly, then verify the marked parse preserves the entire document.
@@ -410,6 +413,11 @@ export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, fram
     doc = restore(doc, 0)
     const canonical = captureClaudePromptDocument(doc, markerPosition, serialize, markerMarks)
     if (!canonical) return
-    return { doc, position: markerPosition, storedMarks: markerMarks, normalized: canonical.text !== frame.text || canonical.cursor !== frame.cursor, sourcePositions: canonicalSource ? undefined : sourcePositions, sourceOffsets }
+    return {
+      doc, position: markerPosition, storedMarks: markerMarks,
+      normalized: canonical.text !== frame.text || canonical.cursor !== frame.cursor,
+      sourcePositions: canonicalSource && !mappedCanonicalPaint ? undefined : sourcePositions,
+      sourceOffsets,
+    }
   } catch { return }
 }

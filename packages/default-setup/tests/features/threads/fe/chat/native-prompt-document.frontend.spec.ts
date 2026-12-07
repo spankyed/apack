@@ -1591,3 +1591,24 @@ it('keeps an oversized draft local and settles a shortened edit normally', async
   await expect(bridge.settle()).resolves.toBe(true)
   bridge.dispose()
 })
+
+it('maps late native paint on a canonical structural rewrite in one batch', () => {
+  editor.commands.setContent('Initial draft')
+  const storage = editor.storage as unknown as { markdown: { parser: { parse(text: string): string }; serializer: { serialize(node: import('@tiptap/pm/model').Node): string } } }
+  const serializer = vi.fn((doc: import('@tiptap/pm/model').Node) => storage.markdown.serializer.serialize(doc))
+  const parser = (text: string) => {
+    const dom = document.createElement('div')
+    dom.innerHTML = storage.markdown.parser.parse(text)
+    return PromptDOMParser.fromSchema(editor.schema).parse(dom)
+  }
+  const text = '# Release notes\n\n' + Array.from({ length: 48 }, (_, index) => `- Update ${index + 1}`).join('\n')
+  const expected = ['Update 44', 'Update 46', 'Update 48']
+  const runs = expected.map(label => ({ start: text.indexOf(label), end: text.indexOf(label) + label.length, underline: true }))
+  const snapshot = captureClaudePromptDocument(editor.state.doc, 1, serializer)!
+  const rewrite = rewriteClaudePromptDocument(snapshot, { text, cursor: text.length }, serializer, parser, runs.flatMap(run => [run.start, run.end]))!
+  expect(captureClaudePromptDocument(rewrite.doc, rewrite.position, serializer)).toMatchObject({ text, cursor: text.length })
+  serializer.mockClear()
+  const drawn = drawClaudePromptDecorations(rewrite.doc, runs, serializer, rewrite.sourcePositions, rewrite.sourceOffsets)
+  expect(drawn.find().map(item => rewrite.doc.textBetween(item.from, item.to))).toEqual(expected)
+  expect(serializer).not.toHaveBeenCalled()
+})
