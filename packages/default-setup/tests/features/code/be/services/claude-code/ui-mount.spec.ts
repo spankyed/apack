@@ -69,7 +69,7 @@ describe('native UI mounted lifecycle', () => {
     await view.loadEarlierAgentMessages('not-current')
     expect(readAgentHistory).not.toHaveBeenCalled()
     const earlier = view.loadEarlierAgentMessages('baseline')
-    expect(f.states.at(-1)?.agentHistory?.status).toBe('pending')
+    expect(f.states.at(-1)?.agentHistory).toEqual({ status: 'pending', before: 'baseline' })
     await view.loadEarlierAgentMessages('baseline')
     expect(readAgentHistory).toHaveBeenCalledExactlyOnceWith('baseline')
 
@@ -77,7 +77,7 @@ describe('native UI mounted lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1000)
     firstPage.resolve(details(['archived'], 'archived'))
     await earlier
-    expect(f.states.at(-1)?.agentHistory).toBeUndefined()
+    expect(f.states.at(-1)?.agentHistory).toEqual({ status: 'done', before: 'baseline' })
     const messages = () => f.states.at(-1)?.agent?.messages.map(message => message.uuid)
     expect(messages()).toEqual(['archived', 'baseline', 'current', 'saved-late', 'fresh'])
 

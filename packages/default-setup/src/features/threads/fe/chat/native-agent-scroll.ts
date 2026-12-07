@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 export interface ClaudeAgentScrollPosition {
   following: boolean
   top: number
+  historyPages?: number
   anchor?: { uuid: string; offset: number }
 }
 
@@ -16,6 +17,7 @@ export function useClaudeAgentScroll(options: {
   active: () => boolean
   initial?: ClaudeAgentScrollPosition
   journalKey?: string
+  historyPages?(): number
   save(position: ClaudeAgentScrollPosition): void
 }) {
   const journal = options.journalKey
@@ -31,7 +33,8 @@ export function useClaudeAgentScroll(options: {
     const bounds = element.getBoundingClientRect()
     const first = [...element.querySelectorAll<HTMLElement>('[data-native-agent-message]')]
       .find(item => item.getBoundingClientRect().bottom > bounds.top)
-    position = { following: following.value, top: element.scrollTop,
+    const historyPages = options.historyPages?.()
+    position = { ...(!following.value && historyPages ? { historyPages } : {}), following: following.value, top: element.scrollTop,
       ...(first ? { anchor: { uuid: first.dataset.nativeAgentMessage!, offset: first.getBoundingClientRect().top - bounds.top } } : {}) }
     if (journal) {
       if (position.following) readingPositions.delete(journal)
@@ -144,5 +147,5 @@ export function useClaudeAgentScroll(options: {
   }, { flush: 'post' })
   watch(options.active, active => { if (active) schedule() })
   onBeforeUnmount(() => { disconnect?.(); if (frame !== undefined) cancelAnimationFrame(frame) })
-  return { following, keepReading, latest, intentRevision: () => intentRevision }
+  return { following, keepReading, latest, position: () => position, intentRevision: () => intentRevision }
 }

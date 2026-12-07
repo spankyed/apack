@@ -121,7 +121,7 @@ import { provideClaudeHoverGroups } from './native-ui-hover.ts'
 import { claudeTranscriptLayout } from './native-transcript-layout.ts'
 import { createClaudeActionKeyHandler } from './native-action-keys.ts'
 import { provideClaudeUiSelection } from './native-ui-selection.ts'
-import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, watch, watchEffect } from 'vue'
 import { useState, useSurface } from '@apackdev/sdk/fe'
 import { queueClaudeUiRetirement, useClaudeViewUnmount } from './native-ui-retirement.ts'
 import TiptapEditor from '@apackdev/ui/components/tiptap/TiptapEditor'
@@ -161,6 +161,7 @@ const paneFocusGrant = ref<string | null>(null)
 let paneFocusRevision = 0, clientSequence = 0
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
+let loadedHistoryPages = 0
 const transcriptScroll = useClaudeAgentScroll({
   viewport: transcriptViewport,
   content: transcriptContent,
@@ -170,6 +171,7 @@ const transcriptScroll = useClaudeAgentScroll({
   journalKey: props.backgroundWorker && JSON.stringify([
     props.threadId, props.backgroundWorker.jobSessionId, scrollTarget.sessionId, scrollTarget.taskId,
   ]),
+  historyPages: () => loadedHistoryPages,
   save: position => emit('scrollPosition', scrollTarget, position),
 })
 const actor: ThreadsState = useSurface(), uiMount = ref<string>(), terminalMount = crypto.randomUUID()
@@ -277,14 +279,49 @@ function restoreComposerFocus() {
 }
 const dismissedOutput = ref<string>()
 const outputActive = computed(() => state.value?.agentInput?.status === 'command_output' && !!state.value.agentInput.output && state.value.agentInput.output.messageId !== dismissedOutput.value)
-function loadEarlierMessages() {
-  const before = state.value?.agent?.olderBefore
-  if (!props.active || (!selectedOwner.value && !props.backgroundWorker) || !uiMount.value || !before || state.value?.agentHistory?.status === 'pending') return
-  const viewport = transcriptViewport.value
-  viewport?.focus({ preventScroll: true })
-  transcriptScroll.keepReading()
+let historyRequest: string | undefined
+let restoreHistory: { uuid: string; pages: number; intent: number } | undefined
+function requestEarlierMessages(before: string) {
+  historyRequest = before
   sendToThreads({ type: 'CLAUDE_UI_AGENT_HISTORY', ...identity(), before })
 }
+function loadEarlierMessages() {
+  const before = state.value?.agent?.olderBefore
+  if (!props.active || (!selectedOwner.value && !props.backgroundWorker) || !uiMount.value || !before
+    || state.value?.agentHistory?.status === 'pending') return
+  transcriptViewport.value?.focus({ preventScroll: true })
+  transcriptScroll.keepReading()
+  restoreHistory = undefined
+  requestEarlierMessages(before)
+}
+// The native mount starts with the newest page. Replay the pages the reader had
+// loaded only until the saved row is present. Each read uses the current owner's cursor.
+watchEffect(() => {
+  const agent = state.value?.agent, receipt = state.value?.agentHistory
+  if (!props.active || !uiMount.value || !snapshot.value?.attachmentId || !agent || agent.taskId !== scrollTarget.taskId
+    || (!selectedOwner.value && !props.backgroundWorker) || receipt?.status === 'pending') return
+  const before = agent.olderBefore
+  if (historyRequest) {
+    if (receipt?.before !== historyRequest) return
+    if (receipt.status === 'error') {
+      historyRequest = undefined
+      restoreHistory = undefined
+      return
+    }
+    if (before === historyRequest) return
+    historyRequest = undefined
+    loadedHistoryPages++
+  }
+  const restore = restoreHistory
+  if (!restore || (!before && !agent.messages.length)) return
+  if (transcriptScroll.following.value || restore.intent !== transcriptScroll.intentRevision()
+    || agent.messages.some(message => message.uuid === restore.uuid)
+    || !before || loadedHistoryPages >= restore.pages) {
+    restoreHistory = undefined
+    return
+  }
+  requestEarlierMessages(before)
+})
 function jumpToLatest() {
   transcriptViewport.value?.focus({ preventScroll: true })
   transcriptScroll.latest()
@@ -359,7 +396,20 @@ function detach() {
   paneFocusGrant.value = null
   retireSubmission()
 }
-watch(() => props.active, active => { detach(); if (active) { uiMount.value = crypto.randomUUID(); renew(); heartbeat = setInterval(renew, 10000) } }, { immediate: true })
+watch(() => props.active, active => {
+  detach()
+  historyRequest = undefined
+  loadedHistoryPages = 0
+  const position = transcriptScroll.position()
+  restoreHistory = active && !transcriptScroll.following.value && position.anchor && position.historyPages
+    ? { uuid: position.anchor.uuid, pages: position.historyPages, intent: transcriptScroll.intentRevision() }
+    : undefined
+  if (active) {
+    uiMount.value = crypto.randomUUID()
+    renew()
+    heartbeat = setInterval(renew, 10000)
+  }
+}, { immediate: true })
 function setPending(value: boolean) { pending.value = value; emit('pending', value || returning.value || stopping.value || commandActive.value) }
 function send(text: string, options: { preserveDraft?: boolean } = {}): Promise<ClaudeAgentComposerSubmitResult> {
   if (text.length > CLAUDE_UI_TEXT_MAX_LENGTH) return Promise.reject(Error(CLAUDE_UI_TEXT_LIMIT_MESSAGE))

@@ -465,7 +465,7 @@ export function mountClaudeUi(options: {
       const read = owner.readAgentHistory
       if (!current() || !read || !agent || agent.olderBefore !== before || agentHistory?.status === 'pending') return
       const baseline = agent
-      agentHistory = { status: 'pending' }; publish(lastState)
+      agentHistory = { status: 'pending', before }; publish(lastState)
       try {
         const page = await read(before)
         if (!current() || !agent) return
@@ -474,10 +474,10 @@ export function mountClaudeUi(options: {
         earlierAgentHistory = { olderBefore: page.olderBefore, textTruncated: page.textTruncated || agent.textTruncated }
         agent = { ...agent, ...earlierAgentHistory, messages: mergedMessages,
           truncated: !!(earlierAgentHistory.olderBefore || earlierAgentHistory.textTruncated) }
-        agentHistory = undefined
+        agentHistory = { status: 'done', before }
         messages.refresh()
       } catch (error) {
-        if (current()) agentHistory = { status: 'error', problem: error instanceof Error ? error.message : 'Earlier Agent messages could not load' }
+        if (current()) agentHistory = { status: 'error', before, problem: error instanceof Error ? error.message : 'Earlier Agent messages could not load' }
       } finally { if (current()) publish(lastState) }
     },
     ready,
