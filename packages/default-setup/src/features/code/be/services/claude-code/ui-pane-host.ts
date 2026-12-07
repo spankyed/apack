@@ -179,6 +179,8 @@ export function createClaudePaneHost(options: {
         if (JSON.stringify(layouts.get(event.id)) !== JSON.stringify(next)) { layouts.set(event.id, next); invalidate() }
         return
       }
+      // Claude's roster leaves the current pane and focus unchanged when it is selected again.
+      if (event.kind === 'show' && event.id === roster?.shown_id) return
       if (!current() || operating || (event.id === null ? event.kind !== 'focus' : !roster?.panes.some(pane => pane.id === event.id))) return
       operating = true
       try {

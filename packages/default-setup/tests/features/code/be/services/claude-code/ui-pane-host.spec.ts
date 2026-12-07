@@ -101,6 +101,28 @@ it('refuses foreign pane controls, hidden-site fields and callbacks from the pre
   await expect(f.host.field({ actionId: input.actionId, revision: 2, kind: 'change', value: 'foreign' })).resolves.toEqual({ handled: false })
   f.host.dispose()
 })
+it('keeps the mounted field and its acknowledged revision when the shown pane is selected again', async () => {
+  const f = fixture()
+  await f.host.start()
+  await vi.advanceTimersByTimeAsync(50)
+  const input = f.nodes()[1]
+  if (input.kind !== 'input') throw Error('input')
+  await f.host.field({ actionId: input.actionId, revision: 1, kind: 'change', value: 'review notes' })
+  await vi.advanceTimersByTimeAsync(50)
+  const drawing = f.host.state?.body
+  const renders = f.ui.render.mock.calls.length
+  f.publish.mockClear()
+
+  await f.host.operate({ kind: 'show', id: 'a' })
+  await vi.advanceTimersByTimeAsync(50)
+
+  expect(f.ui.showPane).not.toHaveBeenCalled()
+  expect(f.ui.render).toHaveBeenCalledTimes(renders)
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.host.state?.body).toBe(drawing)
+  expect(f.nodes()[1]).toMatchObject({ actionId: input.actionId, revision: 1 })
+  f.host.dispose()
+})
 it('retires the old body before publishing a different native pane as shown', async () => {
   const f = fixture()
   await f.host.start()
