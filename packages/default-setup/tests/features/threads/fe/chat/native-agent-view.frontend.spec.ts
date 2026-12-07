@@ -1,15 +1,16 @@
 import { createApp, h, nextTick, reactive, ref, type App } from 'vue'
 import NativeAgentView from '#features/threads/fe/chat/NativeAgentView.vue'
+import type { ClaudeUiPanePresentation } from '#features/code/be/services/claude-code/ui-presentation.ts'
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeNativeTaskDetails, ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 const send = vi.fn(), latest = vi.fn(), keepReading = vi.fn(), following = ref(true)
 let submitAgentDraft: (text: string) => Promise<unknown>
-let context: { nativeUiViews: Record<string, { attachmentId?: string; state: { agent: ClaudeNativeTaskDetails; agentHistory?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentHistory']; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
+let context: { nativeUiViews: Record<string, { attachmentId?: string; state: { agent: ClaudeNativeTaskDetails; panes?: ClaudeUiPanePresentation; agentHistory?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentHistory']; agentInput?: import('#features/code/be/services/claude-code/ui-presentation.ts').ClaudeUiMountState['agentInput'] } }>; nativeTerminalViews: Record<string, ClaudeTerminalViewSnapshot> }, app: App | undefined
 vi.mock('#extensions/terminal/pool.ts', () => ({ mountNativeTerminal: () => ({ fit: () => ({ columns: 80, rows: 24 }), write: () => {},setInputBlocked:vi.fn(), focus: () => {}, detach: () => {} }) }))
 vi.mock('@apackdev/sdk/fe', async () => { const { computed } = await import('vue'); return ({ useSettingsStatus: () => computed(() => 'ready'), useState: () => ({ state: computed(() => ({ data: context })), send: send }),  useSurface: () => ({ send, getSnapshot: () => ({ context, status: 'active' }) }) }) })
 vi.mock('#features/threads/fe/chat/native-agent-scroll.ts', () => ({ useClaudeAgentScroll: () => ({ following, keepReading, latest, intentRevision: () => 0 }) }))
-vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue', () => ({ default: { props: ['disabled', 'focus', 'openSettings', 'send'], setup(props: { send(text: string): Promise<unknown> }, { expose }: { expose(value: unknown): void }) { submitAgentDraft = text => props.send(text); expose({ focus: () => document.querySelector<HTMLInputElement>('[aria-label="Agent draft"]')?.focus() }) }, template: '<div><input aria-label="Agent draft" :disabled="disabled" /><button @click="openSettings">Claude settings</button></div>' } }))
+vi.mock('#features/threads/fe/chat/NativeAgentComposer.vue', () => ({ default: { props: ['disabled', 'focus', 'openSettings', 'send'], setup(props: { send(text: string): Promise<unknown> }, { expose }: { expose(value: unknown): void }) { submitAgentDraft = text => props.send(text); expose({ canGrantPaneFocus: () => false, focus: () => document.querySelector<HTMLInputElement>('[aria-label="Agent draft"]')?.focus() }) }, template: '<div><input aria-label="Agent draft" :disabled="disabled" /><button @click="openSettings">Claude settings</button></div>' } }))
 vi.mock('#features/threads/fe/chat/NativeTranscriptMessage.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@apackdev/ui/components/tiptap/TiptapEditor', () => ({ default: { props: ['modelValue'], template: '<div>{{ modelValue }}</div>' } }))
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); send.mockClear(); latest.mockClear(); keepReading.mockClear(); following.value = true; context = reactive({ nativeUiViews: {}, nativeTerminalViews: {} }) })
@@ -365,4 +366,30 @@ it('preserves even a /config draft when Settings opens, with Agent identity in t
  await nextTick();await nextTick()
  expect(f.root.querySelector<HTMLElement>('.native-agent-view > header')?.style.display).not.toBe('none')
  expect(f.draftChange).not.toHaveBeenCalled()
+})
+
+it('hosts the open native Pane on the selected Agent and retires its controls when the view changes', async () => {
+  const f = await mount()
+  context.nativeUiViews[f.ui].state.panes = {
+    roster: { panes: [{ id: 'checklist', title: 'Checklist', plugin: 'release' }], shown_id: 'checklist', focused_id: null, focus_requested_id: null },
+    body: { status: 'live', tree: { kind: 'button', label: 'Record decision', actionId: 'agent-action' } },
+  }
+  await nextTick()
+  const pane = f.root.querySelector('[data-native-pane-panel]')!
+  expect(pane.getAttribute('data-placement')).toBe('inline')
+  f.button('Record decision').click()
+  expect(send).toHaveBeenCalledWith({ type: 'CLAUDE_UI_PRESS', threadId: 'thread', mountId: f.ui, actionId: 'agent-action' })
+  pane.querySelector('[role="tabpanel"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(send).toHaveBeenCalledWith({ type: 'CLAUDE_UI_PANE', threadId: 'thread', mountId: f.ui, kind: 'focus', id: null })
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'CLAUDE_TERMINAL_TASK', operation: 'background' }))
+
+  f.approvalPending.value = true
+  await nextTick()
+  expect(f.root.querySelector('[data-native-pane-panel]')).toBeNull()
+  f.approvalPending.value = false
+  await nextTick()
+  expect(f.root.querySelector('[data-native-pane-panel]')).not.toBeNull()
+  context.nativeTerminalViews[f.terminal].state!.view = { kind: 'main', revision: 4 }
+  await nextTick()
+  expect(f.root.querySelector('[data-native-pane-panel]')).toBeNull()
 })

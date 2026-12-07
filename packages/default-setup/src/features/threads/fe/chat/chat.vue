@@ -55,7 +55,7 @@
           </div>
         </section>
         <p v-if="agentSelection" role="status" class="px-4 py-3 text-sm text-neutral-400">Opening Agent conversation…</p>
-        <NativeAgentView v-if="focusedAgent && currentThread?.id" :key="JSON.stringify(focusedAgent.target)" :thread-id="currentThread.id" :target="focusedAgent.target" :name="focusedAgent.name" :status-text="focusedAgent.statusText" :active="!nativeTerminalActive" :approval-pending="!!pendingNativeApproval" :panel-decision-pending="!!pendingNativePlan || !!pendingNativeQuestion" :draft="agentDrafts[agentDraftKey(focusedAgent.target)]?.text ?? ''" :draft-snapshot="agentDrafts[agentDraftKey(focusedAgent.target)]?.snapshot" :scroll-position="agentScrollPositions[agentDraftKey(focusedAgent.target)]" @scroll-position="saveAgentScrollPosition" @draft="saveAgentDraft" @draft-snapshot="saveAgentDraftSnapshot" @pending="agentPending = $event" @returning="agentReturning = $event" @returned="returnFromAgent">
+        <NativeAgentView v-if="focusedAgent && currentThread?.id" v-model:pane-rows="paneRows" v-model:pane-columns="paneColumns" :key="JSON.stringify(focusedAgent.target)" :thread-id="currentThread.id" :target="focusedAgent.target" :name="focusedAgent.name" :status-text="focusedAgent.statusText" :active="!nativeTerminalActive" :approval-pending="!!pendingNativeApproval" :panel-decision-pending="!!pendingNativePlan || !!pendingNativeQuestion" :draft="agentDrafts[agentDraftKey(focusedAgent.target)]?.text ?? ''" :draft-snapshot="agentDrafts[agentDraftKey(focusedAgent.target)]?.snapshot" :scroll-position="agentScrollPositions[agentDraftKey(focusedAgent.target)]" @scroll-position="saveAgentScrollPosition" @draft="saveAgentDraft" @draft-snapshot="saveAgentDraftSnapshot" @pending="agentPending = $event" @returning="agentReturning = $event" @returned="returnFromAgent">
           <template #decision="{ restoreFocus }">
             <div v-if="pendingNativePlan" class="flex-1 min-h-0 overflow-hidden px-4 py-2">
               <NativePlanPanel :key="nativePlanReviewKey" v-bind="pendingNativePlan" v-model:review="nativePlanReviewDraft"
@@ -210,7 +210,7 @@
           <!-- Keep the draft/editor mounted while the native process needs a decision. -->
           <!-- Input -->
           <div v-show="mainComposerVisible" class="flex-shrink-0 w-full" :class="$style.inputContainer">
-            <ChatInput ref="mainComposer" :native-pane-dock="nativePaneDock" @native-ui-reconnect="reconnectNativeUi" @native-tools-expanded="nativeToolsExpanded = $event"
+            <ChatInput ref="mainComposer" v-model:pane-rows="paneRows" v-model:pane-columns="paneColumns" :native-pane-dock="nativePaneDock" @native-ui-reconnect="reconnectNativeUi" @native-tools-expanded="nativeToolsExpanded = $event"
               :disabled="!nativeSessionBackgrounded && (nativeAgentsDecisionPending || mainCommandActive || !!taskView?.[1].state && taskView[1].state.view?.kind !== 'main')"
               :disabled-reason="!nativeSessionBackgrounded && taskView?.[1].state ? taskView[1].state.view?.kind === 'agent' ? 'Return to the main conversation in the native interface' : taskView[1].state.view ? undefined : 'Connecting to Claude input' : undefined"
               :native-decision-pending="nativeQuotaDecisionPending"
@@ -434,6 +434,8 @@ const isOnboarding = shell.isOnboarding;
 const composerAreaRef = ref<HTMLElement | null>(null)
 const nativePaneWorkspace = ref<HTMLElement | null>(null)
 const nativePaneDock = ref<HTMLElement | null>(null)
+const paneRows = ref<number>()
+const paneColumns = ref<number>()
 const mainComposerVisible = computed(() => !nativeBackgroundReplyActive.value && !mainPanelActive.value && !mainOutputExpanded.value
   && !pendingNativeApproval.value && !pendingPrintApproval.value && !pendingNativeQuestion.value && !pendingNativePlan.value)
 watch(composerAreaRef, (element, _previous, onCleanup) => {

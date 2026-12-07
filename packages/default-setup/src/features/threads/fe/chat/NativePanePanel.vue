@@ -44,13 +44,16 @@ import { useNativeSelectFocus } from './native-select-focus.ts'
 import NativeUiNode from './NativeUiNode.vue'
 import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'
 import { pressClaudeUiHotkey } from './native-ui-hotkeys.ts'
-const props = defineProps<{ panes: ClaudeUiPanePresentation; focus?: ClaudeUiFocusReply; grantFocus?: string | null; preferredRows?: number; preferredColumns?: number; dockTarget?: HTMLElement; attachmentId?: string; initialFocusRevision?: number }>()
+const props = defineProps<{ panes: ClaudeUiPanePresentation; focus?: ClaudeUiFocusReply; grantFocus?: string | null; preferredRows?: number; preferredColumns?: number; dockTarget?: HTMLElement; inlineHeightLimit?: number; attachmentId?: string; initialFocusRevision?: number }>()
 const emit = defineEmits<{ 'resize-rows': [rows: number | undefined]; 'resize-columns': [columns: number | undefined]; dock: [docked: boolean]; operate: [event: ClaudeUiPaneEvent]; press: [id: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'focus-report': [event: ClaudeUiFocusEvent]; 'return-focus': []; scroll: [event: import('#generated/types.ts').ClaudeUiScrollEvent] }>()
 const shown = computed(() => props.panes.roster.shown_id)
 const activePane = computed(() => props.panes.roster.panes.find(pane => pane.id === shown.value))
 const title = computed(() => activePane.value?.title ?? 'Claude pane')
-const minRows = 2, rowPixels = ref(20), bodyHeightBudget = ref(568), availableHeight = ref(768)
-const maxRows = computed(() => Math.max(minRows, Math.floor(bodyHeightBudget.value / rowPixels.value)))
+const minRows = 2, rowPixels = ref(20), bodyHeightBudget = ref(568), availableHeight = ref(768), paneChrome = ref(0)
+const maxRows = computed(() => {
+  const available = Math.min(bodyHeightBudget.value, props.inlineHeightLimit === undefined ? Infinity : props.inlineHeightLimit - paneChrome.value)
+  return Math.max(minRows, Math.floor(available / rowPixels.value))
+})
 const bodyRows = computed(() => Math.max(minRows, Math.min(maxRows.value, props.preferredRows ?? activePane.value?.rows ?? Math.floor(availableHeight.value / rowPixels.value / 3))))
 const docked = ref(false), cellWidth = ref(0), surfaceWidth = ref(0), dockChrome = ref(0)
 const surfaceColumns = computed(() => cellWidth.value > 0 ? Math.floor(surfaceWidth.value / cellWidth.value) : 0)
@@ -213,6 +216,7 @@ onMounted(() => {
     rowPixels.value = Number.parseFloat(getComputedStyle(body).lineHeight) || 20
     const cardLimit = card && Number.parseFloat(getComputedStyle(card).maxHeight)
     bodyHeightBudget.value = availableHeight.value - 200
+    if (!docked.value) paneChrome.value = pane.offsetHeight - body.offsetHeight
     if (!docked.value && card && cardLimit && Number.isFinite(cardLimit)) {
       // The sticky toolbar covers the draft if a pane takes space the card has already
       // reserved for the transcript. Measure the remaining space in this card.

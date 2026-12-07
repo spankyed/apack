@@ -506,8 +506,8 @@ const nativePromptProblem = ref<string>()
 const nativeDraftTooLong = computed(() => nativePromptProblem.value === CLAUDE_UI_TEXT_LIMIT_MESSAGE)
 const hostPopupActive = ref(false)
 // Keep the person's pane size when panes close/reopen or the plugin changes its request.
-const paneRowsPreference = ref<number>()
-const paneColumnsPreference = ref<number>()
+const paneRowsPreference = defineModel<number>('paneRows')
+const paneColumnsPreference = defineModel<number>('paneColumns')
 const paneDocked = ref(false)
 const paneFocusGrant = ref<string | null>(null)
 // Closing the final Pane unmounts the panel, but the native composer still owns its focus sequence.

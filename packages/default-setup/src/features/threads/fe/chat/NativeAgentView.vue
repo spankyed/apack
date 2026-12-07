@@ -1,5 +1,7 @@
 <template>
-  <section ref="selectionRoot" v-show="active" aria-label="Focused Agent conversation" :tabindex="backgroundWorker ? -1 : undefined" class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'native-agent-view--background': backgroundWorker }" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
+  <section ref="selectionRoot" v-show="active" data-native-pane-workspace aria-label="Focused Agent conversation" class="flex min-h-0 min-w-0 flex-1"
+    :tabindex="backgroundWorker ? -1 : undefined" @keydown.esc="escape" @keydown.capture="nativeActionKey($event, selectionRoot)" @focusout="nativeActionKey.leave($event, selectionRoot)">
+  <div class="native-agent-view flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'native-agent-view--background': backgroundWorker }">
     <header v-show="!panelActive || panelDecisionPending" class="mx-4 mb-2 flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3 pt-2">
       <div class="min-w-0"><p class="native-agent-eyebrow mb-1 text-[10px] uppercase tracking-widest text-neutral-500">Agent conversation</p><h2 class="truncate text-sm font-medium text-neutral-200" :title="displayName">{{ displayName }}</h2><p class="mt-1 text-[11px] text-neutral-500">{{ state?.agent?.status === 'killed' ? 'Stopped' : state?.agent?.status ?? 'Connecting' }}<template v-if="state?.agent?.metadata?.model"> · {{ state.agent.metadata.model }}</template></p></div>
       <div class="flex shrink-0 flex-wrap justify-end gap-2">
@@ -99,9 +101,18 @@
       </div>
     </section>
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
+    <div class="mx-4 shrink-0 overflow-hidden rounded-xl" :class="{ 'mb-2 border border-white/10': pane && !paneDocked }">
+      <NativePanePanel v-if="pane && paneDockTarget" :panes="pane" :focus="snapshot?.focus" :dock-target="paneDockTarget"
+        :attachment-id="snapshot?.attachmentId" :initial-focus-revision="paneFocusRevision" :grant-focus="paneFocusGrant"
+        :preferred-rows="paneRows" :preferred-columns="paneColumns" :inline-height-limit="Math.max(90, Math.min(200, availableHeight / 3))"
+        @dock="paneDocked = $event" @resize-rows="paneRows = $event" @resize-columns="paneColumns = $event"
+        @operate="operatePane" @press="press" @field="field" @scroll="scroll" @focus-report="reportPaneFocus" @return-focus="returnPaneFocus" />
+    </div>
     <NativeAgentComposer v-if="!backgroundWorker || backgroundComposerOpen" :local-draft="!!backgroundWorker" :live-draft-snapshot="!!backgroundWorker" :confirmation-pending="!!commandConfirmation" :thread-id="threadId" v-show="!panelActive && !approvalPending && !panelDecisionPending" ref="agentComposer" :draft="draft" :draft-snapshot="draftSnapshot" :disabled="!active || approvalPending || panelDecisionPending || (!selectedOwner && !backgroundWorker) || backgroundReturning || returning || stopping || panelActive || commandActive || !canFocusInput || state?.status === 'disconnected' || state?.status === 'connecting'" :mount-id="uiMount" :attachment-id="snapshot?.attachmentId" :prompt-revision="snapshot?.promptRevision" :prompt="snapshot?.prompt" :host-request="snapshot?.promptHostRequest" :completion-revision="snapshot?.completionRevision" :completions="snapshot?.completions" :ui="backgroundWorker ? undefined : state" :focus="snapshot?.focus" :status-text="statusText" :send="send" :open-settings="openSettings"
       @draft-snapshot="value => emit('draft-snapshot', target, value)" @leave="backgroundWorker ? toggleBackgroundComposer() : returnToParent()" @draft="emit('draft', target, $event)" @pending="setPending" @edit="edit" @complete="complete" @host="host" @press="press" @field="field" @scroll="scroll" @notice="notice" @focus-report="focus" />
     <slot name="decision" :restore-focus="restoreComposerFocus" />
+  </div>
+  <div ref="paneDockTarget" class="flex shrink-0" />
   </section>
 </template>
 <script setup lang="ts">
@@ -120,6 +131,8 @@ import NativeAgentHandback from '#extensions/blocks/display/NativeAgentHandback.
 import NativeAgentDetails from '#extensions/blocks/display/NativeAgentDetails.vue'
 import NativeSavedBashOutput from '#extensions/blocks/display/NativeSavedBashOutput.vue'
 import NativeAgentComposer from './NativeAgentComposer.vue'
+import NativePanePanel from './NativePanePanel.vue'
+import { claudeClientInput, claudeClientReturnFocus } from './native-client-input.ts'
 import type { ClaudeAgentComposerSubmitResult } from './native-submit.ts'
 import type { ClaudeAgentDraftSnapshot } from './native-agent-draft.ts'
 import NativeRewindPanel from './NativeRewindPanel.vue'
@@ -137,9 +150,15 @@ import type { ThreadsState } from '../state.ts'
 import { CLAUDE_UI_TEXT_LIMIT_MESSAGE, CLAUDE_UI_TEXT_MAX_LENGTH } from '#features/code/common/native-prompt-limits.ts'
 import type { ClaudeBackgroundAgentView, ClaudeBackgroundUiTarget } from '#features/code/common/native-background.ts'
 import type { ClaudeNativeAgentUiTarget } from '#features/code/common/native-terminal.ts'
-import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent } from '#generated/types.ts'
+import type { ClaudePromptEdit, ClaudePromptCompletionRequest, ClaudePromptHostResponse, ClaudeUiFieldEvent, ClaudeUiScrollEvent, ClaudeUiFocusEvent, ClaudeUiNoticeEvent, ClaudeUiPaneEvent } from '#generated/types.ts'
 const props = defineProps<{ threadId: string; target: ClaudeNativeAgentUiTarget; name: string; statusText?: string; draft: string; draftSnapshot?: ClaudeAgentDraftSnapshot; active: boolean; approvalPending?: boolean; panelDecisionPending?: boolean; scrollPosition?: ClaudeAgentScrollPosition; backgroundWorker?: ClaudeBackgroundUiTarget & {agent: ClaudeBackgroundAgentView}; backgroundReturning?: boolean }>()
 const emit = defineEmits<{ draft: [target: ClaudeNativeAgentUiTarget, text: string]; 'draft-snapshot': [target: ClaudeNativeAgentUiTarget, snapshot: ClaudeAgentDraftSnapshot]; pending: [value: boolean]; returning: [value: boolean]; returned: []; 'return-background': []; 'open-background-terminal': [ownerId: string]; 'confirm-background-clear': [commandId: string, text: string]; 'confirm-background-rewind': [panelId: string, text: string]; scrollPosition: [target: ClaudeNativeAgentUiTarget, position: ClaudeAgentScrollPosition] }>()
+const paneRows = defineModel<number>('paneRows')
+const paneColumns = defineModel<number>('paneColumns')
+const paneDockTarget = ref<HTMLElement>()
+const paneDocked = ref(false), availableHeight = ref(0)
+const paneFocusGrant = ref<string | null>(null)
+let paneFocusRevision = 0, clientSequence = 0
 const transcriptViewport = ref<HTMLElement>(), transcriptContent = ref<HTMLElement>()
 const scrollTarget = props.target
 const transcriptScroll = useClaudeAgentScroll({
@@ -163,7 +182,10 @@ const selectionRoot = ref<HTMLElement | null>(null)
 // Budget the composer from its assigned pane, leaving header and readable transcript space.
 watch(selectionRoot, (element, _previous, cleanup) => {
   if (!element) return
-  const update = () => element.style.setProperty('--agent-available-height', `${element.clientHeight}px`)
+  const update = () => {
+    availableHeight.value = element.clientHeight
+    element.style.setProperty('--agent-available-height', availableHeight.value + 'px')
+  }
   const observer = new ResizeObserver(update)
   observer.observe(element); update()
   cleanup(() => observer.disconnect())
@@ -308,6 +330,7 @@ const nativeActionKey = createClaudeActionKeyHandler(() => ({
   if (uiMount.value && attachmentId) sendToThreads({ type: 'CLAUDE_UI_KEY', ...identity(), attachmentId, ...request })
 })
 const identity = () => ({ threadId: props.threadId, mountId: uiMount.value! })
+
 function retireSubmission() {
   const request = submission
   submission = undefined
@@ -332,6 +355,8 @@ function detach() {
     unmountView('CLAUDE_UI_UNMOUNT', identity())
   }
   uiMount.value = undefined
+  clientSequence = 0
+  paneFocusGrant.value = null
   retireSubmission()
 }
 watch(() => props.active, active => { detach(); if (active) { uiMount.value = crypto.randomUUID(); renew(); heartbeat = setInterval(renew, 10000) } }, { immediate: true })
@@ -520,6 +545,37 @@ function focus(value: ClaudeUiFocusEvent) {
 function edit(value: ClaudePromptEdit, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_EDIT', ...identity(), attachmentId, ...value }) }
 function complete(value: ClaudePromptCompletionRequest, attachmentId: string) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_AUTOCOMPLETE', ...identity(), attachmentId, ...value }) }
 function host(value: ClaudePromptHostResponse) { if (uiMount.value) sendToThreads({ type: 'CLAUDE_PROMPT_HOST_RESPONSE', ...identity(), ...value }) }
+provide(claudeClientInput, (id, event) => {
+  if (props.active && selectedOwner.value && uiMount.value) sendToThreads({ type: 'CLAUDE_UI_CLIENT', ...identity(), id, sequence: ++clientSequence, event })
+})
+provide(claudeClientReturnFocus, returnPaneFocus)
+const pane = computed(() => props.active && selectedOwner.value && !props.approvalPending && !props.panelDecisionPending
+  && !panelActive.value && !outputActive.value && !commandActive.value ? state.value?.panes : undefined)
+function operatePane(event: ClaudeUiPaneEvent) {
+  if (pane.value && uiMount.value) sendToThreads({ type: 'CLAUDE_UI_PANE', ...identity(), ...event })
+}
+function reportPaneFocus(event: ClaudeUiFocusEvent) {
+  paneFocusRevision = event.revision
+  focus(event)
+}
+function returnPaneFocus() {
+  if (!props.active || !selectedOwner.value || props.approvalPending || props.panelDecisionPending || !document.hasFocus()) return
+  if (canFocusInput.value && !panelActive.value && !commandActive.value) agentComposer.value?.focus()
+  else transcriptViewport.value?.focus({ preventScroll: true })
+}
+watch(() => pane.value?.roster.focus_requested_id, id => {
+  if (!id || !document.hasFocus()) return
+  const canGrant = !!agentComposer.value?.canGrantPaneFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+  paneFocusGrant.value = canGrant ? id : null
+  operatePane({ kind: 'focus', id: paneFocusGrant.value })
+})
+watch(() => state.value?.panes?.roster.shown_id, (id, previous) => {
+  if (id || !previous || !props.active || !selectedOwner.value || !selectionRoot.value?.contains(document.activeElement)) return
+  if (document.activeElement?.closest('[data-native-pane-panel]')) void nextTick(returnPaneFocus)
+})
+watch(() => pane.value?.roster.focused_id, id => {
+  if (!id && !pane.value?.roster.focus_requested_id) paneFocusGrant.value = null
+})
 onMounted(() => {
   window.addEventListener('blur', nativeActionKey.cancel)
   window.addEventListener('focus', renew)

@@ -338,7 +338,12 @@ async function submit() {
     emit('pending', false)
   }
 }
-defineExpose({ focus: () => editorRef.value?.editor?.commands.focus() })
+function canGrantPaneFocus() {
+  const editor = editorRef.value?.editor
+  return !!editor && editor.isFocused && editor.isEmpty && !editor.view.composing && !submissionBlocked.value
+    && !props.hasAttachments && !props.confirmationPending && !offers.value.length
+}
+defineExpose({ focus: () => editorRef.value?.editor?.commands.focus(), canGrantPaneFocus })
 onBeforeUnmount(() => {
   const editor = editorRef.value?.editor
   if (editor && adoptedEditor === editor) { const snapshot = captureClaudeAgentDraft(editor, editor.view.composing ? committedState : undefined); if (snapshot) { if (snapshot.text !== props.draft) emit('draft', snapshot.text); emit('draft-snapshot', snapshot) } }
