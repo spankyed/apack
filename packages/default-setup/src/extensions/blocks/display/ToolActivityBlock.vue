@@ -112,7 +112,8 @@
           <div class="flex min-w-0 items-center justify-between gap-2 text-[10px] text-neutral-500">
             <span class="min-w-0 truncate" :title="entry.nativeAgent.name">{{ entry.nativeAgent.name }}</span><span class="shrink-0">{{ entry.nativeAgent.status }}</span>
           </div>
-          <div role="status" :aria-label="`Claude agent ${entry.nativeAgent.name} status`" :tabindex="entry.nativeAgent.statusText ? 0 : -1" class="mt-1 max-h-28 min-w-0 overflow-y-auto overscroll-contain rounded text-[11px] leading-4 focus-visible:outline focus-visible:outline-blue-400" data-testid="native-agent-status-text">
+          <div :key="JSON.stringify([entry.nativeAgent.id, entry.nativeAgent.ownerId, entry.nativeAgent.sessionId])" data-native-agent-caption role="status"
+            :aria-label="`Claude agent ${entry.nativeAgent.name} status`" :tabindex="entry.nativeAgent.statusText ? 0 : -1" class="mt-1 max-h-28 min-w-0 overflow-y-auto overscroll-contain rounded text-[11px] leading-4 focus-visible:outline focus-visible:outline-blue-400" data-testid="native-agent-status-text">
             <NativeStatusText v-if="entry.nativeAgent.statusText" terminal-links :text="entry.nativeAgent.statusText" />
           </div>
           <NativeTaskControls v-if="entry.nativeAgent.ownerId && entry.nativeAgent.sessionId" :task="{ ...entry.nativeAgent, ownerId: entry.nativeAgent.ownerId, sessionId: entry.nativeAgent.sessionId }" />
@@ -124,7 +125,7 @@
 
 <script setup lang="ts">
 import { sendToSurface } from '#generated/events.ts'
-import { type PropType, ref, computed, watch, nextTick, inject, onMounted, onBeforeUnmount, defineComponent } from 'vue'
+import { type PropType, ref, computed, watch, nextTick, inject, onMounted, onBeforeUpdate, onUpdated, onBeforeUnmount, defineComponent } from 'vue'
 import { ChevronRight, Wrench, Check, Loader2, X, AlertCircle, ArrowRight } from 'lucide-vue-next'
 import JsonHoverPopup from '@apackdev/ui/components/JsonHoverPopup'
 import { computeLabel } from './tool-activity-label.ts'
@@ -193,6 +194,23 @@ watch(() => props.nativeExpansion, open => { if(open !== undefined)isOpen.value=
 watch(isOpen, open => { if (props.skipNativeGroups && !props.nativeGrouped && props.entries[0]) nativeDrawings?.view(props.entries[0].id, open) })
 
 const listEl = ref<HTMLElement | null>(null)
+let captionFocus: { link: HTMLAnchorElement; caption: HTMLElement } | undefined
+onBeforeUpdate(() => {
+  captionFocus = undefined
+  const link = document.activeElement
+  if (!(link instanceof HTMLAnchorElement) || !listEl.value?.contains(link) || !document.hasFocus()) return
+  const caption = link.closest<HTMLElement>('[data-native-agent-caption]')
+  if (caption) captionFocus = { link, caption }
+})
+onUpdated(() => {
+  const previous = captionFocus
+  captionFocus = undefined
+  // Refresh can remove the link while the same Agent caption remains readable.
+  if (previous && !previous.link.isConnected && previous.caption.isConnected
+    && document.activeElement === document.body && document.hasFocus()) {
+    previous.caption.focus({ preventScroll: true })
+  }
+})
 let userHasToggled = false
 let userHasScrolled = false
 
