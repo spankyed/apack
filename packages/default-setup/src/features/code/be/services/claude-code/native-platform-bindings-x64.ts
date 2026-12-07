@@ -188,6 +188,10 @@ export const claudeNativeLinuxX64Bindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe",
   },
   functionHashes: {
+    // Original standalone Theme command, picker and custom editor.
+    "661b2d361cc5c8225f327b4aa6f302f7b2695af564c0205efe51eb7e284539ba": "5a8a5db1d4cdce8b5a1a33746eeb5dc5653ef741d17aab46b7369fdb76267d92",
+    "0333a3f408c68ec72bd8c5d0777f46e5e145c460013adb5a0ff665bbf7162ae7": "512c20a3a0de7f72d2629f544e84fbaf6edc56d74ca6fd643ac51d1dfbf4578c",
+    "f9135fea064bf5bd257a0413951940263c2393909867f58a00439ac0cda548ca": "e4b975dae2f4c5cfb5c811c4f4e5e7a2e9c138c5c4e9fee8d5c465d3321f1526",
     // Original Model dialog, picker and effort callbacks.
     "d8afa7af196a50bd1800fbb9e233259b1fd00ea8b7669894e7ed387fa2e828f6": "9d1af49440bb244860eface818b44bf35d12f4294bc25234a994366164172bbf",
     "e59ca3065f14c5d3403916fbafb4f95722e8c415dcb366ec927a0a0bca676a48": "ecc9bda7871fab4072d92eca1b68ee0a2d2306ba8ca15f102c03cc6f48291667",

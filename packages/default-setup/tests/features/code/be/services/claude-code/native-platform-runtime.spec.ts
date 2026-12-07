@@ -6,6 +6,7 @@ import { claudeNativeLinuxBindings } from '../../../../../../src/features/code/b
 import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings-x64.ts'
 import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary, rewriteClaudeNativePlatformSelectors } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
+import { claudeTerminalThemePanelRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-theme-panel-runtime.ts'
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { createClaudePrintClientRuntime } from '../../../../../../src/features/code/be/services/claude-code/print-client-runtime.ts'
 
@@ -94,6 +95,36 @@ it('uses the reviewed x64 Model panel, picker and effort producers', () => {
     expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
     expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
   }
+})
+
+it('selects the original standalone Theme producers for each reviewed binary', () => {
+  const selectors = rewriteClaudeNativePlatformSelectors(claudeTerminalThemePanelRuntime)
+  const variants = [
+    fixture('darwin', mac),
+    fixture(),
+    fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64'),
+  ]
+  const actual = variants.map(({ context }) => vm.runInNewContext(
+    selectors + ';[nativeThemePanelHashes.root[0],nativeThemePanelHashes.picker[0],nativeThemePanelHashes.editor[0]]',
+    context,
+  ))
+  expect(actual).toEqual([
+    [
+      '661b2d361cc5c8225f327b4aa6f302f7b2695af564c0205efe51eb7e284539ba',
+      '0333a3f408c68ec72bd8c5d0777f46e5e145c460013adb5a0ff665bbf7162ae7',
+      'f9135fea064bf5bd257a0413951940263c2393909867f58a00439ac0cda548ca',
+    ],
+    [
+      '256d4c261a421cdba7c48ea62af9a4df1af50a543a6586931a15ea4232a96606',
+      'b9f5ab35590945b214b817f84d10a4cb1469872f52ab96cc93f8a47613b31987',
+      '29a33d5abde7e063ff2436553f12b0c3ef2b0a6cdce16e28840519dcc9099a49',
+    ],
+    [
+      '5a8a5db1d4cdce8b5a1a33746eeb5dc5653ef741d17aab46b7369fdb76267d92',
+      '512c20a3a0de7f72d2629f544e84fbaf6edc56d74ca6fd643ac51d1dfbf4578c',
+      'e4b975dae2f4c5cfb5c811c4f4e5e7a2e9c138c5c4e9fee8d5c465d3321f1526',
+    ],
+  ])
 })
 
 it('rewrites native Settings selectors for the exact reviewed Linux binaries', () => {
