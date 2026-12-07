@@ -288,7 +288,14 @@ async function nativeTaskControl(n,binding,request,abort,current){
   if(!['inspect','stop'].includes(request.operation))throw Error('MCP tasks support details and Stop only');
   if(request.operation==='stop'){
    if(task.status!=='running')throw Error('MCP task is no longer running');
-   await n.taskControls.gAe(task.id,{taskRegistry:registry,setAppState:context.setAppState,getAppState:context.getAppState,session:context.session,storageV5:context.storageV5,source:'user'});current();return {stopped:true};
+   await n.taskControls.gAe(task.id,{taskRegistry:registry,setAppState:context.setAppState,getAppState:context.getAppState,session:context.session,storageV5:context.storageV5,source:'user'});
+   current();
+   // Native Stop also returns normally when a task already ended or was removed.
+   // The registry confirms a local stop, independently of any remote cancellation.
+   const latest=registry.get(task.id);
+   if(latest?.type!=='mcp_task'||latest.mcpTaskId!==task.mcpTaskId||latest.serverName!==task.serverName
+     ||latest.status!=='killed'||latest.stoppedByUser!==true)throw Error('Claude MCP task did not confirm Stop');
+   return {stopped:true};
   }
   return {details:{taskId:task.id,name:String(task.description??'MCP task').slice(0,256),status:task.status,canInput:false,canMessage:false,mcp:nativeMcpTaskInfo(n,task),messages:[],truncated:false}};
  }

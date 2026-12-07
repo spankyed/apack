@@ -704,9 +704,13 @@ it('projects the original complete report and warning only for the inspected nat
 })
 
 function mcpFixture() {
-  const task = { id: 'registry-mcp', type: 'mcp_task', description: 'Review workspace', status: 'running', serverName: 'workspace', toolName: 'review', mcpTaskId: 'server-task-42', mcpStatus: 'input_required', startTime: 1000, pollIntervalMs: 5000, protocol: 'sep2663', isBackgrounded: true, parked: undefined as boolean | undefined }
-  const registry = { all: () => ({ [task.id]: task }) }
-  const stop = vi.fn(async () => {}), context = { taskRegistry: registry, session: {}, storageV5: {}, setAppState: vi.fn(), getAppState: vi.fn() }
+  const task = { id: 'registry-mcp', type: 'mcp_task', description: 'Review workspace', status: 'running', serverName: 'workspace', toolName: 'review', mcpTaskId: 'server-task-42', mcpStatus: 'input_required', startTime: 1000, pollIntervalMs: 5000, protocol: 'sep2663', isBackgrounded: true, parked: undefined as boolean | undefined, stoppedByUser: false }
+  const registry = {
+    all: () => ({ [task.id]: task }),
+    get: (id: string): typeof task | undefined => id === task.id ? task : undefined,
+  }
+  const stop = vi.fn(async () => { task.status = 'killed'; task.stoppedByUser = true })
+  const context = { taskRegistry: registry, session: {}, storageV5: {}, setAppState: vi.fn(), getAppState: vi.fn() }
   const runtime = vm.runInNewContext(claudeTerminalTaskRuntime + ';({control:nativeTaskControl,list:nativeMcpTasks})', { Buffer }) as { control: (...args: any[]) => Promise<any>; list: (...args: any[]) => any[] }
   const native = { runtime: { flt: () => undefined }, taskOutputText: { stripVTControlCharacters: (text: string) => text }, taskControls: { gAe: stop } }
   const request = (operation: string, id = task.id, current: () => void = vi.fn()) => runtime.control(native, {toolContext: () => context}, {operation,task_id:id}, new AbortController(), current)
@@ -734,11 +738,25 @@ it('uses original MCP user-stop and rejects foreign, pending and Agent-only oper
   const f=mcpFixture();expect(await f.request('stop')).toEqual({stopped:true})
   expect(f.stop).toHaveBeenCalledExactlyOnceWith(f.task.id,expect.objectContaining({taskRegistry:f.registry,session:f.context.session,storageV5:f.context.storageV5,source:'user'}))
   f.stop.mockClear()
+  f.task.status='running';f.task.stoppedByUser=false
   for(const operation of ['input','send','foreground'])await expect(f.request(operation)).rejects.toThrow('details and Stop only')
   await expect(f.request('stop','foreign')).rejects.toThrow('no longer owned')
   f.task.status='pending';expect(f.list()[0].canStop).toBe(false)
   await expect(f.request('stop')).rejects.toThrow('no longer running');expect(f.stop).not.toHaveBeenCalled()
 })
+it.each(['completed', 'failed', 'killed without a user marker', 'still running', 'removed', 'replaced'])('does not acknowledge MCP Stop when the native callback resolves but the task is %s', async state => {
+  const f = mcpFixture()
+  f.stop.mockImplementationOnce(async () => {
+    if (state === 'removed') f.registry.get = () => undefined
+    else if (state === 'replaced') f.registry.get = () => ({
+      ...f.task, mcpTaskId: 'replacement-server-task', status: 'killed', stoppedByUser: true,
+    })
+    else if (state === 'killed without a user marker') f.task.status = 'killed'
+    else if (state !== 'still running') f.task.status = state
+  })
+  await expect(f.request('stop')).rejects.toThrow('Claude MCP task did not confirm Stop')
+})
+
 it('does not acknowledge MCP Stop after native refusal or owner replacement', async () => {
   const f=mcpFixture();f.stop.mockRejectedValueOnce(Error('Native refusal'))
   await expect(f.request('stop')).rejects.toThrow('Native refusal')
