@@ -375,6 +375,12 @@ export function rewriteClaudePromptDocument(snapshot: ClaudePromptDocument, fram
       const normalized = normalizedClaudePromptOffsets(frame.text, canonicalText, offsets, frame.cursor)
       sourceOffsets = normalized?.offsets
       if (!located && normalized?.cursor !== undefined) located = locateSerializedCaret(normalized.cursor)
+      // A Setext underline is the end of the source but has no visible caret.
+      // The parsed heading proves that the same draft ends at its title in canonical Markdown.
+      if (!located && frame.cursor === frame.text.length && parsed.lastChild?.type.name === 'heading'
+        && /\n {0,3}(?:=+|-+)[ \t]*$/.test(frame.text)) {
+        located = locateSerializedCaret(canonicalText.length)
+      }
     }
     if (!located) return
     let {doc} = located

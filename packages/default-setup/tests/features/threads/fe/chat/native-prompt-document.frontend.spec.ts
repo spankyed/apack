@@ -597,6 +597,23 @@ it('normalizes decorated native fills and preserves their paint through app ackn
   bridge.dispose()
 })
 
+it('keeps a decorated Setext heading rich when a native fill ends at its closing rule', () => {
+  const send = vi.fn(), bridge = bindClaudePromptEditor(editor, send, vi.fn())
+  const raw = 'Review the release\n=================='
+  const canonical = '# Review the release'
+  try {
+    expect(bridge.fillDraft({
+      mode: 'replace',
+      text: raw,
+      decorations: [{ start: 11, end: 18, underline: true }],
+    }, bridge.revision)).toBe(true)
+    expect(bridge.readDraft()).toEqual({ text: canonical, cursor: canonical.length })
+    const request = send.mock.lastCall![0]
+    bridge.receive({ revision: request.revision, status: 'applied', frame: { text: request.text, cursor: request.cursor } })
+    expect(editor.view.dom.querySelector('h1 .claude-prompt-decoration')?.textContent).toBe('release')
+  } finally { bridge.dispose() }
+})
+
 it('paints the first inline-code character after normalizing a mixed native fill', () => {
   const bridge = bindClaudePromptEditor(editor, vi.fn(), vi.fn())
   const raw = 'Release notes\n=============\n\n> __Plan__ for review with `` notes ``.\n\nRepeat notes in plain text.'
