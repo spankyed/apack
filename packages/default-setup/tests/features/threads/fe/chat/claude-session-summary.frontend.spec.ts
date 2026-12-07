@@ -3,7 +3,7 @@ import ClaudeSessionArtifact from '#extensions/artifacts/viewers/claude-session-
 import type { ClaudeTerminalViewSnapshot } from '#features/threads/be/claude-terminal-views.ts'
 import type { ClaudeNativeTerminalState } from '#features/code/common/native-terminal.ts'
 
-const currentThread = ref<{ id: string; context: { claudeCode: { sessionId: string; chatState: string; turns?: number; nativeContinuation?: { sessionId: string } } } }>()
+const currentThread = ref<{ id: string; context: { claudeCode: { sessionId: string; chatState: string; model?: string; turns?: number; nativeContinuation?: { sessionId: string } } } }>()
 const terminalViews = ref<Record<string, ClaudeTerminalViewSnapshot & { threadId: string; queueComposer?: boolean }>>({})
 vi.mock('#generated/fe.ts', () => ({
   useSurfaceState: (_surface: string, select: (state: Record<string, unknown>) => unknown) => computed(() => select({
@@ -85,6 +85,28 @@ it('uses the singular label for one native session turn', async () => {
   }
 })
 
+
+it('shows the reported model once Claude provides it during the first turn', async () => {
+  currentThread.value = { id: 'thread', context: { claudeCode: { sessionId: 'session', chatState: 'working' } } }
+  terminalViews.value = {}
+  const root = document.createElement('div')
+  const app = createApp({ render: () => h(ClaudeSessionArtifact, { artifact: {} as never }) })
+  const summary = () => root.querySelector('summary')?.textContent
+  app.mount(root)
+  try {
+    expect(summary()).not.toContain('Model unavailable')
+    expect(summary()).toContain('0 turns')
+    expect(summary()).toContain('Details')
+
+    currentThread.value.context.claudeCode.model = 'claude-opus-5-5'
+    await nextTick()
+
+    expect(summary()).toContain('claude-opus-5-5')
+    expect(summary()).toContain('0 turns')
+  } finally {
+    app.unmount()
+  }
+})
 
 it('displays the saved title only for the currently open session', async () => {
   currentThread.value = { id: 'thread', context: { claudeCode: { sessionId: 'old', chatState: 'success' } } }
