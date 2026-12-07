@@ -1,5 +1,5 @@
 <template>
-  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @focusout="restoreFocusAfterMove" @click.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel" @lostpointercapture="cancel">
+  <div ref="region" :data-native-client="node.id" :data-native-plugin="node.plugin" tabindex="0" class="native-client relative min-w-0 overflow-hidden font-mono outline-none after:pointer-events-none after:absolute after:inset-0 focus-within:after:ring-1 focus-within:after:ring-inset focus-within:after:ring-blue-400" :style="style" @focus.self="focusKeyboard" @focusout="restoreFocusAfterMove" @click.capture="capturedClick" @auxclick.capture="capturedClick" @click="focusClient" @keydown="key" @pointerdown.capture="beginPointerClick" @pointerdown="pointer" @pointermove="pointer" @pointerup="pointer" @pointerenter="pointer" @pointerleave="pointer" @pointercancel="cancel" @lostpointercapture="cancel">
     <slot />
     <textarea v-if="visible && node.keys" :key="node.id" ref="textInput" :data-native-client-text-input="node.id" aria-label="Client text input" tabindex="-1" rows="1" maxlength="16384" autocomplete="off" autocapitalize="off" :spellcheck="false" class="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0" @compositionstart="compositionStart" @compositionupdate="compositionUpdate" @compositionend="compositionEnd" @input="textChanged" />
     <span v-if="compositionPreview" data-native-client-composition aria-hidden="true" class="pointer-events-none absolute bottom-0 left-0 max-w-full truncate rounded bg-neutral-800 px-1 text-neutral-100 underline decoration-blue-400">{{ compositionPreview }}</span>
@@ -68,7 +68,7 @@ function textChanged(event:Event){
  if (duplicate) return
  commitText(text)
 }
-let suppressPointerClick=false
+let pointerClickSuppression: 'cancelled' | 'retired' | undefined
 let lastPointer={x:0,y:0}
 let observer:ResizeObserver|undefined,frame:number|undefined,lastLayout='',captured:HTMLElement|undefined,pointerId:number|undefined,pending:Extract<ClaudeUiClientInput,{kind:'pointer'}>|undefined
 const cell=()=>({width:Math.max(1,(measure.value?.getBoundingClientRect().width??800)/100),height:Math.max(1,measure.value?.getBoundingClientRect().height||20)})
@@ -85,7 +85,17 @@ function layout(){
 }
 function schedule(){if(frame===undefined)frame=requestAnimationFrame(()=>{layout();flush()})}
 function flush(){if(pending){send?.(props.node.id,pending);pending=undefined}}
-function capturedClick(event:MouseEvent){if(suppressPointerClick&&event.detail>0){suppressPointerClick=false;event.preventDefault();event.stopImmediatePropagation();focusClient(event)}}
+function beginPointerClick(){
+ if(pointerId===undefined)pointerClickSuppression=undefined
+}
+function capturedClick(event:MouseEvent){
+ const suppression=pointerClickSuppression
+ if(!suppression||event.detail===0)return
+ pointerClickSuppression=undefined
+ event.preventDefault()
+ event.stopImmediatePropagation()
+ if(suppression==='cancelled')focusClient(event)
+}
 function focusClient(event:MouseEvent){if(visible.value&&props.node.keys&&event.target instanceof HTMLElement&&!event.target.closest('input,textarea,select'))region.value?.focus({preventScroll:true})}
 function key(event:KeyboardEvent){
  if(!visible.value||(event.target!==region.value&&event.target!==textInput.value)||composing||event.isComposing||event.key==='Process'||event.key==='Dead')return
@@ -109,7 +119,6 @@ function pointer(event:PointerEvent){
  if(!['enter','leave'].includes(type))lastPointer={x:Math.floor(x),y:Math.floor(y)}
  const input:Extract<ClaudeUiClientInput,{kind:'pointer'}>={kind:'pointer',type,...lastPointer,...(!['enter','leave'].includes(type)?{fine:{x,y}}:{}),...(button?{button}:{}),...(event.ctrlKey?{ctrl:true}:{}),...(event.shiftKey?{shift:true}:{}),...(event.altKey?{alt:true}:{})}
  if(type==='down'){
-  suppressPointerClick=false
   const target=event.target instanceof HTMLElement?event.target:region.value
   if(!target.closest('button,input,textarea,select,a'))region.value.focus({preventScroll:true})
   target.setPointerCapture?.(event.pointerId);captured=target;pointerId=event.pointerId
@@ -118,7 +127,7 @@ function pointer(event:PointerEvent){
  if(pointerId!==undefined){event.stopPropagation();if(type==='move')event.preventDefault()}
  if(type==='up'){
   const action=captured?.closest('button,a'),hit=action&&document.elementFromPoint(event.clientX,event.clientY)
-  suppressPointerClick=!!action&&!action.contains(hit||null)
+  pointerClickSuppression=action&&!action.contains(hit||null)?'cancelled':undefined
   release()
  }
 }
@@ -130,7 +139,7 @@ function release(){
 function cancel(event:PointerEvent){
  if(!live||!visible.value||!props.node.pointer||pointerId!==event.pointerId)return
  if(event.type==='lostpointercapture'&&event.target!==captured)return
- suppressPointerClick=!!captured?.closest('button,a')
+ pointerClickSuppression=captured?.closest('button,a')?'cancelled':undefined
  flush()
  send?.(props.node.id,{kind:'pointer',type:'up',...lastPointer})
  release()
@@ -138,7 +147,9 @@ function cancel(event:PointerEvent){
 }
 /** Retiring a drawing drops queued movement; only its captured Client may receive the release. */
 function retirePointer(clientId=props.node.id){
- pending=undefined;suppressPointerClick=false
+ pending=undefined
+ // Releasing capture can still leave a browser click queued for the control.
+ if(pointerId!==undefined&&captured?.closest('button,a'))pointerClickSuppression='retired'
  if(frame!==undefined){cancelAnimationFrame(frame);frame=undefined}
  if(pointerId!==undefined)send?.(clientId,{kind:'pointer',type:'up',...lastPointer})
  release()

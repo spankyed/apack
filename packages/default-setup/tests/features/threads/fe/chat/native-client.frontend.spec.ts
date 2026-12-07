@@ -235,6 +235,30 @@ it.each(['replacement', 'collapse'] as const)('blocks late IME input after Clien
  expect(send.mock.calls.filter(([,event])=>event.kind==='key')).toEqual([[node.value.id,{kind:'key',key:'新'}]])
 })
 
+it.each(['click', 'auxclick'])('blocks a pointer %s after Client pointer withdrawal and admits fresh activation', async activation => {
+ const {region,node,send}=await mount()
+ const action=region.querySelector('button')!
+ const delivered=vi.fn()
+ const mainDraft=document.body.appendChild(document.createElement('textarea'))
+ action.addEventListener(activation,delivered)
+ const button=activation==='click'?0:1
+ const down=()=>action.dispatchEvent(pointer('pointerdown',{pointerId:7,button,bubbles:true}))
+ const click=(detail:number)=>action.dispatchEvent(new MouseEvent(activation,{detail,button,bubbles:true,cancelable:true}))
+
+ down()
+ node.value={...node.value,pointer:false}
+ await nextTick()
+ mainDraft.focus()
+ expect(click(1)).toBe(false)
+ expect(delivered).not.toHaveBeenCalled()
+ expect(document.activeElement).toBe(mainDraft)
+ expect(send.mock.calls.filter(([,event])=>event.kind==='pointer').map(([,event])=>event.type)).toEqual(['down','up'])
+
+ down()
+ expect(click(1)).toBe(true)
+ expect(delivered).toHaveBeenCalledTimes(1)
+})
+
 it.each(['replacement','pointer-withdrawal','collapse','unmount'] as const)('retires queued pointer work on %s without forwarding it to a replacement',async change=>{
  const frames=new Map<number,FrameRequestCallback>();let sequence=0
  vi.spyOn(globalThis,'requestAnimationFrame').mockImplementation(callback=>{frames.set(++sequence,callback);return sequence})
