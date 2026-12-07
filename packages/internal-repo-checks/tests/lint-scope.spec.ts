@@ -115,19 +115,18 @@ describe("the lint gate's scaffold exclusion", () => {
 describe('a lint disable that names a rule nothing enables', () => {
   const DISABLE = /\/[/*]\s*(?:es|ox)lint-disable(?:-next-line|-line)?\s+([^\n*]+)/g;
 
-  /** The rules oxlint runs, which is the `correctness` category and nothing else, from oxlint's own listing */
+  /**
+   * The rules oxlint runs, which is the `correctness` category and nothing else, from oxlint's own listing in its
+   * JSON form: one entry per rule, naming its category, where the text form is a layout for people to read
+   */
   async function correctnessRules(): Promise<Set<string>> {
-    const { stdout: listing } = await execFileWhileWorking(path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint'), ['--rules'],
-      { cwd: REPO_ROOT });
-    const rules = new Set<string>();
-    let category = '';
-    for (const line of listing.split('\n')) {
-      const heading = /^##\s+(\w+)/.exec(line);
-      if (heading) category = heading[1]!.toLowerCase();
-      const row = /^\|\s*([a-z][\w-]*)\s*\|/.exec(line);
-      if (row && category === 'correctness') rules.add(row[1]!);
-    }
-    expect(rules.size, "oxlint's `--rules` listing parsed no correctness rule, so every name below would fail")
+    const { stdout: listing } = await execFileWhileWorking(path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint'),
+      ['--rules', '-f', 'json'], { cwd: REPO_ROOT });
+    const rules = new Set((JSON.parse(listing) as { value?: string; category?: string }[])
+      .filter(({ category }) => category === 'correctness')
+      .map(({ value }) => value ?? '')
+      .filter((value) => value !== ''));
+    expect(rules.size, "oxlint's `--rules` listing named no correctness rule, so every name below would fail")
       .toBeGreaterThan(0);
     return rules;
   }
