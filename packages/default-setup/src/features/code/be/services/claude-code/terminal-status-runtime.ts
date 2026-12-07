@@ -65,7 +65,7 @@ if(config.uiSocketPath&&typeof execve==='function')process.execve=function(execu
  return Reflect.apply(execve,this,[executable,argv,environment]);
 };
 let readNativeHelperPolicy,readNativeHelperCommands,isNativeHelperFilePolicyCurrent,mainReconciliationBound=false;
-const observer=installNativeHelperObserver({reconcileSignalledMain:()=>mainReconciliationBound,resolveConfig:()=>configUrl,readPolicy:()=>readNativeHelperPolicy?.(),readCommands:()=>readNativeHelperCommands?.(),isFilePolicyCurrent:kind=>isNativeHelperFilePolicyCurrent?.(kind),onReady:async()=>{
+const observer=installNativeHelperObserver({reconcileSignalledMain:()=>mainReconciliationBound,resolveConfig:()=>configUrl,readPolicy:()=>readNativeHelperPolicy?.(),readCommands:()=>readNativeHelperCommands?.(),isFilePolicyCurrent:(kind,startedWallTime)=>isNativeHelperFilePolicyCurrent?.(kind,startedWallTime),onReady:async()=>{
  if(config.uiSocketPath){const ui=await import('./ui.mjs');await ui.prepareNativeHelperPolicy();ui.bindNativeHelperObservationReader(()=>({pending:observer.mainObservationPending,receipt:observer.mainObservation??null}));readNativeHelperPolicy=ui.readNativeHelperPolicy;readNativeHelperCommands=ui.readNativeHelperCommands;isNativeHelperFilePolicyCurrent=ui.isNativeHelperFilePolicyCurrent;
   if(!config.jobSessionId){
    ui.bindNativeMainStatusReconciliation({startedAt:()=>observer.signalledMainStartedAt,reconcile:observer.reconcileMainStatus});

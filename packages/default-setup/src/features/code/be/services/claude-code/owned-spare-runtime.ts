@@ -19,7 +19,7 @@ export async function startOwnedWarmSpare(config,spareDirectory){
   },
   readPolicy:()=>policy.readNativeHelperPolicy(),
   readCommands:()=>policy.readNativeHelperCommands(),
-  isFilePolicyCurrent:kind=>policy.isNativeHelperFilePolicyCurrent(kind),
+  isFilePolicyCurrent:(kind,startedWallTime)=>policy.isNativeHelperFilePolicyCurrent(kind,startedWallTime),
   async onReady({configUrl}){const ui=await import(new URL('./ui.mjs',configUrl));await ui.prepareNativeHelperPolicy();ui.bindNativeHelperObservationReader(()=>({pending:observer.mainObservationPending,receipt:observer.mainObservation??null}));},
  });
  // The native claim updates argv and the rendezvous together. An owned worker can

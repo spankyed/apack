@@ -22,7 +22,7 @@ const installed=function(...args){
  let held;try{held=ensureConfig()}catch{warn()}
  if(!held||closed)return Reflect.apply(original,this,args);
  const {config,configUrl}=held;
- const startedAt=process.hrtime.bigint().toString();let startedGenerations,policyKey,commands;try{policyKey=readPolicy?.()}catch{}try{const current=readCommands();if(current)commands={...current}}catch{}try{startedGenerations=JSON.parse(readFileSync(configUrl,'utf8')).generations}catch{}
+ const startedWallTime=Date.now(),startedAt=process.hrtime.bigint().toString();let startedGenerations,policyKey,commands;try{policyKey=readPolicy?.()}catch{}try{const current=readCommands();if(current)commands={...current}}catch{}try{startedGenerations=JSON.parse(readFileSync(configUrl,'utf8')).generations}catch{}
  const result=Reflect.apply(original,this,args),child=this;
  const executedCommand=child.spawnargs?.at(-1);
  const argument=value=>/^[A-Za-z0-9_./:=@+,-]+$/.test(value)?value:"'"+value.replaceAll("'", "'\"'\"'")+"'";
@@ -54,7 +54,7 @@ const installed=function(...args){
     const current=readCommands();
     if(!current||current[kind]!==commands[kind]||(current.prefix??null)!==(commands.prefix??null))return false;
    }
-   return isFilePolicyCurrent?.(kind)!==false;
+   return isFilePolicyCurrent?.(kind,startedWallTime)!==false;
   }catch{return false}
  }
  if(!scopeCurrent())return;
