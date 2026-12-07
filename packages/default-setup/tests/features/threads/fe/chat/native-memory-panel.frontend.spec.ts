@@ -65,6 +65,39 @@ it('withdraws an actionable Auto-dream toggle when refreshed managed policy lock
   expect(document.body.textContent).toContain('off · managed')
 })
 
+it.each(['Auto-memory', 'Auto-dream'] as const)(
+  'discards a late %s acknowledgement after managed policy changes',
+  async (preference) => {
+    const { state, dialog } = await fixture({ shown: true, enabled: false, toggleable: true, status: 'off', detail: '' })
+    const memory = preference === 'Auto-memory'
+    const field = memory ? 'auto_memory' : 'auto_dream'
+    const changed = `Turn ${preference} ${memory ? 'on' : 'off'}`
+    const original = `Turn ${preference} ${memory ? 'off' : 'on'}`
+    const button = (label: string) => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+    const write = Promise.withResolvers<{ ok: true; value: { dialog: ClaudeMemoryDialog } }>()
+    const refresh = Promise.withResolvers<{ ok: true; value: { dialog: ClaudeMemoryDialog } }>()
+    ask.mockReturnValueOnce(write.promise).mockReturnValueOnce(refresh.promise)
+
+    button(original)!.click()
+    state.managedSettingsRevision++
+    await nextTick()
+    write.resolve({
+      ok: true, value: { dialog: { ...dialog, [field]: { ...dialog[field], enabled: !memory, status: 'superseded' } } },
+    })
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(3))
+    expect(ask.mock.calls[2]![1].action).toEqual({ kind: 'read' })
+    expect(button(changed)).toBeNull()
+    expect(button(original)?.disabled).toBe(true)
+    expect(document.body.textContent).not.toContain('superseded')
+
+    refresh.resolve({
+      ok: true, value: { dialog: { ...dialog, [field]: { ...dialog[field], toggleable: false, status: 'Managed preference' } } },
+    })
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Managed preference'))
+    expect(button(original)?.disabled).toBe(true)
+  },
+)
+
 it('keeps Auto-dream hidden when the native catalog does not admit it', async () => {
   await fixture({ shown: false, status: 'off', detail: '' })
   expect(document.body.textContent).not.toContain('Auto-dream')

@@ -113,13 +113,16 @@ function load(enabled?: boolean) {
 
 async function operate(action: ClaudeMemoryRequest['action']) {
   if (pending.value || lifetime.signal.aborted) return
-  if ((action.kind === 'setAutoMemory' || action.kind === 'setAutoDream') && preferenceDisabled.value) return
+  const changesPreference = action.kind === 'setAutoMemory' || action.kind === 'setAutoDream'
+  if (changesPreference && preferenceDisabled.value) return
+  const usesManagedSettings = action.kind === 'read' || changesPreference
+  const isCurrent = () => !lifetime.signal.aborted && !(usesManagedSettings && managedSettingsStale.value)
   if (action.kind === 'read') readPolicyRevision.value = props.managedSettingsRevision
   pendingAction.value = action.kind
   problem.value = undefined
   try {
     const outcome = await ask('threads', { type: 'CLAUDE_MEMORY', ...props.target, action }, { signal: lifetime.signal })
-    if (lifetime.signal.aborted || (action.kind === 'read' && managedSettingsStale.value)) return
+    if (!isCurrent()) return
     if (!outcome.ok) { problem.value = outcome.failure.message; return }
     if (outcome.value.path) {
       if (action.kind === 'createInstruction') editFile(outcome.value.path)
@@ -133,7 +136,7 @@ async function operate(action: ClaudeMemoryRequest['action']) {
     dialog.value = outcome.value.dialog
     if (!dialog.value) problem.value = 'Preference saved. Refresh to read the effective status.'
   } catch (error) {
-    if (!lifetime.signal.aborted) problem.value = error instanceof Error ? error.message : 'Claude memory could not load'
+    if (isCurrent()) problem.value = error instanceof Error ? error.message : 'Claude memory could not load'
   } finally { pendingAction.value = undefined }
 }
 function editFile(path: string) {
