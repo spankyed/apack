@@ -546,8 +546,9 @@ const copyMessageText = async () => {
 </script>
 
 <style lang="scss" scoped>
-// Interactive fields keep the toolbar below the bubble and after the field in tab order.
-.message-layout:has(:deep(.native-field)) > .message-actions {
+// Keep the toolbar clear of interactive transcript content and after it in tab order.
+.message-layout:has(:deep(.native-field)) > .message-actions,
+.message-layout:has(:deep([data-native-transcript] :is(button:enabled:not([aria-disabled="true"]), a[href], [data-native-client]))) > .message-actions {
   position: static;
   display: flex;
   justify-content: flex-end;
