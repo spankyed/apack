@@ -83,6 +83,19 @@ it('uses the x64 native module identities and the same reviewed API surface', as
   expect(f.api.nativeFunctionHash(hash)).toBe(x64.functionHashes[hash])
 })
 
+it('uses the reviewed x64 Model panel, picker and effort producers', () => {
+  const x64 = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
+  for (const [selector, expected] of [
+    ['d8afa7af196a50bd1800fbb9e233259b1fd00ea8b7669894e7ed387fa2e828f6', '9d1af49440bb244860eface818b44bf35d12f4294bc25234a994366164172bbf'],
+    ['e59ca3065f14c5d3403916fbafb4f95722e8c415dcb366ec927a0a0bca676a48', 'ecc9bda7871fab4072d92eca1b68ee0a2d2306ba8ca15f102c03cc6f48291667'],
+    ['cc13401c36b04a99e33d816a7f89fa08eaad44657a2933747d41c1b839be8451', '98a6efcf29ad1ec691d3d2991c91da59254d76f92ef75e547924481540f1bacb'],
+    ['4b7c3cb9a810ed389a53e1ec6b12034927df01c937b11d429b2bc7cec5aa7212', '9bf05afe26e34418816c91242ab4158f49a3cabe1a44949a1d9ee5a9f109d604'],
+  ]) {
+    expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
+    expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
+  }
+})
+
 it('rewrites native Settings selectors for the exact reviewed Linux binaries', () => {
   const arm = fixture()
   const x64 = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
