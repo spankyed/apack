@@ -103,7 +103,7 @@
     <p v-if="selectedOwner && state?.agent?.externalPane && state.agent.status === 'running'" class="mx-4 mb-2 text-xs text-neutral-400">Reply directly in the teammate’s terminal pane.</p>
     <div class="mx-4 shrink-0 overflow-hidden rounded-xl" :class="{ 'mb-2 border border-white/10': pane && !paneDocked }">
       <NativePanePanel v-if="pane && paneDockTarget" :panes="pane" :focus="snapshot?.focus" :dock-target="paneDockTarget"
-        :attachment-id="snapshot?.attachmentId" :initial-focus-revision="paneFocusRevision" :grant-focus="paneFocusGrant"
+        :attachment-id="snapshot?.attachmentId" :initial-focus-revision="paneFocusRevision" :grant-focus="paneFocusGrant" :can-grant-focus="canGrantPaneFocus"
         :preferred-rows="paneRows" :preferred-columns="paneColumns" :inline-height-limit="Math.max(90, Math.min(200, availableHeight / 3))"
         @dock="paneDocked = $event" @resize-rows="paneRows = $event" @resize-columns="paneColumns = $event"
         @operate="operatePane" @press="press" @field="field" @scroll="scroll" @focus-report="reportPaneFocus" @return-focus="returnPaneFocus" />
@@ -563,18 +563,21 @@ function returnPaneFocus() {
   if (canFocusInput.value && !panelActive.value && !commandActive.value) agentComposer.value?.focus()
   else transcriptViewport.value?.focus({ preventScroll: true })
 }
-watch(() => pane.value?.roster.focus_requested_id, id => {
-  if (!id || !document.hasFocus()) return
-  const canGrant = !!agentComposer.value?.canGrantPaneFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
-  paneFocusGrant.value = canGrant ? id : null
-  operatePane({ kind: 'focus', id: paneFocusGrant.value })
+function canGrantPaneFocus() {
+  return !!agentComposer.value?.canGrantPaneFocus() && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+}
+watch(() => pane.value?.focusRequest?.revision, () => {
+  const offer = pane.value?.focusRequest
+  if (!offer || !document.hasFocus()) return
+  paneFocusGrant.value = canGrantPaneFocus() ? offer.id : null
+  operatePane({ kind: 'focus', id: paneFocusGrant.value, requestRevision: offer.revision })
 })
 watch(() => state.value?.panes?.roster.shown_id, (id, previous) => {
   if (id || !previous || !props.active || !selectedOwner.value || !selectionRoot.value?.contains(document.activeElement)) return
   if (document.activeElement?.closest('[data-native-pane-panel]')) void nextTick(returnPaneFocus)
 })
 watch(() => pane.value?.roster.focused_id, id => {
-  if (!id && !pane.value?.roster.focus_requested_id) paneFocusGrant.value = null
+  if (!id && !pane.value?.focusRequest) paneFocusGrant.value = null
 })
 onMounted(() => {
   window.addEventListener('blur', nativeActionKey.cancel)

@@ -23,7 +23,7 @@
         @dragover.prevent
         @drop.prevent="onDrop">
         <NativePanePanel v-if="nativeUi?.panes && nativePaneDock" :dock-target="nativePaneDock" :attachment-id="nativePrompt?.attachmentId" :preferred-rows="paneRowsPreference" :preferred-columns="paneColumnsPreference"
-          :panes="nativeUi.panes" :focus="nativeFocus" :grant-focus="paneFocusGrant" :initial-focus-revision="nativePaneFocusRevision"
+          :panes="nativeUi.panes" :focus="nativeFocus" :grant-focus="paneFocusGrant" :can-grant-focus="canGrantPaneFocus" :initial-focus-revision="nativePaneFocusRevision"
           @resize-rows="paneRowsPreference = $event" @resize-columns="paneColumnsPreference = $event" @dock="paneDocked = $event"
           @operate="emit('native-ui-pane', $event)" @press="(id, href) => emit('native-ui-press', id, href)" @field="emit('native-ui-field', $event)" @scroll="emit('native-ui-scroll', $event)" @focus-report="reportNativePaneFocus" @return-focus="focusComposer" />
         <StatusIndicator v-if="!nativeConnectionInterrupted || isBusy" :anchor="inputCardRef" />
@@ -516,12 +516,17 @@ function reportNativePaneFocus(event: import('#features/code/be/services/claude-
   nativePaneFocusRevision = event.revision
   emit('native-ui-focus', event)
 }
-watch(() => props.nativeUi?.panes?.roster.focus_requested_id, id => {
-  if (!id || !document.hasFocus()) return
+function canGrantPaneFocus() {
   const editor = tiptapRef.value?.editor
-  const allowed = !!editor && editor.isFocused && !editor.view.composing && !editor.state.doc.textContent.trim() && !props.disabled && !props.isBusy && !submitting.value && !hasAttachments.value && !hostPopupActive.value && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
-  paneFocusGrant.value = allowed ? id : null
-  emit('native-ui-pane', { kind: 'focus', id: paneFocusGrant.value })
+  return !!editor && editor.isFocused && editor.view.dom === document.activeElement && !editor.view.composing
+    && editor.isEmpty && !props.disabled && !props.isBusy && !submitting.value
+    && !hasAttachments.value && !hostPopupActive.value && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+}
+watch(() => props.nativeUi?.panes?.focusRequest?.revision, () => {
+  const offer = props.nativeUi?.panes?.focusRequest
+  if (!offer || !document.hasFocus()) return
+  paneFocusGrant.value = canGrantPaneFocus() ? offer.id : null
+  emit('native-ui-pane', { kind: 'focus', id: paneFocusGrant.value, requestRevision: offer.revision })
 })
 
 const nativeCompletionMenu = ref<InstanceType<typeof NativePromptCompletions> | null>(null)
@@ -803,7 +808,7 @@ watch(() => props.nativeUi?.panes?.roster.shown_id, (id, previous) => {
   }
 })
 watch(() => props.nativeUi?.panes?.roster.focused_id, id => {
-  if (!id && !props.nativeUi?.panes?.roster.focus_requested_id) paneFocusGrant.value = null
+  if (!id && !props.nativeUi?.panes?.focusRequest) paneFocusGrant.value = null
 })
 watch([() => props.disabled, () => props.isBusy, submitting, hasAttachments, hostPopupActive, () => nativeCompletions.value.length], ([disabled, busy, sending, attachments, popup, completions]) => {
   if (disabled || busy || sending || attachments || popup || completions) promptEditor?.dismissSuggestion()

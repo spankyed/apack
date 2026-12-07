@@ -17,6 +17,9 @@ export function createClaudePaneHost(options: {
   let epoch = 0, rosterEpoch = 0, focusInFlight = 0
   let refreshAfterFocus = false
   let roster: ClaudeUiPaneRoster | undefined
+  let focusRequest: ClaudeUiPanePresentation['focusRequest'], focusRequestRevision = 0
+  let lastNativeFocusRequest: string | null = null, answeringFocusRequest = 0
+  let focusAnswers = Promise.resolve()
   let body: ClaudeUiPanePresentation['body'] = { status: 'connecting' }
   let drawing: ClaudeUiDrawing | undefined, fields: ClaudeUiDrawing | undefined
   let scheduled: ReturnType<typeof setTimeout> | undefined
@@ -91,6 +94,10 @@ export function createClaudePaneHost(options: {
       if (current() && renderDirty && !scheduled) scheduled = setTimeout(() => { scheduled = undefined; void render() }, 50)
     }
   }
+  function rememberFocusRequest(id: string | null) {
+    if (id && id !== lastNativeFocusRequest) focusRequest = { id, revision: ++focusRequestRevision }
+    lastNativeFocusRequest = id
+  }
   async function refresh() {
     if (!current()) return
     rosterEpoch++; rosterDirty = true
@@ -103,6 +110,9 @@ export function createClaudePaneHost(options: {
         const { _apack_action_keys: actionKeys, ...next } = response
         if (!current()) return
         if (revision !== rosterEpoch) continue
+        const previousOffer = focusRequest
+        if (!roster && !focusRequest) rememberFocusRequest(next.focus_requested_id)
+        if (focusRequest && !next.panes.some(pane => pane.id === focusRequest?.id)) focusRequest = undefined
         const changed = JSON.stringify(next) !== JSON.stringify(roster)
         if (next.shown_id !== roster?.shown_id) {
           epoch++; drawing = undefined; fields = undefined; revisions.clear(); completed.clear()
@@ -110,19 +120,28 @@ export function createClaudePaneHost(options: {
         if (actionKeys) options.actionKeys?.(actionKeys)
         roster = next
         for (const [id, host] of scrolls) if (!next.panes.some(pane => pane.id === id)) { host.dispose(); scrolls.delete(id); layouts.delete(id) }
-        if (changed) { publish(); invalidate() }
+        if (changed || previousOffer !== focusRequest) publish()
+        if (changed) invalidate()
       } while (current() && rosterDirty)
     } catch (error) {
       if (current() && roster?.panes.length) { body = { status: 'error', message: error instanceof Error ? error.message : 'Native pane roster unavailable' }; publish() }
     } finally { reading = false }
   }
   return {
-    get state(): ClaudeUiPanePresentation | undefined { return !disposed && roster?.panes.length ? { roster, body, ...(roster.shown_id && siteScroll(roster.shown_id).state ? { scroll: siteScroll(roster.shown_id).state } : {}) } : undefined },
+    get state(): ClaudeUiPanePresentation | undefined { return !disposed && roster?.panes.length ? { roster, body, ...(focusRequest && roster.panes.some(pane => pane.id === focusRequest?.id) ? { focusRequest } : {}), ...(roster.shown_id && siteScroll(roster.shown_id).state ? { scroll: siteScroll(roster.shown_id).state } : {}) } : undefined },
     start: refresh,
     receive(event: Record<string, unknown>) {
       if (!current() || event.type !== 'system') return
       if (event.subtype === 'ui_scroll' && event.component === 'Pane' && typeof event.instance_id === 'string' && roster?.panes.some(pane => pane.id === event.instance_id)) siteScroll(event.instance_id).receive(event)
-      if (event.subtype === 'ui_panes') { if (focusInFlight) refreshAfterFocus = true; else void refresh() }
+      if (event.subtype === 'ui_panes') {
+        const id = event.focus_requested_id
+        const previous = focusRequest
+        // The terminal can clear its request before a round trip to read the current roster.
+        if (id === null || (typeof id === 'string' && id.length <= 64)) rememberFocusRequest(id)
+        if (previous !== focusRequest) publish()
+        if (focusInFlight) refreshAfterFocus = true
+        else void refresh()
+      }
       if (event.subtype === 'ui_invalidate' && event.event === 'ui.render' && event.tool_groups !== true && event.composer_placements !== true && event.terminal_placements !== true) invalidate()
       if (event.subtype === 'ui_focus' && event.client_id === client.client_id && event.component === 'Pane' && event.instance_id === roster?.shown_id) {
         const id = [...(drawing?.focusables ?? [])].find(([, value]) => value.plugin === event.plugin && value.key === event.key)?.[0]
@@ -134,6 +153,25 @@ export function createClaudePaneHost(options: {
     ownsAction(id: string) { return drawing?.actions.has(id) === true },
     ownsField(id: string) { return fields?.fields.has(id) === true },
     async operate(event: ClaudeUiPaneEvent) {
+      if (event.kind === 'focus' && event.requestRevision !== undefined) {
+        const offer = focusRequest
+        if (!current() || !offer || event.requestRevision !== offer.revision || answeringFocusRequest === offer.revision
+          || (event.id !== null && event.id !== offer.id) || !roster?.panes.some(pane => pane.id === offer.id)) return
+        answeringFocusRequest = offer.revision
+        const answer = focusAnswers.then(async () => {
+          try {
+            if (!current() || focusRequest !== offer) return
+            await ui.focusPane({ ...client, id: event.id })
+            await refresh()
+            invalidate()
+          } finally {
+            if (focusRequest === offer) { focusRequest = undefined; publish() }
+            if (answeringFocusRequest === offer.revision) answeringFocusRequest = 0
+          }
+        })
+        focusAnswers = answer.catch(() => {})
+        return answer
+      }
       if (event.kind === 'layout') {
         if (!current() || event.id !== roster?.shown_id || (event.placement !== 'dock' && event.placement !== 'inline')) return
         const { columns, rows, offset, placement, viewport } = event

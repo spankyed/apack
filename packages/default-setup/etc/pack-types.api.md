@@ -4154,8 +4154,12 @@ interface ClaudeUiNotices {
 }
 
 type ClaudeUiPaneEvent = {
-    kind: 'close' | 'focus' | 'show';
+    kind: 'close' | 'show';
     id: string | null;
+} | {
+    kind: 'focus';
+    id: string | null;
+    requestRevision?: number;
 } | {
     kind: 'layout';
     id: string;
@@ -4172,6 +4176,10 @@ type ClaudeUiPaneEvent = {
 interface ClaudeUiPanePresentation {
     scroll?: ClaudeUiScrollState;
     roster: ClaudeUiPaneRoster;
+    focusRequest?: {
+        id: string;
+        revision: number;
+    };
     body: {
         status: 'connecting' | 'error' | 'rendering';
         message?: string;

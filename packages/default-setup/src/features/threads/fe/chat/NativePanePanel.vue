@@ -44,7 +44,7 @@ import { useNativeSelectFocus } from './native-select-focus.ts'
 import NativeUiNode from './NativeUiNode.vue'
 import { useClaudeHoverSurface, claudeHoverSurface } from './native-ui-hover.ts'
 import { pressClaudeUiHotkey } from './native-ui-hotkeys.ts'
-const props = defineProps<{ panes: ClaudeUiPanePresentation; focus?: ClaudeUiFocusReply; grantFocus?: string | null; preferredRows?: number; preferredColumns?: number; dockTarget?: HTMLElement; inlineHeightLimit?: number; attachmentId?: string; initialFocusRevision?: number }>()
+const props = defineProps<{ panes: ClaudeUiPanePresentation; focus?: ClaudeUiFocusReply; grantFocus?: string | null; canGrantFocus?(): boolean; preferredRows?: number; preferredColumns?: number; dockTarget?: HTMLElement; inlineHeightLimit?: number; attachmentId?: string; initialFocusRevision?: number }>()
 const emit = defineEmits<{ 'resize-rows': [rows: number | undefined]; 'resize-columns': [columns: number | undefined]; dock: [docked: boolean]; operate: [event: ClaudeUiPaneEvent]; press: [id: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'focus-report': [event: ClaudeUiFocusEvent]; 'return-focus': []; scroll: [event: import('#generated/types.ts').ClaudeUiScrollEvent] }>()
 const shown = computed(() => props.panes.roster.shown_id)
 const activePane = computed(() => props.panes.roster.panes.find(pane => pane.id === shown.value))
@@ -256,12 +256,16 @@ watch(shown, () => { selectFocus.reset(); held = false; void nextTick(reportLayo
 watch(() => props.attachmentId, () => { lastLayout = ''; void nextTick(reportLayout) })
 watch([() => props.panes.roster.focused_id, () => props.grantFocus, () => props.panes.body.status], async ([id, grant, status]) => {
   if (!grant) consumedGrant = null
-  if (!id || id !== grant || consumedGrant === grant || id !== shown.value || status !== 'live' || !document.hasFocus()) return
+  if (!id || id !== grant || consumedGrant === grant || id !== shown.value || status !== 'live') return
   await nextTick()
-  if (props.grantFocus !== grant || props.panes.roster.focused_id !== id || !document.hasFocus()) return
+  if (props.grantFocus !== grant || props.panes.roster.focused_id !== id) return
   const element = site.value
-  if (!element || element.contains(document.activeElement) || panel.value?.contains(document.activeElement)) return
+  if (!element || panel.value?.contains(document.activeElement)) return
   consumedGrant = grant
+  if (!document.hasFocus() || props.canGrantFocus?.() === false) {
+    emit('operate', { kind: 'focus', id: null })
+    return
+  }
   autoEntering = true
   try { (element.querySelector<HTMLElement>('[data-native-autofocus="true"]') ?? element).focus() } finally { autoEntering = false }
 })

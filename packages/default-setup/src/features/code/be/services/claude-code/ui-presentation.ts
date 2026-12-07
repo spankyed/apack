@@ -113,9 +113,11 @@ export interface ClaudeUiScrollState { serial: number; requestRevision?: number;
 export interface ClaudeUiPanePresentation {
   scroll?: ClaudeUiScrollState
   roster: import('./ui-controls.ts').ClaudeUiPaneRoster
+  focusRequest?: { id: string; revision: number }
   body: { status: 'connecting' | 'rendering' | 'error'; message?: string } | { status: 'live'; tree: ClaudeUiNode }
 }
-export type ClaudeUiPaneEvent = { kind: 'show' | 'focus' | 'close'; id: string | null }
+export type ClaudeUiPaneEvent = { kind: 'show' | 'close'; id: string | null }
+  | { kind: 'focus'; id: string | null; requestRevision?: number }
   | { kind: 'layout'; id: string; columns: number; rows: number; offset: number
       placement: 'dock' | 'inline'; viewport: { columns: number; rows: number } }
 export type ClaudeUiNoticeEvent = { kind: 'dismiss'; id: string } | { kind: 'hold'; id: string; isHeld: boolean }

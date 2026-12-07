@@ -340,7 +340,7 @@ async function submit() {
 }
 function canGrantPaneFocus() {
   const editor = editorRef.value?.editor
-  return !!editor && editor.isFocused && editor.isEmpty && !editor.view.composing && !submissionBlocked.value
+  return !!editor && editor.isFocused && editor.view.dom === document.activeElement && editor.isEmpty && !editor.view.composing && !submissionBlocked.value
     && !props.hasAttachments && !props.confirmationPending && !offers.value.length
 }
 defineExpose({ focus: () => editorRef.value?.editor?.commands.focus(), canGrantPaneFocus })

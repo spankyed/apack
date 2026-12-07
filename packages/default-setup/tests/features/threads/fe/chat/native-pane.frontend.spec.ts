@@ -201,3 +201,38 @@ it('moves the same Pane between inline and dock and keeps the chosen width separ
     vi.unstubAllGlobals()
   }
 })
+
+it('preserves focus in the newer control when a granted native Pane finishes drawing late', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const root = document.createElement('div')
+  const otherControl = document.createElement('button')
+  document.body.append(root, otherControl)
+  const operate = vi.fn()
+  const panes = reactive<ClaudeUiPanePresentation>({
+    roster: { panes: [{ id: 'review', title: 'Review', plugin: 'fixture' }], shown_id: 'review', focused_id: null, focus_requested_id: null },
+    body: { status: 'connecting' },
+  })
+  let composerEligible = true
+  const grantFocus = ref<string | null>(null)
+  const app = createApp({ render: () => h(NativePanePanel, {
+    panes, grantFocus: grantFocus.value, canGrantFocus: () => composerEligible, onOperate: operate,
+  }) })
+  app.mount(root)
+  try {
+    grantFocus.value = 'review'
+    panes.roster.focused_id = 'review'
+    await nextTick()
+    otherControl.focus()
+    composerEligible = false
+    panes.body = { status: 'live', tree: { kind: 'text', text: 'Checklist' } }
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement).toBe(otherControl)
+    expect(operate).toHaveBeenCalledWith({ kind: 'focus', id: null })
+  } finally {
+    app.unmount()
+    root.remove()
+    otherControl.remove()
+    vi.unstubAllGlobals()
+  }
+})
