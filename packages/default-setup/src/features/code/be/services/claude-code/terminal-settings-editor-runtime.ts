@@ -94,7 +94,12 @@ async function waitForNativeSettingsEditor(n,entry,signal){
  const until=Date.now()+1500;
  while(true){
   try{return await readNativeSettingsEditor(n,entry,signal);}
-  catch(error){if(!['Native Config is not ready','Native Settings editor is not ready'].includes(error.message)||Date.now()>=until)throw error;}
+  catch(error){
+   const readWasReplaced=entry.settingsEditorKey==='showExternalIncludesDialog'&&
+    ['Native Settings editor changed while reading','Native consent changed while reading'].includes(error.message);
+   if(Date.now()>=until||entry.closed||entry.answered||
+    !readWasReplaced&&!['Native Config is not ready','Native Settings editor is not ready'].includes(error.message))throw error;
+  }
   signal?.throwIfAborted();entry.current();await new Promise(resolve=>setTimeout(resolve,40));
  }
 }
