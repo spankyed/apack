@@ -36,7 +36,11 @@ export function isEmptyClaudePromptParagraph(doc: ProseMirrorNode): boolean {
 /** Locate a caret in the submitted Markdown without mistaking a document offset for text. */
 export function captureClaudePromptDocument(doc: ProseMirrorNode, position: number, serialize: ClaudePromptSerializer, marks?: readonly Mark[]): ClaudePromptDocument | undefined {
   if (!Number.isInteger(position) || position < 0 || position > doc.content.size) return
-  const text = serialize(doc)
+  return captureSerializedClaudePromptDocument(doc, position, serialize, serialize(doc), marks)
+}
+
+function captureSerializedClaudePromptDocument(doc: ProseMirrorNode, position: number, serialize: ClaudePromptSerializer,
+  text: string, marks?: readonly Mark[]): ClaudePromptDocument | undefined {
   // The empty paragraph has one text boundary, including Select All's document-edge head.
   // The app's Markdown extension spells it as &nbsp;, not user draft text.
   if ((text === '' || text === '&nbsp;') && isEmptyClaudePromptParagraph(doc)) {
@@ -115,7 +119,9 @@ export function captureClaudePromptDocument(doc: ProseMirrorNode, position: numb
 }
 
 /** Match exact serialized boundaries; syntax and atoms are never guessed through. */
-function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize: ClaudePromptSerializer, bias: -1 | 0 | 1 = 0): { position: number; marks?: readonly Mark[] } | undefined {
+function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize: ClaudePromptSerializer, bias: -1 | 0 | 1 = 0,
+  probe = (position: number, marks?: readonly Mark[]) => captureClaudePromptDocument(doc, position, serialize, marks)):
+  { position: number; marks?: readonly Mark[] } | undefined {
   if (!Number.isInteger(offset) || offset < 0) return
   let found: { position: number; marks?: readonly Mark[] } | undefined, distance = Infinity
   doc.descendants((node, position) => {
@@ -124,7 +130,7 @@ function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize:
     let low = position + 1, high = position + node.nodeSize - 1
     while (low <= high) {
       const middle = Math.floor((low + high) / 2)
-      const projected = captureClaudePromptDocument(doc, middle, serialize)
+      const projected = probe(middle)
       if (!projected) break
       if (projected.cursor === offset) { found = { position: middle }; distance = 0; break }
       // The same editor position can represent either side of a Markdown
@@ -137,7 +143,7 @@ function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize:
           .filter(node => !node || node.isText)
           .map(node => node?.marks ?? [])
           .find(candidate => !Mark.sameSet(active, candidate)
-            && captureClaudePromptDocument(doc, middle, serialize, candidate)?.cursor === offset)
+            && probe(middle, candidate)?.cursor === offset)
         if (marks) { found = { position: middle, marks }; distance = 0; break }
       }
       const delta = projected.cursor - offset
@@ -152,6 +158,21 @@ function findSerializedPosition(doc: ProseMirrorNode, offset: number, serialize:
 
 export function findClaudePromptPosition(doc: ProseMirrorNode, offset: number, serialize: ClaudePromptSerializer, bias: -1 | 0 | 1 = 0): number | undefined {
   return findSerializedPosition(doc, offset, serialize, bias)?.position
+}
+
+/** Reuse exact marker probes between ranges on the same immutable draft. */
+export function createClaudePromptPositionLookup(doc: ProseMirrorNode, serialize: ClaudePromptSerializer) {
+  const byMarks = new Map<readonly Mark[] | undefined, Map<number, ClaudePromptDocument | undefined>>()
+  let text: string | undefined
+  const probe = (position: number, marks?: readonly Mark[]) => {
+    const key = marks?.length === 0 ? Mark.none : marks
+    let positions = byMarks.get(key)
+    if (!positions) { positions = new Map(); byMarks.set(key, positions) }
+    if (!positions.has(position)) positions.set(position,
+      captureSerializedClaudePromptDocument(doc, position, serialize, text ??= serialize(doc), marks))
+    return positions.get(position)
+  }
+  return (offset: number, bias: -1 | 0 | 1) => findSerializedPosition(doc, offset, serialize, bias, probe)?.position
 }
 
 /** Keep the editor's range only when the native head still addresses the same unchanged text. */

@@ -1612,3 +1612,20 @@ it('maps late native paint on a canonical structural rewrite in one batch', () =
   expect(drawn.find().map(item => rewrite.doc.textBetween(item.from, item.to))).toEqual(expected)
   expect(serializer).not.toHaveBeenCalled()
 })
+
+it('reuses proven Markdown boundaries when hidden syntax needs inward projection', () => {
+  const href = 'https://example.test/release-notes'
+  const source = '# Release notes\n\n' + Array.from({ length: 120 }, (_, index) => `- Update ${index + 1}`).join('\n')
+    + '\n\nOpen [Runbook](' + href + ') today.'
+  editor.commands.setContent(source)
+  const doc = editor.state.doc
+  expect(serialize(doc)).toBe(source)
+  const visible = ['Update 116', 'Update 118', 'Update 120', 'Runbook']
+  const runs = visible.map(label => ({ start: source.indexOf(label), end: source.indexOf(label) + label.length, underline: true }))
+  const hidden = source.indexOf(href)
+  runs.push({ start: hidden + 4, end: hidden + 9, underline: true })
+  const serializer = vi.fn(serialize)
+  const drawn = drawClaudePromptDecorations(doc, runs, serializer)
+  expect(drawn.find().map(item => doc.textBetween(item.from, item.to))).toEqual(visible)
+  expect(serializer.mock.calls.length).toBeLessThan(1750)
+})

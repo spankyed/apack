@@ -5,7 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { ClaudeUiPromptFrame } from '#features/code/be/services/claude-code/ui-controls.ts'
-import { findClaudePromptPosition, type ClaudePromptSerializer } from './native-prompt-document.ts'
+import { createClaudePromptPositionLookup, type ClaudePromptSerializer } from './native-prompt-document.ts'
 
 export function createClaudePromptDecorations() {
   const key = new PluginKey<DecorationSet>('claude-native-prompt')
@@ -123,6 +123,7 @@ function splitGraphemes(parent: ProseMirrorNode) {
 export function drawClaudePromptDecorations(doc: ProseMirrorNode, runs: NonNullable<ClaudeUiPromptFrame['decorations']>, serialize: ClaudePromptSerializer, sourcePositions?: ReadonlyMap<number, number>, sourceOffsets?: ReadonlyMap<number, number>): DecorationSet {
   const drawn: Decoration[] = [], projected: ClaudePromptProjection[] = []
   const positions = new Map<string, number | undefined>()
+  const lookup = createClaudePromptPositionLookup(doc, serialize)
   const mapOffset = (offset: number, bias: -1 | 0 | 1) => {
     if (sourcePositions) {
       const exact = sourcePositions.get(offset)
@@ -135,7 +136,7 @@ export function drawClaudePromptDecorations(doc: ProseMirrorNode, runs: NonNulla
       offset = canonical
     }
     const address = `${offset}:${bias}`
-    if (!positions.has(address)) positions.set(address, findClaudePromptPosition(doc, offset, serialize, bias))
+    if (!positions.has(address)) positions.set(address, lookup(offset, bias))
     return positions.get(address)
   }
   const textblockSplits = new WeakMap<ProseMirrorNode, ReturnType<typeof splitGraphemes>>()
