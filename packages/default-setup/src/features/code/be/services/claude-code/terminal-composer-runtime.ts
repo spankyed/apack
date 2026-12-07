@@ -45,8 +45,10 @@ function nativeComposerInputs(n,signatures=composerSignatures,maxIdLength=256,ma
 function nativeIdleReturnHint(n){
  const binding=originalContext??n.runtime.ey();
  if(binding?.surface!=='terminal'||typeof binding.toolContext!=='function')return;
- const signal=new AbortController(),context=binding.toolContext(signal),notice=context.getAppState().notifications?.current;
- // The original store owns visibility and timing. Queued notifications are not visible.
+ const signal=new AbortController(),context=binding.toolContext(signal),state=context.getAppState(),notice=state.notifications?.current;
+ // Native hides a current notification during a pane or diff hold unless it can bypass the hold.
+ if((state.paneHoldsToasts||state.diffPanelVisible)&&notice?.exemptFromDiffPanelHold!==true)return;
+ // The original store owns timing and queue order.
  if(notice?.key!=='idle-return-hint'||notice.kind!=='contextual'||!Array.isArray(notice.segments)||notice.segments.length!==4)return;
  if(context.dialogStore.getState().open.length||nativeViewFacts(n,binding,signal).view.kind!=='main')return;
  if(notice.segments.some(segment=>typeof segment?.text!=='string'||segment.text.length>128||/[\x00-\x1f\x7f-\x9f]/.test(segment.text)))return;

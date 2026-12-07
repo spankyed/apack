@@ -116,11 +116,11 @@ it('projects only the current native idle hint and retires it without altering t
   f.fiber.memoizedState = { memoizedState: [input, []] }
   const hint = { key: 'idle-return-hint', kind: 'contextual', segments: ['new task? ', '/clear', ' to save ', '15 tokens'].map(text => ({ text })) }
   const notifications: { current?: unknown; queue: unknown[] } = { current: hint, queue: [] }
-  let dialogOpen = false
+  let dialogOpen = false, paneHoldsToasts = false, diffPanelVisible = false
   f.n.runtime.ey = () => ({
     surface: 'terminal',
     toolContext: () => ({
-      getAppState: () => ({ notifications }),
+      getAppState: () => ({ notifications, paneHoldsToasts, diffPanelVisible }),
       dialogStore: { getState: () => ({ open: dialogOpen ? [{}] : [] }) },
     }),
   })
@@ -128,6 +128,19 @@ it('projects only the current native idle hint and retires it without altering t
   const shown = facts()
   expect(shown.idleReturnHint).toBe('new task? /clear to save 15 tokens')
   expect(shown.props).toEqual({ ...input.props, isDraft: true })
+
+  paneHoldsToasts = true
+  expect(facts().idleReturnHint).toBeUndefined()
+  expect(facts().fingerprint).not.toBe(shown.fingerprint)
+  paneHoldsToasts = false
+  expect(facts().fingerprint).toBe(shown.fingerprint)
+  diffPanelVisible = true
+  expect(facts().idleReturnHint).toBeUndefined()
+  notifications.current = { ...hint, exemptFromDiffPanelHold: true }
+  expect(facts().idleReturnHint).toBe(shown.idleReturnHint)
+  diffPanelVisible = false
+  notifications.current = hint
+
   dialogOpen = true
   expect(facts().idleReturnHint).toBeUndefined()
   dialogOpen = false
