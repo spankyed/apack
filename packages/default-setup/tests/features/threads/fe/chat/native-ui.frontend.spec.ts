@@ -263,7 +263,7 @@ it('keeps a composing Client under its keyed Box when Claude reorders an ancesto
 
   const insertBefore = Node.prototype.insertBefore
   const move = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <T extends Node>(this: Node, node: T, before: Node | null): T {
-    if ((node as Node) === reviewBox && reviewBox.parentNode === this) input.blur()
+    if ((node as Node) === reviewBox && reviewBox.parentNode === this) queueMicrotask(() => input.blur())
     return insertBefore.call(this, node, before) as T
   })
   const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
@@ -272,7 +272,7 @@ it('keeps a composing Client under its keyed Box when Claude reorders an ancesto
     await nextTick()
     expect(order()).toEqual(['Updated review', 'Updated summary'])
     expect(rootBox.firstElementChild).toBe(reviewBox)
-    expect(document.activeElement).toBe(input)
+    await vi.waitFor(() => expect(document.activeElement).toBe(input))
     expect(f.clientInput.mock.calls.filter(([, event]) => event.kind === 'key'))
       .toEqual([['review-input', { kind: 'key', key: '仮' }], ['review-input', { kind: 'key', key: '名' }]])
     f.clientInput.mockClear()
