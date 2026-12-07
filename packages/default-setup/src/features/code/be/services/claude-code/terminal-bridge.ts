@@ -27,6 +27,9 @@ import { claudeTerminalStatusRuntime } from './terminal-status-runtime.ts'
 import type { ClaudeSettings } from './host-controls.ts'
 import { PermissionModeSchema } from './types.ts'
 
+// Every native owner in this app can write the same user settings.
+let activePermissionWrite: object | undefined
+
 const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const command = (value: unknown): string | undefined => { const entry = object(value); return entry?.type === 'command' && typeof entry.command === 'string' && entry.command ? entry.command : undefined }
@@ -268,6 +271,17 @@ export async function createClaudeTerminalBridge(options: {
           || !await options.ownsProcess?.(value.pid as number)) return reply(409, {})
         if (closed || value.ownerEpoch !== transportEpoch || value.sessionId !== projection.sessionId) return reply(409, {})
         // Hold the connection until this bridge closes or the API process exits.
+        response.writeHead(200)
+        response.flushHeaders()
+        return
+      }
+      if (request.url === '/permission-rule-write') {
+        if (response.destroyed || observerPid === undefined || value.pid !== observerPid
+          || value.sessionId !== projection.sessionId || value.ownerEpoch !== transportEpoch) return reply(409, {})
+        if (activePermissionWrite) return reply(423, {})
+        const lease = {}
+        activePermissionWrite = lease
+        response.once('close', () => { if (activePermissionWrite === lease) activePermissionWrite = undefined })
         response.writeHead(200)
         response.flushHeaders()
         return

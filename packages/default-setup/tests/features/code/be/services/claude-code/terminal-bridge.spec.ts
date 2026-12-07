@@ -31,6 +31,43 @@ async function create(enter = () => {}, pasteImage?: (path: string) => void) {
   await request('/poll', { sessionId: session, agents: [], statusCommand: 'main', subagentCommand: 'sub', shellPrefix: null })
 }
 afterEach(async () => { vi.useRealTimers(); await bridge?.close(); bridge = undefined })
+it('admits one private permission writer across native owners until its socket closes', async () => {
+  await create()
+  const first = await config()
+  const peerSession = randomUUID()
+  const peerPid = process.pid + 1
+  const peer = await createClaudeTerminalBridge({
+    backgroundAuthority: () => ({ prepare: async () => {}, identify: async () => { throw new Error('No child in this fixture') }, close: async () => {} }),
+    sessionId: peerSession, settings: { effective: {}, sources: [] },
+    ownsProcess: async pid => pid === peerPid, changed() {}, enter() {},
+  })
+  const peerConfig = JSON.parse(await readFile(join(peer.directory, 'observer.json'), 'utf8'))
+  const connect = (conf: { socketPath: string; token: string; sessionId: string; transportEpoch: string }, pid: number, path = '/permission-rule-write') => new Promise<{ status: number; close(): void }>((resolve, reject) => {
+    const req = http.request({ socketPath: conf.socketPath, path, method: 'POST', agent: false, headers: { 'x-apack-native-token': conf.token } }, response => {
+      response.resume()
+      resolve({ status: response.statusCode!, close: () => req.destroy() })
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify({ sessionId: conf.sessionId, ownerEpoch: conf.transportEpoch, pid }))
+  })
+  try {
+    expect((await connect(peerConfig, peerPid, '/observer-ready')).status).toBe(200)
+    expect((await connect(first, process.pid, '/observer-ready')).status).toBe(200)
+    expect((await connect(first, peerPid)).status).toBe(409)
+    expect((await connect({ ...first, transportEpoch: 'old' }, process.pid)).status).toBe(409)
+    const held = await connect(first, process.pid)
+    try {
+      expect(held.status).toBe(200)
+      expect((await connect(peerConfig, peerPid)).status).toBe(423)
+    } finally { held.close() }
+    await vi.waitFor(async () => {
+      const resumed = await connect(peerConfig, peerPid)
+      resumed.close()
+      expect(resumed.status).toBe(200)
+    })
+  } finally { await peer.close() }
+})
+
 it('starts worker lookup after the original native background command is prepared', async () => {
   const prepare = vi.fn(async () => {})
   bridge = await createClaudeTerminalBridge({

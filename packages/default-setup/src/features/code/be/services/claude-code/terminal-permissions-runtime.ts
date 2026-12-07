@@ -146,6 +146,10 @@ function nativePermissionsFrame(n,entry){
  // The original callbacks can update the displayed rules even after the policy prevents writes.
  const privateRuleMutation=ruleDestination||ruleDetail&&owner.child.memoizedProps.rule?.source!=='policySettings';
  const restrictedRuleWrite=privateRuleMutation&&n.managedPermissionRulesOnly();
+ const privateRuleSources=['localSettings','projectSettings','userSettings'];
+ const ruleSource=ruleDetail&&owner.child.memoizedProps.rule?.source;
+ const writesRule=value=>ruleDestination&&privateRuleSources.includes(value)
+  ||value==='confirm'&&privateRuleSources.includes(ruleSource);
  const textRoots=[];let bodyFrame;
  if(!tabFrame){
   const frames=[];nativeIdeWalk(owner.child,f=>{const p=f.memoizedProps;if(typeof f.type==='function'&&typeof p?.title==='string'&&p.children!==undefined)frames.push(f);});
@@ -175,7 +179,7 @@ function nativePermissionsFrame(n,entry){
  const defaultFocusValue=recent?.focused??picker?.props.defaultFocusValue??picker?.props.lastFocusedRuleKey??(providedDirectory?choices.find(o=>!o.disabled)?.value:undefined);
  const permissions={title,...decisions?{decisions}:{},...typeof defaultFocusValue==='string'&&choices.some(o=>o.value===defaultFocusValue)?{defaultFocusValue}:{},tabs:tabs.map(t=>({value:t.title,label:t.title,selected:t.isCurrent})),paragraphs,choices,readOnly:!local,...search?{search:search.value,searchScope:search.lease.token}:{},...input?{form:{value:input.value,placeholder:input.placeholder,multiline:input.multiline===true,submitLabel:liveForm?.snapshot.kind==='directory'?'Add directory':liveForm?'Save rule':'Continue',...liveForm?{live:liveForm.snapshot}:{}}}:{}};
  const encoded=JSON.stringify(permissions),source=providedDirectory?owner.memoizedProps:picker?.props??input??tabFrame??owner.memoizedProps;
- if(!prior||prior.encoded!==encoded||prior.source!==source||prior.cancel!==cancel||prior.focusBody!==focusBody||prior.liveForm?.field!==liveForm?.field||prior.recent?.props!==recent?.props||prior.recent?.keyDown!==recent?.keyDown)entry.permissionsFrame={encoded,source,cancel,focusBody,picker,input,liveForm,tabs,ruleList,search,recent,snapshot:{revision:createHash('sha256').update(encoded+randomUUID()).digest('hex'),rows:[],permissions}};
+ if(!prior||prior.encoded!==encoded||prior.source!==source||prior.cancel!==cancel||prior.focusBody!==focusBody||prior.liveForm?.field!==liveForm?.field||prior.recent?.props!==recent?.props||prior.recent?.keyDown!==recent?.keyDown||prior.ruleSource!==ruleSource||prior.ruleDestination!==ruleDestination)entry.permissionsFrame={encoded,source,cancel,focusBody,picker,input,liveForm,tabs,ruleList,search,recent,ruleSource,ruleDestination,writesRule,snapshot:{revision:createHash('sha256').update(encoded+randomUUID()).digest('hex'),rows:[],permissions}};
  return entry.permissionsFrame;
 }
 async function actNativePermissionRecent(n,entry,recent,value,retry,signal){
@@ -228,6 +232,18 @@ async function nativePermissionEditorAction(n,entry,request,before,invoke,onEnvi
  const previous=get(),commit={frame:before,messages:nativePermissionCommitMessages(n,entry)};entry.permissionsEditorCommit=commit;onEnvironment?.(commit);
  // Scope only the synchronous original callback. Never retain an editor override while awaiting settings IO.
  try{set({...previous,editor:prepared.command});return invoke();}finally{set(previous);}
+}
+async function commitNativePermissionRule(n,entry,before,signal,invoke){
+ const lease=await acquireNativePermissionWrite();
+ try{
+  signal.throwIfAborted();lease.check();entry.current();
+  // Clear the original parsed settings before its own read-modify-write callback.
+  n.invalidateSettings();
+  if(nativePermissionsFrame(n,entry)!==before)throw Error('Native Permissions changed before this action');
+  entry.current();
+  // Claude's picker starts the write without returning its promise.
+  try{await invoke();}finally{await n.drainSettingsWrites();}
+ }finally{lease.release();}
 }
 async function nativePermissionsPanel(n,entry,request,abort){
  const before=nativePermissionsFrame(n,entry);abort.signal.throwIfAborted();if(request.operation==='read')return nativePermissionCommittedResult(n,entry,before);
@@ -283,7 +299,11 @@ async function nativePermissionsPanel(n,entry,request,abort){
  else if(command.action==='cancel')callback=before.cancel;
  else throw Error('Unsupported native Permissions action');
  if(nativePermissionsFrame(n,entry)!==before)throw Error('Native Permissions changed before dispatch');entry.current();let editorCommit;
- try{await nativePermissionEditorAction(n,entry,request,before,()=>{before.consumed=true;entry.permissionsSearchLease=undefined;return callback(...args);},commit=>{editorCommit=commit;});}catch(error){entry.permissionsEditorCommit=undefined;throw error;}
+ const invoke=()=>{before.consumed=true;entry.permissionsSearchLease=undefined;return callback(...args);};
+ try{
+  if(command.action==='select'&&before.writesRule(command.value))await commitNativePermissionRule(n,entry,before,abort.signal,invoke);
+  else await nativePermissionEditorAction(n,entry,request,before,invoke,commit=>{editorCommit=commit;});
+ }catch(error){entry.permissionsEditorCommit=undefined;throw error;}
  let focusRequested=false;
  for(let attempt=0;attempt<40;attempt++){abort.signal.throwIfAborted();if(!entry.closed&&!entry.answered)await new Promise(resolve=>setTimeout(resolve,25));if(entry.closed||entry.answered)return {snapshot:{revision:before.snapshot.revision,rows:[],permissions:{title:'Permissions',tabs:[],paragraphs:[],choices:[],readOnly:true}}};entry.current();const after=nativePermissionsFrame(n,entry);
   if(command.action==='tab'){

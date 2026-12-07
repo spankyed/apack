@@ -489,7 +489,8 @@ async function initialize(){
   const mcp=await import('/$bunfs/root/chunk-7m5psxad.js');
   const mcpControls=await import('/$bunfs/root/chunk-aen4nr7w.js');
   const {Cot:channelPolicyBlocked}=await import('/$bunfs/root/chunk-9ah6nahr.js');
-  const {me:readSettingsSource,ut:readEffectiveSettings}=await import('/$bunfs/root/chunk-1pjd7qsk.js');
+  const {me:readSettingsSource,ut:readEffectiveSettings,g2e:drainSettingsWrites}=await import('/$bunfs/root/chunk-1pjd7qsk.js');
+  const {dr:invalidateSettings}=await import('/$bunfs/root/chunk-2s2bwwdh.js');
   const mcpChannelBlocked=()=>channelPolicyBlocked(readSettingsSource('policySettings'));
   const managedPermissionRulesOnly=()=>readSettingsSource('policySettings')?.allowManagedPermissionRulesOnly===true;
   const permissions=await import('/$bunfs/root/chunk-gpwdwjeb.js');
@@ -531,7 +532,7 @@ async function initialize(){
   runtime.k7t().subscribe(()=>{for(const site of sites.values())refreshSite(modules,site);});
   roster.Ui().subscribe(()=>{synchronizePanes(modules);const current=paneRoster(modules),encoded=JSON.stringify(current);if(encoded===previousRoster)return;previousRoster=encoded;publish({type:'system',subtype:'ui_panes',...current});});
   observeNativeManagedSettings(settingsDetector.Ta,refreshNativeModelPolicy);
-  return native={hookPresence,mcpInputTiming,globalConfig,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,modelPolicyStore,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
+  return native={hookPresence,mcpInputTiming,globalConfig,fileSuggestions,fileSuggestionScope,fileSuggestionUsesIndex,referenceSearch,referenceWorkspace,referenceTransport,addressAdmission,addressNormalization,nativeKeyEvents,nativeKeyBindings,nativeKeyDialogs,nativeHost,nativeClients,clientRuntime,documentRendering,documentDefaults,gate,engine,session,roster,schemas,runtime,commandInput,commandOutput,commandTags,commandEntities,toolBackground,terminalComponents,transcriptState,toolRendering,staticRender,appProvider,toolExport,jsx,modelPolicyStore,themeRoots,fleet,themePreferences,themeStore,themeStorageKeys,themeStorageGate,rename,taskControls,privateTasks,privateTaskDrawing,taskTeamContext,taskAppState,taskSessionGlobals,taskOutput,taskOutputText,workflowTasks,workflowCommand,taskResume,taskInputGate,mcp,mcpControls,mcpChannelBlocked,managedPermissionRulesOnly,invalidateSettings,drainSettingsWrites,permissions,models,catalog,questionTool,questionOptions,questionText,questionVim,questionDialog,questionImageModel,questionImage,paths,planConsent,planAuto,planNormalize,planTool,planTeams,planStore,planProactivity};
  })();
  return initializing;
 }
@@ -2275,6 +2276,29 @@ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(c
 
 async function ownerPost(path,body){
  return new Promise((resolve,reject)=>{const request=http.request({socketPath:config.socketPath,path,method:'POST',headers:{'x-apack-native-token':config.token,'content-type':'application/json'},timeout:2000},response=>{const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>{try{if(response.statusCode!==200)throw Object.assign(Error('Native owner broker refused'),{status:response.statusCode});resolve(JSON.parse(Buffer.concat(chunks).toString()));}catch(error){reject(error);}});});request.on('error',reject);request.on('timeout',()=>request.destroy(Error('Native owner broker timeout')));request.end(JSON.stringify({sessionId:JSON.parse(readFileSync(configUrl,'utf8')).sessionId,...body,ownerEpoch:config.transportEpoch}));});
+}
+// Keep the grant attached to the native process, independently of the renderer RPC.
+function acquireNativePermissionWrite(){
+ const current=JSON.parse(readFileSync(configUrl,'utf8'));
+ return new Promise((resolve,reject)=>{
+  const request=http.request({socketPath:config.socketPath,path:'/permission-rule-write',method:'POST',agent:false,
+   headers:{'x-apack-native-token':config.token,'content-type':'application/json'},timeout:2000},response=>{
+   if(response.statusCode!==200){
+    response.resume();
+    reject(Error(response.statusCode===423?'Another Claude session is saving permissions. Try again.':'Claude permission write could not be reserved'));
+    return;
+   }
+   request.setTimeout(0);
+   response.on('error',reject);
+   resolve({
+    check(){if(request.destroyed||response.destroyed)throw Error('Claude permission write reservation expired');},
+    release(){request.destroy();},
+   });
+  });
+  request.on('error',reject);
+  request.on('timeout',()=>request.destroy(Error('Claude permission write reservation timed out')));
+  request.end(JSON.stringify({sessionId:current.sessionId,ownerEpoch:current.transportEpoch,pid:process.pid}));
+ });
 }
 function ownerAgents(facts){
  const result=new Map();

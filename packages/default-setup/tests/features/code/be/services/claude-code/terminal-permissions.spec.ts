@@ -21,14 +21,18 @@ function fixture() {
   const walk = claudeTerminalIdeRuntime.slice(claudeTerminalIdeRuntime.indexOf('function nativeIdeWalk('), claudeTerminalIdeRuntime.indexOf('function nativeIdeFrame('))
   const textType = function Text() {}
   const managedPermissionRulesOnly = vi.fn(() => false)
-  const n = { managedPermissionRulesOnly, terminalComponents: {n:textType}, themeRoots: { ai: () => new Map([[undefined, { container: { current: root } }]]) } }
+  const invalidateSettings = vi.fn()
+  const drainSettingsWrites = vi.fn(async () => {})
+  const releaseWrite = vi.fn(), checkWrite = vi.fn()
+  const acquireNativePermissionWrite = vi.fn(async () => ({check: checkWrite, release: releaseWrite}))
+  const n = { managedPermissionRulesOnly, invalidateSettings, drainSettingsWrites, terminalComponents: {n:textType}, themeRoots: { ai: () => new Map([[undefined, { container: { current: root } }]]) } }
   // The authored runtime uses process.stdout only as the original root-map key.
   const globalProcess = { stdout: undefined }
-  const context = vm.createContext({ createHash, randomUUID, setTimeout, process: globalProcess, nativeModelFunctionHash: (fn: any) => fn.hash })
+  const context = vm.createContext({ createHash, randomUUID, setTimeout, acquireNativePermissionWrite, process: globalProcess, nativeModelFunctionHash: (fn: any) => fn.hash })
   const runtime = vm.runInContext(walk + claudeTerminalPermissionsRuntime + ';({frame:nativePermissionsFrame,act:nativePermissionsPanel,close:closeNativePermissionsPanel})', context)
   const read = () => runtime.frame(n, entry)
   const act = (revision: string, command: object) => runtime.act(n, entry, { operation: 'permissions', revision, command }, new AbortController())
-  return { entry, root, textType, originalType, cancel, getter, select, queryChange, tab, managedPermissionRulesOnly, redraw, read, act, close: () => runtime.close(n, entry) }
+  return { entry, root, textType, originalType, cancel, getter, select, queryChange, tab, managedPermissionRulesOnly, invalidateSettings, drainSettingsWrites, releaseWrite, acquireNativePermissionWrite, redraw, read, act, close: () => runtime.close(n, entry) }
 }
 
 describe('original mounted Permissions authority', () => {
@@ -125,6 +129,46 @@ describe('original mounted Permissions authority', () => {
     expect(onChange).not.toHaveBeenCalled()
     await f.act(current.revision, { action: 'select', value: 'cancel' })
     expect(onChange).toHaveBeenCalledExactlyOnceWith('cancel')
+  })
+
+  it('refreshes private rules before the callback and holds the grant until the native write settles', async () => {
+    const f = fixture()
+    const drained = Promise.withResolvers<void>()
+    f.drainSettingsWrites.mockReturnValueOnce(drained.promise)
+    const onChange = vi.fn(() => f.redraw())
+    const picker = function Choices() {}
+    const choices = { options: [{ value: 'confirm', label: 'Yes' }], onChange }
+    f.root.child = {
+      type: Object.assign(function RuleDetails() {}, { hash: '19402997c9ec0c7bb57ebb4fe65ffd9e9fbdef857b9088fa1ed1eac99f9fe18d' }),
+      memoizedProps: { title: 'Rule details', onCancel: f.cancel, rule: { source: 'userSettings' }, children: [{ type: picker, props: choices }] },
+      child: { type: picker, memoizedProps: choices },
+    }
+    const action = f.act(f.read().snapshot.revision, { action: 'select', value: 'confirm' })
+    await vi.waitFor(() => expect(f.drainSettingsWrites).toHaveBeenCalledOnce())
+    expect(f.acquireNativePermissionWrite).toHaveBeenCalledBefore(f.invalidateSettings)
+    expect(f.invalidateSettings).toHaveBeenCalledBefore(onChange)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('confirm')
+    expect(f.releaseWrite).not.toHaveBeenCalled()
+    drained.resolve()
+    await action
+    expect(f.releaseWrite).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks original managed policy after private write admission and never calls a withdrawn callback', async () => {
+    const f = fixture()
+    f.invalidateSettings.mockImplementation(() => { f.managedPermissionRulesOnly.mockReturnValue(true) })
+    const onChange = vi.fn()
+    const picker = function Choices() {}
+    const choices = { options: [{ value: 'userSettings', label: 'User settings' }], onChange }
+    f.root.child = {
+      type: Object.assign(function RuleDestination() {}, { hash: 'd65b66125390a55515f7f62765bae04e5c8cf0ddd21d9d8e3c8d6256deaec0cd' }),
+      memoizedProps: { title: 'Save rule', onCancel: f.cancel, children: [{ type: picker, props: choices }] },
+      child: { type: picker, memoizedProps: choices },
+    }
+    await expect(f.act(f.read().snapshot.revision, { action: 'select', value: 'userSettings' })).rejects.toThrow(/changed/)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(f.drainSettingsWrites).not.toHaveBeenCalled()
+    expect(f.releaseWrite).toHaveBeenCalledOnce()
   })
 
   it('withdraws private save destinations while original managed-only policy is active', async () => {
