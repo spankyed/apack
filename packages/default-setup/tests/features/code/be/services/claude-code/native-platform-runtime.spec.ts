@@ -6,6 +6,8 @@ import { claudeNativeLinuxBindings } from '../../../../../../src/features/code/b
 import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings-x64.ts'
 import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary, rewriteClaudeNativePlatformSelectors } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
+import { claudeTerminalCreditDialogRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-credit-dialog-runtime.ts'
+import { claudeTerminalModelCreditRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-model-credit-runtime.ts'
 import { claudeTerminalHelpRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-help-runtime.ts'
 import { claudeTerminalHistoryPlacementRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-history-placement-runtime.ts'
 import { claudeTerminalIdeRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ide-runtime.ts'
@@ -101,6 +103,32 @@ it('uses the reviewed x64 Model panel, picker and effort producers', () => {
   ]) {
     expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
     expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
+  }
+})
+
+it('uses the reviewed x64 identities for the native usage-credit controls', () => {
+  const x64 = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
+  const selectors = rewriteClaudeNativePlatformSelectors(
+    claudeTerminalCreditDialogRuntime + claudeTerminalModelCreditRuntime,
+  )
+  for (const [canonical, expected] of [
+    ['78992b85babbb53889dc3395168432c43d1f0d96d895324d1691d195539b0dea', '08e9882ef083754e8daa1c974038d2911150cfd3fcbe0d15061b140274968671'],
+    ['38872e5c268f687bc64c2da1f0e0f824f2fa436e647a73b8372a2309d3a15f71', '9e2d488641ea5dd614a23128345e6fe18a0fbc99bf69adab4e41d15175b5240d'],
+    ['b7f8398a93910afa8c1785144b2d38bd8d8ec79ecf74aa52a0f49fe56b59f4bc', '2715c4439463b09c04e1c090a1554a45e4e1a40dbd40b7c2d286445a87096d55'],
+    ['e3cb196ad0ace6a79116497cd6f49e99ea192d056357fe9ed4428730a674f522', 'd1e745ee7d6fc3a30c71816ae95ee78c4ec6029ba219d96f27ea8d9cac440665'],
+    ['cf5f724fe224d0467bd7f426154ff251ceab533c54c7e407e30a71f6bb779bc1', 'edc51b4c2456e33a9f518ccd77228f35792e210507a053dbbf4e714c23e3c61f'],
+    ['6d067be0d363639f0951fb41868089175456b34791a6c37282696d6a961e67c6', 'f08094173f4eb6cc914e0b4563deb7b76033781b06a35d74a7dd72497601a737'],
+    ['2513ec1e892fe0fe54215aa60440bb5f86bd8c058295e30fb79b6dd2c29a8d4c', 'e766e7a6b865f8e295c1f3bff597bb017766959ce1303820a143858ae0e62449'],
+    ['9e02bd33c159c47b59029b81984909a7d12c16e959afe1cb334670f0e2d5a626', '0705e54047caad16fa0274d3605b0ba6224aeb2f5e7b93b65abd8d832a93fad1'],
+    ['094e84321f129b5db1647eed1f5346b2c1492082d7bcbd58188af460852c215e', '87a23c7f1c65bac8eb79e9797709f23b65c5e45d43f8694a9669ecb89c8fa253'],
+    ['ae82fde308cd669761b5334ce702179763209494f873a017356efa2d5c21fc8a', '89b1a2e56c9149d57775d92db5c29aa9d46b276f7c190a91fdbc033de9a4275c'],
+    ['044bde4fe1cb962f118a69209e5a8fe6ac1fa72abb7ff88d4c3d2dcb438cb9ce', '6d6fb620f47f4675445e0e345341cb64bf86c2ff532cbcad60c067d59ea37cf1'],
+    ['62f5d3a1c09f76c4f713bcaba82f2ecc51a1a7ecc96fdac43ea0845cb18b0ec7', 'b79c890acec2fb3fae6efbdb6d3ac8f92b05a7852a0d320e2bf9fe1adf46ac7f'],
+    ['0e3a0b249f0ad8984c48e54f17a8e5837131405e6c6c2a383cfe5c2bf548b080', '88b75de91c05e1d4ccb5579e7ff0db528aa29a3781b085edea5ebe5d63462245'],
+    ['0f809d03a106429dd4fb3012e1b70bab5306affb204fab886ead1b8cb8a1c03a', '8856a19d59a79bf66df6578eb7d1f97d212d4af3884a4c9977cab7f4e10a6d52'],
+  ]) {
+    expect(selectors).toContain(`nativeFunctionHash('${canonical}')`)
+    expect(x64.api.nativeFunctionHash(canonical)).toBe(expected)
   }
 })
 
