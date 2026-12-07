@@ -1,13 +1,12 @@
 import { assertPackSettings } from './settings-admission.ts';
 import * as fs from 'fs';
-import { INSTALL_RECORD_RECOVERY } from './staging.ts';
+import { placePack, removePack } from './staging.ts';
 import { readAppPackSources } from './app-sources.ts';
 import { readInstalledPacks, writeInstalledPacks, type PackRecord } from './installed.ts';
 import * as path from 'path';
 import * as os from 'os';
 import { execFileSync } from 'child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { replaceDir } from '../replace-dir.ts';
 import { DOWNLOAD_TIMEOUT_MS, fetchReleaseAsset, githubFetch, type GitHubReleaseAsset } from './github.ts';
 import { resolveAppEnvironment } from '@apackdev/sdk/env';
 import { PACK_ID_PATTERN } from '@apackdev/sdk/ids';
@@ -47,14 +46,19 @@ export interface InstallResult {
 export interface InstallOptions {
   /** Supplied by the profile owner; evaluated against the verified candidate before placement. */
   settingsOverrides?: () => unknown;
-  /** When supplied, accept user ownership in this target profile before publishing the candidate. */
+  /** When supplied, acceptance records the pack's row in this target profile's record before answering. */
   installedPacksFile?: string;
   /**
-   * Accept the verified candidate at its final path before retiring the previous directory.
-   * Throw to restore the previous files. Keep initialization and other irreversible work outside
-   * this synchronous decision; filesystem rollback cannot undo callback effects.
+   * The row acceptance records in `installedPacksFile`, from the row there now (or a row of defaults);
+   * user ownership when absent. The app's own install paths record app ownership through it. Throw to refuse.
    */
-  accept?: (candidate: Readonly<InstallResult>, previousDirectory?: string) => undefined;
+  recordRow?: (previous: PackRecord, candidate: Readonly<InstallResult>) => PackRecord;
+  /**
+   * Accept the verified candidate at its final path, after its row is recorded and before the previous
+   * directory is retired. Throw to restore the previous files and row. Keep initialization and other
+   * irreversible work outside this synchronous decision; filesystem rollback cannot undo callback effects.
+   */
+  accept?: (candidate: Readonly<InstallResult>) => undefined;
   /** Refuse packs whose manifest hostVersion this host doesn't satisfy (the app passes its version). */
   hostVersion?: string;
   /** Expected sha256 of a downloaded archive. */
@@ -195,13 +199,11 @@ export async function installShippedPacks(shippedDir: string, packsDir: string, 
       }
       await installPackFromLocal(source.dir, packsDir, {
         ...options,
-        installedPacksFile: undefined,
-        accept: (candidate, previousDirectory) => {
+        recordRow: (previous, candidate) => {
           if (candidate.id !== id || shippedPackRevision(candidate.integrity.files) !== revision) {
             throw new Error(`App source "${id}" changed before installation acceptance; retry the complete build`);
           }
-          return withInstallationRecord(options.installedPacksFile, id,
-            previous => appInstallationRecord(previous, candidate, false), () => options.accept?.(candidate, previousDirectory), previousDirectory);
+          return appInstallationRecord(previous, candidate, false);
         },
       });
       results.push({ id, outcome: wasInstalled ? 'updated' : 'installed' });
@@ -237,21 +239,18 @@ function installAppPackSource(
   options: InstallOptions & { installedPacksFile: string; expectedSourceRevision?: string }, operation: 'restore' | 'update',
 ): Promise<InstallResult> {
   return installPackFromLocal(source, packsDir, {
-    ...options, installedPacksFile: undefined,
+    ...options,
     beforePlace: manifest => {
       if (manifest.id !== id) throw new Error(`${operation === 'restore' ? 'Restore' : 'Update'} expected pack "${id}", received "${manifest.id}"`);
       options.beforePlace?.(manifest);
     },
-    accept: (candidate, previousDirectory) => {
+    recordRow: (previous, candidate) => {
       if (options.expectedSourceRevision !== undefined
         && shippedPackRevision(candidate.integrity.files) !== options.expectedSourceRevision) {
         throw new Error(`App source "${id}" changed before ${operation === 'restore' ? 'restoration' : 'update'} acceptance; retry the complete build`);
       }
-      return withInstallationRecord(options.installedPacksFile, id,
-        previous => {
-          if (operation === 'update' && previous.updatesWith !== 'app') throw new Error(`Pack "${id}" is no longer app-managed`);
-          return appInstallationRecord(previous, candidate, operation === 'restore');
-        }, () => options.accept?.(candidate, previousDirectory), previousDirectory);
+      if (operation === 'update' && previous.updatesWith !== 'app') throw new Error(`Pack "${id}" is no longer app-managed`);
+      return appInstallationRecord(previous, candidate, operation === 'restore');
     },
   });
 }
@@ -264,35 +263,26 @@ function appInstallationRecord(previous: PackRecord, candidate: Readonly<Install
     installedAt: previous.installedAt ?? new Date().toISOString() };
 }
 
-/** Save installation intent before the synchronous filesystem/runtime decision, restoring it on refusal. */
+/**
+ * Save installation intent before the synchronous filesystem/runtime decision. Nothing here undoes it: the
+ * placement's journal holds the row as it was, and a refusal, or a crash before the placement is committed,
+ * puts that row back (`placePack`, `removePack`).
+ */
 function withInstallationRecord(
-  file: string, id: string, update: (record: PackRecord) => PackRecord, accept: () => undefined, previousDirectory?: string,
+  file: string, id: string, update: (record: PackRecord) => PackRecord, accept: () => undefined,
 ): undefined {
-  const existed = fs.existsSync(file);
   const previous = readInstalledPacks(file, { strict: true });
   const record = update(previous.find(record => record.id === id) ?? { id, enabled: true });
   const next = previous.some(record => record.id === id)
     ? previous.map(existing => existing.id === id ? record : existing) : [...previous, record];
-  const recovery = previousDirectory && path.join(previousDirectory, INSTALL_RECORD_RECOVERY);
-  if (recovery) fs.writeFileSync(recovery, JSON.stringify({ packs: previous.filter(record => record.id === id) }), { flag: 'wx' });
-  if (!writeInstalledPacks(next, file)) {
-    if (recovery) fs.rmSync(recovery);
-    throw new Error(`Cannot save installation decisions: ${file}`);
-  }
-  try { return accept(); }
-  catch (error) {
-    const rollback: unknown[] = [];
-    try {
-      if (!existed) fs.rmSync(file, { force: true });
-      else if (!writeInstalledPacks(previous, file)) throw new Error(`Cannot restore installation decisions: ${file}`);
-    } catch (failure) { rollback.push(failure); }
-    // Removed even when the record could not be restored: the previous build is about to be put back where the
-    // pack runs from, and verification refuses a file its receipt doesn't list
-    try { if (recovery) fs.rmSync(recovery, { force: true }); }
-    catch (failure) { rollback.push(failure); }
-    if (rollback.length) throw new AggregateError([error, ...rollback], 'Installation was refused and record rollback failed');
-    throw error;
-  }
+  if (!writeInstalledPacks(next, file)) throw new Error(`Cannot save installation decisions: ${file}`);
+  return accept();
+}
+
+/** The row a user's own install records: user ownership, keeping the enabled choice unless the pack was removed */
+function userInstallationRecord(previous: PackRecord): PackRecord {
+  const { shippedRevision: _revision, suppressAppInstall: _suppression, ...record } = previous;
+  return { ...record, enabled: previous.suppressAppInstall ? true : previous.enabled, updatesWith: 'user' };
 }
 
 /** Copy across filesystems into a private candidate, retaining the exact accepted receipt. */
@@ -349,14 +339,16 @@ async function installFromDirectory(dir: string, packsDir: string, options: Inst
     id: manifest.id, name: manifest.name, version: manifest.version, dir: destDir,
     missingDependencies: [], integrity,
   };
-  replaceDir(incoming, destDir, previousDirectory => {
-    result.missingDependencies = checkDependencies(manifest, packsDir);
-    const accept = () => options.accept?.(structuredClone(result), previousDirectory);
-    if (!options.installedPacksFile) return accept();
-    return withInstallationRecord(options.installedPacksFile, manifest.id, previous => {
-      const { shippedRevision: _revision, suppressAppInstall: _suppression, ...record } = previous;
-      return { ...record, enabled: previous.suppressAppInstall ? true : previous.enabled, updatesWith: 'user' };
-    }, accept, previousDirectory);
+  const { installedPacksFile, recordRow } = options;
+  placePack(packsDir, manifest.id, incoming, {
+    recordFile: installedPacksFile,
+    accept: () => {
+      result.missingDependencies = checkDependencies(manifest, packsDir);
+      const accept = () => options.accept?.(structuredClone(result));
+      if (!installedPacksFile) return accept();
+      return withInstallationRecord(installedPacksFile, manifest.id,
+        previous => recordRow ? recordRow(previous, structuredClone(result)) : userInstallationRecord(previous), accept);
+    },
   });
   incomingGuard.move();
   log.info(`Installed "${manifest.name}" v${manifest.version} to ${destDir}`);
@@ -485,9 +477,12 @@ export async function uninstallPack(packId: string, targetPacksDir: string | und
     throw new Error(`Pack "${packId}" is not installed`);
   }
 
-  withInstallationRecord(installedPacksFile, packId, previous => ({
-    id: packId, enabled: previous.enabled, suppressAppInstall: true,
-  }), () => { fs.rmSync(packDir, { recursive: true, force: true }); });
+  removePack(packsDir, packId, {
+    recordFile: installedPacksFile,
+    accept: () => withInstallationRecord(installedPacksFile, packId, previous => ({
+      id: packId, enabled: previous.enabled, suppressAppInstall: true,
+    }), () => undefined),
+  });
   log.info(`Uninstalled pack "${packId}"`);
 }
 

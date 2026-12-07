@@ -24,7 +24,10 @@ async function exitedPid(): Promise<number> {
 }
 
 const packsDir = path.join(_appDirOf(dataDir), 'packs');
-const stagingDir = `.demo-pack.previous-${await exitedPid()}-a1b2c3d4`;
+const placer = await exitedPid();
+const stagingDir = `.demo-pack.previous-${placer}-a1b2c3d4`;
+/** A previous build no journal names: nothing says whether it was replaced */
+const unexplained = `.other-pack.previous-${await exitedPid()}-e5f6a7b8`;
 
 beforeAll(async () => {
   // A lock an `apack db` command left behind when it was killed outright — the one way out that releases
@@ -34,14 +37,18 @@ beforeAll(async () => {
     pid: await exitedPid(), machine: os.hostname(), what: 'apack db import', since: new Date().toISOString(),
   }));
 
-  // An install interrupted between moving the old copy aside and placing the new one: `demo-pack` is gone
-  // and the moved-aside copy is the only one left. This data dir has no installed-packs record, as a fresh
-  // one does not, and as one whose record will not parse does not either.
-  fs.mkdirSync(path.join(packsDir, stagingDir), { recursive: true });
-  fs.writeFileSync(
-    path.join(packsDir, stagingDir, 'apack.json'),
-    JSON.stringify({ id: 'demo-pack', name: 'Demo Pack', version: '1.0.0' }),
-  );
+  // An update interrupted between moving the old copy aside and placing the new one: `demo-pack` is gone,
+  // the moved-aside copy is the only one left, and the placement's journal says so. This data dir has no
+  // installed-packs record, as a fresh one does not, and as one whose record will not parse does not either.
+  for (const [dir, id] of [[stagingDir, 'demo-pack'], [unexplained, 'other-pack']]) {
+    fs.mkdirSync(path.join(packsDir, dir), { recursive: true });
+    fs.writeFileSync(path.join(packsDir, dir, 'apack.json'), JSON.stringify({ id, name: id, version: '1.0.0' }));
+  }
+  fs.writeFileSync(path.join(packsDir, '.demo-pack.placing.json'), JSON.stringify({
+    id: 'demo-pack', operation: 'place', candidate: `.demo-pack.installing-${placer}-0f1e2d3c`,
+    previous: stagingDir, retired: `.demo-pack.retired-${placer}-4b5a6978`,
+    writer: { pid: placer, machine: os.hostname(), since: new Date().toISOString() },
+  }));
 
   await backend.setupBackend();
 });
@@ -57,8 +64,12 @@ describe('the API boot, on what a killed process left behind', () => {
     expect(fs.existsSync(path.join(_appDirOf(dataDir), 'ears-db'))).toBe(true);
   });
 
-  it("restores an interrupted install's only copy, with no record to say the pack is still wanted", () => {
+  it("restores an interrupted update's only copy, with no record to say the pack is still wanted", () => {
     expect(fs.existsSync(path.join(packsDir, 'demo-pack', 'apack.json'))).toBe(true);
     expect(fs.readdirSync(packsDir).filter((name) => name.startsWith('.demo-pack'))).toEqual([]);
+  });
+
+  it('keeps a moved-aside copy no journal explains, rather than deleting what may be the only one', () => {
+    expect(fs.existsSync(path.join(packsDir, unexplained, 'apack.json'))).toBe(true);
   });
 });

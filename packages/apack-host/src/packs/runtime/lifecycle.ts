@@ -190,6 +190,22 @@ export function acceptInstalledPack(
   };
 }
 
+/**
+ * A pack's `onInit`, its pack-line migrations and its content apply, as one unit: nested in the caller's step
+ * when there is one, its own transaction otherwise. A throw from any of them undoes what all three wrote, so a
+ * pack whose start failed leaves none of its rows behind. The caller handles the failure outside this call,
+ * which is what lets the unit see the throw.
+ */
+export function initializePack(registry: PackRegistry, registration: LoadedPack['registration']): void {
+  const packId = registration.id;
+  const { lifecycle } = registration;
+  boundEars().transact(() => {
+    if (lifecycle?.onInit) boundEars().transact(() => lifecycle.onInit!());
+    runPackMigrations(registry.packMigrationTargets('pack', [packId]));
+    applyPacks(registry.packContentTargets([packId]));
+  });
+}
+
 function startAcceptedPack(
   registry: PackRegistry,
   pack: LoadedPack,
@@ -204,9 +220,7 @@ function startAcceptedPack(
   if (lifecycle?.onShutdown) registry.registerShutdownHook(lifecycle.onShutdown, packId);
   try {
     registry.refreshCatalog(resolveAppEnvironment().packsDir);
-    if (lifecycle?.onInit) boundEars().transact(() => lifecycle.onInit!());
-    runPackMigrations(registry.packMigrationTargets('pack', [packId]));
-    applyPacks(registry.packContentTargets([packId]));
+    initializePack(registry, pack.registration);
   } catch (error) {
     registry.runShutdownHooksForKey(packId);
     try { registry.unregisterPack(packId); }

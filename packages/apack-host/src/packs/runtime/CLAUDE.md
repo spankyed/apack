@@ -15,7 +15,7 @@ All paths come from `resolveAppEnvironment()` (`@apackdev/sdk/env`), under `user
 | `packs/<id>/` | Every installed pack, the ones the app ships included, in the pack layout (`apack.json`, `integrity.json`, `runtime/{index.cjs,fe.js,fe.css,content/}`, `build/`, `types/snapshot.json`; see `apack-host/src/packs/layout.ts`) |
 | `installed-packs.json` | Install state and `enabled` flag, for the packs that have a row |
 
-Hidden `.<id>.installing-*` directories hold candidates, `.<id>.previous-*` retain uncommitted incumbents, and `.<id>.retired-*` await cleanup after acceptance. Before discovery, `prepareHostDataDirs` restores interrupted incumbents and their installation decisions, and removes stale candidate/retired directories. Unresolved recovery blocks that pack from loading.
+Hidden `.<id>.installing-*` directories hold candidates, `.<id>.previous-*` retain uncommitted incumbents, and `.<id>.retired-*` await cleanup after acceptance; `.<id>.placing.json` is the journal of a placement in progress. Before discovery, `prepareHostDataDirs` rolls back every placement whose journal outlived its writer — the pack's row, then its directory — and removes stale candidate/retired directories. Unresolved recovery blocks that pack from loading (see the host guide's Staging recovery).
 
 ### The packs the app ships
 
@@ -31,7 +31,8 @@ profile's installation record file and runs before installed-pack discovery.
   chooses user ownership; restore selects verified app bytes, enables the pack and resumes app ownership.
   All installed packs can be disabled or removed. The host is native and cannot be installed/removed.
 - Filesystem/runtime refusal preserves the incumbent; post-acceptance initialization failures retain accepted
-  files and report unavailable runtime. User-data effects are not transactionally rolled back.
+  files and report unavailable runtime. A failed start's `onInit`, migrations and content apply are rolled back
+  as one unit (`initializePack`); what acceptance callbacks did besides is not.
 
 ### Loading
 
@@ -84,7 +85,7 @@ In `packages/apack-host/src/packs/` (`@apackdev/host/packs`):
 | `module-bridge.ts` | `withModuleBridge()` |
 | `layout.ts` | Pack layout, stage/verify, archives, `packFileHashes`/`stagedFileHashes` |
 | `installer.ts` | Install from a directory, archive, URL or GitHub release (stage, verify, place); `installShippedPacks`; uninstall; `checkDependencies` |
-| `staging.ts` | Staging dir names, `recoverStagingDirs`, `prepareHostDataDirs` |
+| `staging.ts` | `placePack` / `removePack` (journaled, synced placement), `recoverStagingDirs`, `prepareHostDataDirs` |
 | `updater.ts`, `github.ts` | Update checks against GitHub releases |
 | `host-info.ts` | Records the app version in the data dir for `apack pack install` |
 
@@ -194,11 +195,11 @@ The resolver patch is restored in a `finally`; the bridged cache entries stay, s
 
 ### Activate and teardown (`lifecycle.ts`)
 
-`activatePack(registry, packId, bus)` — reads the managed `packs/<id>/` build through `loadSingleExternalPack(registry, dir)`, `registerExternalPacks()`, registers `onShutdown`, then starts it as a boot does: `onInit`, `runPackMigrations()`, `applyPacks()` (hash-checked, so enabling a pack whose content didn't change imports nothing), then sends the bus `PACK_CHANGED`, then `ACTIVATE_PACK` with the `<packId>/<featureId>` system ids. Returns `false` when reading, loading, registration or initialization fails, with why recorded as its load problem. Initialization failure runs shutdown cleanup and unregisters provisional contributions; it does not undo arbitrary data effects. The packs system then broadcasts `PACK_ACTIVATED`, or refuses the install/update ask with `'refused'` when `activationProblem()` reports a problem.
+`activatePack(registry, packId, bus)` — reads the managed `packs/<id>/` build through `loadSingleExternalPack(registry, dir)`, `registerExternalPacks()`, registers `onShutdown`, then starts it as a boot does: `onInit`, `runPackMigrations()`, `applyPacks()` (hash-checked, so enabling a pack whose content didn't change imports nothing), then sends the bus `PACK_CHANGED`, then `ACTIVATE_PACK` with the `<packId>/<featureId>` system ids. Returns `false` when reading, loading, registration or initialization fails, with why recorded as its load problem. Initialization (`initializePack`: `onInit`, migrations and apply in one unit, nested in the caller's step) leaves none of its rows when it throws; the failure is handled outside the unit, which is what lets the unit see it, and runs shutdown cleanup and unregisters provisional contributions. A failed migration or applier is caught and recorded as at boot, not thrown. The packs system then broadcasts `PACK_ACTIVATED`, or refuses the install/update ask with `'refused'` when `activationProblem()` reports a problem.
 
 `teardownPack(registry, packId, bus)` — sends `TEARDOWN_PACK` for the registered system IDs. The bus waits for actor and subscription cleanup, then queues `SYSTEMS_STOPPED` behind messages already sent. Its completion callback runs shutdown hooks, clears the load problem, unregisters contributions and runtime authority, clears the require cache and sends `PACK_CHANGED` to the surviving systems. Packs with no running systems complete without waiting. It returns a promise that settles once that callback has run, and the packs system keeps its claim on the pack until then, so nothing reinstalls a pack the bus is still taking down. The packs system then emits `PACK_DEACTIVATED`.
 
-`acceptInstalledPack` runs inside the installer's synchronous acceptance callback: clear the candidate module cache, load/check the final-path build and register it (or `replacePack` when an incumbent exists). Refusal clears candidate modules and lets the installer restore the old files without stopping actors or changing install records. The returned starter runs only after filesystem acceptance: retire old shutdown hooks, refresh declarations, initialize/migrate/apply, then restart the union of old and new systems through `RELOAD_PACK` before publishing `PACK_CHANGED`. Initialization failure unregisters the accepted runtime, stops affected actors and reports a load problem; accepted files remain, and arbitrary data effects are not rolled back. New activations use the same startup implementation. Disabled updates replace their build and catalog definitions without starting a runtime. Install reserves the source during download and the resolved pack id before placement; update reserves the pack id throughout download and acceptance.
+`acceptInstalledPack` runs inside the installer's synchronous acceptance callback: clear the candidate module cache, load/check the final-path build and register it (or `replacePack` when an incumbent exists). Refusal clears candidate modules and lets the installer restore the old files without stopping actors or changing install records. The returned starter runs only after filesystem acceptance: retire old shutdown hooks, refresh declarations, initialize/migrate/apply, then restart the union of old and new systems through `RELOAD_PACK` before publishing `PACK_CHANGED`. Initialization failure unregisters the accepted runtime, stops affected actors and reports a load problem; accepted files remain, and what initialization wrote is rolled back with it (`tests/packs/runtime/start-atomicity.spec.ts`). New activations use the same startup implementation. Disabled updates replace their build and catalog definitions without starting a runtime. Install reserves the source during download and the resolved pack id before placement; update reserves the pack id throughout download and acceptance.
 
 ### Reload (`reload.ts`)
 
@@ -207,7 +208,7 @@ The resolver patch is restored in a `finally`; the bridged cache entries stay, s
 1. clear the pack's require cache and load the fresh runtime (a load failure throws; the running pack is untouched, and a pack that wasn't running has the failure recorded as its load problem)
 2. prepare and commit the fresh registration with `replacePack` (or initially register a pack not yet running); refusal leaves the incumbent resources untouched. Successful publication invalidates derived lookup caches and retires the old binding; retirement errors are logged without restoring it
 3. run old shutdown hooks and register new `onShutdown`; initialize by refreshing declaration data, running `onInit`, migrations and content apply. A reload can be the first this app has seen of a pack whose files were placed while it ran — it needs no record entry, because the directory is what makes it installed
-Initialization and apply errors after the registration swap are logged; actor restart still runs because the old registration has already left.
+Initialization and apply errors after the registration swap roll back what initialization wrote (`initializePack`) and are logged; actor restart still runs because the old registration has already left.
 
 4. send the bus `RELOAD_PACK` with old and new system ids: it stops each running one, starts those still registered, and sends them `CLIENT_CONNECTED`, then asks them to publish
 5. send the bus `PACK_CHANGED`
@@ -247,4 +248,4 @@ accepted owners and retires settings bindings; unloading removes styles even if 
 
 ## Tests
 
-`packages/apack-host/tests/packs/runtime/` runs on the SDK's test host (`test-host.ts`: `startTestRuntime({ appVersion, packs: registry })`, with the `registry` it exports, which the specs pass to the runtime): `loader` (one load path for every pack, the shipped-first order, writing, the installed-packs entries), `lifecycle`, `reload`, `activation-outcome`, `bridge-leaves`, `sdk-bridge-drift` (set `REQUIRE_RUNTIME_ENTRY` to require default-setup's built runtime) and `pack-e2e`. `tests/bus/app-bus.spec.ts` runs `createAppBus(registry)` on the test host; `tests/packs/shutdown-hooks.spec.ts` covers a registry's shutdown hooks. Elsewhere: `packages/server/tests/runtime/bus-client-connected.spec.ts` (the app bus on the API's transport) and `packages/apack-cli/tests/commands/init-install-load.integration.spec.ts` (a scaffolded pack installed and loaded).
+`packages/apack-host/tests/packs/runtime/` runs on the SDK's test host (`test-host.ts`: `startTestRuntime({ appVersion, packs: registry })`, with the `registry` it exports, which the specs pass to the runtime): `loader` (one load path for every pack, the shipped-first order, writing, the installed-packs entries), `lifecycle`, `start-atomicity` (a start that throws keeps none of its `onInit`, migration or apply rows), `reload`, `activation-outcome`, `bridge-leaves`, `sdk-bridge-drift` (set `REQUIRE_RUNTIME_ENTRY` to require default-setup's built runtime) and `pack-e2e`. `tests/bus/app-bus.spec.ts` runs `createAppBus(registry)` on the test host; `tests/packs/shutdown-hooks.spec.ts` covers a registry's shutdown hooks. Elsewhere: `packages/server/tests/runtime/bus-client-connected.spec.ts` (the app bus on the API's transport) and `packages/apack-cli/tests/commands/init-install-load.integration.spec.ts` (a scaffolded pack installed and loaded).
