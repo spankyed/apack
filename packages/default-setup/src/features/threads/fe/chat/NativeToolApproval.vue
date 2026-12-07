@@ -51,7 +51,7 @@
       <p v-if="reason" class="reason">{{ reason }}</p>
       <details v-if="standingChoices.length" :open="!!file || !!workflow || !!tool" class="standing-permission">
         <summary>Remember permission or change mode</summary>
-        <label>Approval choice
+        <label class="approval-choice">Approval choice
           <select v-model="selectedChoice" :aria-label="`${toolName} approval choice`" :disabled="controlsDisabled">
             <option v-if="tool ? tool.choices.some(choice => choice.value === 'yes') : !workflow || workflow.choices.some(choice => choice.value === 'yes')" value="yes">{{ tool?.choices.find(choice => choice.value === 'yes')?.label ?? workflow?.choices.find(choice => choice.value === 'yes')?.label ?? file?.choices.find(choice => choice.value === 'yes')?.label ?? 'Allow once' }}</option>
             <option v-for="choice in standingChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
@@ -241,9 +241,22 @@ button:hover:not(:disabled) { filter: brightness(1.12); }
 .workflow-phases > li { margin-block: .75rem; }
 .workflow-phases h3 { font-weight: 600; }
 .workflow-phases ul { margin-top: .35rem; padding-left: 1.25rem; list-style: disc; }
-/* Align labels beside their values where a stacked review uses too much of a short pane. */
 @container native-approval (max-width: 40rem) {
-  .workflow-script { padding: 4px 8px; }
+  header { padding-block: 8px 6px; }
+  .details { padding-bottom: 6px; }
+  .question { margin-bottom: 4px; }
+  .details > code, .workflow-script { padding: 4px 8px; }
+  .details > .reason { margin-block: 4px; }
+  .details > details { margin-top: 6px; }
+  .standing-permission .approval-choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .approval-choice select { min-width: 0; margin-top: 0; }
+  /* Keep the original labels and values readable inside the shorter review pane. */
   .tool-details {
     display: grid;
     grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
