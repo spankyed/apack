@@ -110,7 +110,6 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
   let before=state(n,request.client_id),p=before.p;
   if(before.blocked||!p){cancelPending(n,request.client_id);return {handled:false,action_keys:snapshot(n,request.client_id)};}
   if(ownedPending(p)&&pendingClient===request.client_id&&(pendingBindings!==before.bindingHash||pendingNativeSources!==hash(before.nativeEntries))){cancelPending(n,request.client_id);before=state(n,request.client_id);p=before.p;}
-  if(pendingClient!==request.client_id&&ownedPending(p)){cancelPending(n,pendingClient);before=state(n,request.client_id);p=before.p;}
   const continuing=pendingClient===request.client_id&&ownedPending(p)&&pendingBindings===before.bindingHash;
   if(request.revision!==before.keys.revision&&!continuing)return {handled:false,action_keys:snapshot(n,request.client_id)};
   if(continuing&&!before.entries.length&&!before.nativeEntries.length){cancelPending(n,request.client_id);return {handled:false,action_keys:snapshot(n,request.client_id)};}
@@ -119,6 +118,8 @@ function createNativeActionKeyBridge({current,view,changed,provider=readNativeAc
   const event=new n.nativeKeyEvents.zDe({name,sequence:input.key==='enter'?'\r':input.key==='escape'?'\x1b':input.key.length===1?input.key:'',ctrl:input.ctrl,shift:input.shift,meta:input.alt,option:false,super:input.super,fn:false});
   const normalized=n.nativeKeyBindings.Xwe(event);
   if(!continuing&&(!normalized||input.from_composer&&!input.ctrl&&!input.alt&&!input.super||!before.keys.bindings.some(chord=>n.nativeKeyBindings.FUe(chord[0],normalized))))return {handled:false,action_keys:snapshot(n,request.client_id)};
+  // Only a key admitted for this client can supersede another client's chord.
+  if(pendingClient!==request.client_id&&ownedPending(p))cancelPending(n,pendingClient);
   let admitted;
   const candidates=[...new Set(before.entries.map(e=>e.button.action))].map(action=>({action,contexts:[...new Set(p.props.bindings.filter(b=>b.action===action).map(b=>b.context))]}));
   const rank=e=>e.frame.scope.component==='Pane'?2:e.frame.scope.component==='AbovePrompt'?1:0;

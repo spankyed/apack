@@ -82,6 +82,45 @@ it('withdraws old bindings and genuine dialog eligibility before dispatching any
   expect(await f.key()).toMatchObject({ handled: false }); expect(f.press).not.toHaveBeenCalled()
 })
 
+it.each(['a stale binding revision', 'an unbound key'] as const)('keeps a pending chord when another window sends %s', async kind => {
+  const f = fixture()
+  f.draw('AbovePrompt', 'primary', 1)
+  f.draw('AbovePrompt', 'secondary', 2, 'other-window')
+  const first = f.props.bindings[0]!.chord[0]!
+  const second = { ...first, key: 'z', ctrl: false, alt: false }
+  f.props.bindings[0]!.chord.push(second)
+  const pending = [first]
+  const capture = f.provider.capture
+  f.provider.capture = vi.fn(event => {
+    if (event.key === first.key) f.context.setPendingChord(pending)
+    else if (event.key === second.key && f.props.pendingChordRef.current === pending) {
+      f.context.setPendingChord(null)
+      capture(event)
+    }
+  })
+  await f.key()
+  expect(f.bridge.snapshot(f.n, 'main-window').pending).toBe(pending)
+
+  const other = f.bridge.snapshot(f.n, 'other-window')
+  const revision = kind === 'a stale binding revision' ? 'retired' : other.revision
+  const event = kind === 'an unbound key' ? { ...f.event, key: 'x' } : f.event
+  expect(await f.bridge.key(f.n, { client_id: 'other-window', revision, event }, new AbortController(), f.press))
+    .toMatchObject({ handled: false })
+  expect(f.bridge.snapshot(f.n, 'main-window').pending).toBe(pending)
+  expect(f.press).not.toHaveBeenCalled()
+
+  Object.assign(f.event, second)
+  expect(await f.key()).toMatchObject({ handled: true })
+  expect(f.press).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ client_id: 'main-window', instance_id: 'primary' }))
+
+  Object.assign(f.event, first)
+  await f.key()
+  const current = f.bridge.snapshot(f.n, 'other-window')
+  await f.bridge.key(f.n, { client_id: 'other-window', revision: current.revision, event: f.event }, new AbortController(), f.press)
+  expect(f.bridge.snapshot(f.n, 'main-window').pending).toBeNull()
+  expect(f.bridge.snapshot(f.n, 'other-window').pending).toBe(pending)
+})
+
 it('leaves text editing in the desktop composer when the original capture does not consume the key', async () => {
   const f = fixture(); f.draw('AbovePrompt', 'above', 1)
   f.provider.capture = vi.fn()
