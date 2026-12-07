@@ -510,7 +510,8 @@ export async function action(
       systemPromptSnapshot,
       autoCompactWindow,
       surfaceControlRequests: true,
-      ...(useWorktree && { worktree: true as const }),
+      // The saved session's CWD already names its worktree. A new --worktree would move the resumed owner.
+      ...(useWorktree && !resumeSessionId && { worktree: true as const }),
       ...(addDirs.length > 0 && { addDir: addDirs }),
       // Fork/revert: create a new CLI session JSONL file, truncated to the
       // fork/revert point via --resume-session-at.

@@ -47,6 +47,33 @@ for(const worktreeMismatch of [false,true]) {
  });
 }
 
+it('resumes an isolated session in its saved worktree without requesting another checkout', async () => {
+  const { id } = repository.threadCommands.create({ topic: 'Resume worktree', instructions: '' });
+  const cwd = '/fixture/.claude/worktrees/existing';
+  repository.threadCommands.update(id, { context: { claudeCode: {
+    sessionId: 'native-session', cwd, sessionWorktree: true, useWorktree: true,
+  } } });
+  const openConversation = vi.fn<Services['cli']['claudeCode']['openConversation']>(async () => {
+    throw Error('Fixture stops after capturing the launch options');
+  });
+  mockService<Services, 'cli'>('cli', { claudeCode: {
+    profile: () => ({ configDir: '/fixture/claude-profile' }),
+    openConversation, getConversation: vi.fn(), isConversationBusy: vi.fn(() => false),
+    getHandle: vi.fn(), sessionExists: vi.fn(async () => true),
+  } as never });
+  mockService<Services, 'chat'>('chat', { ...chatService,
+    resolveReferences: vi.fn(async () => ({ textPrefix: '', imageBlocks: [] })),
+  } as never);
+  mockService<Services, 'threads'>('threads', { updateChatState: vi.fn() });
+
+  await chat({ threadId: id, text: 'Continue the isolated session' }, services);
+
+  expect(openConversation).toHaveBeenCalledOnce();
+  const [, , options] = openConversation.mock.calls[0]!;
+  expect(options).toMatchObject({ resume: 'native-session', cwd });
+  expect(options).not.toHaveProperty('worktree');
+});
+
 it('drains the idle owner before reset so its final journal cannot restore the old session',async()=>{
  const{id}=repository.threadCommands.create({topic:'Native reset',instructions:''});
  repository.threadCommands.update(id,{context:{claudeCode:{sessionId:'old-session'}}});
