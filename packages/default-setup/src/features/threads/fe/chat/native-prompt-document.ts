@@ -62,13 +62,26 @@ function captureSerializedClaudePromptDocument(doc: ProseMirrorNode, position: n
   let marker = '\uE000apackCursor\uE001'
   while (text.includes(marker)) marker += '\uE002'
   const markerMarks = marks ?? resolved.marks()
-  const insertMarker = (withMarks: readonly Mark[]) => serialize(doc.replace(position, position,
+  const insertMarker = (withMarks: readonly Mark[], at = position) => serialize(doc.replace(at, at,
     new Slice(Fragment.from(doc.type.schema.text(marker, withMarks)), 0, 0)))
   const encoded = insertMarker(markerMarks)
   let cursor = encoded.indexOf(marker)
   if (cursor < 0 || encoded.indexOf(marker, cursor + marker.length) >= 0) return
   const before = encoded.slice(0, cursor), after = encoded.slice(cursor + marker.length)
   if (before + after !== text) {
+    // Splitting literal backticks inside inline code can shorten the serializer's
+    // enclosing fence. Probe before the run, then restore the exact literal offset.
+    const precedingTicks = resolved.textOffset && markerMarks.some(mark => mark.type.spec.code)
+      && resolved.nodeAfter?.text?.startsWith('`') ? resolved.nodeBefore?.text?.match(/`+$/)?.[0] : undefined
+    if (precedingTicks) {
+      const alternate = insertMarker(markerMarks, position - precedingTicks.length)
+      const at = alternate.indexOf(marker)
+      if (at >= 0 && alternate.indexOf(marker, at + marker.length) < 0
+          && alternate.startsWith(precedingTicks, at + marker.length)
+          && alternate.slice(0, at) + alternate.slice(at + marker.length) === text) {
+        return { text, cursor: at + precedingTicks.length, doc, position }
+      }
+    }
     // Changing the visible URL alone expands an autolink to [text](href). Probe
     // both the URL and its destination so the serializer keeps the angle form.
     const linkAt = (node: ProseMirrorNode | null) => node?.marks.find(mark =>

@@ -1629,3 +1629,18 @@ it('reuses proven Markdown boundaries when hidden syntax needs inward projection
   expect(drawn.find().map(item => doc.textBetween(item.from, item.to))).toEqual(visible)
   expect(serializer.mock.calls.length).toBeLessThan(1750)
 })
+
+it('keeps native paint addressable around literal backticks in inline code', () => {
+  editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'abcd``efgh', marks: [{ type: 'code' }] },
+  ] }] })
+  const doc = editor.state.doc
+  const source = serialize(doc)
+  const insideTicks = source.indexOf('abcd') + 'abcd`'.length
+  expect(captureClaudePromptDocument(doc, 6, serialize)).toMatchObject({ text: source, cursor: insideTicks })
+  expect(findClaudePromptPosition(doc, insideTicks, serialize)).toBe(6)
+  const label = 'efgh'
+  const start = source.indexOf(label)
+  const drawn = drawClaudePromptDecorations(doc, [{ start, end: start + label.length, underline: true }], serialize)
+  expect(drawn.find().map(item => doc.textBetween(item.from, item.to))).toEqual([label])
+})
