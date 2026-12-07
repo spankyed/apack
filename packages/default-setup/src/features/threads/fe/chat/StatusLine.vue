@@ -239,21 +239,22 @@ watch([hasContent, toolsExpanded], ([available, expanded]) => {
 
 <style scoped>
 .native-extension-surface { scrollbar-width: thin; scrollbar-color: #ffffff20 transparent; }
+.native-strip--tools-and-billing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: .5rem;
+}
+.native-strip--tools-and-billing .native-strip-header { display: contents; }
+.native-strip--tools-and-billing .native-strip-toggle { grid-area: 1 / 2; }
+.native-strip--tools-and-billing .native-strip-billing { grid-area: 1 / 1; margin-top: 0; }
+.native-strip--tools-and-billing .native-strip-output { grid-column: 1 / -1; margin-top: .125rem; }
+.native-strip--tools-and-billing.native-strip--open { grid-template-rows: auto auto minmax(0, 1fr); }
+.native-strip--tools-and-billing.native-strip--open .native-strip-output { grid-row: 2; }
+.native-strip--tools-and-billing .native-extension-surface { grid-area: 3 / 1 / 4 / -1; align-self: stretch; }
+
 @media (max-height: 700px) {
   .native-strip--open { min-height: 128px; }
-  .native-strip--tools-and-billing {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: .5rem;
-  }
-  .native-strip--tools-and-billing .native-strip-header { display: contents; }
-  .native-strip--tools-and-billing .native-strip-toggle { grid-area: 1 / 2; }
-  .native-strip--tools-and-billing .native-strip-billing { grid-area: 1 / 1; margin-top: 0; }
-  .native-strip--tools-and-billing .native-strip-output { grid-column: 1 / -1; margin-top: .125rem; }
-  .native-strip--tools-and-billing.native-strip--open { grid-template-rows: auto auto minmax(0, 1fr); }
-  .native-strip--tools-and-billing.native-strip--open .native-strip-output { grid-row: 2; }
-  .native-strip--tools-and-billing .native-extension-surface { grid-area: 3 / 1 / 4 / -1; align-self: stretch; }
 }
 @media (prefers-reduced-motion: reduce) { .transition-transform { transition: none; } }
 </style>
