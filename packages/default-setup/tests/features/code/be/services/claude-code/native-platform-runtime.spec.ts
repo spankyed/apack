@@ -6,6 +6,8 @@ import { claudeNativeLinuxBindings } from '../../../../../../src/features/code/b
 import { claudeNativeLinuxX64Bindings } from '../../../../../../src/features/code/be/services/claude-code/native-platform-bindings-x64.ts'
 import { claudeNativePlatformRuntime, reviewedClaudeNativeBinary, rewriteClaudeNativePlatformSelectors } from '../../../../../../src/features/code/be/services/claude-code/native-platform-runtime.ts'
 import { claudeTerminalComposerRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-composer-runtime.ts'
+import { claudeTerminalHelpRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-help-runtime.ts'
+import { claudeTerminalIdeRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ide-runtime.ts'
 import { claudeTerminalThemePanelRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-theme-panel-runtime.ts'
 import { claudeTerminalUiRuntime } from '../../../../../../src/features/code/be/services/claude-code/terminal-ui-runtime.ts'
 import { createClaudePrintClientRuntime } from '../../../../../../src/features/code/be/services/claude-code/print-client-runtime.ts'
@@ -93,6 +95,23 @@ it('uses the reviewed x64 Model panel, picker and effort producers', () => {
     ['4b7c3cb9a810ed389a53e1ec6b12034927df01c937b11d429b2bc7cec5aa7212', '9bf05afe26e34418816c91242ab4158f49a3cabe1a44949a1d9ee5a9f109d604'],
   ]) {
     expect(rewriteClaudeNativePlatformSelectors(`'${selector}'`)).toBe(`nativeFunctionHash('${selector}')`)
+    expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
+  }
+})
+
+it('uses the reviewed x64 Help and IDE producers in the authored adapter', () => {
+  const x64 = fixture('linux', claudeNativeLinuxX64Bindings.binarySha256, 'x64')
+  const rewritten = rewriteClaudeNativePlatformSelectors(claudeTerminalHelpRuntime + claudeTerminalIdeRuntime)
+  for (const [selector, expected] of [
+    ['0213a1edea00aa0432c363c9a0e878160305d7586b51b8944e2edfc7967bfd7c', 'bbe883eef6a9eedf3b838063e125992a86392c939ab03ed1d2fa5411fe679426'],
+    ['0f320d22293cf6a9efcd7b1b853d73882db9f67b3901c4aed6d915c26d9a9936', '170059b0fc5113c0849a1f032c0d26ee564cab54b81c86f709f4db376c1bbc83'],
+    ['20cb9825565dde5e85ba7802108b241b58ca2e8c38c7d51ddbbfff04de3e02cf', '5bbf1ff3e432c8f68c9e89f648362c64c1dcc273fd6573464ffceae4bbd746de'],
+    ['ca8753bdcfe036129fea578fb07787a09acf9099b7c4891c848ff337e0c40b2f', 'b20ea7ff0ccf84c2f4bb547d510c87ff4eb7455be8ef9827c29df1b357631bbf'],
+    ['d5e83fa9b83ff1e82135fc882f0c9c8f28acff933c6491c60100f394b9d6d218', '4a861d9831771a024c3addb10123eac409e7d0c5db47f1f5961d149c94cb8beb'],
+    ['b7a8f585e422cf738455c2cc9412803b1bbdd358f1c74816a72b98260a64fb1a', '6d6b6eaf560567aca0e98438f82cf8998a3380888dcdca000ed91765096b7d2a'],
+    ['27d5a95406b3213bae0037343d4ac93c17db5140c9466cf138beacd105723b25', '5fd7a999d417f342f07de680e464bfd47709d406013bb864fbb7e7f6d1043d01'],
+  ]) {
+    expect(rewritten).toContain(`nativeFunctionHash('${selector}')`)
     expect(x64.api.nativeFunctionHash(selector)).toBe(expected)
   }
 })
