@@ -51,15 +51,16 @@ function enableConfirmation() {
   const selection={type:Selection,memoizedProps:{availableIDEs:[target]},child:screen,updateQueue:{memoCache:{data:[selectionRow]}}}
   screen.updateQueue={memoCache:{data:[enableRow]}}
   app.owner.child=selection
-  function render(ide=target,key='guard',change=app.change) {
+  const refuse=vi.fn(()=>false)
+  function render(ide=target,key='guard',change=app.change,refuseInput=refuse) {
     const options=[{...ide}],complete=vi.fn()
     selection.memoizedProps.availableIDEs=options
     screen.memoizedProps={onComplete:complete}
     selectionRow[2]=options;selectionRow[4]=selectionRow[26]=complete;selectionRow[27]=String(ide.port)
     selectionRow[28]={props:screen.memoizedProps}
     app.control.key=key
-    app.control.memoizedProps={...app.control.memoizedProps,onChange:change}
-    enableRow[7]=change;enableRow[15]={key,props:app.control.memoizedProps}
+    app.control.memoizedProps={...app.control.memoizedProps,onChange:change,refuseInput}
+    enableRow[7]=change;enableRow[14]=refuseInput;enableRow[15]={key,props:app.control.memoizedProps}
   }
   render()
   return {...app,render,target}
@@ -75,9 +76,19 @@ it('keeps the displayed auto-connect decision across a redraw of the same editor
   expect(s.change).not.toHaveBeenCalled()
 })
 
+it('keeps a user decision when the native list remounts with the same guarded callback',async()=>{
+  const s=enableConfirmation(),displayed=s.read()
+  s.change.mockImplementation(()=>{s.entry.closed=true})
+  s.render(s.target,'fresh-list-key')
+  expect(s.read().revision).toBe(displayed.revision)
+  expect((await s.act('no',displayed.revision)).snapshot.ide.stage).toBe('finished')
+  expect(s.change).toHaveBeenCalledExactlyOnceWith('no')
+})
+
 it.each(['target','guard'] as const)('refuses an old auto-connect decision when the native %s changes',async(kind)=>{
   const s=enableConfirmation(),revision=s.read().revision,next=vi.fn()
-  s.render(kind==='target'?{...s.target,authToken:'different-token'}:s.target,kind==='guard'?'fresh-guard':'guard',next)
+  s.render(kind==='target'?{...s.target,authToken:'different-token'}:s.target,
+    kind==='guard'?'fresh-guard':'guard',kind==='guard'?s.change:next,kind==='guard'?vi.fn(()=>true):undefined)
   await expect(s.act('no',revision)).rejects.toThrow('changed')
   expect(next).not.toHaveBeenCalled()
   expect(s.change).not.toHaveBeenCalled()

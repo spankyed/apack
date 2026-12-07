@@ -9,7 +9,8 @@ function nativeIdeEnableTarget(selection,screen,control){
  const selected=selection.updateQueue?.memoCache?.data?.filter(row=>Array.isArray(row)&&row.length===45
   &&row[2]===options&&row[26]===row[4]&&row[28]?.props===screen.memoizedProps);
  const guard=screen.updateQueue?.memoCache?.data?.filter(row=>Array.isArray(row)&&row.length===20
-  &&row[7]===control.props.onChange&&row[15]?.props===control.props&&row[15]?.key===control.fiber.key);
+  &&row[7]===control.props.onChange&&row[14]===control.props.refuseInput&&typeof row[14]==='function'
+  &&row[15]?.props===control.props&&row[15]?.key===control.fiber.key);
  if(selected?.length!==1||guard?.length!==1)return;
  const port=selected[0][27];if(typeof port!=='string')return;
  const targets=options.filter(ide=>String(ide?.port)===port);if(targets.length!==1)return;
@@ -17,7 +18,8 @@ function nativeIdeEnableTarget(selection,screen,control){
  if(typeof target.name!=='string'||typeof target.url!=='string'
   ||target.authToken!==undefined&&typeof target.authToken!=='string'
   ||target.ideRunningInWindows!==undefined&&typeof target.ideRunningInWindows!=='boolean')return;
- return {screen,identity:createHash('sha256').update(JSON.stringify([port,target.name,target.url,target.authToken,target.ideRunningInWindows,control.fiber.key])).digest('hex')};
+ const identity=createHash('sha256').update(JSON.stringify([port,target.name,target.url,target.authToken,target.ideRunningInWindows])).digest('hex');
+ return {screen,identity,key:control.fiber.key,refuse:control.props.refuseInput,change:control.props.onChange};
 }
 function nativeIdeFrame(n,entry){
  entry.current();if(entry.closed||entry.answered||entry.commandName!=='ide'||!nativeIdeHashes.root.includes(nativeModelFunctionHash(entry.originalType)))throw Error('Native IDE panel expired or changed');
@@ -49,8 +51,12 @@ function nativeIdeLease(entry,ide,props,control,cancel,enableTarget){
  const encoded=JSON.stringify(ide),before=entry.ideFrame,previousTarget=before?.enableTarget;
  const sameTarget=enableTarget&&previousTarget?.identity===enableTarget.identity
   &&(previousTarget.screen===enableTarget.screen||previousTarget.screen.alternate===enableTarget.screen);
+ // The native refusal epoch can remount the option list without changing its
+ // guarded decision. A replacement guard or callback still retires the choice.
+ const sameGuard=sameTarget&&(previousTarget.key===enableTarget.key
+  ||previousTarget.refuse===enableTarget.refuse&&previousTarget.change===enableTarget.change&&before.cancel===cancel);
  const sameCallbacks=before?.props===props&&before?.control?.props===control?.props&&before?.cancel===cancel;
- if(before?.encoded===encoded&&(previousTarget||enableTarget ? sameTarget : sameCallbacks)){
+ if(before?.encoded===encoded&&(previousTarget||enableTarget ? sameGuard : sameCallbacks)){
   // Native discovery may recreate the closures without replacing the selected
   // editor or confirmation. Keep the displayed decision and call its live handler.
   Object.assign(before,{props,control,cancel,enableTarget});
