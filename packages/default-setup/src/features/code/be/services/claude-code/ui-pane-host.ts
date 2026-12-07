@@ -71,7 +71,7 @@ export function createClaudePaneHost(options: {
       const result = await ui.render({
         ...client, component: 'Pane', instance_id: id,
         // Built-in panes can gate content on viewport width independently of the body layout.
-        ...(layout ? { viewport: { ...layout.viewport, isFullscreen: true } } : {}),
+        ...(layout ? { viewport: { ...layout.viewport, isFullscreen: layout.placement === 'dock' } } : {}),
         props: {
           title: pane.title, isFocused: roster.focused_id === id, bodyColumns: layout?.columns ?? 80, placement: layout?.placement ?? 'inline',
           scroll: { offset: layout?.offset ?? 0, bodyRows: layout?.rows ?? pane.rows ?? 12 }, view: {},

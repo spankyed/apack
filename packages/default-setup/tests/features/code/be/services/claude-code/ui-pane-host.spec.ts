@@ -33,7 +33,7 @@ it('reads the roster on mount, draws the shown native site and forwards measured
   expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
     component: 'Pane',
     instance_id: 'a',
-    viewport: { columns: 92, rows: 34, isFullscreen: true },
+    viewport: { columns: 92, rows: 34, isFullscreen: false },
     props: expect.objectContaining({ bodyColumns: 54, placement: 'inline', scroll: { offset: 2, bodyRows: 7 } }),
   }))
   f.host.dispose()
@@ -47,7 +47,7 @@ it('redraws the same native Pane on dock and resize with independent surface and
   await f.host.operate(compact)
   await vi.advanceTimersByTimeAsync(50)
   expect(f.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
-    instance_id: 'a', viewport: { columns: 109, rows: 35, isFullscreen: true },
+    instance_id: 'a', viewport: { columns: 109, rows: 35, isFullscreen: false },
     props: expect.objectContaining({ placement: 'inline', bodyColumns: 103 }),
   }))
 
