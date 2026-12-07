@@ -142,6 +142,37 @@ it('keeps keyboard focus and activation on the same native button when siblings 
   expect(f.submit).not.toHaveBeenCalled()
 })
 
+it('does not transfer focus to a different action when a Client replaces its root button', async () => {
+  const draw = (actionId: string, label: string): ClaudeUiMountState => ({
+    status: 'live',
+    tree: { kind: 'client', id: 'release-review', pointer: false, keys: false,
+      children: [{ kind: 'button', actionId, label }] },
+  })
+  const f = await mount({ nativeUi: draw('review', 'Review release notes') })
+  const initialButton = f.root.querySelector<HTMLButtonElement>('[aria-label="Review release notes"]')!
+  const editor = f.root.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')!
+  editor.value = 'Keep the release draft.'
+  initialButton.focus()
+
+  f.state.nativeUi = draw('review', 'Review updated release notes')
+  await nextTick()
+  expect(document.activeElement).toBe(initialButton)
+
+  f.state.nativeUi = draw('publish', 'Publish release notes')
+  await nextTick()
+  const replacement = f.root.querySelector<HTMLButtonElement>('[aria-label="Publish release notes"]')!
+  expect(initialButton.isConnected).toBe(false)
+  expect(document.activeElement).not.toBe(replacement)
+  expect(f.press).not.toHaveBeenCalled()
+  expect(replacement.disabled).toBe(false)
+  replacement.focus()
+  expect(document.activeElement).toBe(replacement)
+  replacement.click()
+  expect(f.press).toHaveBeenCalledExactlyOnceWith('publish', undefined)
+  expect(editor.value).toBe('Keep the release draft.')
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
 it('keeps the focused keyboard Client when its native drawing moves among siblings', async () => {
   const review = { kind: 'client' as const, id: 'release-review', pointer: false, keys: true,
     children: [{ kind: 'text' as const, text: 'Release review' }] }

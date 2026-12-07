@@ -2,7 +2,7 @@
   <div v-if="node.kind === 'box'" :ref="hoverElement" class="min-w-0 native-box" :data-native-scroll-id="node.scrollId" :style="boxStyle" :data-native-border-dim="boxPaint?.borderDimColor === true ? 'true' : undefined" :data-native-plugin="node.plugin">
     <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @composition-change="setChildComposition(child, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </div>
-  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('composition-change', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
+  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('composition-change', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="childKey(child, index)" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
   <NativeUiBrokerImage v-else-if="node.kind === 'broker-image'" :node="node" />
   <NativeUiImage v-else-if="node.kind === 'image'" :node="node" />
   <NativeUiRaster v-else-if="node.kind === 'raster'" :node="node" />
