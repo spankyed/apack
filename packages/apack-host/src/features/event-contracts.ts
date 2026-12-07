@@ -15,12 +15,10 @@ export type ApplicationClientEvent =
 /** The asks the host `application` system answers. */
 export type ApplicationAsks = {
   ENTITY_EXISTS: { args: { id: string }; answer: { exists: boolean } };
-  COMPLETE_ONBOARDING: { answer: {} };
 };
 
 export const applicationAsks = {
   ENTITY_EXISTS: [],
-  COMPLETE_ONBOARDING: [],
 } as const satisfies { readonly [K in keyof ApplicationAsks]: readonly DeclaredFailureKind<ApplicationAsks[K]>[] };
 
 export const APPLICATION_SYSTEM_EVENTS = [

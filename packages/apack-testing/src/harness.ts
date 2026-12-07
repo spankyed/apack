@@ -16,7 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, inject, type RunnerTask, type RunnerTestCase } from 'vitest';
-import { resetTestData as resetSdkTestData, startTestRuntime, takeSystemErrors, addTestSecret, fakeInference, nativePackDeclarationFixture, testRootEvents, type FakeInference } from '@apackdev/sdk/testing';
+import { resetTestData as resetSdkTestData, startTestRuntime, takeSystemErrors, addTestSecret, fakeInference, nativePackDeclarationFixture, type FakeInference } from '@apackdev/sdk/testing';
 import type { PackRegistryView } from '@apackdev/sdk/runtime';
 import { _settingsAdmin, type SettingsAdmin } from '@apackdev/sdk/services';
 import type { FeatureRef } from '@apackdev/sdk/ids';
@@ -311,7 +311,7 @@ export async function setupPackTests(options: PackTestOptions): Promise<void> {
     packs: runtimePacks,
     serviceOverrides: serviceMocks,
     ...(options.clock && { clock: options.clock }),
-    onboarding: createOnboarding(boundEars, testRootEvents),
+    onboarding: createOnboarding(boundEars),
     // The app's own settings store, so a test writes and reads settings the way the app does rather than a fake
     settings: createSettingsService(createSettingsStore({ ears: boundEars,
       catalog: getSettingsCatalog,

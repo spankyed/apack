@@ -51,7 +51,6 @@ function startRuntimeWithBus() {
     packs,
   });
   bindHost(runtime);
-  const steps: Array<{ target: string; event: string }> = [];
 
   packs.registerPack(hostRegistration({
     application: { machine: createApplicationSystem(packs), receives: APPLICATION_SYSTEM_EVENTS },
@@ -63,11 +62,6 @@ function startRuntimeWithBus() {
     transact: (fn) => runtime.ears.transact(fn),
     onOutgoing: () => {},
     listen: (send) => testRootEvents.onIncoming((message) => send({ type: 'INCOMING', message })),
-    onStep: (step) => {
-      for (const h of step.handled) {
-        if (h.kind === 'ask' && h.name) steps.push({ target: h.ref, event: h.name });
-      }
-    },
   });
   bus.start();
 
@@ -75,7 +69,6 @@ function startRuntimeWithBus() {
     runtime,
     packs,
     bus,
-    steps,
     cleanup() {
       bus.stop();
       unbindHost();
@@ -90,7 +83,7 @@ afterEach(() => {
 });
 
 describe('host write ownership under enforced bare-write guard', () => {
-  it('routes services.onboarding.complete() through applicationSystem COMPLETE_ONBOARDING step', () => {
+  it('commits services.onboarding.complete() outside a step under the enforced bare-write guard', () => {
     const env = startRuntimeWithBus();
     cleanup = env.cleanup;
 
@@ -98,10 +91,9 @@ describe('host write ownership under enforced bare-write guard', () => {
     env.runtime.services.onboarding.complete();
 
     expect(env.runtime.services.onboarding.isComplete()).toBe(true);
-    expect(env.steps).toContainEqual({ target: 'host/application', event: 'COMPLETE_ONBOARDING' });
   });
 
-  it('routes pack/action services.settings writes through settingsSystem and refuses during data replacement', async () => {
+  it('commits pack/action services.settings writes under the enforced guard and refuses them during data replacement', async () => {
     const env = startRuntimeWithBus();
     cleanup = env.cleanup;
 
@@ -147,15 +139,13 @@ describe('host write ownership under enforced bare-write guard', () => {
     const target = { kind: 'pack' as const, packId: 'owner-pack', groupId: 'schema' };
     actionServices.settings.set(target, ['count'], 42);
     expect(actionServices.settings.get<{ count: number }>(target)).toEqual({ count: 42 });
-    expect(env.steps).toContainEqual({ target: 'host/settings', event: 'UPDATE_SETTINGS' });
 
     actionServices.settings.reset(target);
     expect(actionServices.settings.get<{ count: number }>(target)).toEqual({ count: 1 });
-    expect(env.steps).toContainEqual({ target: 'host/settings', event: 'RESET_SETTINGS' });
 
     // While settingsSystem is in replacingData:
     // 1. Host-owned initialization/migration writes inside the active `whileReplacingData` scope succeed.
-    // 2. Unrelated callers outside the replacement scope are refused by settingsSystem with SettingsRefusedError.
+    // 2. Unrelated callers outside the replacement scope are refused by the settings store with SettingsRefusedError.
     let releaseReplacement!: () => void;
     let enteredReplacement!: () => void;
     const replacementEntered = new Promise<void>((resolve) => { enteredReplacement = resolve; });
@@ -204,7 +194,7 @@ describe('host write ownership under enforced bare-write guard', () => {
     expect(runtime.services.onboarding.isComplete()).toBe(true);
   });
 
-  it('handles re-entrant services.settings.set and services.onboarding.complete inside a synchronous backend step (draining === true)', async () => {
+  it('handles re-entrant services.settings.set and services.onboarding.complete inside a backend step', async () => {
     const env = startRuntimeWithBus();
     cleanup = env.cleanup;
 

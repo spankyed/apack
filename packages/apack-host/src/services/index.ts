@@ -175,7 +175,7 @@ export function createHostRuntime({ transport, appVersion, database, runHistory,
       },
     }),
     services: {
-      onboarding: createOnboarding(engine, transport.rootEvents),
+      onboarding: createOnboarding(engine),
       appData,
       runHistory: runHistoryService,
       inference,
