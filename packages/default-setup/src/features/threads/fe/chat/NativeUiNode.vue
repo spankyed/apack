@@ -123,41 +123,18 @@ onBeforeUnmount(() => {
   if (composition.value) emit('composition-change', false)
 })
 let movingFocus: HTMLButtonElement | HTMLTextAreaElement | undefined
-let clientAncestor: { element: Element; previous: Element | null; next: Element | null } | undefined
-let restoreFocusFrame: number | undefined
-onBeforeUnmount(() => {
-  if (restoreFocusFrame !== undefined) cancelAnimationFrame(restoreFocusFrame)
-})
 onBeforeUpdate(() => {
-  const active = document.activeElement, root = registeredElement
+  const active = document.activeElement
   movingFocus = undefined
-  clientAncestor = undefined
-  if (props.node.kind !== 'box' || !root || !active || !root.contains(active)) return
+  if (props.node.kind !== 'box' || !active || !registeredElement?.contains(active)) return
   if (active instanceof HTMLButtonElement || active instanceof HTMLTextAreaElement && active.closest('.native-field')) movingFocus = active
-  if (!(active instanceof HTMLTextAreaElement) || !active.matches('[data-native-client-text-input]')) return
-  movingFocus = active
-  let element: Element = active
-  while (element.parentElement && element.parentElement !== root) element = element.parentElement
-  if (element.parentElement === root) clientAncestor = { element, previous: element.previousElementSibling, next: element.nextElementSibling }
 })
 onUpdated(() => {
-  const target = movingFocus, ancestor = clientAncestor, root = registeredElement
+  const target = movingFocus
   movingFocus = undefined
-  clientAncestor = undefined
-  if (target && root) {
-    const restore = () => {
-      // A replacement drawing or a different focused control owns its own focus.
-      if (registeredElement === root && target.isConnected && !target.disabled && root.contains(target)
-          && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
-    }
-    restore()
-    // Chromium may deliver the blur after Vue has applied the keyed ancestor move.
-    if (ancestor?.element.parentElement === root
-        && (ancestor.element.previousElementSibling !== ancestor.previous || ancestor.element.nextElementSibling !== ancestor.next)) {
-      if (restoreFocusFrame !== undefined) cancelAnimationFrame(restoreFocusFrame)
-      restoreFocusFrame = requestAnimationFrame(() => { restoreFocusFrame = undefined; restore() })
-    }
-  }
+  // Moving a keyed DOM node can blur it in Chromium. Never reacquire a replaced control
+  // or override focus deliberately moved elsewhere during the redraw.
+  if (target?.isConnected && !target.disabled && registeredElement?.contains(target) && document.activeElement === document.body && document.hasFocus()) target.focus({ preventScroll: true })
   surface?.refresh()
 })
 function childScopeEnabled(index: number): boolean {

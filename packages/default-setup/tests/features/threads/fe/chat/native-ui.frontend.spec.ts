@@ -272,7 +272,7 @@ it('keeps a composing Client under its keyed Box when Claude reorders an ancesto
     await nextTick()
     expect(order()).toEqual(['Updated review', 'Updated summary'])
     expect(rootBox.firstElementChild).toBe(reviewBox)
-    await vi.waitFor(() => expect(document.activeElement).toBe(input))
+    await vi.waitFor(() => expect(document.activeElement).toBe(input), { timeout: 750 })
     expect(f.clientInput.mock.calls.filter(([, event]) => event.kind === 'key'))
       .toEqual([['review-input', { kind: 'key', key: '仮' }], ['review-input', { kind: 'key', key: '名' }]])
     f.clientInput.mockClear()

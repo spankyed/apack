@@ -20,23 +20,44 @@ const dimension=(value:number|string|undefined,unit:string)=>typeof value==='num
 const style=computed<CSSProperties>(()=>({width:dimension(props.node.layout?.width,'ch')??'fit-content',height:dimension(props.node.layout?.height,'lh'),flexGrow:props.node.layout?.flexGrow,maxWidth:'100%'}))
 let live=true,composing=false,compositionClient:string|undefined,completedComposition:string|undefined
 function focusKeyboard(){if(visible.value&&props.node.keys)textInput.value?.focus({preventScroll:true})}
+type ClientPosition = { element: HTMLElement; parent: HTMLElement | null; previous: Element | null; next: Element | null }
+function position(element: HTMLElement): ClientPosition {
+ return { element, parent: element.parentElement, previous: element.previousElementSibling, next: element.nextElementSibling }
+}
+function boxPositions() {
+ const positions: ClientPosition[] = []
+ for (let element = region.value; element && !element.hasAttribute('data-native-scroll-content'); element = element.parentElement) {
+  if (element === region.value || element.classList.contains('native-box')) positions.push(position(element))
+ }
+ return positions
+}
+let compositionPositions: ClientPosition[] = []
+let compositionFocusFrame: number | undefined
 function restoreFocusAfterMove(event: FocusEvent) {
  const element = region.value, target = event.target
  if (event.relatedTarget || !element || target !== element && target !== textInput.value || !(target instanceof HTMLElement)) return
- const parent = element.parentElement
- const previous = element.previousElementSibling, next = element.nextElementSibling
- // Chromium blurs the proxy when the same keyed Client moves to a new DOM position.
+ const current = position(element)
+ // A keyed Client can lose focus when its own DOM position changes.
  queueMicrotask(() => {
   if (!live || !visible.value || !props.node.keys || region.value !== element || !target.isConnected
-    || element.parentElement !== parent || element.previousElementSibling === previous && element.nextElementSibling === next
     || !document.hasFocus() || document.activeElement !== document.body) return
-  target.focus({ preventScroll: true })
+  if (moved([current])) target.focus({ preventScroll: true })
  })
+}
+
+function moved(positions: ClientPosition[]) {
+ return positions.every(({ element, parent }) => element.parentElement === parent)
+  && positions.some(({ element, previous, next }) => element.previousElementSibling !== previous || element.nextElementSibling !== next)
+}
+function cancelCompositionFocus() {
+ if (compositionFocusFrame !== undefined) cancelAnimationFrame(compositionFocusFrame)
+ compositionFocusFrame = undefined
 }
 
 function cancelComposition(){
  const wasComposing = composing
  compositionPreview.value='';composing=false;compositionClient=undefined;completedComposition=undefined
+ compositionPositions=[];cancelCompositionFocus()
  if(textInput.value)textInput.value.value=''
  if(wasComposing)emit('composition-change',false)
 }
@@ -46,7 +67,7 @@ function ownsTextInput(event:Event){
  const input=textInput.value
  return live&&visible.value&&props.node.keys&&input!==null&&event.target===input&&input.dataset.nativeClientTextInput===props.node.id
 }
-function compositionStart(event:CompositionEvent){if(!ownsTextInput(event))return;compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined;emit('composition-change',true)}
+function compositionStart(event:CompositionEvent){if(!ownsTextInput(event))return;cancelCompositionFocus();compositionPositions=boxPositions();compositionPreview.value='';composing=true;compositionClient=props.node.id;completedComposition=undefined;emit('composition-change',true)}
 function compositionUpdate(event:CompositionEvent){if(ownsTextInput(event)&&compositionClient===props.node.id)compositionPreview.value=event.data}
 function compositionEnd(event:CompositionEvent){
  if(!ownsTextInput(event))return
@@ -54,7 +75,18 @@ function compositionEnd(event:CompositionEvent){
  const text=event.data,current=compositionClient===props.node.id
  composing=false;compositionClient=undefined;completedComposition=current && text ? text : undefined
  if(textInput.value)textInput.value.value=''
- if(current){commitText(text);emit('composition-change',false)}
+ if(current){
+  const positions=compositionPositions, input=textInput.value
+  compositionPositions=[]
+  commitText(text);emit('composition-change',false)
+  // The emitted event unlocks the keyed ancestor order. Blink can blur the same
+  // textarea during that update after compositionend has already returned.
+  compositionFocusFrame=requestAnimationFrame(()=>{
+   compositionFocusFrame=undefined
+   if (input && input===textInput.value && input.isConnected && live && visible.value && props.node.keys
+     && document.hasFocus() && document.activeElement===document.body && moved(positions)) input.focus({preventScroll:true})
+  })
+ }
 }
 function textChanged(event:Event){
  if(!ownsTextInput(event))return
