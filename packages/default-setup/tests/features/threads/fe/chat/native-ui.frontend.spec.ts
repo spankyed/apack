@@ -202,6 +202,51 @@ it('applies the latest sibling order after native Client composition commits', a
   expect(f.clientInput.mock.calls).toEqual([['review', { kind: 'key', key: '仮' }], ['review', { kind: 'key', key: '名' }]])
 })
 
+it('keeps the native Input in place while a sibling redraw arrives during composition', async () => {
+  const input = { kind: 'input' as const, actionId: 'release-notes', revision: 0, rows: 2,
+    submitLabel: 'Save', label: 'Review notes', value: '', autoFocus: false }
+  const summary = { kind: 'button' as const, actionId: 'summary', label: 'Release summary' }
+  const retired = { kind: 'button' as const, actionId: 'retired', label: 'Old release control' }
+  const view = (children: ClaudeUiNode[]): ClaudeUiMountState => ({ status: 'live', tree: { kind: 'box', children } })
+  const f = await mount({ nativeUi: view([summary, input, retired]) })
+  const field = f.root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Review notes"]')!
+  const composer = f.root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+  composer.value = 'Keep the release draft.'
+  const box = field.closest('.native-box')!
+  const fieldLabel = field.closest('label')!
+  const controlOrder = () => [...box.children].map(child => child === fieldLabel ? 'Review notes' : child.getAttribute('aria-label'))
+  const insertBefore = Node.prototype.insertBefore
+  const move = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <T extends Node>(this: Node, node: T, before: Node | null): T {
+    if ((node as Node) === fieldLabel && fieldLabel.parentNode === this) field.blur()
+    return insertBefore.call(this, node, before) as T
+  })
+  const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  try {
+    field.focus()
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    field.value = 'にほん'
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+    f.state.nativeUi = view([input, { ...summary, label: 'Updated release summary' }])
+    await nextTick()
+    expect(controlOrder()).toEqual(['Updated release summary', 'Review notes'])
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe('にほん')
+    expect(f.field).not.toHaveBeenCalled()
+    field.value = '日本'
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: '日本', bubbles: true }))
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await nextTick()
+    expect(controlOrder()).toEqual(['Review notes', 'Updated release summary'])
+    expect(document.activeElement).toBe(field)
+    expect(f.field).toHaveBeenCalledExactlyOnceWith({ actionId: 'release-notes', revision: 1, kind: 'change', value: '日本' })
+    expect(composer.value).toBe('Keep the release draft.')
+    expect(f.submit).not.toHaveBeenCalled()
+  } finally {
+    move.mockRestore()
+    windowFocus.mockRestore()
+  }
+})
+
 it('retains a Client button DOM identity while its callback retires and redraws', async () => {
   const review = { kind: 'button' as const, label: 'Review release notes', actionId: 'review', focusId: 'review-focus' }
   const later = { kind: 'button' as const, label: 'Save for later', actionId: 'later' }

@@ -1,14 +1,14 @@
 <template>
   <div v-if="node.kind === 'box'" :ref="hoverElement" class="min-w-0 native-box" :data-native-scroll-id="node.scrollId" :style="boxStyle" :data-native-border-dim="boxPaint?.borderDimColor === true ? 'true' : undefined" :data-native-plugin="node.plugin">
-    <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @client-composition="setClientComposition(child, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
+    <NativeUiNode v-for="{ child, index, key } in boxChildren" :key="key" :node="child" :scope-enabled="childScopeEnabled(index)" @composition-change="setChildComposition(child, $event)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
   </div>
-  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('client-composition', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
+  <NativeUiClient v-else-if="node.kind === 'client'" :key="node.id" :node="node" @composition-change="emit('composition-change', $event)"><NativeUiNode v-for="(child,index) in node.children" :key="index" :node="child" @press="(id,href)=>emit('press',id,href)" @field="emit('field',$event)" /></NativeUiClient>
   <NativeUiBrokerImage v-else-if="node.kind === 'broker-image'" :node="node" />
   <NativeUiImage v-else-if="node.kind === 'image'" :node="node" />
   <NativeUiRaster v-else-if="node.kind === 'raster'" :node="node" />
   <NativeUiSvg v-else-if="node.kind === 'svg'" :node="node" />
   <NativeUiDocument v-else-if="node.kind === 'markdown' || node.kind === 'code'" :node="node" @press="(actionId, href) => emit('press', actionId, href)" />
-  <NativeUiField v-else-if="node.kind === 'input' || node.kind === 'select'" :key="node.actionId" :node="node" @field="emit('field', $event)" />
+  <NativeUiField v-else-if="node.kind === 'input' || node.kind === 'select'" :key="node.actionId" :node="node" @composition-change="emit('composition-change', $event)" @field="emit('field', $event)" />
   <span v-else-if="node.kind === 'text'" :ref="hoverElement" class="native-inline-text" :class="textClasses" :style="[textPaint, textLayout.layout.value]" :data-native-text-wrap="inlineParent ? undefined : node.style?.wrap" :dir="node.style?.dir ?? (inlineParent ? undefined : 'auto')" :data-native-plugin="node.plugin"><span v-if="displayedText.text" class="native-text-run" :class="{ 'native-text-run--dim': runStyle.dimColor }" :style="textRunPaint">{{ displayedText.text }}</span><NativeUiNode v-for="(child, index) in displayedText.children" :key="index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode></span>
   <component :is="node.href ? 'a' : 'span'" v-else-if="node.kind === 'link'" :href="node.href" :data-native-plugin="node.plugin" :style="{ color: claudeUiColor(node.color) }" :class="node.href ? 'underline focus-visible:outline focus-visible:outline-current' : undefined" @click.prevent="node.href && openLink(node.href)" @auxclick.middle.prevent="node.href && openLink(node.href)">
     <NativeUiNode v-for="(child, index) in node.children" :key="index" :node="child" :scope-enabled="childScopeEnabled(index)" @press="(actionId, href) => emit('press', actionId, href)" @field="emit('field', $event)" ><template #engine><slot name="engine" /></template></NativeUiNode>
@@ -74,12 +74,16 @@ function childKey(child: ClaudeUiNode, index: number) {
   if (child.kind === 'input' || child.kind === 'select') return child.actionId ?? index
   return index
 }
-const composition = shallowRef<{ id: string; order: (string | number)[] }>()
+function compositionKey(child: ClaudeUiNode) {
+  if (child.kind === 'client') return `client:${child.id}`
+  if (child.kind === 'input') return child.actionId
+}
+const composition = shallowRef<{ key: string; order: (string | number)[] }>()
 const boxChildren = computed(() => {
   if (props.node.kind !== 'box') return []
   const children = props.node.children.map((child, index) => ({ child, index, key: childKey(child, index) }))
   const held = composition.value
-  if (!held || !children.some(({ child }) => child.kind === 'client' && child.id === held.id && child.keys)) return children
+  if (!held || !children.some(({ child }) => compositionKey(child) === held.key && (child.kind !== 'client' || child.keys))) return children
   // Reordering a focused textarea can discard Chromium's active IME range.
   // Keep surviving siblings in order until composition ends, using the latest nodes and callbacks.
   const remaining = new Map(children.map(entry => [entry.key, entry]))
@@ -91,15 +95,18 @@ const boxChildren = computed(() => {
   })
   return [...retained, ...remaining.values()]
 })
-function setClientComposition(child: ClaudeUiNode, active: boolean) {
-  if (child.kind !== 'client') return
-  if (active) composition.value = { id: child.id, order: boxChildren.value.map(({ key }) => key) }
-  else if (composition.value?.id === child.id) composition.value = undefined
+function setChildComposition(child: ClaudeUiNode, active: boolean) {
+  const key = compositionKey(child)
+  if (key === undefined) return
+  if (active) composition.value = { key, order: boxChildren.value.map(entry => entry.key) }
+  else if (composition.value?.key === key) composition.value = undefined
 }
-let movingFocus: HTMLButtonElement | undefined
+let movingFocus: HTMLButtonElement | HTMLTextAreaElement | undefined
 onBeforeUpdate(() => {
   const active = document.activeElement
-  movingFocus = props.node.kind === 'box' && active instanceof HTMLButtonElement && registeredElement?.contains(active) ? active : undefined
+  movingFocus = undefined
+  if (props.node.kind !== 'box' || !active || !registeredElement?.contains(active)) return
+  if (active instanceof HTMLButtonElement || active instanceof HTMLTextAreaElement && active.closest('.native-field')) movingFocus = active
 })
 onUpdated(() => {
   const target = movingFocus
@@ -186,7 +193,7 @@ const textClasses = computed(() => {
   return [style.size && textSizes[style.size], style.weight ? textWeights[style.weight] : style.bold ? 'font-semibold' : undefined,
     { italic: style.italic, 'font-mono': style.mono, 'tabular-nums': style.tabular }]
 })
-const emit = defineEmits<{ press: [actionId: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'client-composition': [active: boolean] }>()
+const emit = defineEmits<{ press: [actionId: string, href?: string]; field: [event: ClaudeUiFieldEvent]; 'composition-change': [active: boolean] }>()
 </script>
 
 <script lang="ts">

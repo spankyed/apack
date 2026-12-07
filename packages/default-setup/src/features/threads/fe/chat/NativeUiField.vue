@@ -36,7 +36,7 @@ import { claudeUiColor } from './native-ui-paint.ts'
 import { claudeNativeSiteVisible } from './native-client-input.ts'
 import type { ClaudeUiNode, ClaudeUiFieldEvent } from '#generated/types.ts'
 const props = defineProps<{ node: Extract<ClaudeUiNode, { kind: 'input' | 'select' }> }>()
-const emit = defineEmits<{ field: [event: ClaudeUiFieldEvent] }>()
+const emit = defineEmits<{ field: [event: ClaudeUiFieldEvent]; 'composition-change': [active: boolean] }>()
 const fieldTheme = computed<CSSProperties>(() => ({
   '--native-field-text': claudeUiColor(props.node.theme?.text ?? 'text'),
   '--native-field-inverse': claudeUiColor(props.node.theme?.inverseText ?? 'inverseText'),
@@ -117,6 +117,12 @@ let revision = props.node.revision
 let nativeValue = props.node.value
 let lastChangeValue = props.node.value
 let composing = false
+function setComposing(active: boolean) {
+  if (composing === active) return
+  composing = active
+  emit('composition-change', active)
+}
+onBeforeUnmount(() => setComposing(false))
 let replacement: { value: string | undefined } | undefined
 const focused = ref(false)
 watch(() => [props.node.value, props.node.revision, props.node.kind === 'select' ? props.node.options.map(option => option.value).join('\u0000') : ''] as const, ([value, completed]) => {
@@ -138,7 +144,7 @@ watch(visible, shown => {
   if (shown) return
   selectOpen.value = false
   if (!composing) return
-  composing = false
+  setComposing(false)
   draft.value = lastChangeValue
   applyReplacement(props.node.revision)
   restoreTextarea()
@@ -165,12 +171,12 @@ function change(event: Event) {
   updateDraft((event.target as HTMLTextAreaElement).value, 'isComposing' in event && event.isComposing === true)
 }
 function compositionStart(event: CompositionEvent) {
-  if (visible.value && event.target !== retiredTextarea) composing = true
+  if (visible.value && event.target !== retiredTextarea) setComposing(true)
 }
 function compositionEnd(event: CompositionEvent) {
   if (event.target === retiredTextarea) return
   if (!visible.value || !composing) { restoreTextarea(); return }
-  composing = false
+  setComposing(false)
   change(event)
   applyReplacement(props.node.revision)
 }
