@@ -29,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, inject, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { SelectRoot, SelectTrigger, SelectPortal, SelectContent, SelectViewport, SelectItem, SelectItemText } from 'reka-ui'
 import type { CSSProperties } from 'vue'
 import { claudeUiColor } from './native-ui-paint.ts'
@@ -176,9 +176,18 @@ function compositionStart(event: CompositionEvent) {
 function compositionEnd(event: CompositionEvent) {
   if (event.target === retiredTextarea) return
   if (!visible.value || !composing) { restoreTextarea(); return }
+  const control = textarea.value
+  const owner = control?.ownerDocument
+  const wasFocused = control && owner?.activeElement === control
   setComposing(false)
   change(event)
   applyReplacement(props.node.revision)
+  // The deferred redraw may move this field after Chromium commits the text.
+  // Restore only the original, still-visible field when the window has no other focus.
+  if (wasFocused && owner) void nextTick(() => {
+    if (visible.value && textarea.value === control && control.isConnected
+      && owner.hasFocus() && owner.activeElement === owner.body) control.focus({ preventScroll: true })
+  })
 }
 function pickOption(event: CustomEvent<{ value?: unknown }>) {
   const option = visible.value && selectOpen.value && props.node.kind === 'select'

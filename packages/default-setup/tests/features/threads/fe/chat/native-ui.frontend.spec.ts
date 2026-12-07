@@ -217,7 +217,7 @@ it('keeps the native Input in place while a sibling redraw arrives during compos
   const controlOrder = () => [...box.children].map(child => child === fieldLabel ? 'Review notes' : child.getAttribute('aria-label'))
   const insertBefore = Node.prototype.insertBefore
   const move = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <T extends Node>(this: Node, node: T, before: Node | null): T {
-    if ((node as Node) === fieldLabel && fieldLabel.parentNode === this) field.blur()
+    if ((node as Node) === fieldLabel && fieldLabel.parentNode === this) queueMicrotask(() => field.blur())
     return insertBefore.call(this, node, before) as T
   })
   const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
