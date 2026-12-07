@@ -686,6 +686,15 @@ export const claudeNativeLinuxBindings: ClaudeNativeLinuxPlatformBindings = {
     "Xe": "Xe"
   },
   "functionHashes": {
+    // Original Config editors for language, output style, notifications and consent.
+    "bb15cb5716678ee56d91a55e001ec3c3c2b1e692a8ae1d4d481f57555f729375": "1ab09c3b658193cdd1ed26d457a97d40a7d6480fef6f296b4c813036ef70bc9a",
+    "ad3e5ce00cca9d8367d4e0c7eec49d59869976545909720c991feec8956ae662": "e0661d2d24d7b61a4282eb159eea4b35521c1631d1b6c7a4314348ba21da070c",
+    "7a75ef860f505658cc6d6bf1c39bd26ab265f7849ec6e6e25a693cd147a89270": "5086145442ea1552b1fcb76267a376e9e083bf0056bf30262bba2eda09408bcf",
+    "943c7564faa7e9d2e3e92114706c4c2fdf7c8a391f5f385fb39b392e8235c274": "7be1ef07e93b928bcafe9bccd22d33e0d415f3ae7d26c31e73869aebafd4020a",
+    "9846f32a337e1d0f1f360570d69e06e6fec1dcbe165d3ad884b8223acd8f35e3": "dc69f6b8da2820e90db5876a9b0dac418417f9833f4280b1ec91ef4bb84757e2",
+    "98c08a861f9d6cecbda8fd2efee1bf136038c5e7fbab447e2ecd843cb6d90794": "4b51e91626deb69b53286bde728edbccfb2ec2007e2cd6fb2ee991605f137083",
+    "7fa52a5f24b4241caf7eca5d99985519e0a485aab0f347cc323ba1a92f3ffa0c": "e2474315a210faf7b3cbaab9c4b40793486c2f19ed4b0a997e16fede82b933b4",
+    "080eee2fde8fe097c91811244a1dc193b139c7df65f12765827c4117230eace6": "4251c8f399ee8c6b3dfe922dfa46ef8adfa3e34dc8de1d52aec1b1aaa617b3e9",
     // Original terminal Raster drawing owner.
     "9fe4ec364bc48360c58e39ad74ab15845f1b216c88d215710fa6e28b631bfd44": "ff19888f40b74052f8e7506b7b1c11b1103a0ce1a11b2009c83b1ab3ef841441",
     // Original Help owner and command list, and IDE chooser, setup and context.
