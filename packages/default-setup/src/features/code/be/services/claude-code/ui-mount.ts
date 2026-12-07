@@ -571,7 +571,11 @@ export function mountClaudeUi(options: {
       try {
         const result = await owner.handle.ui.settings({client_id:client.client_id,panel_id:panelId,action})
         if (!current() || agentInput !== panelState || panelState.settings?.requestId !== requestId) return
-        panelState.settings = {requestId,status:result.problem?'error':'ready',...result}; publish(lastState)
+        if (panelState.panel?.commandName === 'ide' && !result.problem && result.snapshot.ide?.stage === 'finished') {
+          agentInput = {revision,status:'panel_done'}
+          messages.refresh()
+        } else panelState.settings = {requestId,status:result.problem?'error':'ready',...result}
+        publish(lastState)
       } catch (error) {
         if (current() && agentInput === panelState && panelState.settings?.requestId === requestId) { panelState.settings = {requestId,status:'error',snapshot:panelState.settings.snapshot?{...panelState.settings.snapshot,commitPending:false}:undefined,problem:error instanceof Error?error.message:'Native Settings could not load'}; publish(lastState) }
       } finally {

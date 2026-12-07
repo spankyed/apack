@@ -788,6 +788,24 @@ it('dispatches pending Settings Cancel once and ignores a late Save reply',async
  expect(f.states.at(-1)?.agentInput?.settings).toMatchObject({requestId:'cancel',status:'ready',snapshot:{revision:'c'.repeat(64)}})
  await view.dispose()
 })
+it('retires the IDE panel when its final native poll reports completion', async () => {
+  const f = fixture(), panelId = '12345678-1234-1234-1234-123456789abc', revision = 'a'.repeat(64)
+  Object.assign(f.owner, {nativeView: {session_id: 'session', revision: 2, agent_id: 'agent'}})
+  f.ui.submitAgent.mockResolvedValueOnce({kind: 'panel', id: panelId, commandName: 'ide'})
+  f.ui.agentPanel.mockResolvedValue({open: true})
+  const view = f.mount()
+  await view.ready
+  await view.submitAgent(1, '/ide')
+  f.ui.settings.mockResolvedValueOnce({snapshot: {
+    revision, rows: [], ide: {stage: 'finished', title: 'IDE connection', paragraphs: [], options: []},
+  }})
+  await view.settings(1, panelId, 'read', {kind: 'read'})
+  expect(f.states.at(-1)?.agentInput).toEqual({revision: 1, status: 'panel_done'})
+  await view.settings(1, panelId, 'stale-choice', {kind: 'ideSelect', revision, value: 'no'})
+  expect(f.ui.settings).toHaveBeenCalledOnce()
+  await view.dispose()
+})
+
 it('clears a failed native-commit waiting hint so Refresh remains available',async()=>{
  const f=fixture(),panelId='12345678-1234-1234-1234-123456789abc';Object.assign(f.owner,{nativeView:{session_id:'session',revision:2,agent_id:'agent'}})
  f.ui.submitAgent.mockResolvedValueOnce({kind:'panel',id:panelId,commandName:'config'});f.ui.settings.mockResolvedValueOnce({snapshot:{revision:'a'.repeat(64),rows:[],commitPending:true}})

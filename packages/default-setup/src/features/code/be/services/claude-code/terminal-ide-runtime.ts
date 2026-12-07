@@ -63,12 +63,19 @@ function nativeIdeLease(entry,ide,props,control,cancel,enableTarget){
  }else entry.ideFrame={encoded,props,control,cancel,enableTarget,snapshot:{revision:createHash('sha256').update(encoded+randomUUID()).digest('hex'),rows:[],ide}};
  return entry.ideFrame;
 }
+function finishedNativeIde(entry,snapshot=entry.ideFrame?.snapshot){
+ return {snapshot:{revision:snapshot?.revision??createHash('sha256').update(entry.id).digest('hex'),rows:[],
+  ide:{stage:'finished',title:snapshot?.ide.title??'IDE connection',paragraphs:[],options:[]}}};
+}
 async function nativeIdePanel(n,entry,request,abort){
+ if(entry.closed&&request.operation==='read'){
+  entry.current();abort.signal.throwIfAborted();return finishedNativeIde(entry);
+ }
  const before=nativeIdeFrame(n,entry);abort.signal.throwIfAborted();if(request.operation==='read')return {snapshot:before.snapshot};
  if(request.operation!=='ideSelect'||request.revision!==before.snapshot.revision||typeof request.value!=='string'||before.snapshot.ide.disabled||!before.snapshot.ide.options.some(o=>o.value===request.value)||!before.control||before.consumed)throw Error('Native IDE choice changed or is unavailable');
  const current=nativeIdeFrame(n,entry);if(current!==before)throw Error('Native IDE changed before selection');entry.current();before.consumed=true;
  if(before.control.kind==='index')await before.control.props.onSelect(Number(request.value));else await before.control.props.onChange(request.value);
- for(let attempt=0;attempt<40;attempt++){abort.signal.throwIfAborted();if(entry.closed)return {snapshot:{revision:before.snapshot.revision,rows:[],ide:{stage:'finished',title:before.snapshot.ide.title,paragraphs:[],options:[]}}};await new Promise(resolve=>setTimeout(resolve,25));if(entry.closed)continue;entry.current();const after=nativeIdeFrame(n,entry);if(after!==before)return {snapshot:after.snapshot};}
+ for(let attempt=0;attempt<40;attempt++){abort.signal.throwIfAborted();if(entry.closed)return finishedNativeIde(entry,before.snapshot);await new Promise(resolve=>setTimeout(resolve,25));if(entry.closed)continue;entry.current();const after=nativeIdeFrame(n,entry);if(after!==before)return {snapshot:after.snapshot};}
  return {snapshot:before.snapshot,problem:'Claude Code has not acknowledged the IDE selection. Refresh to check its current state.'};
 }
 async function closeNativeIdePanel(n,entry){

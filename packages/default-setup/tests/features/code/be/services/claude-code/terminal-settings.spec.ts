@@ -25,6 +25,19 @@ function fixture() {
   const request = { client_id: 'client', panel_id: 'panel' }
   return { selectTab,editorOpening,chooseTimeout,setQuestion:(locked=false)=>{hasQuestion=true;questionLocked=locked},setQuestionSelector:(next:unknown)=>{selector=next},setOpeners:(next:Map<string,unknown>)=>{openers=next},setNativeEditor:(next:any)=>{nativeEditor=next},editorSaving,editorAction,setFrame: (next: any) => { frame = next }, setValue: (next: boolean) => { value = next }, n, entry, writer, commit, request, read: () => run(n, { ...request, operation: 'read' }, new AbortController()), run }
 }
+it('reports the owned closed IDE panel as finished while refusing stale decisions and foreign reads', async () => {
+  const f = fixture()
+  Object.assign(f.entry, { id: 'panel', commandName: 'ide', closed: true })
+  const result = await f.read()
+  expect(result.snapshot).toMatchObject({ revision: expect.stringMatching(/^[a-f0-9]{64}$/), ide: { stage: 'finished', options: [] } })
+  expect(f.entry.current).toHaveBeenCalled()
+  await expect(f.run(f.n, { ...f.request, operation: 'ideSelect', revision: result.snapshot.revision, value: 'no' }, new AbortController()))
+    .rejects.toThrow('expired')
+  await expect(f.run(f.n, { ...f.request, client_id: 'foreign', operation: 'read' }, new AbortController())).rejects.toThrow('expired')
+  f.entry.commandName = 'config'
+  await expect(f.read()).rejects.toThrow('expired')
+})
+
 it('uses original description visibility and config.set coordinator instead of writing directly', async () => {
   const f = fixture(), before = await f.read()
   expect(before.snapshot.rows.map((row: any) => row.key)).toEqual(['tips'])

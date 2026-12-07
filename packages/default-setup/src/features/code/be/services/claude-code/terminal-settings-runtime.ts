@@ -17,8 +17,11 @@ ${claudeTerminalIdeRuntime}
 ${claudeTerminalPermissionsRuntime}
 function nativeSettingsPanel(request){
  const entry=agentCommandDialogs.get(request.panel_id);
- if(!entry||entry.kind!=='panel'||!['config','model','status','usage','help','theme','ide','permissions','add-dir'].includes(entry.commandName)||entry.clientId!==request.client_id||entry.closed||entry.answered)throw Error('Native Settings panel expired');
+ if(!entry||entry.kind!=='panel'||!['config','model','status','usage','help','theme','ide','permissions','add-dir'].includes(entry.commandName)||entry.clientId!==request.client_id||entry.answered)throw Error('Native Settings panel expired');
+ const finishedIdeRead=entry.closed&&entry.commandName==='ide'&&request.operation==='read';
+ if(entry.closed&&!finishedIdeRead)throw Error('Native Settings panel expired');
  entry.current();
+ if(finishedIdeRead)return entry;
  if(!entry.store.getState().open.some(item=>item.id===entry.dialogId&&item.kind==='local_jsx'&&item.payload?.nodeId===entry.nodeId))throw Error('Native Settings panel replaced');
  return entry;
 }
