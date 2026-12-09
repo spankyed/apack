@@ -164,7 +164,7 @@
     "@apackdev/git": "https://github.com/spankyed/apack-git/releases/download/pkg-90e5881747d4adb4ac8690d1e23932b3df68d7b3/apackdev-git-0.1.0.tgz",
     "@apackdev/link": "https://github.com/spankyed/apack-link/releases/download/pkg-b06c5b612e15422713c2ba77796dbb10b016d134/apackdev-link-0.1.0.tgz",
     "@apackdev/orderings": "https://github.com/spankyed/apack-orderings/releases/download/pkg-65dda86e8e69679dd420ed32d8c3b5df171cbe2c/apackdev-orderings-0.1.0.tgz",
-    "@apackdev/state": "https://github.com/spankyed/apack-state/releases/download/pkg-a557f53c6b7434a30741c2f1e6fb7a93a1a4d7ca/apackdev-state-0.1.0.tgz",
+    "@apackdev/state": "https://github.com/spankyed/apack-state/releases/download/pkg-e08b01cc644539323e417f8a3690a97a2f4295f9/apackdev-state-0.1.0.tgz",
     "@apackdev/terminal": "https://github.com/spankyed/apack-terminal/releases/download/bin-cfc498ff12c91af8e19858a9fd69fd4303e7a69a/apackdev-terminal-0.1.0.tgz",
     "@apackdev/terminal-view": "https://github.com/spankyed/apack-terminal/releases/download/bin-cfc498ff12c91af8e19858a9fd69fd4303e7a69a/apackdev-terminal-view-0.1.0.tgz"
   },
